@@ -15,6 +15,7 @@ pub use image_search::{count as image_count, images, wanted as wants_images};
 pub use search::{parse_results as search_results, search};
 
 pub const MAX_OUTPUT: usize = 30_000;
+const MAX_READ_OUTPUT: usize = 100_000;
 
 /// The longest TASK wait may wait, in seconds.
 pub const TASK_WAIT_MAX: u64 = 180;
@@ -641,12 +642,25 @@ pub fn clip(s: &str) -> String {
 }
 
 pub fn read(folder: &Path, input: &Value) -> Result<String, String> {
+    read_file(folder, input, Some(MAX_READ_OUTPUT))
+}
+
+/// Quick sends file results over its own transport; keep its smaller output budget.
+pub(crate) fn read_for_quick(folder: &Path, input: &Value) -> Result<String, String> {
+    read_file(folder, input, None)
+}
+
+fn read_file(folder: &Path, input: &Value, page_bytes: Option<usize>) -> Result<String, String> {
     let path = resolve(folder, input["path"].as_str().unwrap());
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = decode_text(&bytes)
         .ok_or_else(|| format!("{} looks like a binary file ({} bytes), so it isn't shown. Inspect it with EXECUTE (e.g. `xxd`, `file`).", path.display(), bytes.len()))?;
     let offset = input["offset"].as_u64().unwrap_or(1).max(1) as usize;
     let limit = input["limit"].as_u64().unwrap_or(2000) as usize;
+    read_text(&text, offset, limit, page_bytes)
+}
+
+fn read_text(text: &str, offset: usize, limit: usize, page_bytes: Option<usize>) -> Result<String, String> {
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() {
         return Ok("(empty file)".into());
@@ -655,15 +669,20 @@ pub fn read(folder: &Path, input: &Value) -> Result<String, String> {
         return Err(format!("Offset {offset} is past the end of the file, which has {} lines.", lines.len()));
     }
     let mut out = String::new();
+    let mut shown_end = offset - 1;
     for (i, line) in lines.iter().enumerate().skip(offset - 1).take(limit) {
         let line = if line.len() > 2000 { &line[..line.floor_char_boundary(2000)] } else { line };
-        out.push_str(&format!("{:>6}\t{line}\n", i + 1));
+        let numbered = format!("{:>6}\t{line}\n", i + 1);
+        if page_bytes.is_some_and(|max| out.len() + numbered.len() > max) {
+            break;
+        }
+        out.push_str(&numbered);
+        shown_end = i + 1;
     }
-    let shown_end = (offset - 1 + limit).min(lines.len());
     if shown_end < lines.len() {
         out.push_str(&format!("\n[{} more lines; use offset {} to continue]", lines.len() - shown_end, shown_end + 1));
     }
-    Ok(clip(&out))
+    Ok(if page_bytes.is_some() { out } else { clip(&out) })
 }
 
 /// The file a path names, however it is named (through a symlink, `..`,
@@ -871,6 +890,30 @@ fn line_ranges(r: &[(usize, usize)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_fits_a_long_briefing_on_one_page() {
+        let line = "x".repeat(320);
+        let text = format!("{line}\n").repeat(145);
+        assert!(text.len() > MAX_OUTPUT);
+        let out = read_text(&text, 1, 2000, Some(MAX_READ_OUTPUT)).unwrap();
+        let expected: String = (1..=145).map(|i| format!("{i:>6}\t{line}\n")).collect();
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn read_pages_resume_at_the_first_unshown_line() {
+        let line = "é".repeat(160);
+        let text = format!("{line}\n").repeat(400);
+        let out = read_text(&text, 1, 2000, Some(MAX_READ_OUTPUT)).unwrap();
+        let (body, _) = out.split_once("\n\n[").unwrap();
+        let next = body.lines().count() + 1;
+        assert_eq!(next, 305);
+        assert!(out.ends_with("[96 more lines; use offset 305 to continue]"));
+        let rest = read_text(&text, next, 2000, Some(MAX_READ_OUTPUT)).unwrap();
+        let expected: String = (1..=400).map(|i| format!("{i:>6}\t{line}\n")).collect();
+        assert_eq!(format!("{body}\n{rest}"), expected);
+    }
 
     /// SEARCH is one tool for pages and images: a search for pages still
     /// checks as before, one image in full needs no queries (its number

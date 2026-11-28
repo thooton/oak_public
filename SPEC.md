@@ -462,7 +462,10 @@ can't read.
   cleared one's asked-for lines), each call of a reply that isn't only reads, one of the file, is
   refused before it runs (`freebuff::Gate`): it only shows why and is answered with it (read the
   file first, or the rest of it from the first line not read). A summary renews the file and the
-  gate with it. Without a scratchpad the briefing opens the message itself. Tested by
+  gate with it. READ returns up to 100,000 bytes of numbered lines per page and reports the
+  next unread line when the page fills; it does not cut out the middle. Shell output and Quick's
+  own file reads keep their 30,000-byte clipping threshold. Without a scratchpad the briefing
+  opens the message itself. Tested by
   `the_briefing_is_a_file_read_before_anything_runs` and `the_read_line_varies_but_keeps_the_path`.
   Oak's other tools go through run_terminal_command: a command whose first line opens with one of Oak's
   tools in capitals and `(` (no shell command does) is Oak calls, read as Quick's snippets are

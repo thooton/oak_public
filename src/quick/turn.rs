@@ -2121,7 +2121,7 @@ pub(crate) fn unix_ls(command: &str, folder: &std::path::Path) -> Option<Result<
 fn run_tool(name: &str, args: &Value, folder: &std::path::Path) -> Result<String, String> {
     match name {
         // Oak's own names (when Quick's agent uses the ones it was given).
-        "READ" => crate::tools::read(folder, args),
+        "READ" => crate::tools::read_for_quick(folder, args),
         "WRITE" => crate::tools::write(folder, args),
         "EDIT" => crate::tools::edit(folder, args),
         "SEARCH" => crate::tools::search(args),
@@ -2130,7 +2130,7 @@ fn run_tool(name: &str, args: &Value, folder: &std::path::Path) -> Result<String
         // Quick's sandbox's names.
         "file_read" | "read_file" => {
             let input = json!({"path": args["path"].as_str().unwrap_or("")});
-            crate::tools::read(folder, &input)
+            crate::tools::read_for_quick(folder, &input)
         }
         "file_write" | "write_file" => {
             let input = json!({"path": args["path"].as_str().unwrap_or(""), "content": args["content"].as_str().unwrap_or("")});
