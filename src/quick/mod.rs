@@ -3635,6 +3635,7 @@ mod tests {
         let r = Request {
             provider: crate::providers::Kind::Quick,
             model: m.id.into(),
+            system: "You are Oak, a coding agent.".into(),
             messages: vec![json!({"role": "user", "content": [{"type": "text", "text": "go on"}]})],
             unseen: vec![
                 json!({"role": "assistant", "content": [{"type": "tool_call", "id": "t1", "name": "READ", "input": {"path": "a.rs"}}]}),
@@ -3644,7 +3645,8 @@ mod tests {
         };
         let text = user_message(&r, "th-cut", m, Some("dev"))["payload"]["text"].as_str().unwrap().to_string();
         assert!(text.len() <= handoff::MESSAGE_MAX, "{} bytes", text.len());
-        assert!(!text.contains("TAIL-OF-THE-RESULT") && text.contains("read every one of them"), "{text}");
+        assert!(!text.contains("TAIL-OF-THE-RESULT") && text.contains("Please read the files in order"), "{text}");
+        assert!(!text.contains("without mentioning") && !text.contains("doing what it says"), "{text}");
         let files: Vec<std::path::PathBuf> = std::fs::read_dir(handoff::dir())
             .unwrap()
             .flatten()
@@ -3665,6 +3667,8 @@ mod tests {
         files.sort_by_key(number);
         let whole: String = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
         assert!(whole.contains("TAIL-OF-THE-RESULT") && whole.contains("a.rs") && whole.contains("go on"), "all of it");
+        assert!(whole.starts_with("[A note from Oak, the app on this computer]"), "the friendly briefing reaches the files");
+        assert!(!whole.contains("You are Oak") && !whole.contains("<instructions_loaded>"), "Oak's identity prompt stays out of file-based handoffs too");
         // Short enough: the conversation goes in the message, uncut.
         let mut short = r.clone();
         short.unseen[1]["content"][0]["content"] = json!(format!("{}OK-END", "y".repeat(8_000)));
