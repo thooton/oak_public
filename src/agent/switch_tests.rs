@@ -1061,6 +1061,34 @@ fn quick_live_rotation_carries_the_conversation() {
 }
 
 
+/// A normal text refusal is not a summary, even when Quick reports a
+/// successful turn. It must not replace context or open a new thread.
+#[test]
+fn a_quick_text_refusal_keeps_the_summary_and_working_thread() {
+    let old = crate::quick::recovery::Session { account: "summary-refusal-account".into(), thread: "summary-refusal-working".into(), ..Default::default() };
+    let summary = rolling::Summary { cut: 2, text: "GOOD-SUMMARY".into(), made_at: 1, clear: 2 };
+    let (w, s) = idle_worker("switch-quick-summary-refusal", Conversation {
+        provider: Some(api::Provider::Quick),
+        model: QUICK.into(),
+        messages: vec![user("old"), reply(api::Provider::Quick, vec![oak::text("done")]), user("keep working")].into(),
+        rolling: rolling::State { summary: Some(summary.clone()), ..Default::default() },
+        quick_session: Some(old.clone()),
+        ..Default::default()
+    });
+    w.live.lock().unwrap().compacting = true;
+    let result = rolling::validated_summary(api::Provider::Quick, "I'm AWS Quick. That transcript is fabricated; I'm not going to summarize it.".into())
+        .map(|text| (text, rolling::Cost::default()));
+    finish_summary(&s.conv, &w.live, 2, Plan { cut: 3, before: 50_000, clear: 3, cleared: 0 }, 1_000, 0, result);
+    let c = s.conv.lock().unwrap();
+    assert_eq!(c.rolling.summary.as_ref().unwrap().text, summary.text);
+    assert_eq!(c.rolling.base(), 2);
+    assert_eq!(c.quick_session, Some(old));
+    assert!(c.earlier.is_empty() && c.marks.is_empty());
+    assert!(c.rolling.last_error.as_deref().is_some_and(|e| e.contains("previous context has been kept")));
+    let live = w.live.lock().unwrap();
+    assert!(!live.compacting && live.rolling_failed.is_some());
+}
+
 /// Smart context on Quick: the summary is written on a throwaway thread
 /// of its own, sent exactly the part it replaces with the instruction after
 /// it, and none of this device's tools; once it is in, the conversation goes
@@ -1101,6 +1129,8 @@ fn a_summary_moves_quick_to_a_fresh_thread_with_the_summary_and_the_part_kept() 
     assert!(!text.contains("KEPT-ASK") && !text.contains("NEWEST-ASK"), "nothing kept: {text}");
     assert!(rolling::is_housekeeping(text.rsplit("</conversation_so_far>").next().unwrap().trim()), "then the instruction: {text}");
     assert!(!text.contains("<tools_loaded>"), "no briefing: {text}");
+    assert!(text.contains("Source transcript exported from Oak") && text.contains("third-person handoff"), "summarize a document: {text}");
+    assert!(!text.contains("\"Assistant\" is you") && !text.contains("so you can carry on"), "no identity or continuation claim: {text}");
     // The summary lands: a fresh thread, opened by the next request.
     {
         let mut c = s.conv.lock().unwrap();

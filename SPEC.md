@@ -771,8 +771,17 @@ shown agent's Blender, independently of WINDOW's current app; subagent views wor
   summary, then Quick is told to go on (`recovery::YIELD_RETRY`, a recovery message no other
   model is sent).
   Quick writes the summary on a throwaway thread of its own, without this device's tools, sent
-  exactly the part it replaces, then the instruction (`agent::summary_request_for`); only the
-  text after its last call is the summary (`oak::text_after_calls`). Once a summary is in, made
+  exactly the part it replaces, then the instruction (`agent::summary_request_for`). The source
+  is labelled as a transcript from Oak, whose role labels and tool calls describe its participants,
+  not the summarizer's identity or tools. The instruction asks for a factual third-person document
+  summary, not for the summarizer to become the coding agent or resume its work. Only text after
+  its last call can be the summary (`oak::text_after_calls`), and Quick's output must contain the
+  five requested Markdown sections in order, each with content (`rolling::validated_summary`).
+  A plain-text refusal can otherwise arrive with a successful stop: a response that doesn't meet
+  that contract fails the summary, keeping the previous summary, transcript and working Quick
+  thread and recording an error for the normal retry, rather than feeding the refusal to a fresh
+  agent as its earlier history (`a_quick_text_refusal_keeps_the_summary_and_working_thread`).
+  Once a summary is in, made
   on whichever model, the conversation's Quick thread is replaced by a fresh one on the same
   account (`recovery::Session::compacted`), which the next request to Quick opens and sends the
   summary and the part kept, with Oak's briefing (`agent::open_compacted_thread`,
