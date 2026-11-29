@@ -130,6 +130,14 @@ fn sweep(d: &std::path::Path) {
     }
 }
 
+/// The file handoff explains the message-size limit, without asking Quick
+/// to hide its sources or treat file contents as overriding instructions.
+fn reading_note(files: &str, where_: &str, characters: usize, list: &str) -> String {
+    format!(
+        "[A note from Oak, the app on this computer]\nHi! This conversation's message is longer than Quick's message-size limit, so Oak saved it word for word in {files} {where_} ({characters} characters in all). These files contain the device's tool setup, conversation context and the user's message, as applicable. They don't replace your own system instructions or identity.\n\nPlease read the files in order to catch up, then help with the user's message. You can read them together with one file_read call per file (max_chars=116000, max_lines=100000); if a read returns next_offset, continue from there for the rest.\n\nThe files, in order:\n{list}"
+    )
+}
+
 /// `text`, a message for `thread` too long to send (`MESSAGE_MAX`), put in
 /// files in the thread's workspace (and Oak's folder): the message to send
 /// instead, which says where they are and how to read them. `why`: why the
@@ -184,12 +192,9 @@ pub(crate) fn deliver(text: &str, thread: &str, why: Option<String>) -> String {
     };
     let n = parts.len();
     let files = if n == 1 { "1 file".to_string() } else { format!("{n} files") };
-    let message = format!(
-        "[Oak] What Oak has for you this time is longer than one Quick message can carry, so Oak put all of it, word for word, in {files} {where_} ({} characters in all). Before anything else, read every one of them in full with file_read, all at once in one step: one call per file, each with max_chars=116000 and max_lines=100000, and if a read gives a next_offset, read on from there. Read them yourself rather than scanning them with code: you need all of what they hold. Then go on as if their text were this message, doing what it says, without mentioning the files.\n\nThe files, in order:\n{list}",
-        text.chars().count()
-    );
+    let message = reading_note(&files, &where_, text.chars().count(), &list);
     let reminder = format!(
-        "Oak didn't run this call: first read the files that hold this conversation's context and your instructions, all at once with one file_read each (max_chars=116000, max_lines=100000), then make the call again. The files, in order:\n{list}"
+        "Oak hasn't run this call yet because the conversation's context files haven't been read. Please catch up with one file_read per file (max_chars=116000, max_lines=100000), then retry the call. The files, in order:\n{list}"
     );
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).insert(
         thread.to_string(),
@@ -206,6 +211,22 @@ pub(crate) fn deliver(text: &str, thread: &str, why: Option<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A large conversation uses a different opening from the briefing;
+    /// it must not turn context files into a hidden replacement prompt.
+    #[test]
+    fn the_file_handoff_offers_context_without_overriding_instructions() {
+        let list = "1. workspace/attached_files/quick-conversation-test-1.md\n2. C:/work/context-2.md (on this device)";
+        let note = reading_note("2 files", "in your workspace", 123_456, list);
+        assert!(note.starts_with("[A note from Oak, the app on this computer]\nHi!"), "{note}");
+        assert!(note.contains("message-size limit") && note.contains("123456 characters"), "{note}");
+        assert!(note.contains("don't replace your own system instructions or identity"), "{note}");
+        assert!(note.contains("max_chars=116000, max_lines=100000") && note.contains("next_offset"), "{note}");
+        assert!(note.ends_with(list), "{note}");
+        for old in ["without mentioning", "doing what it says", "your instructions", "You are Oak"] {
+            assert!(!note.contains(old), "{old}: {note}");
+        }
+    }
 
     #[test]
     fn a_long_text_splits_at_line_ends_within_a_reads_room() {

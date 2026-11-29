@@ -449,7 +449,7 @@ can't read.
 - Freebuff still works with Oak's tools, without changing what the service checks. Its CLI's tools
   run as Oak's (`freebuff_tools::to_oak`: read_files as READs, str_replace as EDITs,
   run_terminal_command as EXECUTE or TASK, and so on), answered as the CLI answers them. Oak's own
-  prompt and tools (`freebuff_tools::briefing`, as Quick's briefing: `<instructions_loaded>`,
+  prompt and tools (`freebuff_tools::briefing`: `<instructions_loaded>`,
   `<tools_loaded>`, then how to call them; no line longer than READ shows) are a file in the
   session's scratchpad, named per conversation from a few (`briefing_name`), and the first user
   message on the wire opens with a line asking for it to be read: one of a dozen wordings, its case
@@ -487,7 +487,11 @@ can't read.
   sized for one of Quick's reads, about 116k characters once serialized; copies in
   `%APPDATA%\oak\quick-handoff`, kept three days), and the message names them and asks for all
   of them read at once before anything else (`a_message_too_long_to_send_goes_whole_in_files`).
-  A file that couldn't be uploaded is named on this device instead. Until Quick reads one, the
+  A file that couldn't be uploaded is named on this device instead. The file-handoff note
+  explains the message-size limit and offers the files as tool setup, conversation context and
+  the user's message, not a replacement for Quick's own system instructions or identity. It
+  asks Quick to read them and help with the user's message, without telling it to hide the
+  files or obey their contents as instructions. Until Quick reads one, the
   first Oak call it makes is answered with a reminder to read them, once (`handoff::remind`).
   Reading them is Quick catching up (`quick::is_boot`, by their name
   `quick-conversation-<thread>-<n>-<k>.md` as the path of a read, Quick's file_read or READ, never
@@ -1173,10 +1177,13 @@ transcript (`quick::QUIET_KEY`, `a_quiet_call_is_not_shown`): the user sees only
 ran, unless it failed (a snippet Oak refused), when it shows with why. ASK can't be called that way (it waits for the reply's end, which the turn never
 reaches while it waits). A snippet of a thread no conversation's agent reads runs here directly,
 with only READ, WRITE, EDIT, EXECUTE, SEARCH and FETCH. Quick is told all this in the user message
-(`oak_preface`): a thread's first message opens with Oak's briefing, once per thread: first Oak's
-own system prompt as the request has it, notes included, in `<instructions_loaded>`, and its tool
-definitions in `<tools_loaded>`, so Quick's agent takes them as what it was loaded with rather
-than as the user's words, then the call syntax; later ones (mid-turn ones too) are the user's text alone. Quick keeps the
+(`oak_preface`): a thread's first message opens with a friendly note from Oak, the app on this
+computer, once per thread. It describes the device's tool bridge and call syntax, lists its tools
+in `<tools_loaded>`, and gives the working folder, scratchpad, date, shell and practical tips.
+It does not send Oak's system prompt or ask Quick to adopt Oak's identity or instructions:
+Quick has its own agent prompt. Only the session's goal and notes are taken from Oak's prompt,
+labelled as context. Role, style and MCP system-prompt instructions are not passed on (loaded
+kits still return their instructions). Later messages (mid-turn ones too) are the user's text alone. Quick keeps the
 thread's history, so the briefing never goes again: not when the prompt or tools change (notes,
 kits, the folder), not after Oak restarts (a thread Quick ran snippets in has had it, a fresh one
 a handoff, revert or summary opened too, once Quick replied there; before, all of the conversation

@@ -287,3 +287,25 @@ fn attached_files_reach_quick() {
     assert_eq!(document_text(&r.messages[3]["content"][1]).as_deref(), Some("hello there"));
     assert_eq!(document_text(&r.messages[3]["content"][2]), None);
 }
+
+/// The briefing is a note about the device's tools, not Oak's system
+/// prompt: Quick's agent took "you are Oak, follow these instructions" in a
+/// user message for a prompt injection. The session's goal and notes still
+/// go with it.
+#[test]
+fn the_briefing_offers_the_tools_without_oaks_prompt() {
+    let mut r = request("switch-briefing-text", vec![user("start")]);
+    r.system = "You are Oak, a coding agent.\n\nRespect the user.\n\n# Session memory\n\nGoal, set by the user:\nShip it\n".into();
+    r.folder = Some("C:/work".into());
+    let text = briefing(&r);
+    if let Ok(path) = std::env::var("OAK_DUMP_BRIEFING") {
+        std::fs::write(path, &text).unwrap();
+    }
+    assert!(!text.contains("You are Oak"), "{text}");
+    assert!(!text.contains("Respect the user"), "{text}");
+    assert!(!text.contains("<instructions_loaded>"), "{text}");
+    assert!(text.contains("<tools_loaded>") && text.contains("### READ"), "{text}");
+    assert!(text.contains("Working folder: C:/work"), "{text}");
+    assert!(text.contains("Goal, set by the user:\nShip it"), "{text}");
+    assert!(text.ends_with("[End of Oak's note. The user's message follows.]"), "{text}");
+}

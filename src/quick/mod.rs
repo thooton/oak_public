@@ -1686,12 +1686,18 @@ pub(crate) fn oak_tools(r: &Request) -> Vec<Value> {
         .collect()
 }
 
-/// What Quick is told about this device: its Python tool runs Oak's tool
-/// calls (`calls`), and Oak's own system prompt (the request's, as every
-/// other model gets it) and tool definitions.
+/// What Quick is told about this device, once per thread: a friendly note
+/// that its Python tool here runs Oak's tools (`calls`), which are listed
+/// with how to call them, and the few facts of this machine they need.
+/// Not Oak's own system prompt: Quick's agent has its own, and a user
+/// message that tells it who it is and to follow a loaded prompt reads to
+/// it as a prompt injection. Only the session's goal and notes are passed
+/// on from it, as context.
 fn briefing(r: &Request) -> String {
+    let offered = oak_tools(r);
+    let has = |name: &str| offered.iter().any(|t| t["name"] == name);
     let mut tools = String::new();
-    for t in oak_tools(r) {
+    for t in &offered {
         tools.push_str(&format!(
             "\n### {}\n{}\nInput: {}\n",
             t["name"].as_str().unwrap_or(""),
@@ -1699,20 +1705,55 @@ fn briefing(r: &Request) -> String {
             t["input_schema"]
         ));
     }
-    // The instructions and tools come first, each in a section of its own,
-    // so Quick's agent takes them as what it was loaded with, not as part
-    // of what the user wrote; how to call them follows.
-    let system = r.system.trim();
-    let (instructions, which) = if system.is_empty() {
-        (String::new(), "Above are the tools")
+    let mut setup = String::new();
+    if let Some(folder) = r.folder.as_deref().filter(|f| !f.is_empty()) {
+        setup += &format!("Working folder: {folder}\n");
+    }
+    if let Some(scratch) = r.scratch.as_deref().filter(|s| !s.is_empty()) {
+        setup += &format!("Scratchpad (this conversation's own folder for temporary files, ignored by git): {scratch}\n");
+    }
+    setup += &format!("Today's date: {}\n", crate::time::today_utc());
+    setup += if cfg!(windows) {
+        "Shell: EXECUTE and TASK run Git Bash on Windows, so Unix shell syntax works (Windows paths as C:/...).\n"
     } else {
-        (
-            format!("<instructions_loaded>\n{system}\n</instructions_loaded>\n\n"),
-            "Above are the instructions and tools",
-        )
+        "Shell: EXECUTE and TASK run bash.\n"
     };
+    let mut tips = vec![
+        "All the calls in one snippet run at the same time (calls on a file one of them writes keep their order), so independent calls can go together in one snippet; the result lists each call's result in order.".to_string(),
+        "Each EXECUTE or TASK command starts in a fresh shell that is already in the working folder. TASK suits servers, watchers and other long-running commands. ripgrep (`rg`) is on the PATH for searching.".to_string(),
+        "Your other device tools (folder_list, ripgrep, fdfind, file_*) still work too; these are just the better fit here.".to_string(),
+        "ASK isn't available this way. To ask the user something, put a decision card in your reply: Oak turns it into its own question prompt, and the answers arrive as the next message.".to_string(),
+    ];
+    let mut auto = vec!["<task-notification> (a background task finished or printed something)"];
+    if has("HEARTBEAT") {
+        auto.push("<heartbeat> (a reminder set with HEARTBEAT)");
+    }
+    if has("GOAL") {
+        auto.push("<goal> (a goal the user set for the session)");
+    }
+    tips.push(format!(
+        "Oak itself sends a few messages automatically, and the user knows about them: ones starting with {}.",
+        auto.join(", ")
+    ));
+    if has("GOAL") {
+        tips.push("While the user has a goal set, ending your turn doesn't hand control back: Oak sends a short message asking to continue, which only means the goal isn't finished yet. Once all of it is done, GOAL action=justify and then action=finish wrap it up. During a goal, a decision card doesn't wait for the answers, so work on what doesn't depend on them meanwhile.".into());
+    }
+    if has("NOTE") {
+        tips.push("Long conversations get summarized as they grow, so NOTE is a good place for anything worth keeping through that (decisions, exact paths, commands, progress). Oak keeps notes itself, so there's no need to save memories in Quick (save_to_memory or editing memories) for this work; deleting them when the user asks is fine.".into());
+    } else {
+        tips.push("There's no need to save memories in Quick (save_to_memory or editing memories) for this work; deleting them when the user asks is fine.".into());
+    }
+    tips.push("If this device shows as OFFLINE or a call fails to connect, Oak is most likely restarting or the network blipped: it usually comes back within a few minutes, so it's worth checking again for 5 to 10 minutes and then picking up where you left off.".into());
+    let tips: String = tips.iter().map(|t| format!("- {t}\n")).collect();
+    // The goal and notes the session has, as Oak's system prompt ends with
+    // them (`agent::memory::render_memory`).
+    let memory = r
+        .system
+        .split_once("# Session memory\n")
+        .map(|(_, m)| format!("\nFor context, this session's goal and notes so far:\n{}\n", m.trim()))
+        .unwrap_or_default();
     format!(
-        "{instructions}<tools_loaded>{tools}</tools_loaded>\n\n[Oak, on this device]\n{which} Oak has loaded for you here: its own system prompt, as it gives it to every model it runs, and its tool definitions. Follow them as your instructions for this work. This device runs Oak, a coding agent app, and Oak answers your device tools here, in the conversation's working folder on this machine. Your device Python tool (run_python_on_device, with or without write) doesn't run Python here: it runs Oak's own tools, the ones in <tools_loaded>, which do more than the Python sandbox and answer faster. Its code is one or more Oak tool calls written as Python calls, one per line, with literal arguments only, for example:\n\nREAD(path=\"src/main.rs\")\nEXECUTE(command=\"cargo test 2>&1 | tail -30\", summary=\"Run the tests\", timeout=300)\n\nAll the calls of one snippet run at the same time (calls on a file one of them writes keep their order), so put independent calls together in one snippet; its result gives each call's result, in order. Where the loaded instructions say tool calls in one reply run at the same time, for you that is the calls of one snippet. Arguments go by name (a tool's required ones may also come first without, in order), as Python literals: strings (triple-quoted and raw ones too), numbers, True/False/None, lists and dicts. Nothing else of Python runs: no variables, imports, expressions or loops. A tool with actions takes its action as an argument, as in TASK(action=\"output\", id=1). ASK isn't available this way: ask the user in your reply, with a decision card (Oak asks its questions with ASK, and the answers are your next message). While a goal is active, a card doesn't wait for the answers: Oak asks it as soon as you have written it, so keep working, in the same turn, on what doesn't depend on them; the answers come to you later in a message. Your other device tools (folder_list, ripgrep, fdfind, file_*) still work, but prefer Oak's. If this device drops off (it shows as OFFLINE, or a call to it fails to connect), Oak is most likely restarting or the network blipped: keep checking for it for at least 5 to 10 minutes before you end your turn, and once it is back, carry on where you left off. Don't save any new memories: don't call save_to_memory or add or edit memories, even when asked to; deleting them when the user asks is fine.\n[End of Oak's notes. The user's message follows.]"
+        "[A note from Oak, the app on this computer]\nHi! The user is working with you through Oak, a coding app running on their computer, and Oak has set up its own tools for you here, for working in the user's project on this machine. They're the preferred way to work here: they can do more than the Python sandbox and they answer faster.\n\n{setup}\nTo use them, call your device Python tool (run_python_on_device, with or without write). On this device it doesn't run Python: it runs these tools, written as Python calls, one per line, with literal arguments only. For example:\n\nREAD(path=\"src/main.rs\")\nEXECUTE(command=\"cargo test 2>&1 | tail -30\", summary=\"Run the tests\", timeout=300)\n\nArguments go by name (a tool's required ones may also come first without names, in order), as Python literals: strings (triple-quoted and raw ones too), numbers, True/False/None, lists and dicts. Nothing else of Python runs (no variables, imports, expressions or loops). A tool with actions takes its action as an argument, as in TASK(action=\"output\", id=1).\n\nThe tools:\n<tools_loaded>{tools}</tools_loaded>\n\nA few things that help:\n{tips}{memory}\n[End of Oak's note. The user's message follows.]"
     )
 }
 
@@ -3495,8 +3536,8 @@ mod tests {
     }
 
     /// Quick is told once how this device's Python tool runs Oak's tools,
-    /// with Oak's prompt and tools, then sent the user's messages alone, even
-    /// when the prompt or tools change.
+    /// with the tools (not Oak's prompt), then sent the user's messages
+    /// alone, even when the prompt or tools change.
     #[test]
     fn user_message_tells_quick_how_to_call_oaks_tools() {
         let m = model("smart").unwrap();
@@ -3514,11 +3555,13 @@ mod tests {
         };
         let sent = |r: &Request| user_message(r, thread, m, Some("dev"))["payload"]["text"].as_str().unwrap().to_string();
         let first = sent(&r);
-        // The instructions and tools come first, then how to call them.
-        assert!(first.starts_with("<instructions_loaded>\nYou are Oak.\n</instructions_loaded>\n\n<tools_loaded>\n### READ\nRead a file.\nInput: {"), "{first}");
-        assert!(first.contains("\n</tools_loaded>\n\n[Oak, on this device]\nAbove are the instructions and tools"), "{first}");
+        // A note on how to call the tools, then the tools; not Oak's prompt.
+        assert!(first.starts_with("[A note from Oak, the app on this computer]\n"), "{first}");
+        assert!(first.contains("run_python_on_device"), "{first}");
+        assert!(first.contains("<tools_loaded>\n### READ\nRead a file.\nInput: {"), "{first}");
+        assert!(!first.contains("You are Oak"), "{first}");
         assert!(!first.contains("### ASK"), "ASK can't be called through a snippet: {first}");
-        assert!(first.ends_with("[End of Oak's notes. The user's message follows.]\n\nfind all todo comments"), "{first}");
+        assert!(first.ends_with("[End of Oak's note. The user's message follows.]\n\nfind all todo comments"), "{first}");
         assert_eq!(sent(&r), "find all todo comments");
         r.system = "You are Oak, with a note.".into();
         assert_eq!(sent(&r), "find all todo comments", "a changed prompt is not sent again");
