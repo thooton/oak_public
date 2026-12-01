@@ -2321,7 +2321,7 @@ pub struct Settings {
     /// newest tokens stays; older output is cleared (`rolling::recent`).
     pub roll_recent: u64,
     /// Who writes a local model's summaries: "local" (the model itself,
-    /// thinking off), "deepseek" (through OpenRouter) or "haiku" (a Claude
+    /// thinking off), "deepseek", "particle" or "nemotron" (through OpenRouter) or "haiku" (a Claude
     /// account); see `rolling::Summarizer`.
     pub local_summarizer: String,
     /// The prompt cache's lifetime: "auto" (per conversation, see

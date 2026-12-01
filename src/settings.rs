@@ -214,7 +214,7 @@ impl App {
             &mut self.settings.local_summarizer,
             rolling::Summarizer::ALL.map(|s| (s.id().to_string(), s.label())),
             Some(
-                "Local summaries stay on your server and pause the session. DeepSeek sends context to OpenRouter; \
+                "Local summaries stay on your server and pause the session. DeepSeek, Particle-1 and Nemotron (both free) send context to OpenRouter; \
              Haiku to Claude. Requires the corresponding account; falls back to local.",
             ),
         ) {

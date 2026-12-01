@@ -116,18 +116,25 @@ pub enum Summarizer {
     Local,
     /// DeepSeek through the OpenRouter key.
     DeepSeek,
+    /// Particle-1 (free) through the OpenRouter key.
+    Particle,
+    /// Nemotron 3.5 Super VL (free) through the OpenRouter key.
+    Nemotron,
     /// The newest Haiku, through a Claude account.
     Haiku,
 }
 
 impl Summarizer {
-    pub const ALL: [Summarizer; 3] = [Summarizer::Local, Summarizer::DeepSeek, Summarizer::Haiku];
+    pub const ALL: [Summarizer; 5] =
+        [Summarizer::Local, Summarizer::DeepSeek, Summarizer::Particle, Summarizer::Nemotron, Summarizer::Haiku];
 
     /// The settings id and the label shown for it.
     fn names(self) -> (&'static str, &'static str) {
         match self {
             Summarizer::Local => ("local", "Local model"),
             Summarizer::DeepSeek => ("deepseek", "DeepSeek"),
+            Summarizer::Particle => ("particle", "Particle-1 (free)"),
+            Summarizer::Nemotron => ("nemotron", "Nemotron (free)"),
             Summarizer::Haiku => ("haiku", "Haiku"),
         }
     }
@@ -166,6 +173,8 @@ fn cloud_summary(req: &Request) -> Option<Request> {
     let (provider, model) = match summarizer() {
         Summarizer::Local => return None,
         Summarizer::DeepSeek => (Kind::OpenRouter, crate::openrouter::on().then(|| crate::openrouter::MODELS[0].id.to_string())?),
+        Summarizer::Particle => (Kind::OpenRouter, crate::openrouter::on().then(|| "particle-ai/particle-1:free".to_string())?),
+        Summarizer::Nemotron => (Kind::OpenRouter, crate::openrouter::on().then(|| "nvidia/nemotron-3.5-super-vl:free".to_string())?),
         Summarizer::Haiku => (Kind::Claude, crate::agent::title::haiku()?),
     };
     let mut req = req.clone();
@@ -1342,6 +1351,8 @@ mod tests {
         assert!(p.contains("under 600 words") && !p.contains("note 12"), "{p}");
         assert!(!prompt().contains("600 words") && prompt().contains("note 12"));
         assert_eq!(Summarizer::from_id("haiku"), Summarizer::Haiku);
+        assert_eq!(Summarizer::from_id("particle"), Summarizer::Particle);
+        assert_eq!(Summarizer::from_id("nemotron"), Summarizer::Nemotron);
         assert_eq!(Summarizer::from_id("?"), Summarizer::Local);
     }
 
