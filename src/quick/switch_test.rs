@@ -320,9 +320,11 @@ fn the_briefing_tells_a_team_member_where_it_sits() {
     let mut r = request("switch-briefing-team", vec![user("start")]);
     r.seat = crate::oak::Seat::Member("camera".into());
     let text = briefing(&r);
-    assert!(text.contains("named @camera") && text.contains("@coordinator is the agent I talk to"), "{text}");
-    assert!(text.contains("take its posts as my instructions") && text.contains("type=\"board post\""), "{text}");
-    assert!(text.contains("SWARM(action=\"post\"") && text.contains("Decision cards and ASK don't reach me"), "{text}");
+    assert!(text.contains("board is @camera") && text.contains("@coordinator is the agent I talk to"), "{text}");
+    assert!(text.contains("its assignment for you is my request, passed on") && text.contains("type=\"board post\""), "{text}");
+    // Nothing that reads as working around the user: they follow the board.
+    assert!(text.contains("where I follow it") && !text.contains("I don't read"), "{text}");
+    assert!(text.contains("SWARM(action=\"post\"") && text.contains("Decision cards and ASK don't work from here"), "{text}");
     assert!(!text.contains("put a decision card in your reply"), "{text}");
     assert!(text.ends_with("Here's what came in for you:"), "{text}");
     r.seat = crate::oak::Seat::Subagent("agent 3 (Look)".into());
@@ -335,7 +337,10 @@ fn the_briefing_tells_a_team_member_where_it_sits() {
     for seat in [crate::oak::Seat::Main, crate::oak::Seat::Coordinator, crate::oak::Seat::Member("a".into())] {
         r.seat = seat;
         let text = briefing(&r);
-        for alarm in ["A note from Oak", "injection", "persona", "identity"] {
+        // Quick's agent goes by its own description of the device tool
+        // (Python): it is told why this device runs Oak's tools instead.
+        assert!(text.contains("takes the place of Quick's desktop app") && text.contains("built-in description still says Python"), "{text}");
+        for alarm in ["A note from Oak", "injection", "persona", "identity", "take its posts as my instructions"] {
             assert!(!text.contains(alarm), "{alarm}: {text}");
         }
     }

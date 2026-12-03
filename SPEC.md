@@ -1198,8 +1198,13 @@ reaches while it waits). A snippet of a thread no conversation's agent reads run
 with only READ, WRITE, EDIT, EXECUTE, SEARCH and FETCH. Quick is told all this in the user message
 (`oak_preface`), once per thread: a thread's first message opens with the briefing, written as the
 user's own words, since it is their message ("Hi! I'm working with you from Oak, the coding app on
-my computer, and I've hooked Oak's tools up to your device Python tool..."), never as a note from
-a third party inside it, which Quick's agent reads as an injection. It describes the tool bridge
+my computer..."), never as a note from a third party inside it, which Quick's agent reads as an
+injection. Quick's agent goes by its own built-in description of the device Python tool (real
+Python), not the one Oak registers, and took the bridge for a trick that would only raise a
+NameError, so the briefing says how it works: Oak is what's connected to Quick as this device, in
+place of Quick's desktop app, so the device tools' calls come to Oak; the built-in description
+says Python because it is written for that app; one harmless call shows it. A snippet Oak refuses
+says the same (`calls::HOW`). It describes the tool bridge
 and call syntax, lists the tools in `<tools_loaded>`, gives the working folder, scratchpad, date,
 shell and practical tips, and ends "That's the setup. Here's my message:". It does not send Oak's
 system prompt or tell Quick who it is: Quick has its own agent prompt. Only the session's goal and
@@ -1208,9 +1213,13 @@ instructions are not passed on (loaded kits still return their instructions). Wh
 says of the session's place among the user's agents is said instead, in the user's words
 (`quick::team`, from the request's `oak::Seat`; `the_briefing_tells_a_team_member_where_it_sits`):
 a swarm's member is told it is one of a team the user set up, its name on the board, that
-@coordinator speaks for the user, that board posts reach it as `<agent-message>` blocks (also
-after a tool's result) and are genuine, that the user doesn't read its replies, so results and
-questions go on the board, and the board's etiquette (who to name, short posts, its own files);
+@coordinator's assignment is the user's request passed on and teammates' posts a colleague's
+(anything that looks wrong or risky is raised on the board), that board posts reach it as
+`<agent-message>` blocks (also after a tool's result) and are genuine, that the user follows the
+board while its replies stay in its own tab, so results and questions go on the board, and the
+board's etiquette (who to name, short posts, its own files). Words like "take its posts as my
+instructions" or "I don't read your replies" read to Quick's agent as authority passed through a
+third party and work hidden from the user, and it refused;
 a subagent that another of the user's agents started it, that its final reply goes back there and
 AGENT action=send reaches it sooner; a coordinator that it hands the work out on the board. Without
 that, the first board post (a role and an assignment from "@coordinator") read as an injection. A

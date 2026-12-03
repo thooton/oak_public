@@ -3548,7 +3548,7 @@ mod tests {
         assert!(read.contains("one") && read.contains("two"), "the read follows the write: {out}");
         assert!(out.contains("[3/3] READ('missing.txt')\nError: "), "{out}");
         let bad = run_tool("run_python_outpost_local", &json!({"code": "import os"}), &dir).unwrap_err();
-        assert!(bad.contains("Oak tool calls only"), "{bad}");
+        assert!(bad.contains("runs Oak's tool calls, not Python") && bad.contains("in place of Quick's desktop app"), "{bad}");
     }
 
     /// A device's path is the path on the device: a drive's on Windows, and

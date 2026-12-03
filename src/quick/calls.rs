@@ -20,7 +20,7 @@ pub(crate) struct OakCall {
 }
 
 /// What a snippet that isn't Oak calls is told, after what was wrong.
-pub(crate) const HOW: &str = "This device's Python tool runs Oak tool calls only, not Python: one or more lines like READ(path=\"src/main.rs\") or EXECUTE(command=\"cargo test\", summary=\"Run the tests\"), with literal arguments (strings, numbers, True/False/None, lists and dicts), all run at the same time. Shell commands go in EXECUTE.";
+pub(crate) const HOW: &str = "This device is Oak, the coding app on the user's computer (in place of Quick's desktop app), and its Python tool runs Oak's tool calls, not Python: one or more lines like READ(path=\"src/main.rs\") or EXECUTE(command=\"cargo test\", summary=\"Run the tests\"), with literal arguments (strings, numbers, True/False/None, lists and dicts), all run at the same time. Shell commands go in EXECUTE.";
 
 /// The tools Quick can't call through a snippet: ASK waits for the reply's
 /// end, which a turn waiting on its result never reaches.
