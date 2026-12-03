@@ -1074,6 +1074,7 @@ fn submit(job: Job) -> Result<(), String> {
             for job in rx {
                 if desk.is_none() {
                     desk = Desktop::open(DESKTOP).ok();
+                    ATTACHED.store(desk.is_some(), std::sync::atomic::Ordering::SeqCst);
                 }
                 job(desk.as_ref());
             }
@@ -1109,8 +1110,22 @@ impl Desktop {
 
 /// Whether `w` is still a window.
 pub(crate) fn alive(w: usize) -> bool {
-    unsafe { IsWindow(w as Hwnd) != 0 }
+    if unsafe { IsWindow(w as Hwnd) } != 0 {
+        return true;
+    }
+    // A window another process (the `--window launch` launcher) made on the
+    // hidden desktop reads as gone here until a thread of Oak's is attached
+    // to that desktop (an open handle isn't enough): attach the hidden
+    // desktop's thread once, then look again. Without this a private
+    // Blender seemed dead on every call unless WINDOW had been used.
+    if !ATTACHED.load(std::sync::atomic::Ordering::SeqCst) && on_desktop(|d| d.is_some()).unwrap_or(false) {
+        return unsafe { IsWindow(w as Hwnd) } != 0;
+    }
+    false
 }
+
+/// Whether the hidden desktop's thread is attached to it (see `alive`).
+static ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A window's line as `list` prints it: id, process, size, title.
 pub(crate) fn line(w: usize) -> String {

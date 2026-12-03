@@ -552,7 +552,9 @@ hands off to one already running, as Windows 11's Store Notepad does, fails rath
 user's window), `list`, `shot`, `click`, `move`, `drag`, `scroll`, `type`, `key`, `resize`, `close`.
 Input actions take `shot` (a screenshot after it) and `wait`. Ids read `hidden:0x…`; the window a
 conversation last launched or acted on is its current one, the default for `window`. Everything runs
-on one thread attached to the hidden desktop (`winctl::on_desktop`). Mouse messages go to the
+on one thread attached to the hidden desktop (`winctl::on_desktop`). Until a thread of Oak's is
+attached, Windows reports the launcher's windows there as gone, so `winctl::alive` attaches that
+thread first (a private Blender otherwise failed every call unless WINDOW had run). Mouse messages go to the
 deepest child control under the point (and to the pressed one until release), keys to the app's
 focused control; a control gets typed text as WM_CHAR alone, since its message loop translates a
 posted key-down into a second character. `attach` (with `why`, and `title` to pick one first) asks

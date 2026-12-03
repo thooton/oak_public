@@ -855,6 +855,21 @@ mod tests {
         assert!(port_of_conv(&b.conv).is_none());
     }
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires cargo build, Blender and a Windows desktop"]
+    fn a_fresh_instance_answers_its_next_call() {
+        // Its window is on the hidden desktop, made by the launcher process:
+        // it must not read as gone before WINDOW has ever been used.
+        let scratch = std::env::current_dir().unwrap().join(".oak/tmp/blender-fresh-test");
+        let c = Caller { conv: "fresh-instance".into(), folder: std::env::current_dir().unwrap(), scratch, ..Default::default() };
+        struct Cleanup;
+        impl Drop for Cleanup { fn drop(&mut self) { end("fresh-instance"); } }
+        let _cleanup = Cleanup;
+        assert!(with_caller(c.clone(), ensure).unwrap().is_some(), "started");
+        assert_eq!(with_caller(c, ensure), Ok(None));
+    }
+
     #[test]
     fn calls_go_to_their_conversations_blender() {
         assert_eq!(port(), USER_PORT);
