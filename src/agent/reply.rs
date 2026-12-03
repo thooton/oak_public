@@ -646,6 +646,12 @@ impl Worker {
             // Quick's cut conversations and Freebuff's briefing go there.
             scratch: matches!(provider, api::Provider::Quick | api::Provider::Freebuff)
                 .then(|| super::prompt::scratchpad(&mut c).to_string_lossy().into_owned()),
+            seat: match (&c.swarm, c.parent.is_some()) {
+                (Some(s), true) => oak::Seat::Member(s.name.clone()),
+                (Some(_), false) => oak::Seat::Coordinator,
+                (None, true) => oak::Seat::Subagent(agent_label(c.agent_id, &c.title)),
+                (None, false) => oak::Seat::Main,
+            },
             ..Default::default()
         };
         (req, c.messages.len(), c.rolling.base())

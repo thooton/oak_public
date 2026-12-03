@@ -202,6 +202,16 @@ pub(crate) fn goal_active_for(id: &str) -> bool {
     conv.is_some_and(|c| tool_calls::goal_active(&c.lock().unwrap()))
 }
 
+/// Whether conversation `id` may ASK the user (a subagent may not): true
+/// for one with no session here.
+pub(crate) fn can_ask_for(id: &str) -> bool {
+    let conv = SESSIONS.lock().unwrap().get(id).map(|s| s.conv.clone());
+    conv.is_none_or(|c| {
+        let c = c.lock().unwrap();
+        crate::tools::allowed("ASK", c.parent.is_some(), c.spawner)
+    })
+}
+
 /// The subagents AGENT_NEW started since the last call, with their
 /// conversation ids, for the app to list.
 pub fn take_spawned() -> Vec<(String, Session)> {
@@ -1884,7 +1894,10 @@ impl Worker {
         if came.is_empty() {
             return r;
         }
-        let came = came.join("\n\n");
+        // Said to be no part of the result: after a file's text, a board
+        // post read as one slipped into the file (`quick::turn` moves it
+        // after all of the snippet's results).
+        let came = format!("{}\n{}", crate::quick::ARRIVED, came.join("\n\n"));
         match &mut r["content"] {
             Value::String(s) => {
                 s.push_str(if s.ends_with('\n') { "\n" } else { "\n\n" });

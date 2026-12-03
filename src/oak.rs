@@ -251,6 +251,23 @@ pub struct Request {
     /// The session's scratchpad (Quick): where the whole of `unseen` is
     /// written when the message carries it cut short (`quick::so_far`).
     pub scratch: Option<String>,
+    /// Where the session sits among the user's agents, for a provider that
+    /// isn't sent Oak's system prompt (Quick's briefing says it instead).
+    pub seat: Seat,
+}
+
+/// Where a session sits among the user's agents (`Request::seat`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Seat {
+    /// A session the user talks to.
+    #[default]
+    Main,
+    /// A subagent another session started (`agent_label`'s name for it).
+    Subagent(String),
+    /// A swarm's member, by its name on the board (without the @).
+    Member(String),
+    /// A swarm's coordinator.
+    Coordinator,
 }
 
 impl Request {

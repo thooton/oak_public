@@ -307,5 +307,36 @@ fn the_briefing_offers_the_tools_without_oaks_prompt() {
     assert!(text.contains("<tools_loaded>") && text.contains("### READ"), "{text}");
     assert!(text.contains("Working folder: C:/work"), "{text}");
     assert!(text.contains("Goal, set by the user:\nShip it"), "{text}");
-    assert!(text.ends_with("[End of Oak's note. The user's message follows.]"), "{text}");
+    assert!(text.ends_with("That's the setup. Here's my message:"), "{text}");
+}
+
+/// A swarm's member or a subagent is told, in the user's words, where it
+/// sits and that the <agent-message> blocks are how its work reaches it:
+/// sent none of Oak's prompt, Quick's agent took its first board post (a
+/// role and an assignment from "@coordinator") for an injection, and asked
+/// the user with decision cards no one could answer.
+#[test]
+fn the_briefing_tells_a_team_member_where_it_sits() {
+    let mut r = request("switch-briefing-team", vec![user("start")]);
+    r.seat = crate::oak::Seat::Member("camera".into());
+    let text = briefing(&r);
+    assert!(text.contains("named @camera") && text.contains("@coordinator is the agent I talk to"), "{text}");
+    assert!(text.contains("take its posts as my instructions") && text.contains("type=\"board post\""), "{text}");
+    assert!(text.contains("SWARM(action=\"post\"") && text.contains("Decision cards and ASK don't reach me"), "{text}");
+    assert!(!text.contains("put a decision card in your reply"), "{text}");
+    assert!(text.ends_with("Here's what came in for you:"), "{text}");
+    r.seat = crate::oak::Seat::Subagent("agent 3 (Look)".into());
+    let text = briefing(&r);
+    assert!(text.contains("started you (agent 3 (Look))") && text.contains("AGENT(action=\"send\", id=0"), "{text}");
+    assert!(!text.contains("put a decision card in your reply"), "{text}");
+    r.seat = crate::oak::Seat::Coordinator;
+    let text = briefing(&r);
+    assert!(text.contains("you're its coordinator") && text.contains("put a decision card in your reply"), "{text}");
+    for seat in [crate::oak::Seat::Main, crate::oak::Seat::Coordinator, crate::oak::Seat::Member("a".into())] {
+        r.seat = seat;
+        let text = briefing(&r);
+        for alarm in ["A note from Oak", "injection", "persona", "identity"] {
+            assert!(!text.contains(alarm), "{alarm}: {text}");
+        }
+    }
 }

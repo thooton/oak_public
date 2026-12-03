@@ -177,6 +177,33 @@ fn question(head: &str, body: &str) -> Value {
     json!({"question": text, "options": options, "multiple": multiple})
 }
 
+/// Decision cards' questions (`card`'s) written out as text, for a reply
+/// whose conversation can't ASK (a subagent's): its questions then reach
+/// whoever reads the reply (the session that started it) as words.
+pub(crate) fn written_out(questions: &[Value]) -> String {
+    let mut out = String::from("Questions:");
+    for (k, q) in questions.iter().enumerate() {
+        out += &format!("\n{}. {}", k + 1, q["question"].as_str().unwrap_or("").trim());
+        let options: Vec<String> = q["options"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|o| match (o.as_str(), o["label"].as_str(), o["description"].as_str()) {
+                (Some(label), ..) => label.to_string(),
+                (None, Some(label), Some(about)) => format!("{label} ({about})"),
+                (None, Some(label), None) => label.to_string(),
+                _ => String::new(),
+            })
+            .filter(|o| !o.is_empty())
+            .collect();
+        if !options.is_empty() {
+            let pick = if q["multiple"] == true { "any of" } else { "one of" };
+            out += &format!("\n   Options ({pick}): {}", options.join("; "));
+        }
+    }
+    out
+}
+
 /// Where tag `name` opens in `s` (not a longer name it begins, as
 /// `decision` begins `decisions`).
 fn find_tag(s: &str, name: &str) -> Option<usize> {

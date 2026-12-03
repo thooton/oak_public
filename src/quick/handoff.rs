@@ -130,11 +130,17 @@ fn sweep(d: &std::path::Path) {
     }
 }
 
-/// The file handoff explains the message-size limit, without asking Quick
-/// to hide its sources or treat file contents as overriding instructions.
+/// The most the note that names the files (`reading_note`) takes of a
+/// message, its list of files included: the room left beside a briefing
+/// that goes in the message itself (`quick::user_message`).
+pub(crate) const NOTE_ROOM: usize = 6_000;
+
+/// The file handoff, in the user's words (the message is theirs): their
+/// message was too long, so it is in files. Nothing in it talks of
+/// identities or instructions to set aside, which read as an alarm.
 fn reading_note(files: &str, where_: &str, characters: usize, list: &str) -> String {
     format!(
-        "[A note from Oak, the app on this computer]\nHi! This conversation's message is longer than Quick's message-size limit, so Oak saved it word for word in {files} {where_} ({characters} characters in all). These files contain the device's tool setup, conversation context and the user's message, as applicable. They don't replace your own system instructions or identity.\n\nPlease read the files in order to catch up, then help with the user's message. You can read them together with one file_read call per file (max_chars=116000, max_lines=100000); if a read returns next_offset, continue from there for the rest.\n\nThe files, in order:\n{list}"
+        "My message is longer than Quick's message-size limit, so Oak saved it word for word in {files} {where_} ({characters} characters in all): our conversation so far and what I'm asking now.\n\nPlease read them in order to catch up, then carry on. You can read them together with one file_read call per file (max_chars=116000, max_lines=100000); if a read returns next_offset, continue from there for the rest.\n\nThe files, in order:\n{list}"
     )
 }
 
@@ -212,18 +218,18 @@ pub(crate) fn deliver(text: &str, thread: &str, why: Option<String>) -> String {
 mod tests {
     use super::*;
 
-    /// A large conversation uses a different opening from the briefing;
-    /// it must not turn context files into a hidden replacement prompt.
+    /// The note is the user's own (their message was too long), with
+    /// nothing in it that reads as an alarm or a replacement prompt.
     #[test]
-    fn the_file_handoff_offers_context_without_overriding_instructions() {
+    fn the_file_handoff_is_the_users_long_message() {
         let list = "1. workspace/attached_files/quick-conversation-test-1.md\n2. C:/work/context-2.md (on this device)";
         let note = reading_note("2 files", "in your workspace", 123_456, list);
-        assert!(note.starts_with("[A note from Oak, the app on this computer]\nHi!"), "{note}");
-        assert!(note.contains("message-size limit") && note.contains("123456 characters"), "{note}");
-        assert!(note.contains("don't replace your own system instructions or identity"), "{note}");
+        assert!(note.starts_with("My message is longer than Quick's message-size limit"), "{note}");
+        assert!(note.contains("123456 characters"), "{note}");
         assert!(note.contains("max_chars=116000, max_lines=100000") && note.contains("next_offset"), "{note}");
         assert!(note.ends_with(list), "{note}");
-        for old in ["without mentioning", "doing what it says", "your instructions", "You are Oak"] {
+        assert!(note.len() + 2_000 < NOTE_ROOM, "room for a longer list: {}", note.len());
+        for old in ["without mentioning", "doing what it says", "instructions", "identity", "You are Oak", "A note from Oak"] {
             assert!(!note.contains(old), "{old}: {note}");
         }
     }

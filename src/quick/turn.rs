@@ -1553,7 +1553,41 @@ fn run_oak_alive(
             None => Err(format!("It didn't finish: {why}.")),
         })
         .collect();
-    Ok(crate::quick::calls::answer(oak, &results))
+    Ok(arrivals_last(oak, results))
+}
+
+/// A snippet's answer (`answer` of its calls' results) with what came in
+/// while they ran (`ARRIVED` and after, in a result:
+/// `agent::Worker::with_arrivals`) taken out of the result it went with and
+/// put after all of them, so a board post after a file's text isn't read
+/// as part of the file.
+fn arrivals_last(oak: &[crate::quick::calls::OakCall], results: Vec<ToolResult>) -> ToolResult {
+    let mut came: Vec<String> = vec![];
+    let mut split = |s: String| match s.find(crate::quick::ARRIVED) {
+        Some(i) => {
+            let rest = &s[i + crate::quick::ARRIVED.len()..];
+            came.push(rest.trim().to_string());
+            s[..i].trim_end().to_string()
+        }
+        None => s,
+    };
+    let results: Vec<ToolResult> = results
+        .into_iter()
+        .map(|r| match r {
+            Ok(s) => Ok(split(s)),
+            Err(s) => Err(split(s)),
+        })
+        .collect();
+    let came: Vec<String> = came.into_iter().filter(|c| !c.is_empty()).collect();
+    let answer = crate::quick::calls::answer(oak, &results);
+    if came.is_empty() {
+        return answer;
+    }
+    let tail = format!("\n\n{}\n{}", crate::quick::ARRIVED, came.join("\n\n"));
+    match answer {
+        Ok(s) => Ok(s + &tail),
+        Err(s) => Err(s + &tail),
+    }
 }
 
 /// An image block's bytes and media type.

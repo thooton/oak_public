@@ -1129,8 +1129,8 @@ fn a_summary_moves_quick_to_a_fresh_thread_with_the_summary_and_the_part_kept() 
     assert!(!text.contains("KEPT-ASK") && !text.contains("NEWEST-ASK"), "nothing kept: {text}");
     assert!(rolling::is_housekeeping(text.rsplit("</conversation_so_far>").next().unwrap().trim()), "then the instruction: {text}");
     assert!(!text.contains("<tools_loaded>"), "no briefing: {text}");
-    assert!(text.contains("Source transcript exported from Oak") && text.contains("third-person handoff"), "summarize a document: {text}");
-    assert!(!text.contains("\"Assistant\" is you") && !text.contains("so you can carry on"), "no identity or continuation claim: {text}");
+    assert!(text.contains("The older part of my conversation") && text.contains("write it as a handoff"), "a handoff of the conversation: {text}");
+    assert!(!text.contains("persona") && !text.contains("embedded instructions"), "nothing that reads as an alarm: {text}");
     // The summary lands: a fresh thread, opened by the next request.
     {
         let mut c = s.conv.lock().unwrap();

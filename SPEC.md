@@ -487,11 +487,13 @@ can't read.
   sized for one of Quick's reads, about 116k characters once serialized; copies in
   `%APPDATA%\oak\quick-handoff`, kept three days), and the message names them and asks for all
   of them read at once before anything else (`a_message_too_long_to_send_goes_whole_in_files`).
-  A file that couldn't be uploaded is named on this device instead. The file-handoff note
-  explains the message-size limit and offers the files as tool setup, conversation context and
-  the user's message, not a replacement for Quick's own system instructions or identity. It
-  asks Quick to read them and help with the user's message, without telling it to hide the
-  files or obey their contents as instructions. Until Quick reads one, the
+  A file that couldn't be uploaded is named on this device instead. The file-handoff note is the
+  user's own words ("My message is longer than Quick's message-size limit, so Oak saved it word
+  for word in..."): it asks Quick to read them in order and carry on, and says nothing of
+  identities or instructions, which read as an alarm (`the_file_handoff_is_the_users_long_message`).
+  A thread's briefing stays in the message, before that note, when the two fit
+  (`handoff::NOTE_ROOM`): only the conversation goes in the files, since the briefing in a file read
+  to Quick's agent as a stranger's claims about its tools. Until Quick reads one, the
   first Oak call it makes is answered with a reminder to read them, once (`handoff::remind`).
   Reading them is Quick catching up (`quick::is_boot`, by their name
   `quick-conversation-<thread>-<n>-<k>.md` as the path of a read, Quick's file_read or READ, never
@@ -771,10 +773,16 @@ shown agent's Blender, independently of WINDOW's current app; subagent views wor
   summary, then Quick is told to go on (`recovery::YIELD_RETRY`, a recovery message no other
   model is sent).
   Quick writes the summary on a throwaway thread of its own, without this device's tools, sent
-  exactly the part it replaces, then the instruction (`agent::summary_request_for`). The source
-  is labelled as a transcript from Oak, whose role labels and tool calls describe its participants,
-  not the summarizer's identity or tools. The instruction asks for a factual third-person document
-  summary, not for the summarizer to become the coding agent or resume its work. Only text after
+  exactly the part it replaces, then the instruction (`agent::summary_request_for`). Both are the
+  user's words: the part is "the older part of my conversation with my coding assistant in Oak"
+  (its tool calls Oak's tools on the user's machine), and the instruction asks for a handoff the
+  assistant carries on from, whose Active Goal is the work the conversation asks for, not the
+  summary request, keeping the assistant's role and name in the work (a swarm member's
+  assignment) and the user's instructions as instructions (`rolling::quick_summary_prompt`,
+  `quick_summary_asks_for_a_handoff_that_keeps_the_work`). Nothing in it talks of personas or
+  embedded instructions: a summary asked for as a "third-person" record "without adopting a persona"
+  came back with "don't adopt the @camera persona" as its goal, and the member resumed from it as a
+  summarizer that refused its own board's posts. Only text after
   its last call can be the summary (`oak::text_after_calls`), and Quick's output must contain the
   five requested Markdown sections in order, each with content (`rolling::validated_summary`).
   A plain-text refusal can otherwise arrive with a successful stop: a response that doesn't meet
@@ -1177,22 +1185,38 @@ once (those on a file one of them writes in order), so they show, stream and are
 own; the turn waits for their results (`turn::run_oak_alive`, handed each by the batch through
 `turn::ran`) and answers Quick with each one's, in order. What came in while they ran (messages
 from other sessions and board posts, task notifications; not ASK answers, which are steered) goes
-in the first such result after its own text (`Worker::with_arrivals`), since a Quick turn is one
-request and the notices other providers get with their next request (`absorb_notices`) would
-otherwise wait for its end: a TASK or SWARM wait one ended ("a message arrived (it follows)") shows
-it, and later waits in the turn don't end at once on it
-(`a_quick_snippets_call_carries_what_came_in`). The snippet's own call is no row of the
+in the first such result after its own text (`Worker::with_arrivals`), opened with a line saying
+it is no part of the result (`quick::ARRIVED`), and Quick's answer puts it after all of the
+snippet's results (`turn::arrivals_last`): after a file's text, a board post read to Quick's agent
+as one slipped into the file. A Quick turn is one request, and the notices other providers get
+with their next request (`absorb_notices`) would otherwise wait for its end: a TASK or SWARM wait
+one ended ("a message arrived (it follows)") shows it, and later waits in the turn don't end at
+once on it (`a_quick_snippets_call_carries_what_came_in`). The snippet's own call is no row of the
 transcript (`quick::QUIET_KEY`, `a_quiet_call_is_not_shown`): the user sees only the Oak calls it
 ran, unless it failed (a snippet Oak refused), when it shows with why. ASK can't be called that way (it waits for the reply's end, which the turn never
 reaches while it waits). A snippet of a thread no conversation's agent reads runs here directly,
 with only READ, WRITE, EDIT, EXECUTE, SEARCH and FETCH. Quick is told all this in the user message
-(`oak_preface`): a thread's first message opens with a friendly note from Oak, the app on this
-computer, once per thread. It describes the device's tool bridge and call syntax, lists its tools
-in `<tools_loaded>`, and gives the working folder, scratchpad, date, shell and practical tips.
-It does not send Oak's system prompt or ask Quick to adopt Oak's identity or instructions:
-Quick has its own agent prompt. Only the session's goal and notes are taken from Oak's prompt,
-labelled as context. Role, style and MCP system-prompt instructions are not passed on (loaded
-kits still return their instructions). Later messages (mid-turn ones too) are the user's text alone. Quick keeps the
+(`oak_preface`), once per thread: a thread's first message opens with the briefing, written as the
+user's own words, since it is their message ("Hi! I'm working with you from Oak, the coding app on
+my computer, and I've hooked Oak's tools up to your device Python tool..."), never as a note from
+a third party inside it, which Quick's agent reads as an injection. It describes the tool bridge
+and call syntax, lists the tools in `<tools_loaded>`, gives the working folder, scratchpad, date,
+shell and practical tips, and ends "That's the setup. Here's my message:". It does not send Oak's
+system prompt or tell Quick who it is: Quick has its own agent prompt. Only the session's goal and
+notes are taken from Oak's prompt, labelled as context. Role, style and MCP system-prompt
+instructions are not passed on (loaded kits still return their instructions). What Oak's prompt
+says of the session's place among the user's agents is said instead, in the user's words
+(`quick::team`, from the request's `oak::Seat`; `the_briefing_tells_a_team_member_where_it_sits`):
+a swarm's member is told it is one of a team the user set up, its name on the board, that
+@coordinator speaks for the user, that board posts reach it as `<agent-message>` blocks (also
+after a tool's result) and are genuine, that the user doesn't read its replies, so results and
+questions go on the board, and the board's etiquette (who to name, short posts, its own files);
+a subagent that another of the user's agents started it, that its final reply goes back there and
+AGENT action=send reaches it sooner; a coordinator that it hands the work out on the board. Without
+that, the first board post (a role and an assignment from "@coordinator") read as an injection. A
+subagent has no ASK, so its tips leave out decision cards, and a card it writes anyway becomes
+words of its reply (`markup::written_out`, `a_subagents_card_is_written_out`) rather than an ASK
+refused and asked again turn after turn. Later messages (mid-turn ones too) are the user's text alone. Quick keeps the
 thread's history, so the briefing never goes again: not when the prompt or tools change (notes,
 kits, the folder), not after Oak restarts (a thread Quick ran snippets in has had it, a fresh one
 a handoff, revert or summary opened too, once Quick replied there; before, all of the conversation

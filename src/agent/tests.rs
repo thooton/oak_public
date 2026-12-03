@@ -4336,9 +4336,11 @@ fn a_quick_snippets_call_carries_what_came_in() {
     let other = w.with_arrivals(json!({"type": "tool_result", "call_id": "toolu_1", "content": wait}));
     assert_eq!(other["content"], wait);
     assert_eq!(w.conv.lock().unwrap().inbox.len(), 2);
-    // Quick's: the note and the post follow the wait's own text.
+    // Quick's: the note and the post follow the wait's own text, said to
+    // be no part of it.
     let r = w.with_arrivals(json!({"type": "tool_result", "call_id": "9a30-4021_oak0", "content": wait}));
-    assert_eq!(r["content"], format!("{wait}\n{NOTE_TAG}Task 0 finished</task-notification>\n\n{post}"));
+    let arrived = crate::quick::ARRIVED;
+    assert_eq!(r["content"], format!("{wait}\n{arrived}\n{NOTE_TAG}Task 0 finished</task-notification>\n\n{post}"));
     assert_eq!(w.conv.lock().unwrap().inbox, [answers], "answers stay for steer_quick");
     assert!(w.live.lock().unwrap().notes.is_empty());
     // Nothing more came: the next call's result is its own.
