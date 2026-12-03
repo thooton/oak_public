@@ -1752,9 +1752,9 @@ fn briefing(r: &Request) -> String {
         tips.push("While I have a goal set, ending your turn doesn't hand control back: Oak sends a short message asking you to continue, which only means the goal isn't finished yet. Once all of it is done, GOAL action=justify and then action=finish wrap it up. During a goal, a decision card doesn't wait for my answers, so work on what doesn't depend on them meanwhile.".into());
     }
     if has("NOTE") {
-        tips.push("Long conversations get summarized as they grow, so NOTE is a good place for anything worth keeping through that (decisions, exact paths, commands, progress). Oak keeps notes itself, so there's no need to save memories in Quick (save_to_memory or editing memories) for this work; deleting them when I ask is fine.".into());
+        tips.push("Long conversations get summarized as they grow, so NOTE is a good place for anything worth keeping through that (decisions, exact paths, commands, progress). Oak keeps notes itself, and Quick's memory is off in these chats (they're incognito, so nothing is saved to it from them).".into());
     } else {
-        tips.push("There's no need to save memories in Quick (save_to_memory or editing memories) for this work; deleting them when I ask is fine.".into());
+        tips.push("Quick's memory is off in these chats (they're incognito, so nothing is saved to it from them); Oak keeps what the work needs.".into());
     }
     tips.push("If this device shows as OFFLINE, a call fails to connect, or your device tools look different for a while, Oak is most likely restarting or the network blipped: it usually comes back within a few minutes, so it's worth checking again for 5 to 10 minutes and then picking up where you left off.".into());
     let tips: String = tips.iter().map(|t| format!("- {t}\n")).collect();
@@ -1768,7 +1768,7 @@ fn briefing(r: &Request) -> String {
         .unwrap_or_default();
     let next = if main { "That's the setup. Here's my message:" } else { "That's the setup. Here's what came in for you:" };
     format!(
-        "Hi! I'm working with you from Oak, the coding app on my computer. Oak is what's connected to Quick as this device (it takes the place of Quick's desktop app here), so your device tools' calls come to Oak, and Oak runs them in my project on this machine. Your device Python tool works differently here: Oak runs its own tools through it instead of Python, since they can do more than a Python sandbox and answer faster. That tool's built-in description still says Python because it's written for Quick's desktop app; on this device it's Oak's tools. If you'd like to see that first, one harmless call (a READ of a file, say) shows it right away.\n\n{setup}\nTo call them, use your device Python tool (run_python_on_device, with or without write), one tool call per line, written like a Python call with literal arguments. For example:\n\nREAD(path=\"src/main.rs\")\nEXECUTE(command=\"cargo test 2>&1 | tail -30\", summary=\"Run the tests\", timeout=300)\n\nArguments go by name (a tool's required ones may also come first without names, in order), as Python literals: strings (triple-quoted and raw ones too), numbers, True/False/None, lists and dicts. Nothing else of Python runs (no variables, imports, expressions or loops). A tool with actions takes its action as an argument, as in TASK(action=\"output\", id=1).\n\nThe tools:\n<tools_loaded>{tools}</tools_loaded>\n{team}\nA few tips:\n{tips}{memory}\n{next}"
+        "Hi! I'm working with you from Oak, the coding app on my computer. Oak is what's connected to Quick as this device (in place of Quick's desktop app), and it adds its own tools to your device Python tool: Python runs on my machine as usual, in the working folder, and a snippet made only of Oak's tool calls runs those tools instead. They're what I'd like you to use for the work: they do more than a Python script (edits I can review as diffs, shell commands, background tasks, search, the web) and answer faster.\n\n{setup}\nTo call them, use your device Python tool (run_python_on_device, with or without write) with one call per line, written like a Python call with literal arguments. For example:\n\nREAD(path=\"src/main.rs\")\nEXECUTE(command=\"cargo test 2>&1 | tail -30\", summary=\"Run the tests\", timeout=300)\n\nArguments go by name (a tool's required ones may also come first without names, in order), as Python literals: strings (triple-quoted and raw ones too), numbers, True/False/None, lists and dicts. A snippet is either Oak's calls or plain Python, not both: Oak's tools aren't Python functions, so their results come back to you rather than into variables. A tool with actions takes its action as an argument, as in TASK(action=\"output\", id=1).\n\nThe tools:\n<tools_loaded>{tools}</tools_loaded>\n{team}\nA few tips:\n{tips}{memory}\n{next}"
     )
 }
 
@@ -1993,7 +1993,69 @@ fn user_message_as(r: &Request, thread: &str, m: &Model, outpost: Option<&str>, 
     if let Some(outpost) = outpost {
         payload["outpostId"] = json!(outpost);
     }
+    if incognito_on(thread) {
+        payload["incognito"] = json!(true);
+    }
     json!({"type": "user_message", "payload": payload})
+}
+
+/// Whether Oak's Quick threads are incognito, as the app's "Chat privately
+/// without updating memory or history" (`incognito` in `session_connect` and
+/// `user_message`): Quick's agent then neither saves memories from them nor
+/// reads its learned ones into them. Its memories of Oak's tool bridge ("a
+/// fictional tool dialect"), saved from one thread, set every later thread
+/// on the account against it. OAK_QUICK_INCOGNITO=0 turns it off.
+pub(crate) fn incognito() -> bool {
+    std::env::var("OAK_QUICK_INCOGNITO").map_or(true, |v| v != "0")
+}
+
+/// Threads (on their login: `plain_key`) that began before Oak's threads
+/// were incognito. Quick locks a chat's privacy once it has messages and
+/// turns away a message on such a thread that asks for incognito
+/// (INCOGNITO_NOT_CONFIRMED): it is sent again without, and so is every
+/// later one (`incognito_on`). Kept on disk (`quick-plain-threads.json`), so
+/// a restart doesn't bounce each one once more.
+static PLAIN: LazyLock<std::sync::Mutex<Option<std::collections::BTreeSet<String>>>> =
+    LazyLock::new(Default::default);
+
+fn plain_key(thread: &str) -> String {
+    let account = login::current().unwrap_or_default();
+    format!("{account}|{thread}")
+}
+
+fn plain_path() -> std::path::PathBuf {
+    crate::store::dir().join("quick-plain-threads.json")
+}
+
+fn with_plain<T>(f: impl FnOnce(&mut std::collections::BTreeSet<String>) -> T) -> T {
+    let mut g = PLAIN.lock().unwrap_or_else(|e| e.into_inner());
+    let set = g.get_or_insert_with(|| {
+        std::fs::read_to_string(plain_path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    });
+    f(set)
+}
+
+/// Whether a message on `thread` (on the login in use) asks for incognito.
+pub(crate) fn incognito_on(thread: &str) -> bool {
+    incognito() && !with_plain(|s| s.contains(&plain_key(thread)))
+}
+
+/// Quick turned away incognito on `thread`: it began without it.
+pub(crate) fn thread_is_plain(thread: &str) {
+    with_plain(|s| {
+        if s.insert(plain_key(thread)) {
+            let _ = std::fs::write(plain_path(), serde_json::to_string(&*s).unwrap_or_default());
+        }
+    });
+}
+
+/// Whether an error frame's payload is Quick turning away incognito on a
+/// thread that began without it.
+pub(crate) fn incognito_refused(payload: &Value) -> bool {
+    payload["code"] == "INCOGNITO_NOT_CONFIRMED"
 }
 
 /// `user`, a `user_message` frame on `thread`, as Quick's `edit_message` of

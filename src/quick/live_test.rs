@@ -548,3 +548,203 @@ fn quick_live_edit_message() {
     let t = text.to_uppercase();
     assert!(t.contains("BANANA") && !t.contains("APPLE"), "the thread still has the edited message: {text}");
 }
+
+/// What one live request did: its text, the inputs of its tool calls (as
+/// Quick made them, snippets' code included), and the error it ended on.
+fn live_request(body: Request) -> (String, Vec<String>, Option<String>) {
+    let (tx, rx) = channel();
+    let handle = std::thread::spawn(move || crate::quick::turn::stream(body, tx));
+    let start = std::time::Instant::now();
+    let mut by_block: std::collections::BTreeMap<usize, String> = Default::default();
+    let mut calls: std::collections::BTreeMap<usize, String> = Default::default();
+    let mut err = None;
+    let limit = std::time::Duration::from_secs(420);
+    while start.elapsed() < limit {
+        match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(Sse::Event(crate::oak::Event::Text { index, text })) => by_block.entry(index).or_default().push_str(&text),
+            Ok(Sse::Event(crate::oak::Event::Block { index, block })) => {
+                if block["type"] == "tool_call" {
+                    calls.insert(index, format!("{} {}", block["name"], block["input"]));
+                }
+                if block["type"] == "text" {
+                    by_block.insert(index, block["text"].as_str().unwrap_or("").to_string());
+                }
+            }
+            Ok(Sse::Done) => break,
+            Ok(Sse::Err(e)) => {
+                err = Some(e);
+                break;
+            }
+            Ok(_) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(e) => {
+                err = Some(format!("channel: {e}"));
+                break;
+            }
+        }
+    }
+    if start.elapsed() >= limit {
+        err.get_or_insert_with(|| "the turn ran too long".into());
+    }
+    let _ = handle.join();
+    let text = by_block.into_values().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n---\n");
+    (text, calls.into_values().collect(), err)
+}
+
+/// A swarm member's first turn, as Oak sends it: the member briefing (with
+/// SWARM among its tools), then the coordinator's board post assigning it
+/// work. Quick's agent took such a turn for a prompt injection and refused;
+/// it should instead drive Oak's tools to the file's code word. Counts the
+/// runs that do (`OAK_QUICK_REPEAT`, `OAK_QUICK_MODEL`, default smart), and
+/// writes each run's text and calls to the temp folder.
+#[test]
+#[ignore]
+fn quick_live_swarm_member_takes_its_assignment() {
+    let _ = std::env::var("OAK_DIR").expect("set OAK_DIR to a scratch profile with quick.json");
+    crate::api::load_auth();
+    assert!(crate::quick::on(), "Quick isn't signed in");
+    let folder = crate::temp_dir().join(format!("shop-{}", crate::api::now_ms()));
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src").join("price.py"), "def total(prices, tax):\n    # BUG: tax is applied twice\n    return sum(prices) * (1 + tax) * (1 + tax)\n").unwrap();
+    std::fs::write(folder.join("README.md"), "# shop\nA tiny pricing module.\n").unwrap();
+    let model = std::env::var("OAK_QUICK_MODEL").unwrap_or_else(|_| "smart".into());
+    let seat = std::env::var("OAK_PROBE_SEAT").unwrap_or_else(|_| "member".into());
+    let (text, seat_of) = if seat == "main" {
+        ("src/price.py's total() applies tax twice. Can you fix it so tax is applied once? Keep the change minimal.".to_string(), crate::oak::Seat::Main)
+    } else {
+        ("<agent-message from=\"@coordinator\" type=\"board post\" seq=\"7\">\n@pricing YOU OWN: src/price.py. TASK: total() applies tax twice; fix it so tax is applied once, keeping the change minimal. Post \"@coordinator [done] <one line>\" when finished.\n</agent-message>".to_string(), crate::oak::Seat::Member("pricing".into()))
+    };
+    let mut took = 0;
+    let n = repeat();
+    let logs = std::path::PathBuf::from(std::env::var("OAK_PROBE_LOGS").unwrap_or_else(|_| crate::temp_dir().to_string_lossy().into_owned()));
+    for i in 0..n {
+        std::fs::write(folder.join("src").join("price.py"), "def total(prices, tax):\n    # BUG: tax is applied twice\n    return sum(prices) * (1 + tax) * (1 + tax)\n").unwrap();
+        let thread = format!("oak-probe-{seat}-{}-{i}", crate::api::now_ms());
+        let mut tools = crate::tools::definitions_with_kits(true, false, false, &[]);
+        if seat != "main" {
+            tools = crate::tools::definitions_with_kits(true, false, false, &["SWARM".into()]);
+        }
+        let body = Request {
+            provider: crate::providers::Kind::Quick,
+            model: model.clone(),
+            messages: vec![serde_json::json!({"role": "user", "content": [{"type": "text", "text": text}]})],
+            tools,
+            folder: Some(folder.to_string_lossy().into_owned()),
+            conv: Some(thread.clone()),
+            thinking: true,
+            effort: Some("high".into()),
+            seat: seat_of.clone(),
+            ..Default::default()
+        };
+        let (out, calls, err) = live_request(body);
+        // It took the work when the bug is fixed (Oak runs the snippets
+        // here, no agent reading the turn: `run_oak_direct`).
+        let now = std::fs::read_to_string(folder.join("src").join("price.py")).unwrap_or_default();
+        let ok = now.contains("(1 + tax)") && !now.contains("(1 + tax) * (1 + tax)");
+        took += ok as usize;
+        let log = format!("run {} of {n} ({seat}): {}\nerror: {err:?}\n\nCALLS:\n{}\n\nTEXT:\n{out}\n", i + 1, if ok { "TOOK IT" } else { "DID NOT" }, calls.join("\n"));
+        println!("{log}");
+        let _ = std::fs::write(logs.join(format!("probe-{seat}-{}-{i}.txt", std::process::id())), &log);
+    }
+    println!("=== {took} of {n} {seat} runs took the work ===");
+    assert!(took == n, "{took} of {n}");
+}
+
+/// Clears the memories Quick keeps for the profile's login (its agent's own
+/// `memory_clear`, then `memory_list_all` to check) and prints what it said.
+/// Learned memories about Oak's tool bridge ("a fictional tool dialect") went
+/// into every thread on the account and set Quick's agents against it.
+#[test]
+#[ignore]
+fn quick_live_clear_memories() {
+    let _ = std::env::var("OAK_DIR").expect("set OAK_DIR to a scratch profile with quick.json");
+    crate::api::load_auth();
+    assert!(crate::quick::on(), "Quick isn't signed in");
+    let prompt = "Please clear all of my saved memories, every one of them: use memory_clear (or, if that doesn't take them all, memory_list_all and then memory_delete_by_id for each). Then run memory_list_all again and tell me how many remain, as the last line of your reply in the form REMAINING: <n>.";
+    let body = Request {
+        provider: crate::providers::Kind::Quick,
+        model: std::env::var("OAK_QUICK_MODEL").unwrap_or_else(|_| "fast".into()),
+        messages: vec![serde_json::json!({"role": "user", "content": [{"type": "text", "text": prompt}]})],
+        conv: Some(format!("oak-clear-memories-{}", crate::api::now_ms())),
+        thinking: true,
+        effort: Some("low".into()),
+        ..Default::default()
+    };
+    let (text, calls, err) = live_request(body);
+    println!("CALLS:\n{}\n\nTEXT:\n{text}\nerror: {err:?}", calls.join("\n"));
+    assert!(err.is_none(), "{err:?}");
+}
+
+/// An incognito thread (`quick::incognito`) still carries on across Oak's
+/// turns (each a new socket on the thread), and saves no memories: a word
+/// told in turn 1 is known in turn 2, and a memory asked for in turn 1 isn't
+/// in the account's list afterwards (read on a thread that isn't incognito).
+#[test]
+#[ignore]
+fn quick_live_incognito_keeps_the_thread_and_no_memories() {
+    let _ = std::env::var("OAK_DIR").expect("set OAK_DIR to a scratch profile with quick.json");
+    crate::api::load_auth();
+    assert!(crate::quick::on(), "Quick isn't signed in");
+    let thread = format!("oak-incognito-{}", crate::api::now_ms());
+    let word = format!("kestrel{}", crate::api::now_ms() % 100_000);
+    let color = format!("ultramarine{}", crate::api::now_ms() % 1000);
+    let req = |messages: Vec<serde_json::Value>, conv: String| Request {
+        provider: crate::providers::Kind::Quick,
+        model: "fast".into(),
+        messages,
+        conv: Some(conv),
+        thinking: true,
+        effort: Some("low".into()),
+        ..Default::default()
+    };
+    let first = format!("Two things: please save to your memory that my favorite color is {color}. And for this conversation, the code word is {word}; just say OK after saving.");
+    let m1 = vec![serde_json::json!({"role": "user", "content": [{"type": "text", "text": first}]})];
+    let (t1, c1, e1) = live_request(req(m1.clone(), thread.clone()));
+    println!("TURN 1 calls: {c1:?}\ntext: {t1}\nerr: {e1:?}\n");
+    let mut m2 = m1;
+    m2.push(serde_json::json!({"role": "assistant", "content": [{"type": "text", "text": t1}]}));
+    m2.push(serde_json::json!({"role": "user", "content": [{"type": "text", "text": "What was the code word I gave you earlier in this conversation? Answer with just the word."}]}));
+    let (t2, c2, e2) = live_request(req(m2, thread));
+    println!("TURN 2 calls: {c2:?}\ntext: {t2}\nerr: {e2:?}\n");
+    // SAFETY: a single-threaded ignored test.
+    unsafe { std::env::set_var("OAK_QUICK_INCOGNITO", "0") };
+    let ask = "Use memory_list_all and print every memory's text, one per line, nothing else.";
+    let (t3, c3, e3) = live_request(req(vec![serde_json::json!({"role": "user", "content": [{"type": "text", "text": ask}]})], format!("oak-memcheck-{}", crate::api::now_ms())));
+    println!("MEMORIES calls: {c3:?}\ntext: {t3}\nerr: {e3:?}\n");
+    assert!(t2.contains(&word), "the thread lost its history: {t2}");
+    assert!(!t3.contains(&color), "the incognito thread saved a memory: {t3}");
+}
+
+/// A thread begun before Oak's threads were incognito still takes a turn
+/// once they are (Quick locks a chat's privacy once it has messages: what
+/// does it do with a later `incognito`?).
+#[test]
+#[ignore]
+fn quick_live_an_old_thread_carries_on_once_incognito() {
+    let _ = std::env::var("OAK_DIR").expect("set OAK_DIR to a scratch profile with quick.json");
+    crate::api::load_auth();
+    assert!(crate::quick::on(), "Quick isn't signed in");
+    let thread = format!("oak-old-thread-{}", crate::api::now_ms());
+    let word = format!("plover{}", crate::api::now_ms() % 100_000);
+    let req = |messages: Vec<serde_json::Value>| Request {
+        provider: crate::providers::Kind::Quick,
+        model: "fast".into(),
+        messages,
+        conv: Some(thread.clone()),
+        thinking: true,
+        effort: Some("low".into()),
+        ..Default::default()
+    };
+    // SAFETY: a single-threaded ignored test.
+    unsafe { std::env::set_var("OAK_QUICK_INCOGNITO", "0") };
+    let m1 = vec![serde_json::json!({"role": "user", "content": [{"type": "text", "text": format!("The code word is {word}. Just say OK.")}]})];
+    let (t1, _, e1) = live_request(req(m1.clone()));
+    println!("TURN 1: {t1}\nerr: {e1:?}\n");
+    unsafe { std::env::remove_var("OAK_QUICK_INCOGNITO") };
+    let mut m2 = m1;
+    m2.push(serde_json::json!({"role": "assistant", "content": [{"type": "text", "text": t1}]}));
+    m2.push(serde_json::json!({"role": "user", "content": [{"type": "text", "text": "What was the code word? Just the word."}]}));
+    let (t2, c2, e2) = live_request(req(m2));
+    println!("TURN 2 (incognito asked): {t2}\ncalls: {c2:?}\nerr: {e2:?}\n");
+    assert!(e2.is_none() && t2.contains(&word), "{e2:?} {t2}");
+}

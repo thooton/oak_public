@@ -1176,10 +1176,14 @@ against copies under `/outposts/<device>/…`, not the user's folder, so Oak ans
 itself, in the conversation's working folder, with the same tools it runs for other models
 (`quick::turn`, `run_tool`). Quick's agent reaches for `run_python` (and its `file_*`, `fdfind`,
 `ripgrep`), so those are mapped too. Its device Python (`run_python_outpost_local`, which Quick's
-agent knows as `run_python_on_device`) runs Oak's own tools, not Python (`quick/calls.rs`): its
-code is one or more Oak calls written as Python calls, a line each, with literal arguments only
-(`READ(path="src/main.rs")`; a tool's required fields may also go first by position), and a
-snippet with anything else is refused before any of it runs. Each call becomes a block of the
+agent knows as `run_python_on_device`) runs Oak's own tools (`quick/calls.rs`): code that is one or
+more Oak calls written as Python calls, a line each, with literal arguments only
+(`READ(path="src/main.rs")`; a tool's required fields may also go first by position). Code with no
+call of Oak's tools in it is plain Python and runs as such, on this machine in the working folder,
+as one EXECUTE of `python -X utf8 <file>` (`calls::as_python`; the code goes in a temp file, so the
+command is the same in Git Bash and in cmd): Quick's agent goes by its own description of the tool
+(real Python) and tries Python first, and a refusal made it take Oak's calls for a trick. Code that
+mixes the two is refused before any of it runs. Each call becomes a block of the
 reply (`Turn::oak_call`) that the conversation's agent runs as it runs any model's calls, all at
 once (those on a file one of them writes in order), so they show, stream and are tracked as Oak's
 own; the turn waits for their results (`turn::run_oak_alive`, handed each by the batch through
@@ -1201,10 +1205,22 @@ user's own words, since it is their message ("Hi! I'm working with you from Oak,
 my computer..."), never as a note from a third party inside it, which Quick's agent reads as an
 injection. Quick's agent goes by its own built-in description of the device Python tool (real
 Python), not the one Oak registers, and took the bridge for a trick that would only raise a
-NameError, so the briefing says how it works: Oak is what's connected to Quick as this device, in
-place of Quick's desktop app, so the device tools' calls come to Oak; the built-in description
-says Python because it is written for that app; one harmless call shows it. A snippet Oak refuses
-says the same (`calls::HOW`). It describes the tool bridge
+NameError, so the briefing agrees with that description and adds to it: Oak is what's connected
+to Quick as this device, in place of Quick's desktop app; Python runs on the machine as usual, and
+a snippet of only Oak's calls runs those tools instead, which the work should use. A snippet Oak
+refuses says the same (`calls::HOW`). Oak's Quick threads are incognito, as the app's "Chat
+privately without updating memory or history" (`incognito` in the thread's `session_connect` and in
+each `user_message`; `quick::incognito_on`, OAK_QUICK_INCOGNITO=0 turns it off): Quick's agent saves
+no memories from them (a `save_to_memory` is refused) while the thread keeps its history across
+Oak's turns (`live_test::quick_live_incognito_keeps_the_thread_and_no_memories`). Quick locks a
+chat's privacy once it has messages: a thread that began without incognito turns away a message
+asking for it (an `error` frame, INCOGNITO_NOT_CONFIRMED, the message not sent), so the message goes
+again without it (`turn::Pumped::Plain`), and the thread, on its login, is kept as plain in
+`quick-plain-threads.json` so later messages don't ask
+(`live_test::quick_live_an_old_thread_carries_on_once_incognito`). Memories one
+thread saved about the tool bridge ("a fictional tool dialect", "doesn't run arbitrary Python")
+reached every later thread on the account as learned context and set them against it; the
+briefing's tip says memory is off. It describes the tool bridge
 and call syntax, lists the tools in `<tools_loaded>`, gives the working folder, scratchpad, date,
 shell and practical tips, and ends "That's the setup. Here's my message:". It does not send Oak's
 system prompt or tell Quick who it is: Quick has its own agent prompt. Only the session's goal and

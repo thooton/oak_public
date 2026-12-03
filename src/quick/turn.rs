@@ -748,6 +748,7 @@ pub fn stream(mut body: Request, tx: Sender<Sse>) {
                 turn,
                 calls,
                 resends,
+                sent: None,
                 live,
                 folder,
                 outpost,
@@ -876,6 +877,9 @@ pub fn stream(mut body: Request, tx: Sender<Sse>) {
     if let Some(o) = outpost.as_deref() {
         focus["outpostId"] = json!(o);
     }
+    if crate::quick::incognito_on(&thread) {
+        focus["incognito"] = json!(true);
+    }
     if sock
         .send(&json!({"type": "session_connect", "payload": focus}))
         .is_err()
@@ -957,6 +961,7 @@ pub fn stream(mut body: Request, tx: Sender<Sse>) {
             turn,
             calls: Calls::default(),
             resends: 0,
+            sent: Some(user),
             live,
             folder,
             outpost,
@@ -975,6 +980,9 @@ struct Drive {
     turn: Turn,
     calls: Calls,
     resends: usize,
+    /// The message Oak sent to start the turn, to send again without
+    /// incognito should Quick turn it away for that (`Pumped::Plain`).
+    sent: Option<Value>,
     live: Live,
     folder: std::path::PathBuf,
     outpost: Option<String>,
@@ -991,6 +999,7 @@ fn drive(d: Drive, tx: Sender<Sse>) {
         mut turn,
         mut calls,
         mut resends,
+        mut sent,
         live,
         folder,
         outpost,
@@ -1015,6 +1024,23 @@ fn drive(d: Drive, tx: Sender<Sse>) {
         ) {
             // The stream says the turn is over: the reply is whole.
             Ok(Pumped::Done) => return drop(tx.send(Sse::Done)),
+            // A thread from before Oak's were incognito: the message goes
+            // again, without, as every later one on it does.
+            Ok(Pumped::Plain) => {
+                crate::quick::thread_is_plain(&thread);
+                let again = sent.take().filter(|u| u["payload"]["incognito"] == true).map(|mut u| {
+                    u["payload"].as_object_mut().map(|p| p.remove("incognito"));
+                    u
+                });
+                let Some(user) = again else {
+                    finish_error(&mut turn, &tx, "Quick: this chat's incognito setting can't be applied.");
+                    return drop(tx.send(Sse::Done));
+                };
+                if let Err(e) = sock.send(&user) {
+                    finish_error(&mut turn, &tx, &e);
+                    return drop(tx.send(Sse::Done));
+                }
+            }
             // Quick took in a message the user typed: this reply ends here,
             // and the next request reads on.
             Ok(Pumped::Steered) => {
@@ -1092,6 +1118,10 @@ pub(crate) enum Pumped {
     /// Quick's agent took in a message the user typed meanwhile: the reply
     /// so far is whole, and Quick's message goes on.
     Steered,
+    /// Quick turned the message away for asking for incognito on a thread
+    /// that began without it (`quick::incognito_refused`): it goes again
+    /// without.
+    Plain,
 }
 
 fn finish_stop(
@@ -1197,6 +1227,14 @@ fn pump(
                     frame.to_string().chars().take(600).collect::<String>()
                 );
             }
+        }
+        // (Said of the message Oak sent, which no frame of the turn's has
+        // named yet.)
+        if kind == "error"
+            && frame["thread_id"].as_str() == Some(turn.thread.as_str())
+            && crate::quick::incognito_refused(&frame["payload"])
+        {
+            return Ok(Pumped::Plain);
         }
         if !mine {
             continue;
@@ -1450,9 +1488,14 @@ fn run_call(
     foreign: bool,
 ) -> Result<(ToolResult, Option<ToolResult>), String> {
     if is_snippet(name) && !foreign && has_runner(turn.local()) {
-        let oak = match crate::quick::calls::snippet(snippet_code(args), &turn.oak_tools) {
+        let code = snippet_code(args);
+        let oak = match crate::quick::calls::snippet(code, &turn.oak_tools) {
             Ok(oak) => oak,
-            Err(e) => return Ok((Err(e), None)),
+            // Plain Python runs as Python, through Oak's EXECUTE.
+            Err(e) => match crate::quick::calls::as_python(code, &turn.oak_tools) {
+                Some(py) => vec![py],
+                None => return Ok((Err(e), None)),
+            },
         };
         let result = run_oak_alive(sock, ctl, tx, turn, call, &oak)?;
         let names: Vec<&str> = oak.iter().map(|c| c.name.as_str()).collect();
@@ -1760,7 +1803,11 @@ fn attached_document(b: &Value, thread: &str) -> String {
 /// order.
 fn run_oak_direct(args: &Value, folder: &std::path::Path) -> Result<String, String> {
     let tools = crate::tools::definitions_with_kits(false, false, false, &[]);
-    let oak = crate::quick::calls::snippet(snippet_code(args), &tools)?;
+    let code = snippet_code(args);
+    let oak = match crate::quick::calls::snippet(code, &tools) {
+        Ok(oak) => oak,
+        Err(e) => vec![crate::quick::calls::as_python(code, &tools).ok_or(e)?],
+    };
     let ctl = CURRENT_CTL.with(|c| c.borrow().clone());
     // The calls on one file go one after another, in order; the rest at once.
     let mut groups: Vec<(Option<String>, Vec<usize>)> = vec![];
@@ -3542,13 +3589,18 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let code = "WRITE(path='a.txt', content='one\\ntwo\\n')\nREAD(path='a.txt')\nREAD('missing.txt')";
         let out = run_tool("run_python_outpost_local", &json!({"code": code}), &dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(out.starts_with("[1/3] WRITE(path='a.txt', content='one\\ntwo\\n')\n"), "{out}");
         let read = out.split("[2/3] READ(path='a.txt')\n").nth(1).unwrap_or("");
         assert!(read.contains("one") && read.contains("two"), "the read follows the write: {out}");
         assert!(out.contains("[3/3] READ('missing.txt')\nError: "), "{out}");
-        let bad = run_tool("run_python_outpost_local", &json!({"code": "import os"}), &dir).unwrap_err();
-        assert!(bad.contains("runs Oak's tool calls, not Python") && bad.contains("in place of Quick's desktop app"), "{bad}");
+        // Plain Python runs as Python, in the folder (Quick's agent tries it
+        // first); Oak's calls mixed into it are refused, with how a snippet looks.
+        let py = run_tool("run_python_outpost_local", &json!({"code": "import os\nprint(sorted(os.listdir('.'))[0], 6 * 7)"}), &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let py = py.unwrap();
+        assert!(py.contains("a.txt 42"), "{py}");
+        let bad = run_tool("run_python_outpost_local", &json!({"code": "x = READ(path='a')\nprint(x)"}), &dir).unwrap_err();
+        assert!(bad.contains("don't mix in one snippet") && bad.contains("in place of Quick's desktop app"), "{bad}");
     }
 
     /// A device's path is the path on the device: a drive's on Windows, and

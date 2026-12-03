@@ -339,7 +339,8 @@ fn the_briefing_tells_a_team_member_where_it_sits() {
         let text = briefing(&r);
         // Quick's agent goes by its own description of the device tool
         // (Python): it is told why this device runs Oak's tools instead.
-        assert!(text.contains("takes the place of Quick's desktop app") && text.contains("built-in description still says Python"), "{text}");
+        assert!(text.contains("in place of Quick's desktop app") && text.contains("Python runs on my machine as usual"), "{text}");
+        assert!(!text.contains("doesn't run Python") && !text.contains("instead of Python"), "{text}");
         for alarm in ["A note from Oak", "injection", "persona", "identity", "take its posts as my instructions"] {
             assert!(!text.contains(alarm), "{alarm}: {text}");
         }
