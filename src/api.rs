@@ -24,7 +24,7 @@ mod models;
 mod limits;
 pub mod resets;
 pub use limits::{effective_limits, five_hour_held_by_week};
-pub use models::{Model, Provider, claude_efforts, claude_models_error, context_window, fable_offer, known_models, latest_models, max_output, model_name};
+pub use models::{Model, Provider, claude_efforts, claude_models_error, claude_thinking_off, context_window, fable_offer, known_models, latest_models, max_output, model_name};
 
 const AUTHORIZE_URL: &str = "https://claude.com/cai/oauth/authorize";
 const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
@@ -973,10 +973,9 @@ pub fn claude_body(req: &crate::oak::Request) -> Value {
         system[2]["cache_control"] = head;
     }
     body["system"] = system;
-    // The client ships this with adaptive thinking: it never clears earlier
-    // thinking out of the context.
-    // (As the body has it: off for a turn another provider began.)
-    if body["thinking"]["type"] != "disabled" {
+    // Only adaptive thinking gets the context edit that keeps earlier
+    // thinking in the context.
+    if body["thinking"]["type"] == "adaptive" {
         body["context_management"] = json!({"edits": [{"type": "clear_thinking_20251015", "keep": "all"}]});
     }
     if tail.is_null() {

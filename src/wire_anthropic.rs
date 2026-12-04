@@ -333,15 +333,47 @@ pub fn body(req: &Request, by: &str, signed: bool) -> Value {
     if req.tools_off {
         body["tool_choice"] = json!({"type": "none"});
     }
-    // Claude, in a turn another provider's model began (a switch mid-turn):
-    // thinking waits for the next turn, which every Claude model takes (a
-    // reply without thinking can't continue with it on).
+    // When continuing another provider's turn on Claude, turn thinking
+    // off where the model allows it: the previous reply has no Claude
+    // thinking block to continue from.
     let thinking = req.thinking && (by != "claude" || thinking_fits(&sent, body["messages"].as_array().map_or(&[][..], |m| m)));
-    body["thinking"] = if thinking { json!({"type": "adaptive", "display": "summarized"}) } else { json!({"type": "disabled"}) };
+    let off = if thinking { None } else { thinking_off(&req.model) };
+    body["thinking"] = match off {
+        Some(kind) => json!({"type": kind}),
+        None => json!({"type": "adaptive", "display": "summarized"}),
+    };
     if let Some(e) = req.effort.as_deref().filter(|e| !e.is_empty()) {
+        // Thinking off is taken at high effort or below only (Opus 5,
+        // Sonnet 5.5, Haiku 5.5; above, a 400): such a request goes at high.
+        let e = if off.is_some() && matches!(e, "xhigh" | "max") { "high" } else { e };
         body["output_config"] = json!({"effort": e});
     }
     body
+}
+
+/// The thinking setting that turns thinking off on `model` ("disabled", or
+/// "between_tools" where only that is taken, as on Sonnet 5.5); None where
+/// thinking can't be turned off (Opus 5.5, Fable, Mythos: those refuse
+/// both), so the request goes with it on. The Models API's capabilities
+/// say, once listed; until then, what the docs list for the model's id.
+pub fn thinking_off(model: &str) -> Option<&'static str> {
+    let pick = |t: &str| match t {
+        "disabled" => Some("disabled"),
+        "between_tools" => Some("between_tools"),
+        _ => None,
+    };
+    if let Some(types) = crate::api::claude_thinking_off(model) {
+        return types.iter().find_map(|t| pick(t));
+    }
+    // "anthropic/claude-sonnet-5.5" (OpenRouter) as "claude-sonnet-5-5".
+    let id = model.rsplit('/').next().unwrap_or(model).replace('.', "-");
+    if id.contains("sonnet-5-5") {
+        Some("between_tools")
+    } else if id.contains("opus-5-5") || id.contains("fable") || id.contains("mythos") {
+        None
+    } else {
+        Some("disabled")
+    }
 }
 
 /// A Messages stop reason in Oak's terms.

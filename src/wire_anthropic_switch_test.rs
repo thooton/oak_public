@@ -267,7 +267,7 @@ fn a_turn_begun_elsewhere_goes_on_without_thinking() {
     let thinking_of = |m: &[Value]| {
         let b = crate::api::claude_body(&req(m.to_vec()));
         check(&b);
-        let on = b["thinking"]["type"] != "disabled";
+        let on = b["thinking"]["type"] == "adaptive";
         assert_eq!(b.get("context_management").is_some(), on, "the context edit goes with thinking");
         on
     };
@@ -324,6 +324,36 @@ fn a_turn_begun_elsewhere_goes_on_without_thinking() {
     assert_eq!(body(&r, "openrouter", false)["thinking"]["type"], "adaptive");
     r.thinking = false;
     assert_eq!(crate::api::claude_body(&r)["thinking"]["type"], "disabled");
+}
+
+/// Thinking off, as each model takes it: Sonnet 5.5 refuses "disabled" and
+/// takes "between_tools" (with no other field, at high effort or below);
+/// Opus 5.5 refuses both, so its request goes with thinking on.
+#[test]
+fn thinking_off_is_what_the_model_takes() {
+    let quick = reply(json!([{"type": "reasoning", "text": "q", "by": "quick"}, {"type": "text", "text": "Reading."}, call("c", "READ", json!({}))]));
+    let turn = vec![user("go"), quick, results(json!([result("c", "ok", false)]))];
+    let on = |model: &str, effort: &str| {
+        let mut r = req(turn.clone());
+        r.model = model.into();
+        r.effort = Some(effort.into());
+        crate::api::claude_body(&r)
+    };
+    let b = on("claude-sonnet-5-5", "xhigh");
+    assert_eq!(b["thinking"], json!({"type": "between_tools"}));
+    assert_eq!(b["output_config"]["effort"], "high");
+    assert!(b.get("context_management").is_none());
+    let b = on("claude-haiku-5-5", "medium");
+    assert_eq!(b["thinking"], json!({"type": "disabled"}));
+    assert_eq!(b["output_config"]["effort"], "medium");
+    let b = on("claude-opus-5-5", "xhigh");
+    assert_eq!(b["thinking"]["type"], "adaptive");
+    assert_eq!(b["output_config"]["effort"], "xhigh");
+    assert_eq!(body(&req(turn.clone()), "openrouter", false)["thinking"]["type"], "adaptive");
+    let mut r = req(turn.clone());
+    r.model = "anthropic/claude-sonnet-5.5".into();
+    r.thinking = false;
+    assert_eq!(body(&r, "openrouter", false)["thinking"]["type"], "between_tools");
 }
 
 /// A long turn on Claude alone, its replies thinking or not as adaptive

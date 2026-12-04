@@ -41,6 +41,11 @@ struct ModelCache {
     /// model id: empty for one without effort.
     #[serde(default)]
     efforts: std::collections::HashMap<String, Vec<String>>,
+    /// The thinking settings that turn thinking off which each model takes
+    /// (`capabilities.thinking.types`: "disabled", "between_tools"), by
+    /// model id: empty for one where thinking can't be turned off.
+    #[serde(default)]
+    thinking_off: std::collections::HashMap<String, Vec<String>>,
 }
 
 static KNOWN: std::sync::LazyLock<Mutex<ModelCache>> = std::sync::LazyLock::new(|| {
@@ -150,6 +155,25 @@ fn effort_levels(model: &Value) -> Option<Vec<String>> {
     Some(crate::agent::EFFORTS.iter().filter(|l| effort.get(**l).is_some_and(on)).map(|l| l.to_string()).collect())
 }
 
+/// The settings that turn thinking off a Claude model takes, as the Models
+/// API last listed them, in the order to prefer them ("disabled" first;
+/// empty: thinking can't be turned off); None until it has.
+pub fn claude_thinking_off(model: &str) -> Option<Vec<String>> {
+    KNOWN.lock().unwrap().thinking_off.get(model).cloned()
+}
+
+/// The off settings in a model's `capabilities.thinking.types` that say
+/// they are supported; None when the model lists none of them.
+fn thinking_off_types(model: &Value) -> Option<Vec<String>> {
+    let types = model["capabilities"]["thinking"]["types"].as_object()?;
+    let listed = ["disabled", "between_tools"].into_iter().filter(|t| types.contains_key(*t)).count();
+    if listed == 0 {
+        return None;
+    }
+    let on = |t: &str| types.get(t).is_some_and(|v| v["supported"].as_bool() == Some(true));
+    Some(["disabled", "between_tools"].into_iter().filter(|t| on(t)).map(String::from).collect())
+}
+
 /// What Claude Code asks for when it doesn't know a model's limit, and
 /// what every current model takes.
 pub const DEFAULT_MAX_OUTPUT: u64 = 32_000;
@@ -208,6 +232,9 @@ fn claude_models() -> Result<Vec<Model>, String> {
             }
             if let Some(levels) = effort_levels(m) {
                 k.efforts.insert(id.to_string(), levels);
+            }
+            if let Some(off) = thinking_off_types(m) {
+                k.thinking_off.insert(id.to_string(), off);
             }
         }
     }

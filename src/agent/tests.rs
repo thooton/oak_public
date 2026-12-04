@@ -2486,7 +2486,7 @@ fn a_model_change_ends_a_limit_wait() {
         "claude-opus-5-5".into(),
     ));
     let t = Instant::now();
-    assert!(w.wait_for_limit());
+    assert!(w.wait_for_limit(&mut vec![]));
     assert!(
         t.elapsed() < Duration::from_secs(5),
         "waited {:?}",
@@ -2495,6 +2495,40 @@ fn a_model_change_ends_a_limit_wait() {
     assert!(s.conv.lock().unwrap().limit_wait.is_none());
     w.take_commands();
     assert_eq!(s.conv.lock().unwrap().model, "claude-opus-5-5");
+}
+
+/// A new fallback can end a limit wait, but a model that already failed
+/// this turn is still skipped, even if it comes free meanwhile.
+#[test]
+fn a_fallback_added_during_a_limit_wait_takes_over() {
+    let (w, s) = idle_worker(
+        "limit-fallback",
+        Conversation {
+            provider: Some(api::Provider::Codex),
+            model: "gpt-6-luna".into(),
+            effort: "high".into(),
+            limit_wait: Some(api::now_ms() + 5_000 - LIMIT_SLACK_MS),
+            ..Default::default()
+        },
+    );
+    let failed = (api::Provider::Claude, "claude-opus-5-5".to_string());
+    let next = (api::Provider::Claude, "claude-sonnet-5-5".to_string());
+    let mut tried = vec![failed.clone()];
+    s.set_fallbacks(
+        [&failed, &next]
+            .into_iter()
+            .map(|(provider, model)| store::Fallback {
+                provider: *provider,
+                model: model.clone(),
+            })
+            .collect(),
+    );
+    assert!(w.wait_for_limit_if(&mut tried, |_, _, _| true));
+    let c = s.conv.lock().unwrap();
+    assert!(c.limit_wait.is_none());
+    assert_eq!((c.provider(), c.model.clone()), next);
+    assert_eq!(tried.last(), Some(&next));
+    assert_eq!(c.marks.last().unwrap().kind, MarkKind::FellBack);
 }
 
 /// A chat runs only the web, ASK and notes: every other tool is refused

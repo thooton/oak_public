@@ -2269,7 +2269,17 @@ impl Worker {
 
     /// Waits until a usage limit resets, if one was hit. False if the user
     /// interrupted meanwhile (then OAK stops waiting).
-    fn wait_for_limit(&self) -> bool {
+    fn wait_for_limit(&self, tried: &mut Vec<(api::Provider, String)>) -> bool {
+        self.wait_for_limit_if(tried, |conv, p, m| p.ready(conv, m))
+    }
+
+    /// `wait_for_limit`, with `can_take` saying whether a provider could take
+    /// a fallback's request now (`fall_back_if`).
+    fn wait_for_limit_if(
+        &self,
+        tried: &mut Vec<(api::Provider, String)>,
+        can_take: impl Fn(&str, api::Provider, &str) -> bool,
+    ) -> bool {
         let Some(at) = self.conv.lock().unwrap().limit_wait else {
             return true;
         };
@@ -2298,6 +2308,11 @@ impl Worker {
                     || (c.provider() == api::Provider::Claude && api::room_for(&c.id, &c.model))
             };
             if ready || limit_over(left, since, api::accounts_freed()) {
+                break true;
+            }
+            // A fallback that was added or came free meanwhile can take
+            // the request, but not one that already failed this turn.
+            if self.fall_back_if("usage limit reached", tried, &can_take) {
                 break true;
             }
             // (Paused meanwhile, nothing runs: the pause has taken hold.)
@@ -2511,7 +2526,7 @@ impl Worker {
                     return;
                 }
             }
-            if !self.wait_for_limit() && !self.absorb_queued() {
+            if !self.wait_for_limit(&mut tried) && !self.absorb_queued() {
                 return;
             }
             if !self.hold_while_paused() {

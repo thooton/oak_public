@@ -386,9 +386,10 @@ can't read.
   goes again there. The move is a switch as the session box makes one (effort kept, cache cold,
   the model not told), ends a wait for the old provider's limit, and
   adds a transcript line, "fell back to <model> on <provider>, after: <why>". The conversation
-  stays on the fallback. A reply clears what failed this turn; with no fallback left the turn
-  fails, or waits for the reset, as it did. A model the user picked meanwhile goes first, and a
-  safety classifier's refusal or an interrupt never falls back.
+  stays on the fallback. During a limit wait, a fallback added or becoming available can also
+  take over, still skipping models that failed this turn. A reply clears what failed this turn;
+  with no fallback left the turn fails, or waits for the reset. A model the user picked meanwhile
+  goes first, and a safety classifier's refusal or an interrupt never falls back.
 - Switching models works between every provider (the session box's pickers, a subagent's, a
   fallback's, a Mix's SWITCH). Nothing is written to the transcript and the model isn't told; what
   it needs is what any change needs (`src/prefix.rs`). What one provider's model wrote and another
@@ -403,7 +404,10 @@ can't read.
   turning them into text. Each reply's blocks are marked with the provider that wrote them
   (`agent::BY_KEY`, never sent), and Quick, which keeps its own copy of a thread, is sent what
   other models wrote since its own last reply (`agent::unseen_by`, carried as `<conversation_so_far>`),
-  so switching to it loses nothing.
+  so switching to it loses nothing. When Claude continues another provider's tool turn without
+  signed Claude thinking, Oak uses `disabled` or `between_tools` as the model supports. It caps
+  effort at high in those modes and keeps adaptive thinking on for models that require it.
+  Only adaptive thinking gets the context edit that preserves earlier thinking.
 - A Claude account's plan is read from its profile: Pro, Max, Ultra, Team Standard or Team
   Premium. Max and Ultra are the two sizes of Max (rate-limit tiers `..._max_5x` and `..._max_20x`);
   accounts, the usage log and vaults keep them as "Max 5x" and "Max 20x", the names they had
