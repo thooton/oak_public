@@ -66,6 +66,13 @@ rebuild is compiling the one `oak` crate.
 `oak --no-plugins` starts without any, `oak --mcp blender` serves Oak's Blender MCP server over
 stdio (for Claude Code, Codex or any MCP client) and exits when stdin closes.
 
+Only flags start the app (`src/cli.rs`): `oak git <args>` and `oak gh <args>` run git and gh in
+Oak's place (as the command center's CLI of the same name does on cloud workers, here with the
+user's own login), `oak --help` (`-h`, `help`) prints the usage, and any other word first (the
+cloud CLI's `push`, `resume`, `maintenance`...) is refused with exit code 2 and the usage. Agents
+run the binary as that CLI (repositories written for cloud workers, such as Wave's, say to `oak git
+push`), and it used to open a whole second Oak on the user's data for every such command.
+
 `oak --transcript` (`src/transcript_dump.rs`) is for debugging Oak: with no argument it lists the
 newest conversation files (id, size, title, model); given an id, a file or a unique part of a file
 name, it prints that conversation as readable text: every message and block (reasoning, tool

@@ -27,6 +27,7 @@ mod browser;
 mod cache_ttl;
 mod cdp;
 mod changes;
+mod cli;
 mod cloud;
 mod code_mode;
 mod codex;
@@ -1174,6 +1175,12 @@ pub fn main() -> eframe::Result {
     if args.len() > 1 && args[1] == "--gateway" {
         log_panics(store::dir().join("crash.log"));
         std::process::exit(gateway::main(&args[2..]));
+    }
+    // Not the app: `oak git`/`oak gh`, `--help`, or a word it doesn't know
+    // (`cli.rs`), so an agent running this binary as a CLI never opens a
+    // second window.
+    if let Some(code) = cli::not_the_app(&args) {
+        std::process::exit(code);
     }
     // One window's Oak per data folder (`instance.rs`): before the plugins
     // or anything else start. (`--plugins` only reports, beside a running
