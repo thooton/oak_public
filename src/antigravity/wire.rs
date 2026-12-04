@@ -3,7 +3,7 @@
 //! back into Oak events, with endpoint failover, sibling-tier fallback,
 //! capacity backoff, and multi-account rotation.
 
-use super::{auth, catalog, endpoint_candidates, env_var, error_text, stable_uuid, with_headers};
+use super::{auth, catalog, endpoint_candidates, env_var, error_text, native, stable_uuid, with_headers};
 use crate::api::{self, Sse};
 use crate::oak::{self, Event, Request};
 use crate::provider;
@@ -307,11 +307,29 @@ pub(crate) fn wire_tools(tools: &[Value], use_legacy_parameters: bool) -> Vec<Va
     decls
 }
 
+/// What a request to `model` declares for Oak's `tools`: for a Gemini model
+/// Antigravity's own tools in place of Oak's that do the same
+/// (`native::tools`), then Oak's others.
+fn declarations(model: &str, tools: &[Value], legacy: bool) -> Vec<Value> {
+    if !native::on(model) {
+        return wire_tools(tools, legacy);
+    }
+    let (mut decls, rest) = native::tools(tools);
+    decls.extend(wire_tools(&rest, legacy));
+    decls
+}
+
+/// The system prompt a request to `model` sends: for a Gemini model, naming
+/// the native tools where Oak's prompt names Oak's (`native::system`).
+fn system_for(model: &str, system: &str, tools: &[Value]) -> String {
+    if native::on(model) { native::system(system, tools) } else { system.to_string() }
+}
+
 /// Preamble helper for `api::preamble`.
 pub fn preamble(model: &str, system: &str, tools: &[Value]) -> (String, Vec<Value>) {
     let pub_id = catalog::public_id(model);
     let legacy = pub_id.starts_with("claude-") || pub_id.starts_with("gpt-oss-");
-    (system.to_string(), wire_tools(tools, legacy))
+    (system_for(model, system, tools), declarations(model, tools, legacy))
 }
 
 // ---------------------------------------------------------------- message conversion
@@ -376,8 +394,11 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
     let mut contents: Vec<Value> = Vec::new();
     let requires_sig = gemini_requires_thought_signature(runtime_model);
     let need_ids = tool_call_id_needed(public_model, runtime_model);
-    // Call id -> tool name (Oak's `tool_result` has `call_id` but not `name`).
-    let mut call_names: HashMap<String, String> = HashMap::new();
+    // Gemini calls its own tools (`native`).
+    let native = native::on(public_model);
+    // Call id -> tool name and arguments as sent (Oak's `tool_result` has
+    // `call_id` but not `name`).
+    let mut call_names: HashMap<String, (String, Value)> = HashMap::new();
 
     for m in messages {
         let role = m["role"].as_str().unwrap_or("");
@@ -431,11 +452,22 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
                     }
                     "tool_call" => {
                         let raw_id = b["id"].as_str().unwrap_or("");
-                        let name = b["name"].as_str().unwrap_or("tool");
-                        let args = if b["input"].is_object() { b["input"].clone() } else { json!({}) };
-                        if !raw_id.is_empty() {
-                            call_names.insert(raw_id.to_string(), name.to_string());
+                        // Gemini's calls as it made them, Oak's as the native
+                        // calls that do the same; for other models Oak's
+                        // calls, without the native call one came from.
+                        let (name, mut args) = if native {
+                            native::to_native(b)
+                        } else {
+                            (b["name"].as_str().unwrap_or("tool").to_string(), b["input"].clone())
+                        };
+                        match args.as_object_mut() {
+                            Some(o) => drop(o.remove(native::KEY)),
+                            None => args = json!({}),
                         }
+                        if !raw_id.is_empty() {
+                            call_names.insert(raw_id.to_string(), (name.clone(), args.clone()));
+                        }
+                        let name = name.as_str();
                         let mut fc = json!({"name": name, "args": args});
                         if need_ids {
                             fc["id"] = json!(sanitize_tool_call_id(raw_id, name));
@@ -463,7 +495,7 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
         for b in &blocks {
             if b["type"] == "tool_result" {
                 let raw_id = b["call_id"].as_str().unwrap_or("");
-                let name = call_names.get(raw_id).map(String::as_str).unwrap_or("tool");
+                let (name, call_args) = call_names.get(raw_id).map_or(("tool", &Value::Null), |(n, a)| (n.as_str(), a));
                 let is_err = b["is_error"] == true;
                 let mut text_chunks: Vec<String> = Vec::new();
                 let mut img_parts: Vec<Value> = Vec::new();
@@ -491,7 +523,13 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
                 let joined = text_chunks.join("\n");
                 let response_text = if joined.is_empty() && is_err { "Tool failed".to_string() } else { joined };
 
-                let resp_obj = if is_err { json!({"error": response_text}) } else { json!({"output": response_text}) };
+                let resp_obj = if native && native::is_native(name) {
+                    native::response(name, call_args, &response_text, is_err)
+                } else if is_err {
+                    json!({"error": response_text})
+                } else {
+                    json!({"output": response_text})
+                };
                 let mut fr = json!({"name": name, "response": resp_obj});
                 if need_ids {
                     fr["id"] = json!(sanitize_tool_call_id(raw_id, name));
@@ -631,7 +669,8 @@ pub(crate) fn request_body_for(req: &Request, project_id: &str, runtime_model: &
     let msgs = crate::oak::fit_call_ids(&msgs, 64);
     let mut contents = convert_messages(&msgs, pub_id, runtime_model);
 
-    let system_text = req.system.trim();
+    let system_text = system_for(&req.model, &req.system, &req.tools);
+    let system_text = system_text.trim();
     let system_parts: Vec<Value> = if !system_text.is_empty() {
         vec![json!({"text": system_text})]
     } else {
@@ -686,7 +725,7 @@ pub(crate) fn request_body_for(req: &Request, project_id: &str, runtime_model: &
     // Tools
     let is_claude = pub_id.starts_with("claude-") || runtime_model.starts_with("claude-");
     let is_gpt_oss = pub_id.starts_with("gpt-oss-") || runtime_model.starts_with("gpt-oss-");
-    let decls = wire_tools(&req.tools, is_claude || is_gpt_oss);
+    let decls = declarations(&req.model, &req.tools, is_claude || is_gpt_oss);
     if !decls.is_empty() {
         inner.insert("tools".into(), json!([{"functionDeclarations": decls}]));
         if req.tools_off {
@@ -852,7 +891,16 @@ impl Translate {
                     let raw_id = fc["id"].as_str().unwrap_or("");
                     let id = sanitize_tool_call_id(raw_id, name);
                     let args = fc.get("args").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
-                    let mut block = json!({"type": "tool_call", "id": id, "name": name, "input": {}, "by": "antigravity", "sig_model": &self.model});
+                    // Gemini's own tools run as the Oak calls that do the
+                    // same, shown by the name it called (`native`).
+                    let (oak_name, args, shown) = match native::on(&self.model).then(|| native::to_oak(name, &args)).flatten() {
+                        Some((oak, input)) => (oak, input, Some(name)),
+                        None => (name.to_string(), args, None),
+                    };
+                    let mut block = json!({"type": "tool_call", "id": id, "name": oak_name, "input": {}, "by": "antigravity", "sig_model": &self.model});
+                    if let Some(s) = shown {
+                        block["_oak_shown"] = json!(s);
+                    }
                     if let Some(sig) = part["thoughtSignature"].as_str().filter(|s| !s.is_empty()) {
                         block["sig"] = json!(sig);
                     }

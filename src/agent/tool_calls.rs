@@ -1065,6 +1065,11 @@ impl Worker {
         if let Some(e) = self.chat_refuses(name) {
             return (Err(e), false);
         }
+        // A call Gemini made with Antigravity's own tool, where that does
+        // more than Oak's (`antigravity::run_native`).
+        if let Some(r) = crate::antigravity::run_native(&folder, name, input) {
+            return (r, false);
+        }
         let id = input["id"].as_u64().unwrap_or(0);
         let result = match name {
             "READ" => tools::read(&folder, input),

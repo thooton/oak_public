@@ -387,7 +387,8 @@ can't read.
   it needs is what any change needs (`src/prefix.rs`). What one provider's model wrote and another
   can't take is left out of its request (`agent::for_provider`): reasoning another provider signed
   (as before), a Quick snippet's own call block (`quick::QUIET_KEY`) and its result, the Freebuff
-  call an Oak call was made from (`freebuff_tools::KEY`). Tool call ids are fitted to Claude's
+  call an Oak call was made from (`freebuff_tools::KEY`) and the Antigravity one
+  (`antigravity::NATIVE_KEY`). Tool call ids are fitted to Claude's
   pattern and made unique per conversation (`oak::fit_call_ids`) wherever an API checks them
   (Claude, Muse, Codex, Antigravity, and OpenRouter only for its Claude models), so a plugin's,
   NodeClub's or Quick's ids never collide with another reply's. Antigravity gives another model's
@@ -483,6 +484,24 @@ can't read.
   answered with what was wrong; any other command runs in the shell as before. Oak calls another
   model made (TASK, NOTE, …) go to Freebuff as such commands (`call_line`), so it never sees a tool
   it wasn't given. LOAD tells Freebuff to call a kit's tool the same way.
+- Antigravity's Gemini models get Antigravity's own tools (`src/antigravity/native.rs`), since
+  they work better with the tools they were trained on: read_file, write_file, edit_file,
+  run_command, manage_task, search_web and ask_question, declared as the Antigravity CLI declares
+  them (`assets/antigravity-tools.json`, from agy 1.5.22's own request, less artifacts, its sandbox,
+  byte offsets and task input), in place of READ, WRITE, EDIT, EXECUTE, TASK, SEARCH and ASK, each
+  only when the Oak tool it stands in for is in the request. Oak's other tools stay as they are,
+  and the system prompt and their descriptions name the native tools where they named Oak's
+  (`native::system`, whole words, so TASK_NEW or README stay). A native call streams in as the Oak
+  call that does the same (`native::to_oak`: run_command as EXECUTE, its WaitMsBeforeAsync in
+  seconds, or as TASK new when IsDaemon; manage_task's status and kill as TASK output and delete;
+  edit_file replacing every occurrence), shown under the name the model called, with the native
+  call in its input (`antigravity::NATIVE_KEY`) so the history goes back exactly as it was made and
+  its results are worded as Antigravity words them (`native::response`: "Showing lines 1-3 of 3",
+  "Command exited with code 0.", "Made 1 replacement in …", "Encountered error in tool execution:
+  …"). write_file refuses an existing file without Overwrite and appends with Append, and several
+  edit_file Edits are checked before any is made (`native::run`). Oak calls another model made go
+  to Gemini as the native calls that do the same (`native::to_native`); the other providers, and
+  Antigravity's Claude and GPT-OSS models (which keep Oak's tools), never see the native call.
 - Quick keeps a conversation itself (its thread on Quick's server), so a request sends only its
   newest user turn. A conversation that other providers' models worked on since Quick's own last
   reply sends what it missed too, as `<conversation_so_far>` in that message (`agent::unseen_by`,

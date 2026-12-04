@@ -20,6 +20,7 @@
 
 mod auth;
 mod catalog;
+mod native;
 mod wire;
 
 pub(crate) use auth::room;
@@ -34,6 +35,9 @@ pub use catalog::{context_window, efforts, max_output, model_name, models, serve
 #[cfg(test)]
 pub(crate) use wire::request_body;
 pub use wire::{preamble, stream};
+/// The input key with the Antigravity call an Oak call came from (`native`).
+pub use native::KEY as NATIVE_KEY;
+pub(crate) use native::run as run_native;
 
 use crate::api;
 use sha2::{Digest, Sha256};

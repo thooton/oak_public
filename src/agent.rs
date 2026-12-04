@@ -3861,7 +3861,8 @@ fn unseen_since(
 ///   out for any other provider: the Oak calls it ran are in the transcript
 ///   on their own, with their results, and the snippet's tool is Quick's;
 /// - the Freebuff call an Oak call was made from (`freebuff_tools::KEY`, in
-///   its input) goes to Freebuff alone;
+///   its input) goes to Freebuff alone, and the Antigravity one
+///   (`antigravity::NATIVE_KEY`) to Antigravity alone;
 /// - Quick's reading back of the conversation on a fresh thread
 ///   (`quick::is_boot`) and its result go to no one, Quick included.
 ///
@@ -3878,11 +3879,14 @@ fn for_provider(messages: &[Value], provider: api::Provider) -> std::borrow::Cow
 fn for_provider_since(messages: &[Value], provider: api::Provider, opened: Option<usize>) -> std::borrow::Cow<'_, [Value]> {
     let quick = provider == api::Provider::Quick;
     let freebuff = provider == api::Provider::Freebuff;
+    let antigravity = provider == api::Provider::Antigravity;
     let foreign =
         |b: &Value| oak::is_reasoning(b) && b["by"].as_str().is_some_and(|by| by != provider.id());
     let quiet = |b: &Value| !quick && oak::is_call(b) && b[crate::quick::QUIET_KEY] == true;
     let wrapped = |b: &Value| {
-        !freebuff && oak::is_call(b) && b["input"].get(crate::freebuff_tools::KEY).is_some()
+        oak::is_call(b)
+            && ((!freebuff && b["input"].get(crate::freebuff_tools::KEY).is_some())
+                || (!antigravity && b["input"].get(crate::antigravity::NATIVE_KEY).is_some()))
     };
     // Quick has the messages its agent took in mid-turn already. The mark
     // saying so (`quick::STEERED_KEY`) is one of Oak's own keys, which the
@@ -3953,7 +3957,12 @@ fn for_provider_since(messages: &[Value], provider: api::Provider, opened: Optio
             });
             for b in content.iter_mut().filter(|b| wrapped(b)) {
                 if let Some(o) = b["input"].as_object_mut() {
-                    o.remove(crate::freebuff_tools::KEY);
+                    if !freebuff {
+                        o.remove(crate::freebuff_tools::KEY);
+                    }
+                    if !antigravity {
+                        o.remove(crate::antigravity::NATIVE_KEY);
+                    }
                 }
             }
         } else {

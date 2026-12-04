@@ -115,7 +115,7 @@ fn request_conversion_system_cap_schemas_and_signatures() {
         thinking: true,
         effort: Some("high".into()),
         conv: Some("conv-1".into()),
-        tools: vec![tool.clone()],
+        tools: vec![tool.clone(), json!({"name": "FIND", "description": "Find", "input_schema": tool["input_schema"].clone()})],
         messages: vec![
             json!({"role": "user", "content": [{"type": "text", "text": "hello"}]}),
             json!({"role": "assistant", "content": [
@@ -141,12 +141,19 @@ fn request_conversion_system_cap_schemas_and_signatures() {
     // Signed thought & tool call preserved.
     assert_eq!(contents[1]["parts"][0]["thought"], true);
     assert_eq!(contents[1]["parts"][0]["thoughtSignature"], valid_sig);
-    assert_eq!(contents[1]["parts"][1]["functionCall"]["name"], "READ");
+    // Gemini gets Antigravity's own tools (`native`): Oak's READ call goes
+    // back as read_file, answered as Antigravity answers it.
+    assert_eq!(contents[1]["parts"][1]["functionCall"]["name"], "read_file");
+    assert_eq!(contents[1]["parts"][1]["functionCall"]["args"], json!({"Path": "a.rs"}));
     assert_eq!(contents[1]["parts"][1]["thoughtSignature"], valid_sig);
-    assert_eq!(contents[2]["parts"][0]["functionResponse"]["name"], "READ");
+    assert_eq!(contents[2]["parts"][0]["functionResponse"]["name"], "read_file");
     assert_eq!(contents[2]["parts"][0]["functionResponse"]["response"]["output"], "fn main() {}");
-    // Gemini tool uses parametersJsonSchema with $ref resolved and $schema/$defs stripped.
-    let decl = &body["request"]["tools"][0]["functionDeclarations"][0];
+    let decls = &body["request"]["tools"][0]["functionDeclarations"];
+    assert_eq!(decls[0]["name"], "read_file");
+    assert_eq!(decls[0]["parameters"]["properties"]["Path"]["type"], "STRING");
+    // Oak's other tools use parametersJsonSchema with $ref resolved and $schema/$defs stripped.
+    let decl = &decls[1];
+    assert_eq!(decl["name"], "FIND");
     assert!(decl.get("parametersJsonSchema").is_some());
     assert!(decl["parametersJsonSchema"].get("$schema").is_none());
     assert!(decl["parametersJsonSchema"].get("$defs").is_none());
@@ -172,10 +179,10 @@ fn request_conversion_system_cap_schemas_and_signatures() {
     assert!(!s.contains("Observation from") && !s.contains("Claude's thought"), "{s}");
     let calls = contents[1]["parts"].as_array().unwrap();
     assert_eq!(calls.len(), 2, "{s}");
-    assert_eq!(calls[0]["functionCall"]["name"], "READ");
+    assert_eq!(calls[0]["functionCall"]["name"], "read_file");
     assert_eq!(calls[0]["thoughtSignature"], "skip_thought_signature_validator");
     assert!(calls[1].get("thoughtSignature").is_none());
-    assert_eq!(contents[2]["parts"][0]["functionResponse"]["name"], "READ");
+    assert_eq!(contents[2]["parts"][0]["functionResponse"]["name"], "read_file");
 
     // 3. Short system prompt (<= 126 chars) stays in systemInstruction; Claude uses legacy `parameters` allowlist + tool call IDs.
     let claude_req = Request {
@@ -242,6 +249,20 @@ fn sse_translation_handles_thinking_text_tools_signatures_and_usage() {
     assert_eq!(evs[12], Event::Usage(Usage { input: 400, cache_read: 600, output: 60, reasoning: Some(20), ..Default::default() }));
     assert_eq!(evs[13], Event::Stop { reason: oak::stop::TOOL_CALLS.into(), detail: None });
     assert_eq!(all.last(), Some(&wire::Out::Done));
+}
+
+#[test]
+fn gemini_native_calls_stream_in_as_oak_calls() {
+    let mut t = wire::Translate::new("antigravity/gemini-3.8-flash");
+    let mut all = t.chunk(&json!({"response": {"responseId": "r1", "candidates": [{"content": {"parts": [{"functionCall": {"name": "run_command", "args": {"CommandLine": "ls", "toolSummary": "List", "WaitMsBeforeAsync": 3000}}}]}, "finishReason": "STOP"}]}}));
+    all.extend(t.finish());
+    let evs: Vec<Event> = all.iter().filter_map(|o| if let wire::Out::Event(e) = o { Some(e.clone()) } else { None }).collect();
+    assert!(matches!(&evs[1], Event::Block { block, .. } if block["name"] == "EXECUTE" && block["_oak_shown"] == "run_command"), "{evs:?}");
+    let Event::Input { json, .. } = &evs[2] else { panic!("{evs:?}") };
+    let input: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(input["command"], "ls");
+    assert_eq!(input["timeout"], 3);
+    assert_eq!(input[NATIVE_KEY]["name"], "run_command");
 }
 
 #[test]
