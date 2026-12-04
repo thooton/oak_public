@@ -158,7 +158,15 @@ Drive it with `xdotool` and look with `import -window root shot.png`, inside xvf
 ## Where Oak keeps its data
 
 `%APPDATA%\oak` on Windows, `~/.config/oak` (`$XDG_CONFIG_HOME/oak`) on Linux, or `OAK_DIR` (to try
-a build against a copy of your conversations). Each conversation is a file in `conversations/`
+a build against a copy of your conversations). One Oak window runs per data folder
+(`src/instance.rs`): it holds a lock on `oak.lock` there while it runs (taken before the plugins
+load; `--plugins` and the other command-line modes don't take it), since a second Oak on the same
+folder would take up the first one's running tasks and conversations and stop those tasks as it
+closed. One started while it is held touches `oak.raise` (the running Oak, which looks every 0.4 s,
+comes to the front and asks for attention) and exits; started from inside Oak (`OAK_INSTANCE`, set on the Oak holding the lock and so on all it
+starts, as when an agent's command runs `oak` or `cargo run`) it only says why on stderr and exits
+with code 1 (`OAK_DIR=<a scratch folder>` runs one beside it). A restart (an update, a lost GPU device) lets go of the lock just before starting
+the new Oak. Each conversation is a file in `conversations/`
 named after its folder and title, with its id last. Pictures in conversations are files of their
 own in `images/`, named after the SHA-256 of their bytes (`src/blobs.rs`): an image block names its
 file (`blob`) and size (`_oak_size`) instead of holding base64 `data`, which goes back in only as a

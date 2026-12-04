@@ -35,6 +35,7 @@ mod freebuff_tools;
 mod gateway;
 mod guard;
 mod images;
+mod instance;
 mod instructions;
 mod local;
 mod look;
@@ -485,6 +486,7 @@ impl App {
     fn new(cc: &eframe::CreationContext) -> App {
         startup::step("window and graphics up");
         gpu::watch(cc);
+        instance::watch(&cc.egui_ctx);
         let settings = store::load_settings();
         rolling::set_config(rolling::Config {
             trigger: settings.roll_trigger,
@@ -1172,6 +1174,12 @@ pub fn main() -> eframe::Result {
     if args.len() > 1 && args[1] == "--gateway" {
         log_panics(store::dir().join("crash.log"));
         std::process::exit(gateway::main(&args[2..]));
+    }
+    // One window's Oak per data folder (`instance.rs`): before the plugins
+    // or anything else start. (`--plugins` only reports, beside a running
+    // Oak.)
+    if args.get(1).is_none_or(|a| a != "--plugins") {
+        instance::acquire();
     }
     startup::begin();
     log_panics(store::dir().join("crash.log"));

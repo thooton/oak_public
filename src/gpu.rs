@@ -183,6 +183,8 @@ pub(crate) fn relaunch() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else { return };
+    // The data folder's lock, for the new one to take (`instance.rs`).
+    crate::instance::release();
     let mut cmd = std::process::Command::new(exe);
     cmd.args(std::env::args_os().skip(1)).env(RESTARTED_VAR, crate::api::now_ms().to_string());
     let _ = cmd.spawn();
@@ -196,5 +198,6 @@ pub(crate) fn relaunch_with_all_backends(error: &str) -> bool {
     }
     crate::log_crash(&format!("Direct3D 12 couldn't draw the window ({error}): starting again with every graphics backend."));
     let Ok(exe) = std::env::current_exe() else { return false };
+    crate::instance::release();
     std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(ALL_BACKENDS_VAR, "1").spawn().is_ok()
 }

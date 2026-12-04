@@ -525,6 +525,8 @@ pub(crate) fn relaunch_if_asked() {
         return;
     }
     let Some(exe) = exe() else { return };
+    // The data folder's lock, for the new one to take (`instance.rs`).
+    crate::instance::release();
     let mut cmd = std::process::Command::new(exe);
     cmd.args(std::env::args_os().skip(1));
     if let Some(dir) = exe.parent() {

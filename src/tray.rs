@@ -168,6 +168,8 @@ pub(crate) fn start(kept: Vec<Kept>) {
     let Some(exe) = widget_exe().or_else(|| std::env::current_exe().ok()) else { return };
     let _ = std::process::Command::new(exe)
         .arg("--tasks-tray")
+        // The Oak it opens is the user's, not one started from inside Oak.
+        .env_remove(crate::instance::INSIDE_VAR)
         .current_dir(crate::store::dir())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
