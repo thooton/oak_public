@@ -31,6 +31,13 @@ impl Worker {
         if crate::provided::serves(&model) {
             return Err("A plugin's model can't run an agent: it serves normal conversations only. Pick another model.".into());
         }
+        {
+            let c = self.conv.lock().unwrap();
+            let provider = if model == c.model { c.provider() } else { api::Provider::of(&model) };
+            if let Some(why) = agy::refuses_sub(&c, provider, &model) {
+                return Err(why);
+            }
+        }
         // A Freebuff agent gets its prompt as a plain message, reworded by
         // Gemma first when it has a trigger word in it (`rewrite.rs`); if
         // the rewrite fails, the prompt goes as it is.
@@ -101,6 +108,9 @@ impl Worker {
             (c.model.clone(), c.effort.clone())
         };
         let model = model.unwrap_or(old_model.clone());
+        if let Some(why) = agy::refuses_model(&s.conv.lock().unwrap(), api::Provider::of(&model), &model) {
+            return Err(why);
+        }
         let effort = effort_for(&model, &effort.unwrap_or(old_effort.clone()));
         let requesting = s.live.lock().unwrap().requesting;
         s.command(Command::Model(api::Provider::of(&model), model.clone()));

@@ -17,6 +17,29 @@ pub(crate) fn on(c: &Conversation) -> bool {
     c.provider() == api::Provider::Antigravity && native::on(&c.model) && !c.chat && !c.code_mode && c.mix.is_none()
 }
 
+/// Whether `model` on `provider` runs on agy's harness (as `on`, in a
+/// conversation of none of Oak's own modes).
+pub(crate) fn harness_model(provider: api::Provider, model: &str) -> bool {
+    provider == api::Provider::Antigravity && native::on(model)
+}
+
+/// Why an agent `parent` starts (or switches) can't run on `model`: agy's
+/// harness runs an agent only under a parent on it (its subagents, workflow
+/// agents and swarm workers), not under Oak's (AGENT, Oak's swarm).
+pub(crate) fn refuses_sub(parent: &Conversation, provider: api::Provider, model: &str) -> Option<String> {
+    (!on(parent) && harness_model(provider, model)).then(|| {
+        format!("{model} runs on Antigravity's own harness, which an agent can only run on under a parent on it too: pick another model.")
+    })
+}
+
+/// Why `c` can't run on `model`: it is an agent Oak's harness started
+/// (agy's own agents have their roles), so it can't run on agy's.
+pub(crate) fn refuses_model(c: &Conversation, provider: api::Provider, model: &str) -> Option<String> {
+    (c.parent.is_some() && c.agy.role == Role::Main && harness_model(provider, model)).then(|| {
+        format!("{model} runs on Antigravity's own harness, which this agent can't run on: its parent isn't on that harness. Pick another model.")
+    })
+}
+
 /// `c`'s agy conversation id.
 pub(crate) fn conv_id(c: &Conversation) -> String {
     agy::conv_id(&c.id)
@@ -2058,6 +2081,26 @@ mod tests {
         assert_eq!(transcript_cut("short"), None);
         let long = format!("{}{}{}", "a".repeat(2048), "m".repeat(100), "z".repeat(2048));
         assert_eq!(transcript_cut(&long), Some(format!("{}\n<truncated 100 bytes>\n{}", "a".repeat(2048), "z".repeat(2048))));
+    }
+
+    /// agy's harness runs an agent only under a parent on it.
+    #[test]
+    fn harness_agents_only_under_a_harness_parent() {
+        let ag = api::Provider::Antigravity;
+        let gemini = "antigravity/gemini-3.8-flash";
+        let oak_parent = Conversation { provider: Some(ag), model: "antigravity/claude-opus-4-6".into(), ..Default::default() };
+        let agy_parent = Conversation { provider: Some(ag), model: gemini.into(), ..Default::default() };
+        assert!(refuses_sub(&oak_parent, ag, gemini).is_some());
+        assert!(refuses_sub(&oak_parent, ag, "antigravity/claude-opus-4-6").is_none());
+        assert!(refuses_sub(&agy_parent, ag, gemini).is_none());
+        // An agent of Oak's (role Main) can't switch to it; agy's own can.
+        let oak_agent = Conversation { parent: Some("p".into()), ..Default::default() };
+        assert!(refuses_model(&oak_agent, ag, gemini).is_some());
+        let mut agy_agent = Conversation { parent: Some("p".into()), ..Default::default() };
+        agy_agent.agy.role = Role::SwarmWorker { name: "w".into() };
+        assert!(refuses_model(&agy_agent, ag, gemini).is_none());
+        // The user's own conversation is no agent: anything goes.
+        assert!(refuses_model(&Conversation::default(), ag, gemini).is_none());
     }
 
     #[test]

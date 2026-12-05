@@ -834,6 +834,7 @@ impl Worker {
             chat_refuses_provider(c.chat, c.provider())
                 .or_else(|| code_mode_refuses_provider(c.code_mode, c.provider()))
                 .or_else(|| mix_refuses_provider(c.mix.is_some(), c.provider()))
+                .or_else(|| super::agy::refuses_model(&c, c.provider(), &c.model))
         } {
             return Reply::Failed(why);
         }

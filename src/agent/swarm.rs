@@ -410,6 +410,9 @@ impl Worker {
         if crate::provided::serves(&model) || matches!(provider, api::Provider::Freebuff | api::Provider::Local | api::Provider::Plugin) {
             return Err(format!("{model} can't run a swarm member: pick another (SWARM action=models)."));
         }
+        if super::agy::harness_model(provider, &model) {
+            return Err(format!("{model} runs on Antigravity's own harness, which a member of Oak's swarm can't run on: pick another (SWARM action=models)."));
+        }
         let effort = effort_for(&model, &effort.unwrap_or(my_effort));
         let coord = find_session(&seat.swarm).ok_or("The coordinator isn't running.")?;
         let sw = board::get(&seat.swarm);
@@ -491,6 +494,9 @@ impl Worker {
             && (crate::provided::serves(m) || matches!(api::Provider::of(m), api::Provider::Freebuff | api::Provider::Local))
         {
             return Err(format!("{m} can't run a swarm member: pick another (SWARM action=models)."));
+        }
+        if let Some(m) = model.as_ref().filter(|m| super::agy::harness_model(api::Provider::of(m), m)) {
+            return Err(format!("{m} runs on Antigravity's own harness, which a member of Oak's swarm can't run on: pick another (SWARM action=models)."));
         }
         let s = find_session(&member.conv).ok_or(format!("@{target} isn't running."))?;
         let now = s.conv.lock().unwrap().model.clone();

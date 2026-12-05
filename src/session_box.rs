@@ -223,6 +223,9 @@ impl SessionInfo {
             info.models
                 .retain(|m| agent::code_mode_refuses_provider(true, m.provider).is_none());
         }
+        // An agent Oak's harness started can't go on agy's.
+        info.models
+            .retain(|m| agent::agy::refuses_model(&c, m.provider, &m.id).is_none());
         if chat {
             // It switches to none of what it can't use.
             info.folder_path = None;

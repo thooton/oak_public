@@ -527,7 +527,11 @@ can't read.
   with its compaction prompt, keeping nothing verbatim, and the summary goes first as agy's
   `<CONTEXT_SUMMARY>`. Each conversation keeps agy's transcript
   (`brain/<conv>/.system_generated/logs/transcript.jsonl` and `transcript_full.jsonl`). The
-  other providers, and Antigravity's Claude and GPT-OSS models, never see any of it.
+  other providers, and Antigravity's Claude and GPT-OSS models, never see any of it. An agent
+  runs on agy's harness only under a parent on it (agy's subagents, workflow agents and swarm
+  workers): AGENT new and set, Oak's swarm (add, model), a subagent's session box and its
+  requests refuse Antigravity's Gemini models for an agent Oak's harness started
+  (`agy::refuses_sub`, `agy::refuses_model`).
 - Quick keeps a conversation itself (its thread on Quick's server), so a request sends only its
   newest user turn. A conversation that other providers' models worked on since Quick's own last
   reply sends what it missed too, as `<conversation_so_far>` in that message (`agent::unseen_by`,

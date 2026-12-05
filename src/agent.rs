@@ -2028,9 +2028,10 @@ impl Worker {
             let refused = match &cmd {
                 Command::Goal(..) => c.chat,
                 Command::Swarm(_) => swarm::refuses(&c).is_some(),
-                Command::Model(p, _) => chat_refuses_provider(c.chat, *p)
+                Command::Model(p, m) => chat_refuses_provider(c.chat, *p)
                     .or_else(|| code_mode_refuses_provider(c.code_mode, *p))
                     .or_else(|| mix_refuses_provider(c.mix.is_some(), *p))
+                    .or_else(|| agy::refuses_model(&c, *p, m))
                     .is_some(),
                 Command::Effort(_) => false,
             };
