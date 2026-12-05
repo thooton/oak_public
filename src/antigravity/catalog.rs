@@ -610,7 +610,7 @@ pub(crate) fn is_usable_runtime_model_id(id: &str) -> bool {
     !lower.starts_with("model_") && !lower.starts_with("chat_") && !lower.starts_with("tab_") && !lower.contains("image")
 }
 
-fn is_selectable_runtime_model(id: &str, info: &Value) -> bool {
+pub(crate) fn is_selectable_runtime_model(id: &str, info: &Value) -> bool {
     if !is_usable_runtime_model_id(id) {
         return false;
     }
@@ -1039,7 +1039,7 @@ pub(crate) fn build_catalog(
 }
 
 /// Fetches and merges `v1internal:fetchAvailableModels` across all candidate endpoints.
-fn fetch_available_models_raw(token: &str, project_id: &str) -> Result<(serde_json::Map<String, Value>, Option<Value>), String> {
+pub(crate) fn fetch_available_models_raw(token: &str, project_id: &str) -> Result<(serde_json::Map<String, Value>, Option<Value>), String> {
     let mut merged = serde_json::Map::new();
     let mut sorts: Vec<Value> = Vec::new();
     let mut any_ok = false;

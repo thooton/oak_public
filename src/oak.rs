@@ -254,6 +254,19 @@ pub struct Request {
     /// Where the session sits among the user's agents, for a provider that
     /// isn't sent Oak's system prompt (Quick's briefing says it instead).
     pub seat: Seat,
+    /// For Antigravity's harness (`antigravity::agy`): the agent's agy
+    /// conversation, its root's, and for a subagent its parent's and its
+    /// type, as agy labels them.
+    pub agy: Option<AgyIds>,
+}
+
+/// An agent's ids in agy's terms (`Request::agy`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AgyIds {
+    pub conv: String,
+    pub root: String,
+    pub parent: Option<String>,
+    pub subagent_type: Option<String>,
 }
 
 /// Where a session sits among the user's agents (`Request::seat`).

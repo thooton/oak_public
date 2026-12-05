@@ -491,24 +491,43 @@ can't read.
   answered with what was wrong; any other command runs in the shell as before. Oak calls another
   model made (TASK, NOTE, …) go to Freebuff as such commands (`call_line`), so it never sees a tool
   it wasn't given. LOAD tells Freebuff to call a kit's tool the same way.
-- Antigravity's Gemini models get Antigravity's own tools (`src/antigravity/native.rs`), since
-  they work better with the tools they were trained on: read_file, write_file, edit_file,
-  run_command, manage_task, search_web and ask_question, declared as the Antigravity CLI declares
-  them (`assets/antigravity-tools.json`, from agy 1.5.22's own request, less artifacts, its sandbox,
-  byte offsets and task input), in place of READ, WRITE, EDIT, EXECUTE, TASK, SEARCH and ASK, each
-  only when the Oak tool it stands in for is in the request. Oak's other tools stay as they are,
-  and the system prompt and their descriptions name the native tools where they named Oak's
-  (`native::system`, whole words, so TASK_NEW or README stay). A native call streams in as the Oak
-  call that does the same (`native::to_oak`: run_command as EXECUTE, its WaitMsBeforeAsync in
-  seconds, or as TASK new when IsDaemon; manage_task's status and kill as TASK output and delete;
-  edit_file replacing every occurrence), shown under the name the model called, with the native
-  call in its input (`antigravity::NATIVE_KEY`) so the history goes back exactly as it was made and
-  its results are worded as Antigravity words them (`native::response`: "Showing lines 1-3 of 3",
-  "Command exited with code 0.", "Made 1 replacement in …", "Encountered error in tool execution:
-  …"). write_file refuses an existing file without Overwrite and appends with Append, and several
-  edit_file Edits are checked before any is made (`native::run`). Oak calls another model made go
-  to Gemini as the native calls that do the same (`native::to_native`); the other providers, and
-  Antigravity's Claude and GPT-OSS models (which keep Oak's tools), never see the native call.
+- Antigravity's Gemini models run on the Antigravity CLI's (agy's) own harness, request for request
+  token-identical to what agy 1.5.23 sends (the models are tuned on it), with none of Oak's own
+  (`agent::agy::on`: Gemini on Antigravity, not chat, code or mix mode). `Worker::agy_request` (in
+  `src/agent/agy.rs`) builds the request in place of Oak's: agy's system prompt for the
+  conversation's role (`antigravity::agy::system_prompt`, from `assets/antigravity/prompts/`: the
+  user's agent, a subagent of each type (self, research, image-generator, a custom one), a workflow's
+  agent, a swarm's coordinator or worker), with agy's skills (`assets/antigravity/skills/`, written
+  out under Antigravity's app folder so the paths it gives are real), the folder's rules
+  (GEMINI.md and AGENTS.md, root first), OS, workspace and conversation ids, and agy's tools for the
+  role (`assets/antigravity/tools*.json`, untrimmed, sandbox and artifact parameters included). No
+  memory, notes, instruction files, prefix, Oak tools or cleared output. The user's text goes
+  wrapped as agy's `<USER_REQUEST>` (with its time, and the model when the user switched), Oak's
+  own notices are left out, and agy's notices go as its `<SYSTEM_MESSAGE>` turns; one that comes
+  while calls run, or wakes a turn that ended on its call (swarm_wait), joins the last result, as
+  agy's. `wire::agy_body` labels the request as agy does (cascade, root, parent and trajectory ids,
+  step index, request id, model enum, subagent type) and xhigh sends its thinking level and its
+  tools' schema types as numbers. Each call is answered by `Worker::agy_call` as agy answers it
+  (stamped "Created At"/"Completed At", long output cut to its head and tail with the whole in
+  `brain/<conv>/.system_generated/steps/<step>/output.txt`, errors as "Encountered error in tool
+  execution: …"): read_file, write_file, edit_file, run_command (backgrounded as task
+  `<conv>/task-<step>` after WaitMsBeforeAsync, with its log, and a `<SYSTEM_MESSAGE>` when it
+  finishes), manage_task, update_steps, schedule (durations and cron), ask_question, search_web
+  and generate_image (`antigravity::side`, Antigravity's own side calls), define_subagent,
+  invoke_subagent and manage_subagents (subagents run as Oak agents, each in its conversation;
+  the parent hears agy's idle notice when one ends its turn, or its send_message), run_workflow
+  (the script runs under `assets/antigravity/workflow.py`, which gives it agy's `agent`,
+  `parallel`, `pipeline`, `phase`, `log` and `trajectory` and asks Oak for each agent's run; each
+  is a workflow agent whose finish call, checked against the script's schema, is its result), and
+  the swarm tools (swarm, post_message, read_board, swarm_wait, on Oak's board, worded as agy's;
+  /swarm goes to the model as typed, as agy's skill expects). A call another model made goes to
+  Gemini as the agy call that does the same (`native::to_native`), and one Gemini made shows as
+  the Oak tool it stands for (`native::to_oak`). /goal sets agy's goal: each turn that ends without
+  GOAL_COMPLETE or GOAL_CANCELLED gets agy's continuation. Summaries are agy's checkpoint request
+  with its compaction prompt, keeping nothing verbatim, and the summary goes first as agy's
+  `<CONTEXT_SUMMARY>`. Each conversation keeps agy's transcript
+  (`brain/<conv>/.system_generated/logs/transcript.jsonl` and `transcript_full.jsonl`). The
+  other providers, and Antigravity's Claude and GPT-OSS models, never see any of it.
 - Quick keeps a conversation itself (its thread on Quick's server), so a request sends only its
   newest user turn. A conversation that other providers' models worked on since Quick's own last
   reply sends what it missed too, as `<conversation_so_far>` in that message (`agent::unseen_by`,

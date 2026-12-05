@@ -3327,13 +3327,14 @@ fn the_prefix_only_grows_where_system_messages_cant_go() {
 fn the_prefix_only_grows_on_antigravity() {
     let conv = Conversation {
         provider: Some(crate::providers::Kind::Antigravity),
-        model: "antigravity/gemini-3.8-flash".into(),
+        // (Not Gemini: it runs on agy's harness, which has no prefix of Oak's.)
+        model: "antigravity/claude-opus-4-6".into(),
         ..Default::default()
     };
     prefix_only_grows(
         "prefix-antigravity",
         conv,
-        "antigravity/gemini-3.1-pro",
+        "antigravity/claude-opus-5-5",
         antigravity_sent,
     );
 }

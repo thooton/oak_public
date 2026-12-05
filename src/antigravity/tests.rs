@@ -106,7 +106,8 @@ fn request_conversion_system_cap_schemas_and_signatures() {
         }
     });
 
-    // 1. Gemini 3.8 Flash: long system prompt inlined, parametersJsonSchema used, signed tool_call kept.
+    // 1. Gemini 3.8 Flash, on agy's harness (`wire::agy_body`): the system
+    // prompt in systemInstruction as agy sends it, signed tool_call kept.
     let req = Request {
         provider: Kind::Antigravity,
         model: "antigravity/gemini-3.8-flash".into(),
@@ -133,36 +134,32 @@ fn request_conversion_system_cap_schemas_and_signatures() {
     assert_eq!(body["model"], "gemini-3.8-flash-high");
     assert_eq!(body["requestType"], "agent");
     assert_eq!(body["userAgent"], "antigravity");
-    // System prompt > 126 chars must be inlined into contents[0], not systemInstruction.
-    assert!(body["request"].get("systemInstruction").is_none());
+    assert_eq!(body["request"]["systemInstruction"], json!({"role": "user", "parts": [{"text": long_sys}]}));
     let contents = body["request"]["contents"].as_array().unwrap();
-    assert_eq!(contents[0]["parts"][0]["text"].as_str().unwrap(), long_sys.trim());
-    assert_eq!(contents[0]["parts"][1]["text"], "hello");
-    // Signed thought & tool call preserved.
-    assert_eq!(contents[1]["parts"][0]["thought"], true);
+    assert_eq!(contents[0]["parts"], json!([{"text": "hello"}]));
+    // The signed tool call kept (agy sends a call's step without its
+    // thought). Gemini gets Antigravity's own tools (`native`): Oak's READ
+    // call goes back as read_file, answered as Antigravity answers it.
+    assert_eq!(contents[1]["parts"].as_array().unwrap().len(), 1);
+    assert_eq!(contents[1]["parts"][0]["functionCall"]["name"], "read_file");
+    assert_eq!(contents[1]["parts"][0]["functionCall"]["args"], json!({"Path": "a.rs"}));
     assert_eq!(contents[1]["parts"][0]["thoughtSignature"], valid_sig);
-    // Gemini gets Antigravity's own tools (`native`): Oak's READ call goes
-    // back as read_file, answered as Antigravity answers it.
-    assert_eq!(contents[1]["parts"][1]["functionCall"]["name"], "read_file");
-    assert_eq!(contents[1]["parts"][1]["functionCall"]["args"], json!({"Path": "a.rs"}));
-    assert_eq!(contents[1]["parts"][1]["thoughtSignature"], valid_sig);
     assert_eq!(contents[2]["parts"][0]["functionResponse"]["name"], "read_file");
     assert_eq!(contents[2]["parts"][0]["functionResponse"]["response"]["output"], "fn main() {}");
     let decls = &body["request"]["tools"][0]["functionDeclarations"];
-    assert_eq!(decls[0]["name"], "read_file");
-    assert_eq!(decls[0]["parameters"]["properties"]["Path"]["type"], "STRING");
-    // Oak's other tools use parametersJsonSchema with $ref resolved and $schema/$defs stripped.
+    // The tools go as the request has them (`Worker::agy_request` gives
+    // agy's own); Oak's use parametersJsonSchema with $ref resolved and
+    // $schema/$defs stripped.
+    assert_eq!(decls[0]["name"], "READ");
     let decl = &decls[1];
     assert_eq!(decl["name"], "FIND");
     assert!(decl.get("parametersJsonSchema").is_some());
     assert!(decl["parametersJsonSchema"].get("$schema").is_none());
     assert!(decl["parametersJsonSchema"].get("$defs").is_none());
     assert_eq!(decl["parametersJsonSchema"]["properties"]["path"]["description"], "File path");
-    // maxOutputTokens clamped to 65536.
-    assert_eq!(body["request"]["generationConfig"]["maxOutputTokens"], 65_536);
-    assert_eq!(body["request"]["labels"]["model_enum"], "MODEL_PLACEHOLDER_M318");
     assert_eq!(body["request"]["labels"]["used_claude"], "false");
-    assert!(body["request"]["labels"].get("last_execution_id").is_some());
+    // (One user request so far: no execution id yet, as agy's first.)
+    assert!(body["request"]["labels"].get("last_execution_id").is_none());
 
     // 2. Another model's calls on Gemini 3+ (after a switch): real function
     // calls, the first of the step with Google's stand-in signature, and
@@ -361,4 +358,132 @@ fn quota_parsing_and_429_classification() {
     assert!(wire::is_generic_resource_exhausted(generic_429));
     assert!(wire::is_capacity_failure(429, generic_429));
     assert!(wire::is_capacity_failure(503, "No capacity available"));
+}
+
+/// Compares the main prompt Oak builds with one agy sent (a capture in the
+/// scratchpad; run by hand: `cargo test agy_prompt_matches_capture -- --ignored`).
+#[test]
+#[ignore]
+fn agy_prompt_matches_capture() {
+    let dir = std::env::var("AGY_CAPTURE").unwrap();
+    let want = std::fs::read_to_string(std::env::var("AGY_SYSTEM").unwrap_or(format!("{dir}/main2_system.txt"))).unwrap();
+    let conv = regex_conv(&want);
+    let got = super::agy::system_prompt(&super::agy::Role::Main, std::path::Path::new(&std::env::var("AGY_FOLDER").unwrap_or(format!("{dir}/ws"))), &conv);
+    std::fs::write(format!("{dir}/oak_main_system.txt"), &got).unwrap();
+    assert!(got == want, "differs: diff (AGY_SYSTEM) {dir}/oak_main_system.txt");
+}
+
+#[cfg(test)]
+fn regex_conv(t: &str) -> String {
+    let i = t.find("Conversation ID: ").unwrap() + "Conversation ID: ".len();
+    t[i..i + 36].to_string()
+}
+
+/// Compares the system prompt and tools Oak builds for each role with what
+/// agy sent (`AGY_MANIFEST`: a JSON list of `{req, role, folder}`, `req` a
+/// captured request body; run by hand with `-- --ignored`).
+#[test]
+#[ignore]
+fn agy_roles_match_captures() {
+    let manifest: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(std::env::var("AGY_MANIFEST").unwrap()).unwrap()).unwrap();
+    let mut bad = vec![];
+    for m in manifest {
+        let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(m["req"].as_str().unwrap()).unwrap()).unwrap();
+        let role: super::agy::Role = serde_json::from_value(m["role"].clone()).unwrap();
+        let conv = req["request"]["labels"]["cascade_id"].as_str().unwrap();
+        let want = req["request"]["systemInstruction"]["parts"][0]["text"].as_str().unwrap();
+        let got = super::agy::system_prompt(&role, std::path::Path::new(m["folder"].as_str().unwrap()), conv);
+        let name = m["req"].as_str().unwrap();
+        if got != want {
+            std::fs::write(format!("{name}.want.txt"), want).unwrap();
+            std::fs::write(format!("{name}.got.txt"), &got).unwrap();
+            bad.push(format!("{name}: system"));
+        }
+        let mut tools = serde_json::Value::Array(super::agy::declarations(&role));
+        let want_tools = &req["request"]["tools"][0]["functionDeclarations"];
+        // (xhigh's requests have their enums as numbers.)
+        if want_tools[0]["parameters"]["type"].is_number() {
+            super::wire::enum_numbers(&mut tools);
+        }
+        if &tools != want_tools {
+            std::fs::write(format!("{name}.tools.want.json"), serde_json::to_string_pretty(want_tools).unwrap()).unwrap();
+            std::fs::write(format!("{name}.tools.got.json"), serde_json::to_string_pretty(&tools).unwrap()).unwrap();
+            bad.push(format!("{name}: tools"));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// agy's turns, rebuilt from Oak messages made of a capture's (`AGY_RT`: a
+/// folder of `{messages, contents}` files; run by hand with `-- --ignored`).
+#[test]
+#[ignore]
+fn agy_contents_match_captures() {
+    let dir = std::env::var("AGY_RT").unwrap();
+    let mut bad = vec![];
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let got = serde_json::Value::Array(super::agy_contents(v["messages"].as_array().unwrap(), "gemini-4-neon"));
+        if got != v["contents"] {
+            std::fs::write(p.with_extension("got"), serde_json::to_string_pretty(&got).unwrap()).unwrap();
+            std::fs::write(p.with_extension("want"), serde_json::to_string_pretty(&v["contents"]).unwrap()).unwrap();
+            bad.push(p.display().to_string());
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// The user turns and stop hook message Oak words as agy does, against a
+/// capture's (`AGY_CAPTURE`; run by hand with `-- --ignored`).
+#[test]
+#[ignore]
+fn agy_user_turns_match_captures() {
+    let dir = std::env::var("AGY_CAPTURE").unwrap();
+    let at = |t: &str| chrono::DateTime::parse_from_rfc3339(t).unwrap().timestamp_millis();
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/caps-goal2/req157.json")).unwrap()).unwrap();
+    let c = &req["request"]["contents"];
+    let goal = "Test of the goal system. The first time you reply, reply only with the word step and do NOT include any completion marker. When the system then prompts you to continue, create done.txt containing ok and then include the completion marker.";
+    let first = super::agy::user_request(&format!("/goal {goal}"), at("2026-12-03T21:43:49-07:00"), Some((None, "Gemini 4 Neon (High)")));
+    assert_eq!(first, c[0]["parts"][0]["text"].as_str().unwrap());
+    assert_eq!(super::agy::goal_continue(goal, 1, 3_400), c[2]["parts"][0]["text"].as_str().unwrap());
+    let want = std::fs::read_to_string(format!("{dir}/swarm_slash_user.txt")).unwrap();
+    let text = want.split("\n</USER_REQUEST>").next().unwrap().trim_start_matches("<USER_REQUEST>\n");
+    let i = want.find("The current local time is: ").unwrap() + "The current local time is: ".len();
+    let time = &want[i..i + 25];
+    let model = want.find("from None to ").map(|i| want[i + 13..].split(". No need").next().unwrap().to_string());
+    let got = super::agy::user_request(text, at(time), model.as_deref().map(|m| (None, m)));
+    if got != want {
+        std::fs::write(format!("{dir}/swarm_slash_user.got.txt"), &got).unwrap();
+        panic!("swarm: diff {dir}/swarm_slash_user.txt {dir}/swarm_slash_user.got.txt");
+    }
+}
+
+#[test]
+fn agy_finish_schema_checks_and_converts() {
+    let schema = json!({"type": "object", "properties": {"n": {"type": "integer"}, "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}}, "required": ["n"]});
+    assert!(super::agy::check_schema(&json!({"n": 3, "tags": ["a"]}), &schema, "").is_ok());
+    assert_eq!(super::agy::check_schema(&json!({"tags": []}), &schema, ""), Err("result is missing required property \"n\"".into()));
+    assert_eq!(super::agy::check_schema(&json!({"n": 1.5}), &schema, ""), Err("result.n is not of type integer".into()));
+    assert!(super::agy::check_schema(&json!({"n": 1, "tags": ["c"]}), &schema, "").unwrap_err().starts_with("result.tags[0] must be one of"));
+    assert_eq!(
+        super::agy::gemini_schema(&schema),
+        json!({"type": "OBJECT", "properties": {"n": {"type": "INTEGER"}, "tags": {"type": "ARRAY", "items": {"type": "STRING", "enum": ["a", "b"]}}}, "required": ["n"]})
+    );
+}
+
+#[test]
+fn agy_wake_after_parked_call_joins_its_result() {
+    let sys = "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[board] x\n</SYSTEM_MESSAGE>";
+    let msgs = vec![
+        json!({"role": "assistant", "content": [{"type": "tool_call", "id": "c1", "name": "swarm_wait", "input": {"since": 2}}]}),
+        json!({"role": "user", "content": [{"type": "tool_result", "call_id": "c1", "content": "Waiting."}]}),
+        json!({"role": "user", "content": [{"type": "text", "text": sys}]}),
+    ];
+    let got = wire::agy_contents(&msgs, "antigravity/gemini-4-neon");
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[1]["parts"][0]["functionResponse"]["response"]["output"], json!(format!("Waiting.\n\n{sys}")));
 }

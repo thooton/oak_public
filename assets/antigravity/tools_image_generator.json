@@ -1,0 +1,127 @@
+[
+ {
+  "name": "generate_image",
+  "description": "Generate an image, or edit existing images, from a text prompt.",
+  "parameters": {
+   "type": "OBJECT",
+   "properties": {
+    "AspectRatio": {
+     "type": "STRING",
+     "description": "Defaults to 1:1.",
+     "enum": [
+      "1:1",
+      "2:3",
+      "3:2",
+      "3:4",
+      "4:3",
+      "9:16",
+      "16:9"
+     ]
+    },
+    "ImageName": {
+     "type": "STRING",
+     "description": "Short descriptive name for the saved file.",
+     "minLength": "1"
+    },
+    "ImagePaths": {
+     "type": "ARRAY",
+     "description": "Images to edit, combine, or use as references.",
+     "items": {
+      "type": "STRING"
+     },
+     "maxItems": "3"
+    },
+    "Prompt": {
+     "type": "STRING",
+     "description": "What the image should depict, or how to edit the given images.",
+     "minLength": "1"
+    }
+   },
+   "required": [
+    "Prompt",
+    "ImageName"
+   ]
+  }
+ },
+ {
+  "name": "read_file",
+  "description": "Read the contents of a text, image, pdf, video, or audio file. Each read returns at most 800 lines or 46080 bytes.",
+  "parameters": {
+   "type": "OBJECT",
+   "properties": {
+    "ByteOffset": {
+     "type": "INTEGER",
+     "description": "Byte offset into the line range. Use to continue reading when content is truncated by the byte limit."
+    },
+    "EndLine": {
+     "type": "INTEGER",
+     "description": "End line to read (inclusive). Omit to read until the end of the file, within the per-read limits."
+    },
+    "Path": {
+     "type": "STRING",
+     "description": "The absolute path of the file to read."
+    },
+    "StartLine": {
+     "type": "INTEGER",
+     "description": "Start line to read (inclusive). Omit to read from the beginning of the file."
+    }
+   },
+   "required": [
+    "Path"
+   ]
+  }
+ },
+ {
+  "name": "send_message",
+  "description": "Send a message to another agent (parent, subagent, or peer). Not a channel to the user.",
+  "parameters": {
+   "type": "OBJECT",
+   "properties": {
+    "Message": {
+     "type": "STRING",
+     "description": "Content of the message.",
+     "minLength": "1"
+    },
+    "Recipient": {
+     "type": "STRING",
+     "description": "Conversation ID of the agent to message.",
+     "minLength": "1"
+    }
+   },
+   "required": [
+    "Recipient",
+    "Message"
+   ]
+  }
+ },
+ {
+  "name": "manage_task",
+  "description": "Manage the background tasks of this conversation: 'list' the running tasks, check a task's 'status' and recent log output, 'send_input' to a running task, or 'kill' one. Refer to tasks by the TaskId that 'list' reports; keep task references human-readable when talking to the user.",
+  "parameters": {
+   "type": "OBJECT",
+   "properties": {
+    "Action": {
+     "type": "STRING",
+     "description": "'list' reports the running tasks; the other actions operate on the task named in TaskId.",
+     "enum": [
+      "list",
+      "kill",
+      "status",
+      "send_input"
+     ]
+    },
+    "Input": {
+     "type": "STRING",
+     "description": "Input to deliver to the task. Required for 'send_input'."
+    },
+    "TaskId": {
+     "type": "STRING",
+     "description": "Task to manage, as reported by 'list'. Required for 'kill', 'status' and 'send_input'."
+    }
+   },
+   "required": [
+    "Action"
+   ]
+  }
+ }
+]

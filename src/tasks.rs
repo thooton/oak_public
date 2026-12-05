@@ -158,9 +158,10 @@ struct Files {
 }
 
 impl Files {
+    /// (Not a log of Antigravity's, `Opts::log`, which its conversation keeps.)
     fn remove(&self) {
         for f in [&self.log, &self.exit, &self.script] {
-            if !f.as_os_str().is_empty() {
+            if !f.as_os_str().is_empty() && !f.components().any(|c| c.as_os_str() == ".system_generated") {
                 let _ = std::fs::remove_file(f);
             }
         }
@@ -208,6 +209,8 @@ pub struct Proc {
     /// The reader has all of the output (signalled on `drained_cv`).
     drained: Mutex<bool>,
     drained_cv: Condvar,
+    /// A pipe to its stdin, when it started with one (`Opts::stdin`).
+    stdin: Mutex<Option<std::process::ChildStdin>>,
 }
 
 /// Closing the job kills what is left of the command's process tree (not
@@ -293,6 +296,21 @@ fn bash_path(p: &Path) -> String {
 }
 
 pub fn spawn(command: &str, cwd: &Path) -> Result<Arc<Proc>, String> {
+    spawn_with(command, cwd, Opts::default())
+}
+
+/// What else a command may start with (Antigravity's run_command,
+/// `agent::agy`): more environment, its output in a file of its own (kept),
+/// and a pipe to its stdin (`Proc::send_input`).
+#[derive(Default)]
+pub struct Opts {
+    pub env: Vec<(String, String)>,
+    pub log: Option<PathBuf>,
+    pub stdin: bool,
+}
+
+/// `spawn`, with `opts`.
+pub fn spawn_with(command: &str, cwd: &Path, opts: Opts) -> Result<Arc<Proc>, String> {
     // The command goes to bash as a script file, not as `bash -c <command>`:
     // Windows passes arguments as one command-line string that each program
     // splits itself, and MSYS splits it differently from how Rust quotes it,
@@ -304,7 +322,16 @@ pub fn spawn(command: &str, cwd: &Path) -> Result<Arc<Proc>, String> {
     let n = SCRIPTS.fetch_add(1, Ordering::SeqCst);
     let name = format!("oak-cmd-{}-{n}", run_stamp());
     let out_dir = output_dir();
-    let files = Files { log: out_dir.join(format!("{name}.log")), exit: out_dir.join(format!("{name}.exit")), script: crate::temp_dir().join(format!("{name}.sh")) };
+    let log_file = match opts.log {
+        Some(l) => {
+            if let Some(d) = l.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            l
+        }
+        None => out_dir.join(format!("{name}.log")),
+    };
+    let files = Files { log: log_file, exit: out_dir.join(format!("{name}.exit")), script: crate::temp_dir().join(format!("{name}.sh")) };
     std::fs::write(&files.script, format!("trap 'echo $? > \"$OAK_EXIT_FILE\"' EXIT\n{command}\n"))
         .map_err(|e| format!("Couldn't write the command to {}: {e}", files.script.display()))?;
     // The output goes to a file, not a pipe: a task left running when Oak
@@ -321,22 +348,24 @@ pub fn spawn(command: &str, cwd: &Path) -> Result<Arc<Proc>, String> {
         }
     };
     let started_ms = now_ms();
-    let child = bash(&[&bash_path(&files.script)])
-        .current_dir(cwd)
+    let mut cmd = bash(&[&bash_path(&files.script)]);
+    cmd.current_dir(cwd)
         .env("TERM", "dumb")
         .env("PAGER", "cat")
         .env("GIT_PAGER", "cat")
         .env("OAK_EXIT_FILE", bash_path(&files.exit))
         // `"$OAK" --window ...` drives GUI apps on a hidden desktop (Windows).
         .env("OAK", std::env::current_exe().map(|p| bash_path(&p)).unwrap_or_default())
-        .stdin(Stdio::null())
+        .envs(opts.env.iter().map(|(k, v)| (k, v)))
+        .stdin(if opts.stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::from(out))
-        .stderr(Stdio::from(err))
-        .spawn()
-        .map_err(|e| {
-            files.remove();
-            no_bash(e)
-        })?;
+        .stderr(Stdio::from(err));
+    #[allow(unused_mut)]
+    let mut child = cmd.spawn().map_err(|e| {
+        files.remove();
+        no_bash(e)
+    })?;
+    let stdin = child.stdin.take();
     #[cfg(windows)]
     let job_name = format!("Local\\oak-task-{name}");
     #[cfg(windows)]
@@ -369,6 +398,7 @@ pub fn spawn(command: &str, cwd: &Path) -> Result<Arc<Proc>, String> {
         held: AtomicUsize::new(0),
         #[cfg(unix)]
         owned: true,
+        stdin: Mutex::new(stdin),
         exited: AtomicBool::new(false),
         drained: Mutex::new(false),
         drained_cv: Condvar::new(),
@@ -494,6 +524,19 @@ fn exit_code(pid: u32) -> i32 {
 }
 
 impl Proc {
+    /// Writes `input` to its stdin (`Opts::stdin`).
+    pub fn send_input(&self, input: &str) -> Result<(), String> {
+        use std::io::Write;
+        let mut s = self.stdin.lock().unwrap();
+        let pipe = s.as_mut().ok_or("the task takes no input")?;
+        pipe.write_all(input.as_bytes()).and_then(|_| pipe.flush()).map_err(|e| e.to_string())
+    }
+
+    /// Its output as written, every byte (from its log file).
+    pub fn raw_output(&self) -> Vec<u8> {
+        std::fs::read(&self.files.log).unwrap_or_default()
+    }
+
     pub fn exit(&self) -> Option<i32> {
         self.state.lock().unwrap().exit
     }
@@ -978,6 +1021,7 @@ fn revive(r: &Record, closed_ms: i64) -> Arc<Proc> {
         exited: AtomicBool::new(running.is_none()),
         drained: Mutex::new(running.is_none()),
         drained_cv: Condvar::new(),
+        stdin: Mutex::new(None),
     });
     let Some(running) = running else {
         let _ = std::fs::remove_file(&r.files.script);

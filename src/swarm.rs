@@ -63,6 +63,9 @@ pub struct Roster {
     /// someone else has.
     #[serde(default)]
     pub stall_at: u64,
+    /// The posts that are briefs (agy's swarm, which marks them so).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub briefs: Vec<u64>,
 }
 
 /// A swarm: its roster and its board.

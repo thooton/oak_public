@@ -403,6 +403,10 @@ impl Worker {
     /// and the transcript length and summary cut it used.
     pub(super) fn request_body(&self) -> (oak::Request, usize, usize) {
         let mut c = self.conv.lock().unwrap();
+        // A Gemini model through Antigravity: as agy asks it (`agy`).
+        if super::agy::on(&c) {
+            return self.agy_request(&mut c);
+        }
         let now = api::now_ms();
         let start = c.memory.is_none();
         let marks_before = c.marks.len();

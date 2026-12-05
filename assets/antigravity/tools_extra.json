@@ -1,0 +1,61 @@
+{
+ "generate_image": {
+  "name": "generate_image",
+  "description": "Generate an image, or edit existing images, from a text prompt.",
+  "parameters": {
+   "type": "OBJECT",
+   "properties": {
+    "AspectRatio": {
+     "type": "STRING",
+     "description": "Defaults to 1:1.",
+     "enum": [
+      "1:1",
+      "2:3",
+      "3:2",
+      "3:4",
+      "4:3",
+      "9:16",
+      "16:9"
+     ]
+    },
+    "ImageName": {
+     "type": "STRING",
+     "description": "Short descriptive name for the saved file.",
+     "minLength": "1"
+    },
+    "ImagePaths": {
+     "type": "ARRAY",
+     "description": "Images to edit, combine, or use as references.",
+     "items": {
+      "type": "STRING"
+     },
+     "maxItems": "3"
+    },
+    "Prompt": {
+     "type": "STRING",
+     "description": "What the image should depict, or how to edit the given images.",
+     "minLength": "1"
+    }
+   },
+   "required": [
+    "Prompt",
+    "ImageName"
+   ]
+  }
+ },
+ "finish": {
+  "name": "finish",
+  "description": "End your task and return its result. Only call this once you are confident the task is complete and correct.",
+  "parameters": {
+   "type": "OBJECT",
+   "properties": {
+    "result": {
+     "type": "INTEGER"
+    }
+   },
+   "required": [
+    "result"
+   ]
+  }
+ }
+}

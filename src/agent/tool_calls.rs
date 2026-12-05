@@ -7,7 +7,7 @@ use super::*;
 use crate::tools::Head;
 
 impl Worker {
-    fn alloc_task_id(&self) -> u64 {
+    pub(super) fn alloc_task_id(&self) -> u64 {
         let mut c = self.conv.lock().unwrap();
         let id = c.next_task_id;
         c.next_task_id += 1;
@@ -140,7 +140,7 @@ impl Worker {
 
     /// Records that the model has seen task `id` finish (or be removed), and
     /// drops any notification about it that hasn't been sent yet.
-    fn mark_reported(&self, id: u64) {
+    pub(super) fn mark_reported(&self, id: u64) {
         let mut l = self.live.lock().unwrap();
         l.reported.insert(id);
         l.notes.retain(|(n, _)| *n != id);
@@ -178,7 +178,7 @@ impl Worker {
 
     /// Runs `f` on its own thread; the user can interrupt the wait for it.
     /// The bool is true when they did.
-    fn abandonable<T: Send + 'static>(
+    pub(super) fn abandonable<T: Send + 'static>(
         &self,
         what: &str,
         f: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -445,6 +445,10 @@ impl Worker {
         } else if let Some(e) = self.chat_refuses(name) {
             // First: a chat runs nothing else, whatever the call is.
             (e, true, false)
+        } else if call["input"].get(crate::antigravity::NATIVE_KEY).is_some() {
+            // A call Gemini made with one of Antigravity's tools: run as agy
+            // runs it (`agy`).
+            return self.agy_call(call);
         } else if call["name"] == "REPL" {
             return self.repl_call(call, stop);
         } else if let Some(e) = self.code_mode_refuses(call) {
@@ -1064,11 +1068,6 @@ impl Worker {
         }
         if let Some(e) = self.chat_refuses(name) {
             return (Err(e), false);
-        }
-        // A call Gemini made with Antigravity's own tool, where that does
-        // more than Oak's (`antigravity::run_native`).
-        if let Some(r) = crate::antigravity::run_native(&folder, name, input) {
-            return (r, false);
         }
         let id = input["id"].as_u64().unwrap_or(0);
         let result = match name {

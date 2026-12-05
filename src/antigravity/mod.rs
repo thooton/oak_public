@@ -18,9 +18,11 @@
 // with the stand-in signature Google documents for it, so Gemini 3 accepts
 // the history and the model reads it as its own.
 
+pub(crate) mod agy;
 mod auth;
 mod catalog;
-mod native;
+pub(crate) mod native;
+pub(crate) mod side;
 mod wire;
 
 pub(crate) use auth::room;
@@ -35,9 +37,14 @@ pub use catalog::{context_window, efforts, max_output, model_name, models, serve
 #[cfg(test)]
 pub(crate) use wire::request_body;
 pub use wire::{preamble, stream};
+pub(crate) use wire::agy_contents;
+
+/// The model id a request for Oak model `model` at `effort` goes to.
+pub(crate) fn runtime_model(model: &str, effort: &str) -> String {
+    catalog::request_model_id(model, Some(effort).filter(|e| !e.is_empty()))
+}
 /// The input key with the Antigravity call an Oak call came from (`native`).
 pub use native::KEY as NATIVE_KEY;
-pub(crate) use native::run as run_native;
 
 use crate::api;
 use sha2::{Digest, Sha256};
@@ -52,7 +59,7 @@ pub(crate) const ENDPOINT_FALLBACKS: [&str; 2] =
 
 /// User-Agent matching the official Antigravity CLI wire fingerprint so newer
 /// catalog entries (such as Gemini 4 Argon/Neon) are advertised.
-pub(crate) const DEFAULT_USER_AGENT: &str = "antigravity/cli/1.5.5 (aidev_client; os_type=linux; arch=amd64; cl=982146307; auth_method=consumer)";
+pub(crate) const DEFAULT_USER_AGENT: &str = "antigravity/cli/1.5.23 (aidev_client; os_type=linux; arch=amd64; cl=1035033525; auth_method=consumer)";
 
 /// Reads `ANTIGRAVITY_<name>` (or legacy `NOAGY_<name>`), trimming whitespace.
 pub(crate) fn env_var(name: &str) -> Option<String> {

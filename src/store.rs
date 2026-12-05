@@ -1086,6 +1086,10 @@ pub struct Conversation {
     /// at the next start, for what was left of its timeout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub task_waits: Vec<TaskWait>,
+    /// On a Gemini model through Antigravity: what agy's harness keeps
+    /// (`antigravity::agy`).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub agy: crate::antigravity::agy::State,
     /// The conversation was deleted (AGENT_DELETE): saving it does nothing,
     /// so its file isn't written again by a worker still winding down.
     #[serde(skip)]

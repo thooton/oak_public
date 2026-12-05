@@ -38,6 +38,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+pub(crate) mod agy;
 mod alerts;
 mod memory;
 pub(crate) mod prompt;
@@ -1944,13 +1945,18 @@ impl Worker {
     /// A subagent's turn ended: its final reply (or why it stopped) goes to
     /// the session that started it, unless that session stopped it.
     fn report_to_parent(&self) {
-        let c = self.conv.lock().unwrap();
+        let mut c = self.conv.lock().unwrap();
+        // agy's transcript has the turn's last reply too.
+        if agy::on(&c) {
+            agy::log_transcript(&mut c);
+        }
         // A swarm's members (and its coordinator) talk on the board: their
         // turns end without a report, and Oak's monitor looks for a stall.
         if let Some(seat) = c.swarm.clone() {
             drop(c);
             self.live.lock().unwrap().quiet_stop = false;
-            if !seat.killed && !self.deleted.load(Ordering::SeqCst) {
+            // (agy's swarm has no monitor of Oak's.)
+            if !seat.killed && !self.deleted.load(Ordering::SeqCst) && !agy::on(&self.conv.lock().unwrap()) {
                 swarm::after_turn(&seat.swarm, &self.ctx);
             }
             return;
@@ -1958,6 +1964,30 @@ impl Worker {
         let Some(parent) = c.parent.clone() else {
             return;
         };
+        // An agy subagent's parent hears it went idle, as agy tells it; a
+        // workflow's agent's run is over (its workflow reads its result).
+        if matches!(c.agy.role, crate::antigravity::agy::Role::Workflow { .. }) {
+            drop(c);
+            let mut c = self.conv.lock().unwrap();
+            c.agy.ended += 1;
+            c.save();
+            return;
+        }
+        if matches!(c.agy.role, crate::antigravity::agy::Role::Subagent { .. }) {
+            drop(c);
+            let quiet = std::mem::take(&mut self.live.lock().unwrap().quiet_stop);
+            let mut c = self.conv.lock().unwrap();
+            let note = agy::report_idle(&mut c);
+            c.save();
+            drop(c);
+            if !quiet && !self.reverting() && !self.deleted.load(Ordering::SeqCst)
+                && let Some((parent, text)) = note
+                && let Some(s) = find_session(&parent)
+            {
+                s.deliver(text);
+            }
+            return;
+        }
         let from = agent_label(c.agent_id, &c.title);
         let reply = reply_text(&c);
         drop(c);
@@ -3263,15 +3293,23 @@ fn apply_command(
     match cmd {
         Command::Goal(goal, endless) => {
             let cleared = goal.is_empty();
+            // On agy's harness: the goal as agy's /goal command (`agy`).
+            let on_agy = agy::on(c);
             let note = if cleared {
-                "The user cleared the goal: you no longer need to call GOAL.".to_string()
+                if on_agy { String::new() } else { "The user cleared the goal: you no longer need to call GOAL.".to_string() }
+            } else if on_agy {
+                c.agy.goal = Some(crate::antigravity::agy::Goal { text: goal.clone(), start_ms: api::now_ms(), continuations: 0 });
+                format!("/goal {goal}")
             } else {
                 goal_prompt(&goal, endless)
             };
+            if cleared {
+                c.agy.goal = None;
+            }
             // A cleared goal gives the model nothing to do: its note waits
             // for the next request. A new goal supersedes a waiting one.
             c.held.clear();
-            if cleared {
+            if cleared && !note.is_empty() {
                 c.held.push(note.clone());
             }
             // A local model has the goal's tools only while there is one
@@ -3324,6 +3362,12 @@ fn apply_command(
             }
             c.provider = Some(p);
             (None, None)
+        }
+        // On agy's harness, /swarm goes as typed: agy's prompt has the
+        // skill, and the swarm starts with its first worker (`agy`).
+        Command::Swarm(task) if agy::on(c) => {
+            let text = format!("/swarm {}", task.trim());
+            (Some(goal_block(&text)), Some((MarkKind::Swarm, task)))
         }
         Command::Swarm(task) => {
             let text = swarm::start(c, &task);
@@ -4008,6 +4052,9 @@ fn after_turn(c: &mut Conversation, interrupted: bool, now: i64) -> Option<Value
     if c.goal.is_empty() {
         return None;
     }
+    if agy::on(c) {
+        return agy::after_turn(c, interrupted, now);
+    }
     if c.goal_finished {
         let text = std::mem::take(&mut c.goal_justification);
         add_mark(c, MarkKind::GoalFinished, text, String::new(), now);
@@ -4294,6 +4341,9 @@ fn summary_request_for(
     n: usize,
     cut: usize,
 ) -> oak::Request {
+    if agy::on(c) {
+        return agy::summary_request(c, body, cut);
+    }
     let mut request = body.clone();
     request.messages = summary_messages(c, body.provider, n, cut);
     request.unseen.clear();
@@ -4347,6 +4397,8 @@ pub(crate) fn quick_keep(keep: u64, view: u64, counted: u64, ratio: Option<f64>,
 /// `keep` verbatim.
 fn plan_summary(c: &mut Conversation, n: usize, base: usize, total: u64, keep: u64) -> Option<Plan> {
     let cap = rolling::summary_cap(&c.model);
+    // agy's compaction keeps nothing verbatim.
+    let keep = if agy::on(c) { 0 } else { keep };
     plan_summary_within(c, n, base, total, keep, cap)
 }
 
