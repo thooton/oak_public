@@ -440,6 +440,15 @@ fn chat_from(text: &str) -> oak_sdk::chat::Chat {
 }
 
 impl HostApi for Oak {
+    unsafe extern "C" fn add_claude_usage_cutoff(five_hour: f32, weekly: f32) -> bool {
+        let Some(cutoff) = crate::api::UsageCutoff::new(five_hour, weekly) else { return false };
+        let mut added = false;
+        registering(|p| {
+            p.add_claude_usage_cutoff(cutoff);
+            added = true;
+        });
+        added
+    }
     // ---- parts
 
     unsafe extern "C" fn add_home_tab(part: *const OakHomeTab) {

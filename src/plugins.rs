@@ -602,12 +602,16 @@ fn apply(first: bool) -> Changes {
         all.absorb(r.parts.clone());
     }
     let old_vault = parts().vault.clone();
+    let cutoff_changed = all.claude_usage_cutoff.is_some() && all.claude_usage_cutoff != parts().claude_usage_cutoff;
     PARTS.store(Box::into_raw(Box::new(all)), Ordering::Release);
     crate::agent::prompt::add_roles(&parts().roles);
     clear_copies(st.copies.clone());
     drop(guard);
     *DISK.lock().unwrap() = None;
     if !first {
+        if cutoff_changed {
+            accounts::save_usage_cutoffs();
+        }
         if let Some(ctx) = CONTEXT.get() {
             for h in &new_hooks {
                 h.started(ctx);

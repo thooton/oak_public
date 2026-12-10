@@ -276,3 +276,49 @@ fn a_five_hour_reset_does_not_free_a_used_up_week() {
     assert_eq!(fable.blocked_for("claude-opus-5-5", NOW), 0);
     assert!(fable.blocked_for("claude-fable-5-2", NOW) > NOW);
 }
+
+#[test]
+fn cutoff_is_inclusive_per_account_and_shared_across_models() {
+    let cutoff = super::UsageCutoff::new(95.0, 97.0);
+    let five = account(0, 95.0, 96.99, 98.0);
+    let week = account(1, 94.99, 97.0, 0.0);
+    let both = account(2, 95.0, 97.0, 0.0);
+    let reset_five = five.limits[0].resets_at.unwrap();
+    let reset_week = week.limits[1].resets_at.unwrap();
+    assert_eq!(five.cutoff_windows(NOW, cutoff), [reset_five, 0]);
+    assert_eq!(week.cutoff_windows(NOW, cutoff), [0, reset_week]);
+    assert_eq!(both.cutoff_windows(NOW, cutoff), [reset_five, reset_week]);
+    assert_eq!(both.cutoff_windows(reset_five, cutoff), [0, reset_week]);
+    assert_eq!(both.cutoff_windows(reset_week, cutoff), [0, 0]);
+    assert_eq!(both.cutoff_windows(NOW, None), [0, 0]);
+    assert_eq!(account(3, 94.99, 96.99, 100.0).cutoff_windows(NOW, cutoff), [0, 0]);
+    let mut ultra = week.clone();
+    ultra.limits.remove(0);
+    assert_eq!(ultra.cutoff_windows(NOW, cutoff), [0, reset_week]);
+    ultra.auth = Auth::ApiKey { key: "test".into() };
+    assert_eq!(ultra.cutoff_windows(NOW, cutoff), [0, 0]);
+    let tighter = cutoff.unwrap().tighten(super::UsageCutoff::new(90.0, 99.0).unwrap());
+    assert_eq!(account(4, 90.0, 97.0, 0.0).cutoff_windows(NOW, Some(tighter)), [reset_five, reset_week]);
+    assert!(super::UsageCutoff::new(f32::NAN, 97.0).is_none());
+    assert!(super::UsageCutoff::new(95.0, 100.01).is_none());
+}
+
+#[test]
+fn cutoff_survives_partial_readings_stale_replies_and_restart() {
+    let cutoff = super::UsageCutoff::new(95.0, 97.0);
+    let mut a = account(0, 95.0, 97.0, 99.0);
+    a.usage_at = NOW;
+    let held = a.cutoff_windows(NOW, cutoff);
+    let mut partial = report(5.0, 0.0, 2.0);
+    partial.remove(1);
+    a.preserve_cutoffs(&mut partial, NOW, NOW, cutoff);
+    a.limits = partial;
+    assert_eq!(a.cutoff_windows(NOW, cutoff), held);
+    let mut loaded: Stored = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+    assert_eq!(loaded.cutoff_windows(NOW, cutoff), held);
+    assert_eq!(loaded.limits.len(), 2);
+    let mut fresh = report(2.0, 5.0, 3.0);
+    loaded.preserve_cutoffs(&mut fresh, NOW + 1, NOW + 2, cutoff);
+    loaded.limits = fresh;
+    assert_eq!(loaded.cutoff_windows(NOW + 2, cutoff), [0, 0]);
+}

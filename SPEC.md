@@ -372,7 +372,15 @@ can't read.
   shows both shared room and that family's own room, or its reset passes. Legacy account-wide
   refusals retain the early-reset recognition above. Waiting sessions recheck eligibility for their
   current model, including fixed seats, so a stale wait cannot hide available capacity.
-  Settings can turn rotation off. The model is never told.
+  Settings can turn rotation off. A plugin can register lower shared usage cutoffs for Claude
+  subscriptions (`Registrar::claude_usage_cutoff`, plugin interface 18). Once Oak observes either
+  cutoff, it sends no new model requests through that login, regardless of model or cache warmth.
+  A cutoff forces rotation even with ordinary rotation disabled; when all accounts are held, the
+  usual fallback and wait apply. Each window holds until it resets or a fresh usage reading shows
+  room. Already dispatched requests can finish, and usage reads remain available. Native cloud
+  sessions use eligible accounts for new sessions; an existing cloud session cannot continue on
+  the held account, but can still be viewed or stopped and moved if it has a session kit. The
+  plugin does not control external Claude clients or other providers. The model is never told.
 - Fallbacks (`Conversation::fallbacks`, `agent::pick_fallback`): a conversation can list other
   models, each with its provider, in order of priority. The session box's fallback row (its
   hover lists them) opens the list: move up, move down, remove, and Add… with the models the

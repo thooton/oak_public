@@ -23,6 +23,7 @@ mod vault;
 mod models;
 mod limits;
 pub mod resets;
+pub(crate) use limits::UsageCutoff;
 pub use limits::{effective_limits, five_hour_held_by_week};
 pub use models::{Model, Provider, claude_efforts, claude_models_error, claude_thinking_off, context_window, fable_offer, known_models, latest_models, max_output, model_name};
 
@@ -96,8 +97,9 @@ pub struct Stored {
     pub cloud_limited_until: i64,
     #[serde(default)]
     pub cloud_limited_at: i64,
-    /// Its plan limits as last fetched, and why fetching failed (not saved).
-    #[serde(skip)]
+    /// Its plan limits as last fetched. Shared windows are also saved so a
+    /// restart can't spend more on an account already at a plugin cutoff.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "limits::saved_shared")]
     pub limits: Vec<Limit>,
     #[serde(skip)]
     pub error: Option<String>,
@@ -284,6 +286,16 @@ fn accounts_path() -> std::path::PathBuf {
     crate::store::dir().join("accounts.json")
 }
 
+/// A plugin may start after the accounts already have live usage readings.
+/// Save any existing holds so they are in force at the next startup too.
+pub(crate) fn save_usage_cutoffs() {
+    let cutoff = limits::cutoff();
+    let a = ACCOUNTS.lock().unwrap();
+    if a.list.iter().any(|s| s.cutoff_windows(now_ms(), cutoff) != [0, 0]) {
+        a.save();
+    }
+}
+
 /// Loads the signed-in accounts. A single sign-in from before accounts
 /// (auth.json) becomes the first (tests sign in that way). False when there are none.
 pub fn load_auth() -> bool {
@@ -318,6 +330,11 @@ pub fn load_auth() -> bool {
     let local = crate::local::load();
     if local {
         std::thread::spawn(crate::local::refresh);
+    }
+    if limits::cutoff().is_none() {
+        for s in &mut a.list {
+            s.limits.clear();
+        }
     }
     let ok = !a.list.is_empty() || openrouter || nodeclub || refuseless || musecode || codex || antigravity || local;
     *ACCOUNTS.lock().unwrap() = a;
@@ -431,7 +448,8 @@ fn account_for(conv: &str, model: &str, now: i64) -> Result<u64, Fail> {
     if a.list.is_empty() {
         return Err(Fail::err(NO_ACCOUNT.into()));
     }
-    let picked = crate::rotation::pick(Provider::Claude, conv, &candidates_for(&a.list, model, now), now, !rotation_on()).and_then(|id| id.parse::<u64>().ok());
+    let fixed = fixed_seat(&a, conv, now).is_some();
+    let picked = crate::rotation::pick(Provider::Claude, conv, &candidates_for(&a.list, model, now), now, fixed).and_then(|id| id.parse::<u64>().ok());
     let first_free = |a: &Accounts| a.list.iter().map(|s| s.blocked_for(model, now)).filter(|&t| t > 0).min().unwrap_or(now + 60_000);
     match picked.and_then(|id| a.get(id)) {
         Some(s) if s.blocked_for(model, now) > 0 => Err(Fail::Report(Sse::Limit(s.blocked_for(model, now)))),
@@ -448,17 +466,22 @@ fn account_for(conv: &str, model: &str, now: i64) -> Result<u64, Fail> {
     }
 }
 
+/// A plugin cutoff forces a move even if normal rotation is turned off.
+fn fixed_seat(a: &Accounts, conv: &str, now: i64) -> Option<u64> {
+    if rotation_on() {
+        return None;
+    }
+    let id = crate::rotation::seat(Provider::Claude, conv)?.parse().ok()?;
+    a.get(id).filter(|s| s.cutoff_until(now) == 0).map(|s| s.id)
+}
+
 /// Whether this Claude conversation could send now, including fixed seats.
 /// Used while waiting too: a persisted wait or a model change must not hide room.
 pub(crate) fn room_for(conv: &str, model: &str) -> bool {
     let now = now_ms();
-    let seat = crate::rotation::seat(Provider::Claude, conv);
     let a = ACCOUNTS.lock().unwrap();
-    let cands = candidates_for(&a.list, model, now);
-    if !rotation_on() && let Some(seat) = seat {
-        return cands.iter().find(|c| c.id == seat).is_some_and(|c| c.usable);
-    }
-    cands.iter().any(|c| c.usable)
+    let fixed = fixed_seat(&a, conv, now);
+    a.list.iter().any(|s| fixed.is_none_or(|id| id == s.id) && s.blocked_for(model, now) == 0)
 }
 
 /// When this conversation can't send on `model`, whether that is only the
@@ -470,9 +493,9 @@ pub(crate) fn room_for(conv: &str, model: &str) -> bool {
 /// never skipped.
 pub(crate) fn limit_scope(conv: &str, model: &str) -> Option<&'static str> {
     let now = now_ms();
-    let seat = crate::rotation::seat(Provider::Claude, conv);
     let a = ACCOUNTS.lock().unwrap();
-    model_only_limit(a.list.iter().filter(|s| rotation_on() || seat.as_ref().is_none_or(|seat| *seat == s.id.to_string())), model, now)
+    let fixed = fixed_seat(&a, conv, now);
+    model_only_limit(a.list.iter().filter(|s| fixed.is_none_or(|id| id == s.id)), model, now)
 }
 
 fn model_only_limit<'a>(mut list: impl Iterator<Item = &'a Stored>, model: &str, now: i64) -> Option<&'static str> {
@@ -521,6 +544,9 @@ fn status_for(list: &[Stored], current: u64, now: i64, since_rotation: Option<Du
         return Some("rotated");
     }
     let cur = list.iter().find(|s| s.id == current)?;
+    if cur.cutoff_until(now) > 0 {
+        return Some(if pick(list, current, now).is_some() { "usage cutoff, will rotate" } else { "usage cutoff reached" });
+    }
     if !cur.near_limit(now) && cur.blocked_until(now) == 0 {
         return None;
     }
@@ -861,13 +887,63 @@ fn send_as(
 
 /// What `send` gets with account `id`'s credentials, sent again with
 /// renewed ones once when the server says a login expired (HTTP 401).
-fn as_account(id: u64, send: impl Fn(&Auth) -> Result<reqwest::blocking::Response, String>) -> Result<reqwest::blocking::Response, String> {
+fn as_account<E: From<String>>(id: u64, send: impl Fn(&Auth) -> Result<reqwest::blocking::Response, E>) -> Result<reqwest::blocking::Response, E> {
     let auth = credentials(id, false)?;
     let resp = send(&auth)?;
     if resp.status() == 401 && matches!(auth, Auth::Oauth { .. } | Auth::Remote { .. }) {
         return send(&credentials(id, true)?);
     }
     Ok(resp)
+}
+
+enum ModelSendError {
+    Cutoff(i64),
+    Other(String),
+}
+
+impl From<String> for ModelSendError {
+    fn from(e: String) -> Self {
+        Self::Other(e)
+    }
+}
+
+impl From<ModelSendError> for String {
+    fn from(e: ModelSendError) -> String {
+        match e {
+            ModelSendError::Cutoff(at) => format!("Claude usage cutoff reached for this account (check again at {}).", crate::time::clock(at)),
+            ModelSendError::Other(e) => e,
+        }
+    }
+}
+
+fn check_cutoff(id: u64, now: i64) -> Result<(), ModelSendError> {
+    if limits::cutoff().is_none() {
+        return Ok(());
+    }
+    let a = ACCOUNTS.lock().unwrap();
+    let s = a.get(id).ok_or_else(|| ModelSendError::Other("That Claude account is no longer signed in.".into()))?;
+    let until = s.cutoff_until(now);
+    if until > 0 { Err(ModelSendError::Cutoff(until)) } else { Ok(()) }
+}
+
+/// Every actual Messages dispatch, including a renewed login or stale
+/// connection retry, rechecks eligibility after obtaining credentials.
+fn send_model(id: u64, path: &str, betas: &[&str], body: &Value) -> Result<reqwest::blocking::Response, ModelSendError> {
+    as_account(id, |auth| {
+        let send = || {
+            let req = request(reqwest::Method::POST, path, betas, true, auth).json(body);
+            let asked_at = now_ms();
+            check_cutoff(id, asked_at)?;
+            Ok::<_, ModelSendError>((req.send(), asked_at))
+        };
+        let (resp, asked_at) = match send()? {
+            (Err(e), _) if stale_connection(&e) => send()?,
+            r => r,
+        };
+        let resp = resp.map_err(network_error)?;
+        note_usage(id, resp.headers(), asked_at);
+        Ok(resp)
+    })
 }
 
 /// The prompt cache's lifetime (a setting): 0 auto (per conversation and
@@ -1210,27 +1286,37 @@ fn limits_in(h: &reqwest::header::HeaderMap) -> Vec<Limit> {
     [("5h", "5h"), ("7d", "Week")]
         .into_iter()
         .filter_map(|(key, label)| {
-            let used = get(&format!("{key}-utilization"))?;
-            let resets_at = get(&format!("{key}-reset")).map(|s| s as i64 * 1000);
-            Some(Limit { label, percent: (used * 100.0) as f32, resets_at })
+            let percent = (get(&format!("{key}-utilization"))? * 100.0) as f32;
+            let resets_at = get(&format!("{key}-reset")).and_then(|s| (s as i64).checked_mul(1000));
+            percent.is_finite().then_some(Limit { label, percent, resets_at })
         })
         .collect()
 }
 
-/// Takes account `id`'s usage from a reply's headers: fresh at no cost, so
-/// the account in use needs no polling of the usage endpoint. Limits the
-/// headers lack (the per-model weeks) stay as last polled.
-fn note_usage(id: u64, h: &reqwest::header::HeaderMap) {
-    let new = limits_in(h);
-    if new.is_empty() {
+/// Takes account `id`'s usage from a reply's headers: fresh at no cost,
+/// without dropping model-scoped usage read separately by the poller.
+fn note_usage(id: u64, h: &reqwest::header::HeaderMap, asked_at: i64) {
+    let mut limits = limits_in(h);
+    if limits.is_empty() {
         return;
     }
     let mut a = ACCOUNTS.lock().unwrap();
     let Some(s) = a.get_mut(id) else { return };
-    let mut limits = new;
-    limits.extend(s.limits.iter().filter(|l| l.label != "5h" && l.label != "Week").cloned());
+    let now = now_ms();
+    let cutoff = limits::cutoff();
+    let before = s.cutoff_windows(0, cutoff);
+    s.preserve_cutoffs(&mut limits, asked_at, now, cutoff);
+    // A response gives only some windows; don't discard the others.
+    for old in &s.limits {
+        if (old.model_scoped() || cutoff.is_some()) && !limits.iter().any(|l| l.label == old.label) {
+            limits.push(old.clone());
+        }
+    }
     limits.sort_by_key(|l| ["5h", "Week", "Opus wk", "Sonnet wk", "Haiku wk", "Fable wk"].iter().position(|x| *x == l.label));
-    (s.limits, s.error, s.usage_at, s.usage_fails, s.usage_retry_at, s.fetched) = (limits, None, now_ms(), 0, 0, true);
+    (s.limits, s.error, s.usage_at, s.usage_fails, s.usage_retry_at, s.fetched) = (limits, None, now, 0, 0, true);
+    if before != s.cutoff_windows(0, cutoff) {
+        a.save();
+    }
 }
 
 /// Usage this fresh (ms) isn't fetched again: it came with a reply.
@@ -1306,8 +1392,10 @@ pub fn refresh_account(id: u64) {
     match limits {
         Ok((limits, resets)) => {
             let cleared;
+            let cutoff = limits::cutoff();
+            let before = s.cutoff_windows(0, cutoff);
             ((cleared, freed), s.error, s.usage_at, s.usage_fails, s.usage_retry_at) = (s.take_limits(limits, asked_at, now_ms()), None, now_ms(), 0, 0);
-            changed |= cleared;
+            changed |= cleared || before != s.cutoff_windows(0, cutoff);
             (s.resets, s.resets_read) = (resets, now_ms());
         }
         Err((e, after)) => {
@@ -1379,6 +1467,15 @@ pub fn cloud_accounts() -> Vec<CloudAccount> {
     remote.into_iter().chain(local).filter_map(of).collect()
 }
 
+/// A known plugin cutoff for an existing native cloud session.
+pub(crate) fn cloud_cutoff(rid: &str, now: i64) -> i64 {
+    if limits::cutoff().is_none() {
+        return 0;
+    }
+    let a = ACCOUNTS.lock().unwrap();
+    a.list.iter().find(|s| cloud_rid(s).as_deref() == Some(rid)).map_or(0, |s| s.cutoff_until(now))
+}
+
 /// Notes that account `rid` hit its usage limit until `until` (from a cloud
 /// session), so it is skipped for new sessions meanwhile.
 pub fn note_cloud_limit(rid: &str, until: i64) {
@@ -1430,6 +1527,7 @@ pub fn cloud_request(
         .find(|s| cloud_rid(s).as_deref() == Some(rid))
         .map(|s| s.id)
         .ok_or("That account is no longer signed in.")?;
+    let starts_turn = cloud_starts_work(&method, path, body);
     as_account(id, |auth| {
         let (Auth::Remote { access, .. } | Auth::Oauth { access, .. }) = auth else { return Err("Cloud sessions need a Claude sign-in, not an API key.".into()) };
         let req = http()
@@ -1439,8 +1537,28 @@ pub fn cloud_request(
             .header("anthropic-client-platform", "claude_code_cli")
             .header("user-agent", CLOUD_USER_AGENT)
             .timeout(timeout);
-        cloud_headers(req, path, beta, org, body).send().map_err(network_error)
+        let req = cloud_headers(req, path, beta, org, body);
+        let asked_at = now_ms();
+        if starts_turn {
+            check_cutoff(id, asked_at).map_err(String::from)?;
+        }
+        let resp = req.send().map_err(network_error)?;
+        if starts_turn {
+            note_usage(id, resp.headers(), asked_at);
+        }
+        Ok(resp)
     })
+}
+
+/// Session creation, a user message or approval can start model work.
+/// Observing, archiving and interrupting a session must still be possible.
+fn cloud_starts_work(method: &reqwest::Method, path: &str, body: Option<&Value>) -> bool {
+    *method == reqwest::Method::POST && (path == "/v1/sessions" || (
+        path.starts_with("/v1/code/sessions/") && path.ends_with("/events")
+        && body.and_then(|b| b["events"].as_array()).is_some_and(|events| events.iter().any(|e| {
+            matches!(e["payload"]["type"].as_str(), Some("user" | "control_response"))
+        }))
+    ))
 }
 
 /// What every cloud sessions request carries after its login (Claude's
@@ -1692,7 +1810,7 @@ pub fn probe_thinking(model: &str, tool: bool) -> Result<String, String> {
     };
     let body = unstreamed(claude_body(&req));
     let id = account_for("probe-thinking", model, now_ms()).map_err(|_| NO_ACCOUNT.to_string())?;
-    let r = send_as(id, reqwest::Method::POST, "/v1/messages", &[], true, Some(&body))?;
+    let r = send_model(id, "/v1/messages", &[], &body)?;
     if !r.status().is_success() {
         return Err(error_text(r));
     }
@@ -1718,7 +1836,7 @@ pub fn probe_thinking(model: &str, tool: bool) -> Result<String, String> {
                 c.insert(k.into(), x.clone());
             }
         }
-        let r = send_as(id, reqwest::Method::POST, "/v1/messages/count_tokens", &[], true, Some(&Value::Object(c)))?;
+        let r = send_model(id, "/v1/messages/count_tokens", &[], &Value::Object(c))?;
         if !r.status().is_success() {
             return Err(error_text(r));
         }
@@ -1735,7 +1853,7 @@ pub fn probe_thinking(model: &str, tool: bool) -> Result<String, String> {
         req.system = if edited { format!("{system} Edited.") } else { system.clone() };
         then(&mut req, content);
         let b = generating_nothing(&req);
-        let r = send_as(id, reqwest::Method::POST, "/v1/messages", &[], true, Some(&b))?;
+        let r = send_model(id, "/v1/messages", &[], &b)?;
         if !r.status().is_success() {
             return Err(error_text(r));
         }
@@ -1784,8 +1902,7 @@ pub fn keep_warm(req: &crate::oak::Request) -> Result<crate::oak::Usage, String>
     let conv = req.conv.clone().unwrap_or_default();
     // Only the conversation's account has its cache: no rotation.
     let id = crate::rotation::seat(Provider::Claude, &conv).and_then(|id| id.parse::<u64>().ok()).ok_or("no account holds the conversation")?;
-    let r = send_as(id, reqwest::Method::POST, "/v1/messages", &betas, true, Some(&body))?;
-    note_usage(id, r.headers());
+    let r = send_model(id, "/v1/messages", &betas, &body)?;
     if !r.status().is_success() {
         return Err(error_text(r));
     }
@@ -1962,13 +2079,18 @@ fn open(body: &Value, betas: &[&str], continuing: bool, seat: &Seat, tx: &Sender
             }
         }
         last = Some(id);
-        let result = send_as(id, reqwest::Method::POST, "/v1/messages", betas, true, Some(body));
+        let result = send_model(id, "/v1/messages", betas, body);
         let rotate = match &result {
+            Err(ModelSendError::Cutoff(at)) => {
+                if rotations >= 20 {
+                    return Err(Fail::Report(Sse::Limit(*at)));
+                }
+                true
+            }
             // No token from the vault for this account (it is skipped for
             // a while): go through another.
-            Err(e) => vault_failed(e),
+            Err(ModelSendError::Other(e)) => vault_failed(e),
             Ok(r) => {
-                note_usage(id, r.headers());
                 // This account is used up: the request goes again, through
                 // another.
                 match usage_limit_reset(r.status().as_u16(), r.headers(), now_ms()) {
@@ -1990,12 +2112,13 @@ fn open(body: &Value, betas: &[&str], continuing: bool, seat: &Seat, tx: &Sender
         tries += 1;
         let retry = match &result {
             Ok(r) => matches!(r.status().as_u16(), 429 | 500..=599),
-            Err(e) => e.starts_with("Network error") || vault_unreachable(e),
+            Err(ModelSendError::Other(e)) => e.starts_with("Network error") || vault_unreachable(e),
+            Err(ModelSendError::Cutoff(_)) => false,
         };
         if retry && tries <= RETRIES {
             let (after, reason) = match result {
                 Ok(r) => (retry_after(r.headers()), error_text(r)),
-                Err(e) => (None, e),
+                Err(e) => (None, e.into()),
             };
             if !crate::provider::wait_between(tx, tries, crate::provider::retry_in(after, tries), Some(reason)) {
                 return Err(Fail::Gone);
@@ -2011,7 +2134,7 @@ fn open(body: &Value, betas: &[&str], continuing: bool, seat: &Seat, tx: &Sender
             // it won't go on from that reply): the caller starts a new thread.
             Ok(r) if continuing && matches!(r.status().as_u16(), 400 | 404 | 409 | 410 | 422) => Err(Fail::Refused(error_text(r))),
             Ok(r) => Err(Fail::err(error_text(r))),
-            Err(e) => Err(Fail::err(e)),
+            Err(e) => Err(Fail::err(e.into())),
         };
     }
 }
@@ -2124,6 +2247,19 @@ mod tests {
             effort: Some("high".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn cutoff_preserves_cloud_observation_and_interrupts() {
+        use reqwest::Method;
+        let path = "/v1/code/sessions/cse_test/events";
+        let event = |t| json!({"events": [{"payload": {"type": t}}]});
+        assert!(cloud_starts_work(&Method::POST, "/v1/sessions", None));
+        assert!(cloud_starts_work(&Method::POST, path, Some(&event("user"))));
+        assert!(cloud_starts_work(&Method::POST, path, Some(&event("control_response"))));
+        assert!(!cloud_starts_work(&Method::POST, path, Some(&event("control_request"))));
+        assert!(!cloud_starts_work(&Method::GET, "/v1/sessions", None));
+        assert!(!cloud_starts_work(&Method::GET, &format!("{path}/stream"), None));
     }
 
     fn oauth() -> Auth {

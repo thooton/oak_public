@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 17
+#define OAK_API_VERSION 18
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -2228,6 +2228,12 @@ struct OakApi {
      * `out`.
      */
     bool (*app_background_browser_live_view)(OakUi *ui, OakStr handle, float max_h, OakSink out, void *out_user);
+
+    /* During init, sets the shared percentages at which Oak stops sending
+     * model requests through each Claude login. Both values must be > 0
+     * and <= 100. The lowest registered value for each window applies.
+     */
+    bool (*add_claude_usage_cutoff)(float five_hour, float weekly);
 };
 
 /* Text from a C string, and from a literal. */

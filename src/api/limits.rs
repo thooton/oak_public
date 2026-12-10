@@ -100,7 +100,96 @@ pub(super) fn may_lack_five_hour(plan: &str) -> bool {
     plan == "Max 20x"
 }
 
+/// The lowest shared usage percentages registered by the running plugins.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct UsageCutoff {
+    five_hour: f32,
+    weekly: f32,
+}
+
+impl UsageCutoff {
+    pub(crate) fn new(five_hour: f32, weekly: f32) -> Option<Self> {
+        [five_hour, weekly].into_iter().all(|p| p > 0.0 && p <= 100.0).then_some(Self { five_hour, weekly })
+    }
+
+    pub(crate) fn tighten(self, other: Self) -> Self {
+        Self { five_hour: self.five_hour.min(other.five_hour), weekly: self.weekly.min(other.weekly) }
+    }
+
+    fn reached(self, l: &Limit) -> bool {
+        match l.label {
+            "5h" => l.percent >= self.five_hour,
+            "Week" => l.percent >= self.weekly,
+            _ => false,
+        }
+    }
+}
+
+pub(super) fn cutoff() -> Option<UsageCutoff> {
+    crate::plugins::parts().claude_usage_cutoff
+}
+
+/// Keep shared readings across restarts; the model-specific readings (not
+/// part of the conservation cutoff) still come from the next usage poll.
+pub(super) mod saved_shared {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Window {
+        label: String,
+        percent: f32,
+        resets_at: Option<i64>,
+    }
+
+    pub fn serialize<S: Serializer>(limits: &[Limit], s: S) -> Result<S::Ok, S::Error> {
+        limits.iter().filter(|l| scope(l.label) == Some("") && l.percent.is_finite()).map(|l| Window {
+            label: l.label.into(), percent: l.percent, resets_at: l.resets_at,
+        }).collect::<Vec<_>>().serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Limit>, D::Error> {
+        Ok(Vec::<Window>::deserialize(d)?.into_iter().filter_map(|w| {
+            let label = match w.label.as_str() { "5h" => "5h", "Week" => "Week", _ => return None };
+            Some(Limit { label, percent: w.percent, resets_at: w.resets_at })
+        }).collect())
+    }
+}
+
 impl Stored {
+    /// Each shared window holds independently until it resets or fresh
+    /// usage proves it has room. Do not apply this to pay-as-you-go keys.
+    pub(super) fn cutoff_windows(&self, now: i64, cutoff: Option<UsageCutoff>) -> [i64; 2] {
+        let mut windows = [0, 0];
+        if let Some(cutoff) = cutoff.filter(|_| !self.api_key()) {
+            for l in self.main_limits().filter(|l| cutoff.reached(l)) {
+                let i = usize::from(l.label == "Week");
+                let reset = l.resets_at.unwrap_or(now + 60_000);
+                if reset > now {
+                    windows[i] = windows[i].max(reset);
+                }
+            }
+        }
+        windows
+    }
+
+    pub(super) fn cutoff_until(&self, now: i64) -> i64 {
+        let [five, week] = self.cutoff_windows(now, cutoff());
+        five.max(week)
+    }
+
+    /// A partial reading, or one already in flight when we learned of a
+    /// cutoff, must not reopen the account. A fresh reading may do so.
+    pub(super) fn preserve_cutoffs(&self, new: &mut Vec<Limit>, asked_at: i64, now: i64, cutoff: Option<UsageCutoff>) {
+        let Some(cutoff) = cutoff.filter(|_| !self.api_key()) else { return };
+        for old in self.main_limits().filter(|l| cutoff.reached(l) && l.resets_at.is_none_or(|at| at > now)) {
+            match new.iter_mut().find(|l| l.label == old.label) {
+                None => new.push(old.clone()),
+                Some(l) if asked_at <= self.usage_at && (!cutoff.reached(l) || l.resets_at < old.resets_at) => *l = old.clone(),
+                _ => {}
+            }
+        }
+    }
     pub(super) fn main_limits(&self) -> impl Iterator<Item = &Limit> {
         self.limits_for("")
     }
@@ -119,7 +208,7 @@ impl Stored {
             .map(|l| l.resets_at.unwrap_or(now + 60_000))
             .filter(|&at| at > now).max().unwrap_or(0);
         let refused = self.model_refusals.iter().filter(|r| !model.is_empty() && r.model == family(model)).map(|r| r.until).max().unwrap_or(0);
-        let at = used_up.max(self.limited_until).max(refused).max(self.unreachable_until);
+        let at = used_up.max(self.limited_until).max(refused).max(self.unreachable_until).max(self.cutoff_until(now));
         if at > now { at } else { 0 }
     }
 
@@ -140,15 +229,16 @@ impl Stored {
         }
     }
 
-    pub(super) fn take_limits(&mut self, limits: Vec<Limit>, asked_at: i64, now: i64) -> (bool, bool) {
+    pub(super) fn take_limits(&mut self, mut limits: Vec<Limit>, asked_at: i64, now: i64) -> (bool, bool) {
         let models = ["", "opus", "sonnet", "haiku", "fable"];
         let before = models.map(|m| self.blocked_for(m, now) > 0);
-        self.limits = limits;
-        // Room takes a complete reading of the shared windows: the weekly
-        // one, and the 5-hour one unless the plan may have none.
-        let has = |label: &str| self.main_limits().any(|l| l.label == label);
+        // Room takes a complete *new* reading of the shared windows: the
+        // weekly one, and the 5-hour one unless the plan may have none.
+        let has = |label: &str| limits.iter().any(|l| l.label == label);
         let complete = has("Week") && (has("5h") || may_lack_five_hour(&self.plan));
-        let room = complete && self.main_limits().all(|l| l.percent < 100.0);
+        let room = complete && limits.iter().filter(|l| scope(l.label) == Some("")).all(|l| l.percent < 100.0);
+        self.preserve_cutoffs(&mut limits, asked_at, now, cutoff());
+        self.limits = limits;
         let mut cleared = self.limited_until > now && asked_at > self.limited_at && room;
         if cleared {
             self.limited_until = 0;

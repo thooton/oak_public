@@ -160,11 +160,13 @@ impl App {
         let title = if title.is_empty() { cloud::tab_info(key).0 } else { title };
         let provider = cloud::provider(key);
         let icon = provider.icon().0;
+        let now = api::now_ms();
+        let cutoff = if provider.is_own() { api::cloud_cutoff(&rid, now) } else { 0 };
+        let limited = limited.max(cutoff);
         let account = provider.accounts().into_iter().find(|a| a.rid == rid).map(|a| a.label).unwrap_or_else(|| "an account no longer signed in".into());
         let server = provider.server_name();
         let (files, files_error) = if cloud::accessible(key) { cloud::files(provider) } else { (vec![], provider.unavailable()) };
         let mut act = CloudAct::default();
-        let now = api::now_ms();
         let bottom = area.bottom() - GAP;
         corner_area(ctx, "cloud-box", area, |ui| {
             panel_box(ui, t, w, 10, 4.0, |ui| {

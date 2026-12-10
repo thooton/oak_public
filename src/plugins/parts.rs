@@ -818,9 +818,14 @@ pub(crate) struct Parts {
     pub(crate) rewriters: Vec<Arc<Rewriter>>,
     pub(crate) composer_boxes: Vec<Arc<ComposerBox>>,
     pub(crate) providers: Vec<Arc<Provider>>,
+    pub(crate) claude_usage_cutoff: Option<crate::api::UsageCutoff>,
 }
 
 impl Parts {
+    pub(crate) fn add_claude_usage_cutoff(&mut self, cutoff: crate::api::UsageCutoff) {
+        self.claude_usage_cutoff = Some(self.claude_usage_cutoff.map_or(cutoff, |old| old.tighten(cutoff)));
+    }
+
     /// Adds what one plugin registered, after what the others did.
     pub(crate) fn absorb(&mut self, more: Parts) {
         self.home_tabs.extend(more.home_tabs);
@@ -837,6 +842,9 @@ impl Parts {
         self.hooks.extend(more.hooks);
         self.rewriters.extend(more.rewriters);
         self.composer_boxes.extend(more.composer_boxes);
+        if let Some(cutoff) = more.claude_usage_cutoff {
+            self.add_claude_usage_cutoff(cutoff);
+        }
         // (One provider per id: the first.)
         for p in more.providers {
             if !self.providers.iter().any(|q| q.id == p.id) {

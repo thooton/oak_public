@@ -1020,6 +1020,12 @@ impl Registrar {
         unsafe { (api().add_composer_box)(&d) };
     }
 
+    /// Stops Claude subscription model requests at the given shared usage
+    /// percentages, inclusive (Oak 18). Returns false for invalid values.
+    pub fn claude_usage_cutoff(&mut self, five_hour: f32, weekly: f32) -> bool {
+        unsafe { (api().add_claude_usage_cutoff)(five_hour, weekly) }
+    }
+
     /// Models for conversations (Oak 10).
     pub fn provider(&mut self, p: impl ModelProvider + 'static) {
         let (id, name) = (p.id(), p.name());
