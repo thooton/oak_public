@@ -372,6 +372,11 @@ pub struct State {
     pub quick_ratio: Option<f64>,
     #[serde(skip_serializing_if = "is_zero")]
     pub quick_start: u64,
+    /// On Quick: the thread Quick compacted whose next message is still to
+    /// open with Oak's briefing again (`quick::rebrief`), kept so a restart
+    /// in between doesn't lose it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_rebrief: Option<String>,
 }
 
 fn is_zero(n: &u64) -> bool {

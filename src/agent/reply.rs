@@ -1159,6 +1159,11 @@ impl Worker {
             if let Some(start) = crate::quick::take_start(&thread) {
                 super::note_quick_start(&mut c, start);
             }
+            // The briefing went again after a compaction (or the conversation
+            // is on another thread now).
+            if c.rolling.quick_rebrief.as_ref().is_some_and(|t| *t != thread || !crate::quick::rebrief_pending(t)) {
+                c.rolling.quick_rebrief = None;
+            }
         }
         // How long the cache lives, for its cold moments (`request_body`):
         // as Claude's request chose; the user's own server keeps its slot
@@ -1283,6 +1288,10 @@ impl Worker {
                         c.rolling.saved += before.saturating_sub(n);
                         c.rolling.context = n;
                     }
+                    // Quick's summary leaves out Oak's briefing: the thread's
+                    // next message opens with it again.
+                    crate::quick::rebrief(&thread);
+                    c.rolling.quick_rebrief = Some(thread.clone());
                     let text = format!("Quick compacted the conversation at {}", rolling::fmt_tokens(before));
                     super::add_mark(&mut c, crate::store::MarkKind::Compacted, text, String::new(), api::now_ms());
                     l.rolling_failed = None;

@@ -838,8 +838,12 @@ shown agent's Blender, independently of WINDOW's current app; subagent views wor
   a socket joined to the thread sends `summarize_session` with the thread as `session_id`, and
   Quick summarizes the thread on its server (`context_summarization` started, then completed;
   skipped is asked again a few times, since a reply Oak just ended may still be winding down).
-  The same thread carries on from Quick's summary: nothing moves, nothing is briefed again, and
-  the transcript gets a line where it was made (`MarkKind::Compacted`). A compaction that fails,
+  The same thread carries on from Quick's summary: nothing moves, and the transcript gets a line
+  where it was made (`MarkKind::Compacted`). Quick's summary leaves out Oak's briefing (its tools
+  and how to call them), so the thread's next message, the one that carries the reply on, opens
+  with it again, as a reminder that the conversation was compacted (`quick::rebrief`,
+  `a_compacted_thread_is_briefed_again`); the conversation keeps which thread is owed it
+  (`rolling.quick_rebrief`) until a message briefed again has gone, through a restart too. A compaction that fails,
   is skipped, or leaves Quick's next count still past the trigger isn't tried again for five
   minutes unless the thread grows a tenth (the box's red mark says why). Quick's own thread
   starts near 75k tokens (its prompt and tools), so a trigger below that compacts in vain.
@@ -1301,7 +1305,8 @@ that, the first board post (a role and an assignment from "@coordinator") read a
 subagent has no ASK, so its tips leave out decision cards, and a card it writes anyway becomes
 words of its reply (`markup::written_out`, `a_subagents_card_is_written_out`) rather than an ASK
 refused and asked again turn after turn. Later messages (mid-turn ones too) are the user's text alone. Quick keeps the
-thread's history, so the briefing never goes again: not when the prompt or tools change (notes,
+thread's history, so the briefing never goes again (except after Quick compacts the thread, whose
+summary leaves it out: Compaction on Quick, above): not when the prompt or tools change (notes,
 kits, the folder), not after Oak restarts (a thread Quick ran snippets in has had it, a fresh one
 a handoff, revert or summary opened too, once Quick replied there; before, all of the conversation
 is what it lacks, so its snippets don't count), and the

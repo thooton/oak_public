@@ -895,6 +895,11 @@ impl Session {
         resume: bool,
         tasks: Arc<Tasks>,
     ) -> (Session, Worker) {
+        // A compaction Quick made before Oak restarted: the thread's next
+        // message still opens with Oak's briefing.
+        if let Some(t) = &conv.rolling.quick_rebrief {
+            crate::quick::rebrief(t);
+        }
         let (wake, wake_rx) = channel();
         let s = Session {
             paused: Arc::new(AtomicBool::new(conv.paused)),

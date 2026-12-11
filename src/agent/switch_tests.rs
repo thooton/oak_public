@@ -1257,9 +1257,15 @@ fn quick_live_compaction_carries_on_from_the_summary() {
     let wait = |what: &str| {
         let t = Instant::now();
         std::thread::sleep(Duration::from_millis(500));
+        let mut said = String::new();
         loop {
             std::thread::sleep(Duration::from_millis(200));
             let l = s.live.lock().unwrap();
+            // What the conversation is doing, as its status line says.
+            if l.status != said {
+                said = l.status.clone();
+                println!("== {what} [{}s]: {said}", t.elapsed().as_secs());
+            }
             if !l.busy && !l.compacting && l.queued.is_empty() {
                 assert!(l.error.is_none(), "{what}: {:?}", l.error);
                 break;
@@ -1289,6 +1295,9 @@ fn quick_live_compaction_carries_on_from_the_summary() {
         assert!(c.marks.iter().any(|m| m.kind == crate::store::MarkKind::Compacted), "a line where it was made");
         let q = c.quick_session.as_ref().unwrap();
         assert_eq!(q.thread, thread, "the same thread carries on");
+        // The message that carried the reply on opened with Oak's briefing.
+        assert!(!crate::quick::rebrief_pending(&thread), "the briefing went again after the compaction");
+        assert!(c.rolling.quick_rebrief.is_none(), "{:?}", c.rolling.quick_rebrief);
     }
     // The count moved during the reply, before any compaction: not only at its end.
     let live: Vec<u64> = seen.lock().unwrap().iter().take_while(|(_, c, _)| !c).filter(|(b, _, n)| *b && *n > 0).map(|x| x.2).collect();
@@ -1300,8 +1309,23 @@ fn quick_live_compaction_carries_on_from_the_summary() {
     wait("turn 2");
     let t2 = last_text(&s);
     println!("== turn 2: {t2}");
+    // Oak's tools still work from the compacted thread: Quick calls READ.
+    let reads = |s: &Session| {
+        let c = s.conv.lock().unwrap();
+        (0..c.messages.len())
+            .filter(|&i| c.messages[i]["role"] == "assistant")
+            .flat_map(|i| c.messages[i]["content"].as_array().cloned().unwrap_or_default())
+            .filter(|b| b["type"] == "tool_call" && b["name"] == "READ")
+            .count()
+    };
+    let before = reads(&s);
+    s.send("Use Oak's READ tool (one snippet) to read the first 5 lines of Cargo.toml, then reply with just the package's name.".into(), vec![]);
+    wait("turn 3");
+    let t3 = last_text(&s);
+    println!("== turn 3: {t3} (READ calls {before} -> {})", reads(&s));
     stop.store(true, Ordering::SeqCst);
     watcher.join().ok();
     rolling::set_quick_trigger(was);
     assert!(t2.contains(&word), "known after the compaction: {t2}");
+    assert!(reads(&s) > before && t3.contains("oak"), "Oak's tools after the compaction: {t3}");
 }

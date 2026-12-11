@@ -940,6 +940,10 @@ pub fn stream(mut body: Request, tx: Sender<Sse>) {
         BRIEFED.lock().unwrap_or_else(|e| e.into_inner()).remove(&thread);
         return drop(tx.send(Sse::Err(e)));
     }
+    // (A compacted thread's briefing went with it: `rebrief`.)
+    if body.instruction.as_deref().is_none_or(|i| i.trim().is_empty()) {
+        crate::quick::rebriefed(&thread);
+    }
     // What the user said (not Oak's own nudges, a summary's instruction)
     // goes as a message a revert can edit.
     if let (Some(account), Some(id)) = (account, user["payload"]["message_id"].as_str())

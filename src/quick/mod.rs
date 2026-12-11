@@ -1677,6 +1677,40 @@ pub(crate) const ARRIVED: &str = "[Not part of the result above: Oak delivers th
 static BRIEFED: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(Default::default);
 
+/// The threads Quick compacted (`compact`) whose next message hasn't gone
+/// yet: Quick's summary of a thread leaves out Oak's briefing (its tools),
+/// so that message opens with it again (`oak_preface`), whatever Quick ran
+/// there before. Taken off once it went (`rebriefed`).
+static REBRIEF: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
+
+/// Quick compacted `thread`: its next message is briefed again.
+pub(crate) fn rebrief(thread: &str) {
+    if !thread.is_empty() {
+        REBRIEF.lock().unwrap_or_else(|e| e.into_inner()).insert(thread.to_string());
+    }
+}
+
+/// Whether `thread`'s next message is still to be briefed again (`rebrief`).
+pub(crate) fn rebrief_pending(thread: &str) -> bool {
+    REBRIEF.lock().unwrap_or_else(|e| e.into_inner()).contains(thread)
+}
+
+/// A message briefed again went on `thread` (`rebrief`).
+pub(crate) fn rebriefed(thread: &str) {
+    REBRIEF.lock().unwrap_or_else(|e| e.into_inner()).remove(thread);
+}
+
+/// The briefing again, for a thread Quick compacted: the same setup, said
+/// as a reminder rather than a first hello.
+fn rebriefing(r: &Request) -> String {
+    briefing(r).replacen(
+        "Hi! I'm working with you from Oak",
+        "Quick just compacted our conversation, and its summary leaves out how we work together, so here's the setup again. I'm working with you from Oak",
+        1,
+    )
+}
+
 /// The tools Oak offers Quick: the request's (the conversation's, with the
 /// kits it loaded), or a fresh session's when it carries none; not those a
 /// snippet can't call (`calls::offered`).
@@ -1814,6 +1848,10 @@ fn team(seat: &oak::Seat) -> String {
 fn oak_preface(r: &Request, thread: &str) -> Option<String> {
     let mut sent = BRIEFED.lock().unwrap_or_else(|e| e.into_inner());
     let first = sent.insert(thread.to_string());
+    // Quick compacted the thread: its summary has none of the briefing.
+    if rebrief_pending(thread) {
+        return Some(rebriefing(r));
+    }
     // A login the conversation moved to has none of its thread: not the
     // briefing either, whatever the conversation's own Quick work says.
     if r.quick_session.is_none() && moving(&r.seat_conv()) {
@@ -3735,6 +3773,35 @@ mod tests {
         // A summary sends its instruction alone.
         r.instruction = Some("Summarize.".into());
         assert_eq!(sent(&r), "Summarize.");
+    }
+
+    /// Quick's compaction leaves Oak's briefing out of its summary: the
+    /// thread's next message opens with it again, as a reminder, however
+    /// much Quick ran there before; once it went, the thread is told nothing
+    /// more.
+    #[test]
+    fn a_compacted_thread_is_briefed_again() {
+        let m = model("smart").unwrap();
+        let thread = "oak-test-rebrief";
+        let r = Request {
+            tools: vec![json!({"name": "READ", "description": "Read a file.", "input_schema": {"type": "object", "properties": {}}})],
+            messages: vec![
+                json!({"role": "user", "content": [{"type": "text", "text": "hi"}]}),
+                json!({"role": "assistant", "content": [{"type": "tool_call", "id": "c1", "name": "Oak_run_python_on_device", "input": {}}]}),
+                json!({"role": "user", "content": [{"type": "tool_result", "call_id": "c1", "content": "ok"}, {"type": "text", "text": "go on"}]}),
+            ],
+            ..Default::default()
+        };
+        let sent = |r: &Request| user_message(r, thread, m, Some("dev"))["payload"]["text"].as_str().unwrap().to_string();
+        assert_eq!(sent(&r), "go on", "a thread Quick worked in has had it");
+        rebrief(thread);
+        let again = sent(&r);
+        assert!(again.starts_with("Quick just compacted our conversation"), "{again}");
+        assert!(again.contains("<tools_loaded>\n### READ\nRead a file."), "{again}");
+        assert!(again.ends_with("Here's my message:\n\ngo on"), "{again}");
+        assert!(rebrief_pending(thread), "until the message goes");
+        rebriefed(thread);
+        assert_eq!(sent(&r), "go on");
     }
 
     /// A switch to Quick carries the conversation over: what other models
