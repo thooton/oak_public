@@ -1026,15 +1026,30 @@ impl Worker {
                     | Event::Input { .. }
                     | Event::Sig { .. }
             );
-            let (drawn, viewport) = {
+            // Fast browsing: a BROWSER act call's commands run as they come.
+            let fast_at = match &ev {
+                Event::Input { index, .. } if crate::browser::fast::on() => Some(*index),
+                _ => None,
+            };
+            let (drawn, viewport, fast) = {
                 let mut l = self.live.lock().unwrap();
                 s.apply(&mut l, batch, ev);
                 l.mark_phase();
                 (
                     l.drawn,
                     l.drawn_viewport.unwrap_or(eframe::egui::ViewportId::ROOT),
+                    fast_at.and_then(|i| crate::browser::fast::streamable(&l.blocks, i)),
                 )
             };
+            if let Some((call, partial)) = fast {
+                let (conv, folder, sub) = {
+                    let c = self.conv.lock().unwrap();
+                    (c.id.clone(), c.folder.clone(), c.parent.is_some())
+                };
+                if !sub {
+                    crate::browser::fast::feed(&conv, &call, &partial, &folder);
+                }
+            }
             if !s.rewrites.is_empty() {
                 crate::rewrites::start_parts(
                     std::mem::take(&mut s.rewrites),

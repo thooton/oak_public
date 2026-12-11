@@ -1,5 +1,5 @@
 //! The Settings page: theme, font (and a plugin font's download), Home's wallpaper, the
-//! interface's zoom (kept in settings.json, see `sync_zoom`), image zoom, touchpad scroll, prompt cache, account rotation, server threads,
+//! interface's zoom (kept in settings.json, see `sync_zoom`), image zoom, touchpad scroll, prompt cache, account rotation, server threads, fast browsing,
 //! the connections; a plugin's own settings page (its sections, opened from its row on Home's
 //! Plugins tab, never on Settings); and the boxes that add a Codex account, the OpenRouter or
 //! NodeClub key, or a local server.
@@ -172,6 +172,7 @@ impl App {
         self.on_off_row(ui, t, "Server threads", |s| &mut s.threads, api::set_threads, "Experimental API. Sends only new messages; the server retains the conversation. Falls back to a full request if needed.");
         self.on_off_row(ui, t, "Keep cache warm", |s| &mut s.keep_alive, api::set_keep_alive, "Claude: rereads an idle conversation's 5-minute cache just before it expires (0.05× input each time), up to 30 minutes. With Auto, the cache is then always 5 minutes.");
         self.on_off_row(ui, t, "Cache diagnostics", |s| &mut s.cache_diagnostics, api::set_diagnostics, "Claude: each request names the previous one, and the API says why a request missed the cache (system, tools or messages changed). Logged in usage.jsonl.");
+        self.on_off_row(ui, t, "Fast browsing", |s| &mut s.fast_browsing, crate::browser::fast::set_on, "Experimental. BROWSER drives pages with one action, act: a plan in a short command language (click 12, type \"Email\" \"…\", look) whose lines run while the model is still writing them, each waiting for the page to go quiet, and which returns a listing of the page. Off: BROWSER's separate actions.");
 
         if option_row(
             ui,

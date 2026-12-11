@@ -21,6 +21,7 @@
 
 pub(crate) mod automation;
 pub(crate) mod bridge;
+pub(crate) mod fast;
 mod native_input;
 mod state;
 

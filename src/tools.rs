@@ -80,7 +80,7 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
         ("dialog", "BROWSER_DIALOG"), ("upload", "BROWSER_UPLOAD"),
         ("cookies", "BROWSER_COOKIES"), ("set_cookies", "BROWSER_SET_COOKIES"), ("delete_cookies", "BROWSER_DELETE_COOKIES"),
         ("clear_data", "BROWSER_CLEAR_DATA"), ("emulate", "BROWSER_EMULATE"), ("console", "BROWSER_CONSOLE"), ("network", "BROWSER_NETWORK"),
-        ("profiles", "BROWSER_PROFILES"), ("help", "BROWSER_HELP"),
+        ("profiles", "BROWSER_PROFILES"), ("act", "BROWSER_ACT"), ("help", "BROWSER_HELP"),
     ]),
     ("MONITOR", &[("start", "MONITOR_START"), ("stop", "MONITOR_STOP"), ("list", "MONITOR_LIST")]),
     ("WINDOW", &[

@@ -939,6 +939,7 @@ impl Worker {
             };
         };
         if let Err(e) = tools::validate(name, input) {
+            crate::browser::fast::cancel(call["id"].as_str().unwrap_or(""));
             return fail(format!("Invalid input: {e}"));
         }
         match name {
@@ -990,6 +991,21 @@ impl Worker {
         if name == "BROWSER_SCREENSHOT" {
             let (r, interrupted) =
                 self.abandonable("Screenshot", move || crate::browser::screenshot(&conv));
+            return match r {
+                Ok(b) => (result_block(call, json!(b), false), interrupted),
+                Err(e) => (result_block(call, json!(e), true), interrupted),
+            };
+        }
+        if name == "BROWSER_ACT" {
+            // Fast browsing: its lines may have started as the call streamed in.
+            let id = call["id"].as_str().unwrap_or("").to_string();
+            let (input, run_id) = (input.clone(), id.clone());
+            let (r, interrupted) = self.abandonable("The browser plan", move || {
+                crate::browser::fast::run(&conv, &run_id, &input, &folder)
+            });
+            if interrupted {
+                crate::browser::fast::cancel(&id);
+            }
             return match r {
                 Ok(b) => (result_block(call, json!(b), false), interrupted),
                 Err(e) => (result_block(call, json!(e), true), interrupted),
@@ -1780,7 +1796,13 @@ impl<'scope, 'env> Batch<'scope, 'env> {
                 } else {
                     "Not run: the reply was cut short before this call started."
                 };
-                self.results[i] = Some(self.w.not_run(&self.calls[i], why));
+                // A Fast browsing plan may have started as it streamed in.
+                let why = if crate::browser::fast::cancel(self.calls[i]["id"].as_str().unwrap_or("")) {
+                    format!("{why} (Its first commands had already run as they streamed in: look at the page to see where it got to.)")
+                } else {
+                    why.to_string()
+                };
+                self.results[i] = Some(self.w.not_run(&self.calls[i], &why));
                 self.started[i] = true;
             } else if !stopped
                 && (last || early_ok(&self.calls[i]))

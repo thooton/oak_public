@@ -256,7 +256,8 @@ has Open folder and Copy path (a folder that no longer exists can only be copied
 Settings is the gear in a conversation's bottom left corner and Home's bottom right one; its Theme row offers Oak's three
 built-in themes (Oak, Liquid Glass and Antigravity) and those plugins add, and its Font row shows once a plugin adds a choice to IBM
 Plex Sans. Plugins are managed on Home, not in Settings, and so are their
-settings: Settings holds none of a plugin's controls.
+settings: Settings holds none of a plugin's controls. Its Fast browsing row (experimental, off by
+default) switches BROWSER to the act action (see the browser, below).
 Liquid Glass (`src/glass.rs`, id `glass`) is Antigravity's colors (its Hub's dark Onyx theme) with the iOS 27 dark
 Liquid Glass of liquid_glass_widgets, its premium shader ported to WGSL (`src/glass/`): the paraxial lens at the edges,
 the frost (a wide, luminance-weighted blur with a ghost of the content through it), the body's tint, saturation and
@@ -1169,7 +1170,41 @@ each call), user agent, one-page script, downloads, file choosers or closing of 
 resize, emulate, the cookie actions and clear_data are refused. A tab closed, its debugging canceled
 or the extension gone ends it, and the view offers to attach to the tab again. Home > Protocols'
 Browser row says whether the extension is connected; its menu's Set up browser extension writes it
-to Oak's folder (`browser-extension/`), opens that and copies its path for Load unpacked. The Usage page
+to Oak's folder (`browser-extension/`), opens that and copies its path for Load unpacked.
+
+**Fast browsing** (Settings, experimental; `src/browser/fast.rs`, its page helper `src/browser/fast.js`).
+With it on, BROWSER offers only open, close, attach, screenshot, help and act (`fast::offered`, applied in
+`tools::run_definitions`, so calls of the others are refused as unknown), and its description is
+`defs::FAST_INTRO` with act's language (`defs::FAST_ACT`); off, act is not offered. act's `commands` are a plan, one
+command per line: click/dblclick/rclick/hover T, type/append/clear T, type_here, press, select, scroll, drag,
+clickxy, stroke, find, show, goto/back/forward/reload, newtab/tab/tabs/closetab, dialog, upload, wait, waitfor,
+peek, eval (scripts run this way), look, screenshot, and BROWSER's state actions as commands with `key=value`
+fields (resize, emulate, cookies, setcookies, deletecookies, cleardata, console, network, profiles); `#` lines
+are notes. A target T is an id from the listing or quoted visible text (`"Edit" near "Theo"`), found on the
+live page when the line runs (`__oakFast.find`: exact, prefix and substring label matches, controls first, in
+the top dialog when one is open; `near` ranks by distance to that text, its row first) and waited for up to a
+second. Lines are framed quote-aware (`fast::frame`: a newline inside quotes belongs to the argument) and split
+shell-like (`fast::split`). Each action is followed by a settle: a navigation it started is waited for
+(`Instance::settle`), then the page until it has had 40 ms without DOM mutations and no fetch or XHR in flight
+(at most 700 ms, 2.5 s while requests are out; `__oakFast.settle`). The first failing command ends the plan;
+later lines are reported as not run, as are those after look or screenshot. The result is each line with what
+it did (`line -> result`), the dialogs it answered, the page line (`report`) and the page's listing
+(`__oakFast.list`: controls as `[id] kind "label"` with value, options, state, `(col: …)` in tables and grids,
+`(in: "row")` for identical controls, `offscreen`; visible text as quoted lines; same-origin frames inline;
+far-off items and long link runs counted; cut at 14000 characters), with an image of the viewport after
+screenshot or when the page has a canvas. Ids live on the elements as a JS property (the DOM is untouched) and
+in a registry; an element re-rendered gets its predecessor's id, matched by tag, role, type, label and its row's
+text. The helper is installed by evaluation into each document on first use, nothing on new documents.
+**Streaming**: while a reply streams a BROWSER call, each input delta goes to `fast::feed`
+(`agent/reply.rs`, when `fast::streamable`: the call is BROWSER's own, not through LOAD, the reply's calls before
+it are only NOTE, and the conversation isn't a subagent's). Once the partial input's action is act, the complete
+lines of its `commands` (decoded from the partial JSON) go one by one to a runner thread for the conversation's
+browser, which runs them while the model writes the rest. When the call itself runs (`tool_calls::browser_call`),
+`fast::run` sends the lines not yet sent and waits for the result; without a stream it runs them all then. A
+message from the user stops a plan after its current line (`fast::cancel`), and a call that isn't run says when
+its first lines already ran.
+
+The Usage page
 (`src/usage_view.rs`) charts API-priced cost per 1% of the plan limits, from this machine's usage log
 (`usage.jsonl`; a plugin can add the records other machines made, `oak_sdk::Host::usage_set_shared`). Every text field has a right-click menu (Cut,
 Copy, Paste, Select all; `src/text_menu.rs`) that keeps the selection and the field's focus; a

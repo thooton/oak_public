@@ -500,6 +500,7 @@ impl App {
         api::set_threads(settings.threads);
         api::set_keep_alive(settings.keep_alive);
         api::set_diagnostics(settings.cache_diagnostics);
+        browser::fast::set_on(settings.fast_browsing);
         api::set_rotation(settings.rotation);
         agent::set_notes_alert(settings.notes_alert);
         agent::set_notes_limit(settings.notes_limit);

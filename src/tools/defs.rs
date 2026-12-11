@@ -18,6 +18,8 @@ pub fn definitions_as(agent: bool, spawner: bool, local: bool, goal: bool) -> Ve
 /// checked and repaired against.
 pub fn run_definitions(agent: bool, spawner: bool, local: bool, goal: bool) -> Vec<Value> {
     let Value::Array(mut all) = definitions_with(agent && !spawner) else { unreachable!() };
+    // Fast browsing (Settings) changes BROWSER's actions.
+    all.retain(|d| crate::browser::fast::offered(d["name"].as_str().unwrap_or("")));
     if agent {
         all.retain(|d| allowed(d["name"].as_str().unwrap_or(""), agent, spawner));
     }
@@ -190,6 +192,7 @@ fn family_intro(family: &str, agent: bool) -> String {
         "HEARTBEAT" => "Reminders while you are idle.".into(),
         "PROGRESS" => "Only when the user asks for one.".into(),
         "GOAL" => "Only while a goal is set. A goal is separate from the user's ordinary requests: the user sets it explicitly, it arrives in a <goal> message and stays listed under \"Goal\" in your system prompt until finished. With no goal listed there, there is none: don't use this tool, even for a big task.".into(),
+        "BROWSER" if crate::browser::fast::on() => FAST_INTRO.into(),
         "BROWSER" => BROWSER_INTRO.into(),
         "WINDOW" => "GUI apps on Oak's hidden desktop, driven without touching the user's screen, mouse, keyboard or focus; and, with their permission (attach), the user's own windows, driven the same way (they stay where they are). The user sees your current window live beside the transcript. Coordinates are pixels of the window's client area, as in its screenshots.".into(),
         "MONITOR" => "Watches in the background, for you: a command's output or a task's, each new line (or matching line) sent to you as a <task-notification> as it appears, while your turns go on or you are idle. Nothing to wait or poll for.".into(),
@@ -243,6 +246,28 @@ fn families(tools: Vec<Value>, agent: bool) -> Vec<Value> {
 /// What BROWSER is, before its actions.
 const BROWSER_INTRO: &str = "Oak's browser: a real Chromium, which exists from action=open to action=close. The user sees it as a preview beside the transcript and can expand it to use it at the same time. Supports multiple tabs (tabs, new_tab, switch_tab, close_tab); actions go to the active tab. Coordinates are viewport CSS pixels, as in its screenshots. Only use it when the user explicitly asks you to use the browser tool.";
 
+/// What BROWSER is with Fast browsing on (Settings), before its actions.
+const FAST_INTRO: &str = "Oak's browser (Fast browsing): a real Chromium, which exists from action=open to action=close. The user sees it as a preview beside the transcript and can expand it to use it at the same time. You drive its active tab with action=act: a plan in a short command language, run line by line while you write it. Coordinates are viewport CSS pixels, as in its screenshots. Only use it when the user explicitly asks you to use the browser tool.";
+
+/// BROWSER act (Fast browsing): the command language and how to plan in it.
+const FAST_ACT: &str = r#"run `commands`, a plan of one command per line, in the active tab. Each line runs as soon as you have written it (while you write the rest), every action waits for the page to go quiet, and the first command that fails ends the plan: the later lines are reported as not run. The result says what each line did, then lists the page: controls as [id] kind "label" (with value=, options=, checked, disabled, focused, offscreen, (col: header), (in: "row text")), and visible text as quoted lines in page order (text just above or inside a control usually belongs to it). An id stays with its element across listings and re-renders, so ids from an earlier listing work when what they name is back.
+Targets T: an id from the listing, or quoted visible text, looked up on the live page when the line runs (waiting up to a second, so it works on things earlier lines make appear): "Save", or "Edit" near "Theo Patel" (the match closest to that text, in its row first). A field's label names the field.
+click T [x3] | dblclick T | rclick T | hover T
+type T "text" (replaces its value; picks the option of a drop-down; \n is a new line) | append T "text" | clear T | type_here "text" (into what has the focus)
+press KEY ... (Enter, Tab, Escape, ArrowDown, Control+a; press T KEY focuses T first) | select T "option"
+scroll up|down|left|right [px] | scroll T (into view) | drag T to T | drag T by DX DY
+clickxy X Y | stroke X,Y X,Y ... (press, move through the points, release: drawing on canvases)
+find "text" (scrolls to it on the page and highlights it; returns the passage around it) | show T ["note"] (highlights a control for the user)
+goto URL | back | forward | reload | newtab [URL] | tab ID | tabs | closetab [ID]
+dialog accept|dismiss ["text"] (answers the open alert, confirm or prompt; before the click that opens one, answers that one)
+upload T "file" ... (relative to the working folder) | wait S (up to 10) | waitfor "text" [gone] [timeout=S]
+peek T T ... [then COMMAND] (opens each in turn and returns what appeared for each, e.g. then press Escape)
+eval "script" (JavaScript in the page: its value, promises awaited)
+look (stops here: the result lists the page) | screenshot (stops here, with an image of the viewport)
+resize W H [mobile] | emulate key=value ... (user_agent, locale, timezone, latitude, longitude, color_scheme, offline, headers, permissions, reset) | cookies [all] [url=U] [path=FILE] | setcookies path=FILE or cookies=[...] | deletecookies [name=N] [url=U] [domain=D] [all] | cleardata [what=all|cookies|storage|cache] [origin=O] | console | network [filter=F] [id=N] [path=FILE] | profiles [delete=NAME]
+# text (a note to yourself; nothing runs)
+Write the whole plan you can already see, not one step: plan through page changes with quoted-text targets for what will be there (dialog buttons, the next form's fields, menu entries), e.g. click "Contacts" / click "Edit" near "Theo Patel" / type "Phone" "+1 555 0100" / click "Save". End with look only when what follows depends on something you must read first (an email's text, search results, which slots are free). To read several items' details, peek them all at once rather than opening them one by one. Repetitive work: all the items in one plan. Readonly date fields and autocompletes: click the field or type a short prefix, look, then click the right entry. Hover menus: hover, then look. Submit with the form's own button, then look once to check it worked. When the page answers a question, find the words of the answer (or show the control holding it) so the user sees it highlighted. Canvas apps: screenshot for coordinates, then clickxy and stroke."#;
+
 /// BROWSER action=help: each action, what it does and its fields.
 pub fn browser_help() -> String {
     let defs = definitions_with(false);
@@ -250,7 +275,7 @@ pub fn browser_help() -> String {
         "BROWSER drives Oak's browser: a real Chromium page, which exists from action=open to action=close (the other actions fail while it is closed). The user sees it as a preview beside the transcript and can expand it to use it at the same time. One page. Coordinates are viewport CSS pixels, as in its screenshots. Fields go beside `action`.\n",
     );
     let Some((_, actions)) = FAMILIES.iter().find(|(f, _)| *f == "BROWSER") else { return out };
-    for (action, tool) in actions.iter().filter(|(a, _)| *a != "help") {
+    for (action, tool) in actions.iter().filter(|(a, t)| *a != "help" && crate::browser::fast::offered(t)) {
         let Some(d) = defs.as_array().into_iter().flatten().find(|d| d["name"] == *tool) else { continue };
         let required: Vec<&str> = d["input_schema"]["required"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).collect();
         let fields: Vec<String> = d["input_schema"]["properties"]
@@ -410,6 +435,7 @@ fn definitions_with(agent: bool) -> Value {
             json!({"accept": {"type": "boolean"}, "text": {"type": "string"}}), &[]),
         tool("BROWSER_UPLOAD", "set file input `ref` to the files at `paths` (relative to the working folder)",
             json!({"ref": {"type": "integer"}, "paths": {"type": "array", "items": {"type": "string"}}}), &["ref", "paths"]),
+        tool("BROWSER_ACT", FAST_ACT, json!({"commands": {"type": "string", "description": "The plan: one command per line"}}), &["commands"]),
         tool("BROWSER_HELP", "this help", json!({}), &[]),
         // Its description and kits are the session's (`load_tool`).
         tool("LOAD", "", json!({"name": {"type": "string"}, "input": {"type": "object"}}), &["name"]),

@@ -365,6 +365,12 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
             None => s("text"),
         },
         "BROWSER_KEY" => s("key"),
+        "BROWSER_ACT" => {
+            let commands = s("commands");
+            let n = commands.lines().filter(|l| !l.trim().is_empty()).count();
+            let first = crate::tools::one_line(commands.lines().find(|l| !l.trim().is_empty()).unwrap_or(""));
+            if n > 1 { format!("{first} (+{} more)", n - 1) } else { first }
+        }
         "BROWSER_EVAL" => crate::tools::one_line(&s("script")),
         "BROWSER_SCROLL" if input["ref"].is_u64() => format!("to [{}]", input["ref"]),
         "BROWSER_SCROLL" if input["dy"].is_number() || input["dx"].is_number() => {
