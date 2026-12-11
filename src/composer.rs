@@ -1494,7 +1494,60 @@ pub(crate) fn rolling_panel(ui: &mut Ui, t: &Theme, session: Option<&Session>, s
     // Suggestions priced at the model's rates (cache reads are cheaper on
     // some models, which moves the best trigger).
     let rates = rolling::rates(&model);
+    // Quick compacts its own thread (`quick::compact`): only its trigger.
+    if crate::quick::serves(&model) {
+        return side_box(ui, t, w, |ui| compaction_rows(ui, t, session, settings, inputs, max)).response;
+    }
     side_box(ui, t, w, |ui| rolling_rows(ui, t, session, settings, inputs, cfg, max, rates)).response
+}
+
+/// The box on a Quick conversation: Compaction, Quick's own (as its app's
+/// /compact). Its switch, the thread's size by Quick's latest count (as the
+/// reply runs) against the trigger, and the trigger.
+fn compaction_rows(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: &mut Settings, inputs: &mut SizeInputs, max: u64) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let (on, context, compactions, compacting, error) = match session {
+        Some(s) => {
+            let compacting = s.live.lock().unwrap().compacting;
+            let c = s.conv.lock().unwrap();
+            let r = &c.rolling;
+            (!r.off, Some(r.context), r.compressions, compacting, r.last_error.clone())
+        }
+        None => (settings.rolling, None, 0, false, None),
+    };
+    let trigger = rolling::quick_trigger().min(max);
+    ui.horizontal(|ui| {
+        caption(ui, "Compaction", t.ink2);
+        if compacting {
+            ui.add(egui::Spinner::new().size(9.0).color(t.accent)).on_hover_text("Quick is compacting the conversation…");
+        } else if let Some(e) = &error {
+            failure_mark(ui, t, e);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| rolling_switch(ui, t, session, settings, on));
+    });
+    let value = match context {
+        Some(n) if on => format!("{} / {}", rolling::fmt_tokens(n), rolling::fmt_tokens(trigger)),
+        Some(n) => rolling::fmt_tokens(n),
+        None => "–".into(),
+    };
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        kv(ui, t, "Context", &value, t.ink).on_hover_text(format!("Quick's count of its thread. {compactions} compactions."));
+        let frac = context.unwrap_or(0) as f32 / trigger.max(1) as f32;
+        meter(ui, t, ui.available_width(), frac, if on { t.accent } else { t.ink3 });
+    });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let tip = format!(
+            "Past this many tokens (thousands), Quick compacts the conversation as /compact does in its app, and carries on. Maximum: {}k.",
+            rolling::fmt_thousands(max)
+        );
+        if let Some(n) = size_box(ui, t, "Trigger", &mut inputs.trigger, trigger, &tip) {
+            rolling::set_quick_trigger(n.min(max));
+            settings.quick_trigger = rolling::quick_trigger();
+            store::save_settings(settings);
+        }
+    });
 }
 
 /// Saves new sizes (within the model's cap) to the settings.
@@ -1599,7 +1652,13 @@ fn failure_mark(ui: &mut Ui, t: &Theme, e: &str) {
 /// Smart context's switch: this conversation's, or before one starts the
 /// default for new ones.
 fn rolling_switch(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: &mut Settings, on: bool) {
-    let tip = if on { "Turn smart context off" } else { "Turn smart context on" };
+    let quick = session.map_or_else(|| crate::quick::serves(&settings.model), |s| crate::quick::serves(&s.conv.lock().unwrap().model));
+    let tip = match (on, quick) {
+        (true, true) => "Turn compaction off",
+        (false, true) => "Turn compaction on",
+        (true, false) => "Turn smart context off",
+        (false, false) => "Turn smart context on",
+    };
     if !switch(ui, t, on, vec2(30.0, 15.0)).on_hover_text(tip).clicked() {
         return;
     }

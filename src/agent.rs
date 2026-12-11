@@ -419,6 +419,9 @@ pub struct Live {
     /// When and at what context size the last summary failed, and how long
     /// to wait before trying again (unless the context grows a tenth meanwhile).
     rolling_failed: Option<(Instant, u64, Duration)>,
+    /// Quick compacted the conversation's thread (`quick::compact`): the
+    /// next count of it says whether that brought it under the trigger.
+    pub quick_compacted: bool,
     /// /goal and /effort commands waiting for the next request.
     pub commands: Vec<Command>,
     /// Questions from ASK, waiting for the user's answers.

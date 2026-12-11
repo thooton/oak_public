@@ -748,3 +748,41 @@ fn quick_live_an_old_thread_carries_on_once_incognito() {
     println!("TURN 2 (incognito asked): {t2}\ncalls: {c2:?}\nerr: {e2:?}\n");
     assert!(e2.is_none() && t2.contains(&word), "{e2:?} {t2}");
 }
+
+/// Quick's own compaction (`compact`, the app's /compact), live: a turn on
+/// a fresh thread, the compaction, then the same thread carries on and
+/// still knows what was said before it. `OAK_QUICK_ACCOUNT` picks the login
+/// (the last one, without it); `OAK_QUICK_DEBUG=1` prints the frames.
+#[test]
+#[ignore]
+fn quick_live_compaction_on_quick() {
+    let _ = std::env::var("OAK_DIR").expect("set OAK_DIR to a scratch profile with quick.json");
+    crate::api::load_auth();
+    assert!(crate::quick::on(), "Quick isn't signed in");
+    let account = std::env::var("OAK_QUICK_ACCOUNT").unwrap_or_else(|_| crate::quick::login::all().last().unwrap().id.clone());
+    let thread = format!("oak-compact-{}", crate::api::now_ms());
+    let word = format!("heron{}", crate::api::now_ms() % 100_000);
+    let req = |messages: Vec<serde_json::Value>| Request {
+        provider: crate::providers::Kind::Quick,
+        model: "fast".into(),
+        messages,
+        conv: Some(thread.clone()),
+        quick_session: Some(crate::quick::recovery::Session { account: account.clone(), thread: thread.clone(), ..Default::default() }),
+        thinking: true,
+        effort: Some("low".into()),
+        ..Default::default()
+    };
+    let m1 = vec![serde_json::json!({"role": "user", "content": [{"type": "text", "text": format!("The code word is {word}. Write three short paragraphs about herons, then say the code word.")}]})];
+    let (t1, _, e1) = live_request(req(m1.clone()));
+    println!("TURN 1: {t1}\nerr: {e1:?}\n");
+    assert!(e1.is_none(), "{e1:?}");
+    let out = crate::quick::compact::compact(&thread, &account, &|s| println!("STATUS: {s}"));
+    println!("COMPACTION: {out:?}\n");
+    assert!(matches!(out, Ok(crate::quick::compact::Outcome::Compacted(_))), "{out:?}");
+    let mut m2 = m1;
+    m2.push(serde_json::json!({"role": "assistant", "content": [{"type": "text", "text": t1}]}));
+    m2.push(serde_json::json!({"role": "user", "content": [{"type": "text", "text": "What was the code word? Just the word."}]}));
+    let (t2, _, e2) = live_request(req(m2));
+    println!("TURN 2: {t2}\nerr: {e2:?}");
+    assert!(e2.is_none() && t2.contains(&word), "{e2:?} {t2}");
+}

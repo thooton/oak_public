@@ -1194,81 +1194,114 @@ fn a_summary_made_on_claude_gives_quick_a_fresh_thread_too() {
 }
 
 
-/// Live: smart context on Quick, end to end. Past the trigger (set low
-/// here), the summary is written by Quick on a thread of its own, the
-/// conversation moves to a fresh thread, and Quick there still knows what
-/// only the part summarized said.
+/// Live: compaction on Quick, end to end, through a real conversation.
+/// One reply reads a big file in three steps and so grows Quick's thread past
+/// the trigger (set low here) as it runs: the box's count follows it during
+/// the reply, Oak ends the reply after a result, Quick compacts its thread
+/// as its app's /compact does, the reply carries on, and Quick still knows
+/// the code word said before the compaction.
 ///   OAK_DIR=<scratch profile> cargo test --lib quick_live_compaction -- --ignored --nocapture
 #[test]
 #[ignore]
 fn quick_live_compaction_carries_on_from_the_summary() {
-    use crate::quick::recovery;
     let _ = std::env::var("OAK_DIR").expect("set OAK_DIR to a scratch profile with quick.json");
     api::load_auth();
     assert!(crate::quick::on(), "Quick isn't signed in");
     let now = api::now_ms();
-    let mut logins = crate::quick::login::all();
-    logins.retain(|l| l.expires_at > now + 5 * 60_000);
-    logins.sort_by_key(|l| -l.expires_at);
-    let a = logins.first().expect("a Quick login with a fresh token").id.clone();
-    let was = rolling::config();
-    rolling::set_config(rolling::Config { trigger: 1_000, keep: 750 });
-    let (w, s) = super::tests::idle_worker("live-compaction", Conversation {
+    let a = match std::env::var("OAK_QUICK_ACCOUNT") {
+        Ok(a) => a,
+        Err(_) => {
+            let mut logins = crate::quick::login::all();
+            logins.retain(|l| l.expires_at > now + 5 * 60_000);
+            logins.sort_by_key(|l| -l.expires_at);
+            logins.first().expect("a Quick login with a fresh token").id.clone()
+        }
+    };
+    let was = rolling::quick_trigger();
+    rolling::set_quick_trigger(20_000);
+    let word = format!("ORCHID-{}", now % 10_000);
+    let thread = format!("oak-compact-{now}");
+    let conv = Conversation {
+        id: format!("live-compaction-{now}"),
+        title: "live compaction".into(),
         provider: Some(api::Provider::Quick),
         model: QUICK.into(),
         effort: "low".into(),
         folder: std::env::current_dir().unwrap(),
-        messages: vec![user("Remember the code word ORCHID-7731: I'll ask for it later. Don't run any tools: reply with just OK.")].into(),
-        quick_session: Some(recovery::Session { account: a.clone(), thread: format!("oak-compact-{now}"), ..Default::default() }),
+        quick_session: Some(crate::quick::recovery::Session { account: a.clone(), thread: thread.clone(), ..Default::default() }),
         ..Default::default()
-    });
-    let id = s.conv.lock().unwrap().id.clone();
-    crate::rotation::used(api::Provider::Quick, &id, &a, 0, now);
-    println!("== turn 1 on {a}");
-    live_quick_turn(&w, &s).expect("turn 1");
-    {
-        let mut c = s.conv.lock().unwrap();
-        let long = (0..2500).map(|i| format!("row {i}: padding padding padding padding\n")).collect::<String>();
-        c.messages.push(user("Read the log."));
-        c.messages.push(reply(api::Provider::Claude, vec![
-            oak::text("Reading the log."),
-            json!({"type": "tool_call", "id": "toolu_log", "name": "READ", "input": {"path": "build.log"}}),
-        ]));
-        c.messages.push(json!({"role": "user", "content": [{"type": "tool_result", "call_id": "toolu_log", "content": long}]}));
-        c.messages.push(reply(api::Provider::Claude, vec![oak::text("The log is read: nothing in it matters.")]));
-        // What is kept past the summary (smart context keeps 5k tokens at
-        // least): the log and the code word are in the part summarized.
-        c.messages.push(user("Go on."));
-        let notes = (0..600).map(|i| format!("Note {i}: the parser handles case {i}.\n")).collect::<String>();
-        c.messages.push(reply(api::Provider::Claude, vec![oak::text(&notes)]));
-        c.messages.push(user("Don't run any tools: reply with just OK again."));
-    }
-    let (body, n, base) = w.request_body();
-    println!("== turn 2");
-    live_quick_turn(&w, &s).expect("turn 2");
-    // The turn's usage passes the trigger: the summary starts.
-    *w.last_request.lock().unwrap() = Some((body, n, base, api::now_ms()));
-    w.after_reply(Usage { prompt: 50_000, output: 100, ..Default::default() });
-    assert!(w.live.lock().unwrap().compacting, "a summary started");
-    let t = Instant::now();
-    while w.live.lock().unwrap().compacting {
-        assert!(t.elapsed() < Duration::from_secs(400), "the summary took too long");
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    rolling::set_config(was);
-    let (summary, q) = {
-        let c = s.conv.lock().unwrap();
-        assert!(c.rolling.last_error.is_none(), "{:?}", c.rolling.last_error);
-        (c.rolling.summary.clone().expect("a summary"), c.quick_session.clone().unwrap())
     };
-    println!("== summary (cut {}):\n{}\n== thread {q:?}", summary.cut, summary.text);
-    assert!(q.compacted && q.account == a && !q.thread.starts_with("oak-compact-"), "{q:?}");
-    s.conv.lock().unwrap().messages.push(user("Without running any tools: what is the code word?"));
-    println!("== turn 3, on the fresh thread");
-    let t3 = live_quick_turn(&w, &s).expect("turn 3");
-    assert!(t3.contains("ORCHID-7731"), "known from the summary: {t3}");
-    // Opened by turn 3's request, where the conversation then was.
-    let c = s.conv.lock().unwrap();
-    let q = c.quick_session.as_ref().unwrap();
-    assert!(!q.compacted && q.from.is_some_and(|f| f > summary.cut), "{q:?}");
+    crate::rotation::used(api::Provider::Quick, &conv.id, &a, 0, now);
+    let s = Session::start(conv, eframe::egui::Context::default());
+    // What the box shows, sampled while the reply runs.
+    let seen = std::sync::Arc::new(Mutex::new(Vec::<(bool, bool, u64)>::new()));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = {
+        let (s, seen, stop) = (s.clone(), seen.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                let (busy, compacting) = {
+                    let l = s.live.lock().unwrap();
+                    (l.busy, l.compacting)
+                };
+                let n = s.conv.lock().unwrap().rolling.context;
+                let mut v = seen.lock().unwrap();
+                if v.last() != Some(&(busy, compacting, n)) {
+                    v.push((busy, compacting, n));
+                }
+                drop(v);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        })
+    };
+    let wait = |what: &str| {
+        let t = Instant::now();
+        std::thread::sleep(Duration::from_millis(500));
+        loop {
+            std::thread::sleep(Duration::from_millis(200));
+            let l = s.live.lock().unwrap();
+            if !l.busy && !l.compacting && l.queued.is_empty() {
+                assert!(l.error.is_none(), "{what}: {:?}", l.error);
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(900), "{what} timed out");
+        }
+    };
+    s.send(format!(
+        "The code word is {word}; I'll ask for it later. Read src/quick/turn.rs with READ in three separate calls, one after another \
+         (offset 1 limit 600, then offset 601 limit 600, then offset 1201 limit 600), then reply with just DONE."
+    ), vec![]);
+    wait("turn 1");
+    let last_text = |s: &Session| {
+        let c = s.conv.lock().unwrap();
+        (0..c.messages.len()).rev().map(|i| c.messages[i].clone()).find(|m| m["role"] == "assistant").map(|m| {
+            m["content"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")
+        }).unwrap_or_default()
+    };
+    println!("== turn 1: {}", last_text(&s));
+    {
+        let c = s.conv.lock().unwrap();
+        println!("== compactions {}, context {}, error {:?}", c.rolling.compressions, c.rolling.context, c.rolling.last_error);
+        for m in c.marks.iter().filter(|m| m.kind == crate::store::MarkKind::Compacted) {
+            println!("== mark: {}", m.text);
+        }
+        assert!(c.rolling.compressions >= 1, "Quick compacted the thread");
+        assert!(c.marks.iter().any(|m| m.kind == crate::store::MarkKind::Compacted), "a line where it was made");
+        let q = c.quick_session.as_ref().unwrap();
+        assert_eq!(q.thread, thread, "the same thread carries on");
+    }
+    // The count moved during the reply, before any compaction: not only at its end.
+    let live: Vec<u64> = seen.lock().unwrap().iter().take_while(|(_, c, _)| !c).filter(|(b, _, n)| *b && *n > 0).map(|x| x.2).collect();
+    println!("== counts while the reply ran: {live:?}");
+    let mut distinct = live.clone();
+    distinct.dedup();
+    assert!(distinct.len() >= 2, "the box followed the reply: {live:?}");
+    s.send("Without running any tools: what is the code word? Just the word.".into(), vec![]);
+    wait("turn 2");
+    let t2 = last_text(&s);
+    println!("== turn 2: {t2}");
+    stop.store(true, Ordering::SeqCst);
+    watcher.join().ok();
+    rolling::set_quick_trigger(was);
+    assert!(t2.contains(&word), "known after the compaction: {t2}");
 }

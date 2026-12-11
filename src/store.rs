@@ -1422,6 +1422,9 @@ pub enum MarkKind {
     Swarm,
     /// A Quick account reached its limit; `sent` holds the continuation context.
     QuickHandoff,
+    /// Quick compacted the conversation's thread on its server, as its
+    /// app's /compact does (`quick::compact`); `text` says so.
+    Compacted,
 }
 
 /// A mark's `sent` in parts, each shown in a box of its own under its
@@ -2324,6 +2327,9 @@ pub struct Settings {
     /// When a summary is made, tool output in about this many of the
     /// newest tokens stays; older output is cleared (`rolling::recent`).
     pub roll_recent: u64,
+    /// A Quick conversation's compaction trigger (`rolling::quick_trigger`);
+    /// 0, from before it had its own: the smart context trigger.
+    pub quick_trigger: u64,
     /// Who writes a local model's summaries: "local" (the model itself,
     /// thinking off), "deepseek", "particle" or "nemotron" (through OpenRouter) or "haiku" (a Claude
     /// account); see `rolling::Summarizer`.
@@ -2406,6 +2412,7 @@ impl Default for Settings {
             roll_trigger: crate::rolling::DEFAULT.trigger,
             roll_keep: crate::rolling::DEFAULT.keep,
             roll_recent: crate::rolling::DEFAULT_RECENT,
+            quick_trigger: 0,
             local_summarizer: "local".into(),
             cache: "auto".into(),
             threads: false,

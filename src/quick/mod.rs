@@ -44,6 +44,7 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 pub(crate) mod calls;
+pub(crate) mod compact;
 pub(crate) mod handoff;
 pub(crate) mod keeper;
 pub(crate) mod recovery;

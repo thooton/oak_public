@@ -862,14 +862,18 @@ impl Worker {
         let mut bench = BenchReply::default();
         let mut quick_stop: Option<(crate::quick::turn::StopKind, Instant)> = None;
         // Quick's reply grows its thread for as long as it runs, and a
-        // summary only comes in between replies: one that grew too much ends
-        // after its next tool result (`quick_should_yield`).
-        let roll = quick.as_ref().and_then(|_| {
+        // compaction only comes in between replies: one that passes the
+        // trigger ends after its next tool result (`quick_should_yield`).
+        let trigger = quick.as_ref().and_then(|_| {
             let c = self.conv.lock().unwrap();
-            (rolling::applies(api::Provider::Quick) && !c.rolling.off).then(|| rolling::config_for(&c.model))
+            (!c.rolling.off).then(|| rolling::quick_trigger_for(&c.model))
         });
-        let mut grew_from: Option<u64> = None;
         let mut yielding = false;
+        // Quick's latest count of its thread, the characters the reply added
+        // since (its blocks' sizes by index) and those last shown.
+        let mut counted = self.conv.lock().unwrap().rolling.context;
+        let (mut grown, mut shown) = (0usize, 0usize);
+        let mut sizes: std::collections::HashMap<usize, usize> = Default::default();
         loop {
             if let Some(t) = &quick {
                 let queued = self.live.lock().unwrap().pause_queued;
@@ -953,21 +957,66 @@ impl Worker {
                 // Through OpenRouter, what the reply cost goes on the session's spend.
                 Event::Cost(usd) => self.conv.lock().unwrap().spent += usd,
                 Event::ServedBy(p) => self.conv.lock().unwrap().served_by = p.clone(),
-                Event::Usage(u) if !yielding && quick_stop.is_none() => {
-                    if let (Some(t), Some(cfg)) = (&quick, roll) {
-                        let now = u.input + u.cache_read + u.write + u.output;
-                        let start = *grew_from.get_or_insert(now);
-                        let blocked = {
-                            let l = self.live.lock().unwrap();
-                            l.compacting || l.rolling_failed.is_some_and(|(at, _, wait)| at.elapsed() < wait)
-                        };
-                        if quick_should_yield(start, now, cfg, blocked) {
-                            crate::quick::turn::set_yield(t);
-                            yielding = true;
+                // Quick counts its thread once a message of its ends, and one
+                // message can hold many calls: the Compaction box follows the
+                // reply between counts by what it added since (`grown`).
+                Event::Usage(u) if quick.is_some() => {
+                    let now = u.input + u.cache_read + u.write + u.output;
+                    if now > 0 {
+                        counted = now;
+                        grown = 0;
+                        shown = 0;
+                        self.conv.lock().unwrap().rolling.context = now;
+                        // The first count since a compaction: one that left the
+                        // thread past the trigger isn't tried again at once.
+                        let mut l = self.live.lock().unwrap();
+                        if std::mem::take(&mut l.quick_compacted)
+                            && let Some(trigger) = trigger.filter(|&t| now >= t)
+                        {
+                            l.rolling_failed = Some((Instant::now(), now, Duration::from_secs(300)));
+                            drop(l);
+                            self.conv.lock().unwrap().rolling.last_error = Some(format!(
+                                "Quick's compaction left the thread at {}, past the trigger ({}).",
+                                rolling::fmt_tokens(now),
+                                rolling::fmt_tokens(trigger)
+                            ));
                         }
                     }
                 }
+                Event::Block { index, block } if quick.is_some() => {
+                    let n = block.to_string().len();
+                    let had = sizes.insert(*index, n).unwrap_or(0);
+                    grown += n.saturating_sub(had);
+                }
+                Event::Text { index, text } | Event::Reasoning { index, text } if quick.is_some() => {
+                    grown += text.len();
+                    *sizes.entry(*index).or_default() += text.len();
+                }
+                Event::Input { index, json } if quick.is_some() => {
+                    grown += json.len();
+                    *sizes.entry(*index).or_default() += json.len();
+                }
                 _ => {}
+            }
+            // Quick's last count and what the reply added since: shown (each
+            // 2k characters or so, and at every block) and weighed against the
+            // trigger, so a long message ends for the compaction in time.
+            if quick.is_some() && (grown >= shown + 2_000 || matches!(ev, Event::Block { .. } | Event::Usage(_))) {
+                shown = grown;
+                let now = counted + rolling::estimate(grown);
+                if grown > 0 {
+                    self.conv.lock().unwrap().rolling.context = now;
+                }
+                if let (Some(t), Some(trigger), false, None) = (&quick, trigger, yielding, &quick_stop) {
+                    let blocked = {
+                        let l = self.live.lock().unwrap();
+                        l.compacting || l.rolling_failed.is_some_and(|(at, size, wait)| at.elapsed() < wait && now < size + size / 10)
+                    };
+                    if quick_should_yield(now, trigger, blocked) {
+                        crate::quick::turn::set_yield(t);
+                        yielding = true;
+                    }
+                }
             }
             rate.observe(&ev, Instant::now());
             let delta = matches!(
@@ -1141,6 +1190,11 @@ impl Worker {
             // longer the one to keep warm.
             *self.warm.lock().unwrap() = None;
         }
+        // Quick compacts its own thread, as its app's /compact has it.
+        if body.provider == api::Provider::Quick {
+            drop(c);
+            return self.compact_quick(false);
+        }
         let cfg = rolling::config_for(&c.model);
         if !rolling::applies(body.provider) || c.rolling.off || c.rolling.base() != base || c.rolling.context < cfg.trigger {
             return;
@@ -1177,6 +1231,75 @@ impl Worker {
         std::thread::spawn(move || {
             let result = summarize(&conv, request, false);
             finish_summary(&conv, &live, base, plan, overhead(&body), reverts, result);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Has Quick compact the conversation's thread in the background (as its
+    /// app's /compact does, `quick::compact`) once Quick's count of it is
+    /// past the trigger, or whatever its size when `now` (the user asked).
+    /// The same thread carries on from Quick's summary; the transcript gets
+    /// a line where it was made.
+    pub(crate) fn compact_quick(&self, now: bool) {
+        let (thread, account) = {
+            let c = self.conv.lock().unwrap();
+            if !now && (c.rolling.off || c.rolling.context < rolling::quick_trigger_for(&c.model)) {
+                return;
+            }
+            let (thread, account) = match &c.quick_session {
+                Some(q) => (q.thread.clone(), Some(q.account.clone())),
+                None => (c.id.clone(), crate::rotation::seat(api::Provider::Quick, &c.id)),
+            };
+            (thread, account)
+        };
+        let Some(account) = account.filter(|a| !a.is_empty()) else {
+            return; // Quick has no thread for it yet
+        };
+        {
+            let mut l = self.live.lock().unwrap();
+            let context = self.conv.lock().unwrap().rolling.context;
+            let cooling = l.rolling_failed.is_some_and(|(at, size, wait)| at.elapsed() < wait && context < size + size / 10);
+            if l.compacting || (cooling && !now) {
+                return;
+            }
+            l.compacting = true;
+            l.quick_compacted = false;
+        }
+        let (conv, live, ctx) = (self.conv.clone(), self.live.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let before = conv.lock().unwrap().rolling.context;
+            let says = |s: &str| {
+                live.lock().unwrap().status = s.to_string();
+                ctx.request_repaint();
+            };
+            let out = crate::quick::compact::compact(&thread, &account, &says);
+            let mut c = conv.lock().unwrap();
+            let mut l = live.lock().unwrap();
+            match out {
+                Ok(crate::quick::compact::Outcome::Compacted(size)) => {
+                    c.rolling.compressions += 1;
+                    c.rolling.last_error = None;
+                    if let Some(n) = size {
+                        c.rolling.saved += before.saturating_sub(n);
+                        c.rolling.context = n;
+                    }
+                    let text = format!("Quick compacted the conversation at {}", rolling::fmt_tokens(before));
+                    super::add_mark(&mut c, crate::store::MarkKind::Compacted, text, String::new(), api::now_ms());
+                    l.rolling_failed = None;
+                    l.quick_compacted = true;
+                }
+                Ok(crate::quick::compact::Outcome::Skipped(why)) => {
+                    c.rolling.last_error = Some(format!("Quick skipped the compaction: {why}"));
+                    l.rolling_failed = Some((Instant::now(), before, Duration::from_secs(300)));
+                }
+                Err(e) => {
+                    c.rolling.last_error = Some(e);
+                    l.rolling_failed = Some((Instant::now(), before, Duration::from_secs(300)));
+                }
+            }
+            c.save();
+            l.compacting = false;
+            drop((c, l));
             ctx.request_repaint();
         });
     }
@@ -1271,42 +1394,27 @@ impl Worker {
     }
 }
 
-/// How far a Quick reply may grow its thread (tokens) before it ends after
-/// its next tool result: half the room between the keep and the trigger, so
-/// a long reply leaves turns a summary can cut at.
-fn quick_step(cfg: rolling::Config) -> u64 {
-    (cfg.trigger.saturating_sub(cfg.keep) / 2).max(20_000)
-}
-
-/// Whether a Quick reply whose thread was `start` tokens at its first count
-/// and is `now` ends after its next tool result (`quick::recovery::YIELD`),
-/// for the summary only a reply's end lets in: once it grew a step
-/// (`quick_step`), or a quarter of one past the trigger, unless a summary is
-/// already being written or just failed (`blocked`).
-pub(super) fn quick_should_yield(start: u64, now: u64, cfg: rolling::Config, blocked: bool) -> bool {
-    let grown = now.saturating_sub(start);
-    let step = quick_step(cfg);
-    grown >= step || (!blocked && now >= cfg.trigger && grown >= step / 4)
+/// Whether a Quick reply whose thread Quick now counts `now` tokens ends
+/// after its next tool result (`quick::recovery::YIELD`), for the compaction
+/// only a reply's end lets in: once it is past the trigger, unless one is
+/// already running or just failed or was skipped at about this size
+/// (`blocked`).
+pub(super) fn quick_should_yield(now: u64, trigger: u64, blocked: bool) -> bool {
+    !blocked && now >= trigger
 }
 
 #[cfg(test)]
 mod quick_yield {
     use super::*;
 
-    /// A long Quick reply ends every step it grows, and soon after it
-    /// passes the trigger; a short one, or one just begun past it, goes on.
+    /// A Quick reply ends once its thread passes the trigger, for the
+    /// compaction, unless one is running or just failed at about that size.
     #[test]
-    fn a_long_quick_reply_ends_for_the_summary() {
-        let cfg = rolling::Config { trigger: 300_000, keep: 175_000 };
-        assert_eq!(quick_step(cfg), 62_500);
-        assert!(!quick_should_yield(5_000, 60_000, cfg, false));
-        assert!(quick_should_yield(5_000, 68_000, cfg, false), "a step grown");
-        assert!(!quick_should_yield(290_000, 305_000, cfg, false), "just begun past the trigger");
-        assert!(quick_should_yield(280_000, 300_000, cfg, false), "past the trigger");
-        assert!(!quick_should_yield(280_000, 300_000, cfg, true), "a summary is on its way");
-        assert!(quick_should_yield(280_000, 343_000, cfg, true), "a step, all the same");
-        let small = rolling::Config { trigger: 40_000, keep: 30_000 };
-        assert_eq!(quick_step(small), 20_000);
+    fn a_long_quick_reply_ends_for_the_compaction() {
+        assert!(!quick_should_yield(299_000, 300_000, false));
+        assert!(quick_should_yield(300_000, 300_000, false), "at the trigger");
+        assert!(quick_should_yield(450_000, 300_000, false), "past it");
+        assert!(!quick_should_yield(450_000, 300_000, true), "a compaction is on its way");
     }
 }
 

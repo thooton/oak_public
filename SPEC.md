@@ -822,57 +822,45 @@ shown agent's Blender, independently of WINDOW's current app; subagent views wor
   ~20k tokens stays (the smart context box's "Tool output kept", in thousands of tokens, 0 to 1000;
   a change applies to summaries made after it). A suggested trigger is never below keep × 4/3, the
   least that allows the keep, so it is always for the keep in the box. Turning smart context
-  off for a conversation stops new summaries; the one in use stays. On Quick it works the same,
-  with the same settings and box: the trigger is Quick's own count of its thread (its prompt and
-  its agent's steps too), and the cut is placed by what Oak's copy holds (`agent::quick_view_size`),
-  with the keep taken to the copy's units: the same share of it as the keep is of Quick's count
-  (`agent::quick_keep`), since the copy can be smaller than the keep while the count is past the
-  trigger, and then no summary would ever be made (`quick_keep_fits_the_copy`). That share left a
-  summary's fresh thread starting near the trigger (Quick's count of it has its own prompt, Oak's
-  briefing and the reads' results in its own tokens), so summaries came minutes apart. So Oak
-  counts it: what a summary's thread is sent (`Session::sent`, in the copy's units) and Quick's
-  first count once it read it back (`quick::take_start`) give a ratio (`rolling.quick_ratio`,
-  averaged with the one before), and the next summary keeps what makes its thread start at about
-  the keep: the keep over the ratio, less the summary, between a tenth of the keep and the keep
-  (`quick_keep_follows_the_counted_start`). Until one is counted, the share applies.
-  A summary only comes in between replies, and Quick's agent may run one reply for an hour and
-  hundreds of calls, its thread far past the trigger. So Oak follows Quick's count as the reply
-  runs and ends it after the next result Oak gives Quick (`recovery::YIELD`, every call answered)
-  once it has grown half the room between the keep and the trigger (at least 20k), or a quarter
-  of that past the trigger unless a summary is being written or just failed
-  (`reply::quick_should_yield`, `a_long_quick_reply_ends_for_the_summary`); the turn waits for the
-  summary, then Quick is told to go on (`recovery::YIELD_RETRY`, a recovery message no other
-  model is sent).
-  Quick writes the summary on a throwaway thread of its own, without this device's tools, sent
-  exactly the part it replaces, then the instruction (`agent::summary_request_for`). Both are the
-  user's words: the part is "the older part of my conversation with my coding assistant in Oak"
-  (its tool calls Oak's tools on the user's machine), and the instruction asks for a handoff the
-  assistant carries on from, whose Active Goal is the work the conversation asks for, not the
-  summary request, keeping the assistant's role and name in the work (a swarm member's
-  assignment) and the user's instructions as instructions (`rolling::quick_summary_prompt`,
-  `quick_summary_asks_for_a_handoff_that_keeps_the_work`). Nothing in it talks of personas or
-  embedded instructions: a summary asked for as a "third-person" record "without adopting a persona"
-  came back with "don't adopt the @camera persona" as its goal, and the member resumed from it as a
-  summarizer that refused its own board's posts. Only text after
-  its last call can be the summary (`oak::text_after_calls`), and Quick's output must contain the
-  five requested Markdown sections in order, each with content (`rolling::validated_summary`).
-  A plain-text refusal can otherwise arrive with a successful stop: a response that doesn't meet
-  that contract fails the summary, keeping the previous summary, transcript and working Quick
-  thread and recording an error for the normal retry, rather than feeding the refusal to a fresh
-  agent as its earlier history (`a_quick_text_refusal_keeps_the_summary_and_working_thread`).
-  Once a summary is in, made
-  on whichever model, the conversation's Quick thread is replaced by a fresh one on the same
-  account (`recovery::Session::compacted`), which the next request to Quick opens and sends the
-  summary and the part kept, with Oak's briefing (`agent::open_compacted_thread`,
-  `a_summary_moves_quick_to_a_fresh_thread_with_the_summary_and_the_part_kept`,
-  `a_summary_made_on_claude_gives_quick_a_fresh_thread_too`). Its sizes aren't suggested
-  (a subscription pays for Quick).
+  off for a conversation stops new summaries; the one in use stays.
   The trigger is at most 90% of the model's window, and never past it: a window too short for the
   least trigger (20k; a plugin's model, Duck.ai's 19k) gets 90% of it (`rolling::max_trigger`). A
   summary takes out at least 10k tokens, or for a basic model (local or a plugin's) a quarter of
   its trigger when that is less (`rolling::least_for`). A refusal as too long that gives no size
   counts as the last measured request plus an estimate of what came after it (`rolling::size_of`),
   not as the last request alone, or the cut would land a turn too early.
+- Compaction on Quick (`src/quick/compact.rs`): Quick keeps its own thread, so a Quick
+  conversation doesn't use smart context's summaries. Its box beside the message box is
+  "Compaction": the switch, the context and the trigger only (no keep, tool output kept, Saved or
+  suggestions; `composer::compaction_rows`). The trigger is its own setting (`quick_trigger` in the
+  settings, `rolling::quick_trigger`; unset, smart context's trigger; at most 90% of the window).
+  Past it, after a reply, Oak asks Quick to compact the thread exactly as its app's /compact does:
+  a socket joined to the thread sends `summarize_session` with the thread as `session_id`, and
+  Quick summarizes the thread on its server (`context_summarization` started, then completed;
+  skipped is asked again a few times, since a reply Oak just ended may still be winding down).
+  The same thread carries on from Quick's summary: nothing moves, nothing is briefed again, and
+  the transcript gets a line where it was made (`MarkKind::Compacted`). A compaction that fails,
+  is skipped, or leaves Quick's next count still past the trigger isn't tried again for five
+  minutes unless the thread grows a tenth (the box's red mark says why). Quick's own thread
+  starts near 75k tokens (its prompt and tools), so a trigger below that compacts in vain.
+  The context the box shows is Quick's count of its thread (`turn_usage`), and it follows the
+  reply as it runs: Quick counts once a message of its ends, and one message can hold many calls,
+  so between counts Oak adds an estimate of what the reply added since (its text, calls and
+  their results, `rolling::estimate`), every 2k characters or so and at every block. A
+  compaction only comes in between replies, so a reply whose context passes the trigger ends
+  after the next result Oak gives Quick (`recovery::YIELD`, every call answered;
+  `reply::quick_should_yield`, `a_long_quick_reply_ends_for_the_compaction`), unless one is
+  running or just failed; the turn waits for it, then Quick is told to go on
+  (`recovery::YIELD_RETRY`). Live: `quick_live_compaction_on_quick` (the socket exchange) and
+  `quick_live_compaction_carries_on_from_the_summary` (a conversation end to end).
+  Smart context's own summaries still reach Quick in two cases: one made on another model (the
+  conversation switched away and back) replaces the conversation's Quick thread with a fresh one
+  on the same account, which the next request opens with the summary and the part kept, with
+  Oak's briefing (`recovery::Session::compacted`, `agent::open_compacted_thread`,
+  `a_summary_made_on_claude_gives_quick_a_fresh_thread_too`); and a request Quick refuses as too
+  long is summarized at once (`summarize_now`), Quick writing it on a throwaway thread of its own
+  without this device's tools, as the user's words (`agent::summary_request_for`,
+  `rolling::quick_summary_prompt`), its five Markdown sections checked (`rolling::validated_summary`).
 - Goals: the model keeps working until it calls GOAL finish; "pause goal" stops Oak asking it to
   continue without telling it. ASK waits for the user's answers, except while a goal is set (not
   paused or finished): then it returns at once, telling the model the user was asked

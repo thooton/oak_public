@@ -541,6 +541,25 @@ pub fn recent() -> u64 {
 pub fn set_recent(n: u64) {
     RECENT.store(n.min(MAX_RECENT), std::sync::atomic::Ordering::Relaxed);
 }
+
+/// A Quick conversation's compaction trigger (tokens of Quick's own count of
+/// its thread): past it Oak has Quick compact the thread, as its app's
+/// /compact does (`quick::compact`). The Compaction box sets it.
+static QUICK_TRIGGER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(DEFAULT.trigger);
+
+pub fn quick_trigger() -> u64 {
+    QUICK_TRIGGER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_quick_trigger(n: u64) {
+    QUICK_TRIGGER.store(n.clamp(MIN_TRIGGER, MAX_TRIGGER), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The compaction trigger on Quick model `model`: the setting, within 90%
+/// of its window (`max_trigger`).
+pub fn quick_trigger_for(model: &str) -> u64 {
+    quick_trigger().min(max_trigger(crate::api::context_window(model)))
+}
 /// The share of a stretch of conversation left once its tool output is
 /// cleared (measured over OAK's own conversations).
 const LEFT: f64 = 0.35;

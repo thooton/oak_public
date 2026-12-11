@@ -494,6 +494,7 @@ impl App {
             keep: settings.roll_keep,
         });
         rolling::set_recent(settings.roll_recent);
+        rolling::set_quick_trigger(if settings.quick_trigger > 0 { settings.quick_trigger } else { settings.roll_trigger });
         rolling::set_summarizer(rolling::Summarizer::from_id(&settings.local_summarizer));
         api::set_cache_mode(&settings.cache);
         api::set_threads(settings.threads);
