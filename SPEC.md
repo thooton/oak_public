@@ -5,7 +5,7 @@ Each conversation works in a folder you choose, with a model from one of Oak's p
 (a subscription login or an API key), the GPT models a ChatGPT plan includes for Codex,
 Google Antigravity (`src/antigravity/`: Gemini, Claude and GPT-OSS models over Google OAuth and Cloud Code Assist),
 OpenRouter, Muse Code (Meta's Muse models through a Meta Model API key, `src/musecode.rs`), NodeClub,
-Freebuff, Refuseless (abliterated GLM 5.3 Flash and DeepSeek V4.1 Flash), AWS Quick (`src/quick.rs`: Amazon
+Freebuff, Refuseless (abliterated GLM 5.3 Flash and DeepSeek V4.1 Flash in standard and Fast variants), AWS Quick (`src/quick.rs`: Amazon
 Quick's own agent, over its OIDC sign-in and chat WebSocket), a llama.cpp server of
 your own, or models a plugin serves (Duck.ai's, through the private duck plugin). Cloud sessions run Claude Code in Anthropic's cloud on your Claude accounts.
 

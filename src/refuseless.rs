@@ -60,6 +60,18 @@ pub struct Model {
     pub price: (f64, f64, f64),
 }
 
+// The 1017 checkpoint of DeepSeek V4.1 Flash (Refuseless's ids name no date).
+const DEEPSEEK: Model = Model {
+    id: "deepseek-v4.1-flash-abliterated",
+    name: "DeepSeek V4.1 Flash 1017 Abliterated",
+    context: 1_048_576,
+    max_output: 131_072,
+    efforts: &["low", "high", "max"],
+    off: true,
+    vision: true,
+    price: (0.12, 0.025, 0.45),
+};
+
 pub const MODELS: &[Model] = &[
     Model {
         id: "glm-5.3-flash-abliterated",
@@ -71,17 +83,11 @@ pub const MODELS: &[Model] = &[
         vision: true,
         price: (0.12, 0.025, 0.50),
     },
+    DEEPSEEK,
     Model {
-        // The 1017 checkpoint of DeepSeek V4.1 Flash (Refuseless's id
-        // names no date).
-        id: "deepseek-v4.1-flash-abliterated",
-        name: "DeepSeek V4.1 Flash 1017 Abliterated",
-        context: 1_048_576,
-        max_output: 131_072,
-        efforts: &["low", "high", "max"],
-        off: true,
-        vision: true,
-        price: (0.12, 0.025, 0.45),
+        id: "deepseek-v4.1-flash-abliterated-fast",
+        name: "DeepSeek V4.1 Flash 1017 Fast Abliterated",
+        ..DEEPSEEK
     },
 ];
 
