@@ -1,7 +1,7 @@
 //! Private Chromium for native plugin forms. Observe accessibility labels;
 //! deliver input through CDP, without executing script in the page.
 
-use super::{Cdp, Instance, OPEN, Status, close, egui, native_input, open_isolated};
+use super::{Cdp, Instance, OPEN, Status, close, egui, native_input, open_isolated, open_isolated_with_proxy};
 use oak_sdk::browser::{Address, Command, Node, Screen};
 use serde_json::{Value, json};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -42,11 +42,57 @@ fn is_background(handle: &str) -> bool {
 /// whatever Oak shows, until it is closed (`Command::Close`) or Oak exits
 /// (`shutdown_all`), and its private profile goes with it.
 pub(crate) fn open_detached(ctx: &egui::Context, url: &str) -> Result<String, String> {
+    open_detached_with_proxy(ctx, url, "")
+}
+
+/// Like [`open_detached`], optionally routing Chromium through `proxy`
+/// (`http://host:port`, `https://host:port` or `socks5://host:port`).
+pub(crate) fn open_detached_with_proxy(ctx: &egui::Context, url: &str, proxy: &str) -> Result<String, String> {
     let url = reqwest::Url::parse(url)
         .ok()
         .filter(|u| u.scheme() == "https" && u.has_host() && u.username().is_empty() && u.password().is_none())
         .ok_or("A background browser needs an HTTPS entry URL without credentials.")?;
-    Ok(open_isolated(ctx, url.to_string(), DETACHED).conv.clone())
+    let proxy = validate_proxy(proxy)?;
+    Ok(open_isolated_with_proxy(ctx, url.to_string(), DETACHED, proxy).conv.clone())
+}
+
+/// Validates and canonicalizes a proxy server URL for Chromium's `--proxy-server`.
+fn validate_proxy(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let err = "A browser proxy must be http://host:port, https://host:port or socks5://host:port without credentials.";
+    let u = reqwest::Url::parse(trimmed)
+        .ok()
+        .filter(|u| {
+            matches!(u.scheme(), "http" | "https" | "socks5")
+                && u.has_host()
+                && u.username().is_empty()
+                && u.password().is_none()
+                && (u.path().is_empty() || u.path() == "/")
+                && u.query().is_none()
+                && u.fragment().is_none()
+        })
+        .ok_or(err)?;
+    let host = u.host_str().unwrap_or_default();
+    let port = match u.port() {
+        Some(p) => p,
+        None => {
+            // `Url::port()` omits default ports (80 for http, 443 for https);
+            // accept them only when explicitly written as `:80` / `:443`.
+            let default = u.port_or_known_default().ok_or(err)?;
+            let without_slash = trimmed.trim_end_matches('/');
+            if !without_slash.ends_with(&format!(":{default}")) {
+                return Err(err.into());
+            }
+            default
+        }
+    };
+    if port == 0 || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(err.into());
+    }
+    Ok(Some(format!("{}://{host}:{port}", u.scheme())))
 }
 
 /// A background session by its handle (which only its owner has), for
@@ -351,4 +397,24 @@ fn click(inst: &Instance, page: &Cdp, screen: &Address, node: u64) -> Result<(),
         json!({"type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0}),
     )?;
     native_input::click_buttons(&native, x, y, "left", 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_proxy;
+
+    #[test]
+    fn validates_and_canonicalizes_proxy_urls() {
+        assert_eq!(validate_proxy("").unwrap(), None);
+        assert_eq!(validate_proxy("   ").unwrap(), None);
+        assert_eq!(validate_proxy("http://1.2.3.4:8080").unwrap().as_deref(), Some("http://1.2.3.4:8080"));
+        assert_eq!(validate_proxy("http://1.2.3.4:80").unwrap().as_deref(), Some("http://1.2.3.4:80"));
+        assert_eq!(validate_proxy("socks5://1.2.3.4:1080").unwrap().as_deref(), Some("socks5://1.2.3.4:1080"));
+        assert_eq!(validate_proxy("https://proxy.example:443/").unwrap().as_deref(), Some("https://proxy.example:443"));
+        assert!(validate_proxy("socks4://1.2.3.4:1080").is_err());
+        assert!(validate_proxy("http://user:pass@1.2.3.4:8080").is_err());
+        assert!(validate_proxy("http://1.2.3.4:8080/path").is_err());
+        assert!(validate_proxy("http://1.2.3.4").is_err());
+        assert!(validate_proxy("--disable-web-security").is_err());
+    }
 }

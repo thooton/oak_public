@@ -39,7 +39,7 @@ use std::ffi::{c_char, c_void};
 /// Changes only if the interface is ever broken (never, by intent).
 pub const OAK_ABI: u32 = 1;
 /// Counts up whenever functions are added at the table's end.
-pub const OAK_API_VERSION: u32 = 18;
+pub const OAK_API_VERSION: u32 = 19;
 /// The symbol a plugin exports: `const OakPlugin *oak_plugin(void)`.
 pub const ENTRY_SYMBOL: &[u8] = b"oak_plugin\0";
 
@@ -2125,6 +2125,14 @@ c_api! {
     /// model requests through each Claude login. Both values must be > 0
     /// and <= 100. The lowest registered value for each window applies.
     fn add_claude_usage_cutoff(five_hour: f32, weekly: f32) -> bool;
+
+    // Version 19: proxy server for a background Chromium session.
+
+    /// Like `background_browser_open`, routing Chromium through `proxy`
+    /// (`http://host:port`, `https://host:port` or `socks5://host:port`;
+    /// empty connects directly). Loopback addresses (`localhost`, `127.0.0.1`,
+    /// `[::1]`) bypass the proxy so local OAuth callbacks still land.
+    fn background_browser_open_with_proxy(url: OakStr, proxy: OakStr, out: OakSink, user: *mut c_void) -> bool;
 }
 
 /// The C header: everything declared above, in C.

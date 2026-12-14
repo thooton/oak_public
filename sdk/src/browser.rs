@@ -16,6 +16,21 @@ pub fn open(url: &str) -> Result<Browser, String> {
     checked(|out, user| unsafe { (api().background_browser_open)(s(url), out, user) }).map(Browser)
 }
 
+/// Like [`open`], routing Chromium through `proxy` (interface 19:
+/// `http://host:port`, `https://host:port` or `socks5://host:port`).
+/// Passing `None` or an empty string connects directly via [`open`].
+/// Loopback addresses bypass the proxy so local OAuth callbacks still land.
+pub fn open_with_proxy(url: &str, proxy: Option<&str>) -> Result<Browser, String> {
+    let proxy = proxy.map(str::trim).filter(|p| !p.is_empty());
+    let Some(proxy) = proxy else {
+        return open(url);
+    };
+    if api().api < 19 {
+        return Err("This Oak doesn't support opening a background browser through a proxy.".into());
+    }
+    checked(|out, user| unsafe { (api().background_browser_open_with_proxy)(s(url), s(proxy), out, user) }).map(Browser)
+}
+
 impl Browser {
     pub(crate) fn new(handle: String) -> Self {
         Self(handle)

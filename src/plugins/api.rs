@@ -843,6 +843,16 @@ impl HostApi for Oak {
         give_result(result, out, user)
     }
 
+    unsafe extern "C" fn background_browser_open_with_proxy(url: OakStr, proxy: OakStr, out: OakSink, user: *mut c_void) -> bool {
+        let url = str_of(url).to_string();
+        let proxy = str_of(proxy).to_string();
+        let result = match super::context() {
+            Some(ctx) => crate::browser::automation::open_detached_with_proxy(&ctx, &url, &proxy),
+            None => Err(NO_WINDOW.into()),
+        };
+        give_result(result, out, user)
+    }
+
     unsafe extern "C" fn background_sign_in(provider: OakStr, out: OakSink, user: *mut c_void) -> bool {
         let result = match (str_of(provider), super::context()) {
             ("quick", Some(ctx)) => crate::home::start_quick_sign_in(&ctx),

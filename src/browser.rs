@@ -239,6 +239,9 @@ pub(crate) struct Instance {
     profile: PathBuf,
     /// A plugin page's single-use browser. No conversation or agent can read it.
     private_url: Option<String>,
+    /// Optional proxy server (`http://host:port`, `https://host:port` or
+    /// `socks5://host:port`) for a detached plugin browser; loopback bypasses it.
+    proxy: Option<String>,
     /// Serializes the launch's file/process creation with shutdown.
     launch: Mutex<()>,
     /// The named profile it runs on; None: the conversation's own.
@@ -344,7 +347,7 @@ pub(crate) fn open(conv: &str, ctx: &egui::Context) -> Arc<Instance> {
 /// Opens conversation `conv`'s browser on `profile` (named `name`, or the
 /// conversation's own), unless another conversation's browser is on it.
 fn open_with(conv: &str, ctx: &egui::Context, profile: PathBuf, name: Option<String>, emulation: state::Emulation) -> Result<Arc<Instance>, String> {
-    open_on(conv, ctx, profile, name, emulation, None, None)
+    open_on(conv, ctx, profile, name, emulation, None, None, None)
 }
 
 /// A private browser for a plugin page, never addressable as a conversation.
@@ -353,14 +356,28 @@ pub(crate) fn open_private(ctx: &egui::Context, url: String) -> Arc<Instance> {
 }
 
 fn open_isolated(ctx: &egui::Context, url: String, prefix: &str) -> Arc<Instance> {
+    open_isolated_with_proxy(ctx, url, prefix, None)
+}
+
+fn open_isolated_with_proxy(ctx: &egui::Context, url: String, prefix: &str, proxy: Option<String>) -> Arc<Instance> {
     let id = format!("{:032x}", rand::random::<u128>());
     let key = format!("{prefix}{id}");
-    open_on(&key, ctx, private_profiles_dir().join(&id), None, Default::default(), None, Some(url))
+    open_on(&key, ctx, private_profiles_dir().join(&id), None, Default::default(), None, Some(url), proxy)
         .expect("a new private profile has no other owner")
 }
 
 /// `open_with`, or (`tab`) the user's tab through the extension.
-fn open_on(conv: &str, ctx: &egui::Context, profile: PathBuf, name: Option<String>, emulation: state::Emulation, tab: Option<i64>, private_url: Option<String>) -> Result<Arc<Instance>, String> {
+#[allow(clippy::too_many_arguments)]
+fn open_on(
+    conv: &str,
+    ctx: &egui::Context,
+    profile: PathBuf,
+    name: Option<String>,
+    emulation: state::Emulation,
+    tab: Option<i64>,
+    private_url: Option<String>,
+    proxy: Option<String>,
+) -> Result<Arc<Instance>, String> {
     let mut open = OPEN.lock().unwrap();
     if let Some(i) = open.get(conv) {
         return Ok(i.clone());
@@ -375,6 +392,7 @@ fn open_on(conv: &str, ctx: &egui::Context, profile: PathBuf, name: Option<Strin
         conv: conv.to_string(),
         profile,
         private_url,
+        proxy,
         launch: Mutex::new(()),
         profile_name: name,
         user_agent: Mutex::new(String::new()),
@@ -430,7 +448,7 @@ pub(crate) fn restart(conv: &str, ctx: &egui::Context) {
         // The user's tab: attached again (the user restarted it).
         if let Some(old) = old.as_ref().filter(|o| o.tab.is_some()) {
             old.shutdown();
-            let _ = open_on(&conv, &ctx, old.profile.clone(), None, Default::default(), old.tab, None);
+            let _ = open_on(&conv, &ctx, old.profile.clone(), None, Default::default(), old.tab, None, None);
             ctx.request_repaint();
             return;
         }
@@ -729,6 +747,10 @@ impl Instance {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+        if let Some(proxy) = &self.proxy {
+            cmd.arg(format!("--proxy-server={proxy}"));
+            cmd.arg("--proxy-bypass-list=localhost;127.0.0.1;[::1]");
+        }
         if self.is_private() {
             // A plugin's hidden page is a person's own browser to the site it
             // reaches, as a conversation's browser is: no incognito hint that
@@ -2911,7 +2933,7 @@ pub(crate) fn model_attach(conv: &str, ctx: &egui::Context, input: &Value) -> Re
         before = if old.tab.is_some() { "Let go of the user's other tab. ".into() } else { "Closed your own browser. ".into() };
         end(old);
     }
-    let inst = open_on(conv, ctx, profile_dir(conv), None, Default::default(), Some(tab.id), None)?;
+    let inst = open_on(conv, ctx, profile_dir(conv), None, Default::default(), Some(tab.id), None, None)?;
     let _busy = Busy::new(&inst);
     inst.ready()?;
     let (w, h) = inst.viewport_size();

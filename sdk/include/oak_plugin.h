@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 18
+#define OAK_API_VERSION 19
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -2234,6 +2234,13 @@ struct OakApi {
      * and <= 100. The lowest registered value for each window applies.
      */
     bool (*add_claude_usage_cutoff)(float five_hour, float weekly);
+
+    /* Like `background_browser_open`, routing Chromium through `proxy`
+     * (`http://host:port`, `https://host:port` or `socks5://host:port`;
+     * empty connects directly). Loopback addresses (`localhost`, `127.0.0.1`,
+     * `[::1]`) bypass the proxy so local OAuth callbacks still land.
+     */
+    bool (*background_browser_open_with_proxy)(OakStr url, OakStr proxy, OakSink out, void *user);
 };
 
 /* Text from a C string, and from a literal. */

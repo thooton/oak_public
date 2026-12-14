@@ -207,6 +207,9 @@ What a plugin works with:
 - **`oak_sdk::browser::open`** (interface version 16) opens a private background Chromium
   session from a worker, independent of the page or tab Oak draws. Each such session has its
   own temporary profile, and the plugin must close it on completion, failure or plugin exit.
+  **`oak_sdk::browser::open_with_proxy`** (interface version 19) is the same, optionally
+  routing Chromium through an `http://host:port`, `https://host:port` or `socks5://host:port`
+  proxy while bypassing loopback addresses (`localhost`, `127.0.0.1`, `[::1]`).
   **`Host::start_background_sign_in`** starts Quick's OAuth flow from a worker and returns
   its URL without opening a browser. Oak's Quick listener handles one flow at a time; a new
   start replaces one still waiting, so jobs should take turns at this step.
