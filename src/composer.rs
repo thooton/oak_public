@@ -905,7 +905,7 @@ fn account_box(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: &Set
                                 .iter()
                                 .map(|l| {
                                     let (used, reset) = quota_reading(l, now);
-                                    format!("{} {}%, {}", l.label, used.floor(), quota_reset_date(reset))
+                                    format!("{} {}%, {}", l.label, used.floor(), quota_countdown(reset))
                                 })
                                 .collect();
                             if !parts.is_empty() {
@@ -1022,9 +1022,9 @@ pub(crate) fn usage_panel(ui: &mut Ui, t: &Theme, a: Option<&api::Account>, stat
         let antigravity = acc.provider == api::Provider::Antigravity;
         let held = !antigravity && api::five_hour_held_by_week(&acc.limits, now);
         for l in api::effective_limits(&acc.limits, now).iter().take(2) {
-            let (pct, date, tip) = if antigravity {
+            let (pct, reset, tip) = if antigravity {
                 let (used, reset) = quota_reading(l, now);
-                (used, quota_reset_date(reset), antigravity_limit_tip(l, &acc.limits, now))
+                (used, quota_countdown(reset), antigravity_limit_tip(l, &acc.limits, now))
             } else {
                 let reset = l.resets_at.map(until).unwrap_or_default();
                 let tip = if held && l.label == "5h" {
@@ -1038,7 +1038,7 @@ pub(crate) fn usage_panel(ui: &mut Ui, t: &Theme, a: Option<&api::Account>, stat
             let full = pct >= 90.0;
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                kv(ui, t, l.label, &format!("{}%, {date}", pct.floor()), if full { t.error } else { t.ink });
+                kv(ui, t, l.label, &format!("{}%, {reset}", pct.floor()), if full { t.error } else { t.ink });
                 meter(ui, t, w, pct / 100.0, if full { t.error } else { t.accent });
             })
             .response
@@ -1056,17 +1056,17 @@ fn quota_reading(l: &api::Limit, now: i64) -> (f32, Option<i64>) {
     }
 }
 
-/// Antigravity reset dates are calendar dates in the user's local time.
-pub(crate) fn quota_reset_date(reset: Option<i64>) -> String {
-    reset.and_then(chrono::DateTime::from_timestamp_millis).map_or_else(
-        || "No reset shown".into(),
-        |at| at.with_timezone(&chrono::Local).format("%b %-d, %H:%M").to_string(),
-    )
+/// An Antigravity reset countdown, in the same format as Claude and Codex.
+fn quota_countdown(reset: Option<i64>) -> String {
+    reset.map_or_else(|| "No reset shown".into(), until)
 }
 
 fn antigravity_limit_tip(l: &api::Limit, raw: &[api::Limit], now: i64) -> String {
     let (used, reset) = quota_reading(l, now);
-    let reset = if reset.is_some() { format!("Resets {} (local time).", quota_reset_date(reset)) } else { "No upcoming reset time shown.".into() };
+    let reset = match reset {
+        Some(at) => format!("Resets in {}.", until(at)),
+        None => "No upcoming reset time shown.".into(),
+    };
     if l.label == "5h" && used >= 100.0
         && let Some(own) = raw.iter().find(|l| l.label == "5h").map(|l| quota_reading(l, now).0).filter(|&p| p < 100.0)
     {
@@ -1117,8 +1117,8 @@ pub(crate) fn pool_meters(ui: &mut Ui, t: &Theme, w: f32, name: &str, desc: &str
             p.rect_filled(bar, 0.0, t.panel2);
             let fill = Rect::from_min_size(bar.min, vec2(bar.width() * (cell.used / 100.0).clamp(0.0, 1.0), bar.height()));
             p.rect_filled(fill, 0.0, bar_color);
-            let date = clip_width(ui, &quota_reset_date(cell.reset), &font, col_w);
-            p.text(egui::pos2(col.left(), col.top() + 26.5), Align2::LEFT_CENTER, date, font.clone(), t.ink3);
+            let reset = clip_width(ui, &quota_countdown(cell.reset), &font, col_w);
+            p.text(egui::pos2(col.left(), col.top() + 26.5), Align2::LEFT_CENTER, reset, font.clone(), t.ink3);
             ui.interact(col, ui.scope_id().with(("pool-cell", name, i)), Sense::hover()).on_hover_text(&cell.tip);
         }
     });

@@ -432,10 +432,11 @@ can't read.
   reset, so a 5-hour reset frees nothing. A model's own quota (Fable's week) holds only that
   family and leaves the 5-hour window as read, and a plan without a 5-hour window (a verified
   Ultra) is given none. The readings themselves (the usage log, `/v1/status`) stay as sent.
-- Antigravity's quota previews show local reset dates for each window: the composer shows its
-  active pool, Home's account cards show every pool, and the Home provider card shows the next
-  reset across accounts for each pool and window. A full weekly limit fills that account's 5-hour
-  bar in the same pool and shows when it can next be used, not a 5-hour reset that frees nothing.
+- Antigravity's quota previews show reset countdowns for each window, like Claude and Codex.
+  The composer shows its active pool, Home's account cards show every pool, and the Home provider
+  card shows the next reset across accounts for each pool and window. A full weekly limit fills
+  that account's 5-hour bar in the same pool and shows when it can next be used, not a 5-hour
+  reset that frees nothing.
 - Usage-limit resets (`src/api/resets.rs`, `src/resets_view.rs`): the resets Anthropic offers a
   Claude account ("Full reset", "Fable reset", "5-hour reset", "Weekly reset", as Claude Code's
   /limit-reset lists them) come in its usage report (`/api/oauth/usage?cedar_ember=1`, read at
