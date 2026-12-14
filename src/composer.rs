@@ -904,8 +904,8 @@ fn account_box(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: &Set
                             let parts: Vec<String> = eff
                                 .iter()
                                 .map(|l| {
-                                    let pct = if l.resets_at.is_some_and(|r| r <= now) { 0.0 } else { l.percent.floor() };
-                                    format!("{} {}%", l.label, pct)
+                                    let (used, reset) = quota_reading(l, now);
+                                    format!("{} {}%, {}", l.label, used.floor(), quota_reset_date(reset))
                                 })
                                 .collect();
                             if !parts.is_empty() {
@@ -1019,32 +1019,74 @@ pub(crate) fn usage_panel(ui: &mut Ui, t: &Theme, a: Option<&api::Account>, stat
         // As they hold: with the week used up, the 5-hour window is full
         // until the week resets, whatever it reads.
         let now = api::now_ms();
-        let held = api::five_hour_held_by_week(&acc.limits, now);
+        let antigravity = acc.provider == api::Provider::Antigravity;
+        let held = !antigravity && api::five_hour_held_by_week(&acc.limits, now);
         for l in api::effective_limits(&acc.limits, now).iter().take(2) {
-            let reset = l.resets_at.map(until).unwrap_or_default();
-            let color = if l.percent >= 90.0 { t.error } else { t.ink };
-            let r = ui
-                .scope(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    kv(ui, t, l.label, &format!("{}%, {reset}", l.percent.floor()), color);
-                    meter(ui, t, w, l.percent / 100.0, if l.percent >= 90.0 { t.error } else { t.accent });
-                })
-                .response;
-            if held && l.label == "5h" {
-                let own = acc.limits.iter().find(|l| l.label == "5h").map_or(0.0, |l| l.percent.floor());
-                r.on_hover_text(format!("The weekly limit is used up, so the 5-hour one is too until the week resets in {reset} ({own}% of the 5-hour window itself used)."));
+            let (pct, date, tip) = if antigravity {
+                let (used, reset) = quota_reading(l, now);
+                (used, quota_reset_date(reset), antigravity_limit_tip(l, &acc.limits, now))
             } else {
-                r.on_hover_text(format!("{}% of the {} limit used; it resets in {reset}.", l.percent.floor(), l.label));
-            }
+                let reset = l.resets_at.map(until).unwrap_or_default();
+                let tip = if held && l.label == "5h" {
+                    let own = acc.limits.iter().find(|l| l.label == "5h").map_or(0.0, |l| l.percent.floor());
+                    format!("The weekly limit is used up, so the 5-hour one is too until the week resets in {reset} ({own}% of the 5-hour window itself used).")
+                } else {
+                    format!("{}% of the {} limit used; it resets in {reset}.", l.percent.floor(), l.label)
+                };
+                (l.percent, reset, tip)
+            };
+            let full = pct >= 90.0;
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                kv(ui, t, l.label, &format!("{}%, {date}", pct.floor()), if full { t.error } else { t.ink });
+                meter(ui, t, w, pct / 100.0, if full { t.error } else { t.accent });
+            })
+            .response
+            .on_hover_text(tip);
         }
     })
     .response
 }
 
+/// An expired reading no longer uses quota or gives a future reset date.
+fn quota_reading(l: &api::Limit, now: i64) -> (f32, Option<i64>) {
+    match l.resets_at {
+        Some(r) if r <= now => (0.0, None),
+        reset => (l.percent.clamp(0.0, 100.0), reset),
+    }
+}
+
+/// Antigravity reset dates are calendar dates in the user's local time.
+pub(crate) fn quota_reset_date(reset: Option<i64>) -> String {
+    reset.and_then(chrono::DateTime::from_timestamp_millis).map_or_else(
+        || "No reset shown".into(),
+        |at| at.with_timezone(&chrono::Local).format("%b %-d, %H:%M").to_string(),
+    )
+}
+
+fn antigravity_limit_tip(l: &api::Limit, raw: &[api::Limit], now: i64) -> String {
+    let (used, reset) = quota_reading(l, now);
+    let reset = if reset.is_some() { format!("Resets {} (local time).", quota_reset_date(reset)) } else { "No upcoming reset time shown.".into() };
+    if l.label == "5h" && used >= 100.0
+        && let Some(own) = raw.iter().find(|l| l.label == "5h").map(|l| quota_reading(l, now).0).filter(|&p| p < 100.0)
+    {
+        format!("Blocked by the weekly limit ({}% of the 5h window itself used). {reset}", own.floor())
+    } else {
+        format!("{}% of the {} limit used. {reset}", used.floor(), l.label)
+    }
+}
+
+pub(crate) struct PoolMeter<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) used: f32,
+    pub(crate) reset: Option<i64>,
+    pub(crate) tip: String,
+}
+
 /// Draws one quota pool's heading and meters with exact pixel alignment:
 /// side-by-side columns when a pool has two windows (`5h` and `Week`), or a
 /// single full-width bar when it has one (e.g. Argon's `Week`).
-pub(crate) fn pool_meters(ui: &mut Ui, t: &Theme, w: f32, name: &str, desc: &str, cells: &[(String, String, f32, String)]) {
+pub(crate) fn pool_meters(ui: &mut Ui, t: &Theme, w: f32, name: &str, desc: &str, cells: &[PoolMeter<'_>]) {
     let font = egui::TextStyle::Small.resolve(ui.style());
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -1057,26 +1099,27 @@ pub(crate) fn pool_meters(ui: &mut Ui, t: &Theme, w: f32, name: &str, desc: &str
         if cells.is_empty() {
             return;
         }
-        // One shared row rect so side-by-side columns share the exact same baseline and bar y.
-        let (row_rect, _) = ui.allocate_exact_size(vec2(w, 19.0), Sense::hover());
+        // One shared row so both columns share the text, bar and reset baselines.
+        let (row_rect, _) = ui.allocate_exact_size(vec2(w, 33.0), Sense::hover());
         let gap = 10.0;
         let n = cells.len() as f32;
         let col_w = ((w - gap * (n - 1.0)) / n).max(36.0);
         let p = ui.painter();
-        for (i, (k, value, pct, tip)) in cells.iter().enumerate() {
+        for (i, cell) in cells.iter().enumerate() {
             let x = row_rect.left() + i as f32 * (col_w + gap);
             let col = Rect::from_min_size(egui::pos2(x, row_rect.top()), vec2(col_w, row_rect.height()));
-            let full = *pct >= 90.0;
-            let val_color = if full { t.error } else { t.ink };
-            let bar_color = if full { t.error } else { t.accent };
+            let color = if cell.used >= 90.0 { t.error } else { t.ink };
+            let bar_color = if cell.used >= 90.0 { t.error } else { t.accent };
             let text_y = col.top() + 6.5;
-            p.text(egui::pos2(col.left(), text_y), Align2::LEFT_CENTER, k, font.clone(), t.ink3);
-            p.text(egui::pos2(col.right(), text_y), Align2::RIGHT_CENTER, value, font.clone(), val_color);
-            let bar = Rect::from_min_size(egui::pos2(col.left(), col.bottom() - 3.0), vec2(col_w, 3.0));
+            p.text(egui::pos2(col.left(), text_y), Align2::LEFT_CENTER, cell.label, font.clone(), t.ink3);
+            p.text(egui::pos2(col.right(), text_y), Align2::RIGHT_CENTER, format!("{}%", cell.used.floor()), font.clone(), color);
+            let bar = Rect::from_min_size(egui::pos2(col.left(), col.top() + 16.0), vec2(col_w, 3.0));
             p.rect_filled(bar, 0.0, t.panel2);
-            let fill = Rect::from_min_size(bar.min, vec2(bar.width() * (*pct / 100.0).clamp(0.0, 1.0), bar.height()));
+            let fill = Rect::from_min_size(bar.min, vec2(bar.width() * (cell.used / 100.0).clamp(0.0, 1.0), bar.height()));
             p.rect_filled(fill, 0.0, bar_color);
-            ui.interact(col, ui.scope_id().with(("pool-cell", name, i)), Sense::hover()).on_hover_text(tip);
+            let date = clip_width(ui, &quota_reset_date(cell.reset), &font, col_w);
+            p.text(egui::pos2(col.left(), col.top() + 26.5), Align2::LEFT_CENTER, date, font.clone(), t.ink3);
+            ui.interact(col, ui.scope_id().with(("pool-cell", name, i)), Sense::hover()).on_hover_text(&cell.tip);
         }
     });
 }
@@ -1111,29 +1154,12 @@ pub(crate) fn antigravity_panel(ui: &mut Ui, t: &Theme, v: &crate::antigravity::
             if i > 0 {
                 ui.add_space(5.0);
             }
-            let held = api::five_hour_held_by_week(&pool.limits, now);
-            let eff = api::effective_limits(&pool.limits, now);
-            let single = eff.len() == 1;
-            let cells: Vec<(String, String, f32, String)> = eff
+            let effective = api::effective_limits(&pool.limits, now);
+            let cells: Vec<_> = effective
                 .iter()
                 .map(|l| {
-                    let expired = l.resets_at.is_some_and(|r| r <= now);
-                    let pct = if expired { 0.0 } else { l.percent.clamp(0.0, 100.0) };
-                    let reset = l.resets_at.filter(|&r| r > now).map(until);
-                    let value = match (single, &reset) {
-                        (true, Some(r)) => format!("{}%, {r}", pct.floor()),
-                        _ => format!("{}%", pct.floor()),
-                    };
-                    let tip = if held && l.label == "5h" {
-                        let own = pool.limits.iter().find(|x| x.label == "5h").map_or(0.0, |x| x.percent.floor());
-                        let r = reset.as_deref().unwrap_or("soon");
-                        format!("{} weekly limit is used up, so its 5h window is too until it resets in {r} ({own}% of 5h itself used).", pool.name)
-                    } else if let Some(r) = &reset {
-                        format!("{}% of {} ({}) used; resets in {r}.", pct.floor(), pool.name, l.label)
-                    } else {
-                        format!("{}% of {} ({}) used.", pct.floor(), pool.name, l.label)
-                    };
-                    (l.label.to_string(), value, pct, tip)
+                    let (used, reset) = quota_reading(l, now);
+                    PoolMeter { label: l.label, used, reset, tip: antigravity_limit_tip(l, &pool.limits, now) }
                 })
                 .collect();
             pool_meters(ui, t, iw, &pool.name, &pool.description, &cells);

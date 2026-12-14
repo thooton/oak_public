@@ -234,17 +234,20 @@ pub(crate) fn provider_box(ui: &mut Ui, t: &Theme, p: Kind, accounts: usize, sho
                     if i > 0 {
                         ui.add_space(5.0);
                     }
-                    let cells: Vec<(String, String, f32, String)> = pool
+                    let cells: Vec<_> = pool
                         .limits
                         .iter()
                         .map(|s| {
-                            let reset = s.next_reset.map(|r| format!(", next resets in {}", crate::time::until(r))).unwrap_or_default();
-                            let tip = if s.accounts == 1 {
-                                format!("{}% of {} ({}) used{reset}.", s.used.floor(), pool.name, s.label)
-                            } else {
-                                format!("{}% of the {} {} ({}) limits used, all together{reset}.", s.used.floor(), s.accounts, pool.name, s.label)
+                            let reset = match s.next_reset {
+                                Some(at) => format!("Next reset: {} (local time).", crate::composer::quota_reset_date(Some(at))),
+                                None => "No upcoming reset time shown.".into(),
                             };
-                            (s.label.clone(), format!("{}%", s.used.floor()), s.used, tip)
+                            let tip = if s.accounts == 1 {
+                                format!("{}% of {} ({}) used. {reset}", s.used.floor(), pool.name, s.label)
+                            } else {
+                                format!("{}% of the {} {} ({}) limits used, all together. {reset}", s.used.floor(), s.accounts, pool.name, s.label)
+                            };
+                            crate::composer::PoolMeter { label: &s.label, used: s.used, reset: s.next_reset, tip }
                         })
                         .collect();
                     crate::composer::pool_meters(ui, t, w, &pool.name, &pool.description, &cells);
@@ -502,19 +505,20 @@ mod tests {
     fn antigravity_pool_meters_align_and_never_overlap() {
         let (ctx, t) = crate::app_hover_test::test_ctx(true, true);
         let now = api::now_ms();
+        let (five_reset, week_reset) = (now + 3_600_000, now + 86_400_000);
         let pool = |id: &str, name: &str, limits| crate::antigravity::QuotaPool { id: id.into(), name: name.into(), description: String::new(), limits };
         let v = crate::antigravity::AccountView {
             id: "a1".into(),
             account: api::Account { provider: Kind::Antigravity, name: "Antigravity".into(), email: "u@example.com".into(), plan: "Google AI Pro".into(), fetched: true, ..Default::default() },
             pools: vec![
-                pool("gemini", "Gemini Models", vec![limit("5h", 89.0, Some(now + 10_000)), limit("Week", 25.0, Some(now + 100_000))]),
-                pool("3p", "Claude and GPT models", vec![limit("5h", 0.0, Some(now + 10_000)), limit("Week", 0.0, Some(now + 100_000))]),
-                pool("argon", "Gemini 4 Argon", vec![limit("Week", 0.0, Some(now + 100_000))]),
+                pool("gemini", "Gemini Models", vec![limit("5h", 89.0, Some(five_reset)), limit("Week", 25.0, Some(week_reset))]),
+                pool("3p", "Claude and GPT models", vec![limit("5h", 0.0, Some(five_reset)), limit("Week", 100.0, Some(week_reset))]),
+                pool("argon", "Gemini 4 Argon", vec![limit("Week", 0.0, None)]),
             ],
         };
         let mut time = 0.0;
         let out = crate::app_hover_test::run_frame(&ctx, vec2(320.0, 400.0), &mut time, 0.05, vec![], |ui| {
-            crate::composer::antigravity_panel(ui, &t, &v, None, 260.0);
+            crate::composer::antigravity_panel(ui, &t, &v, None, crate::composer::BOX_W);
         });
         let texts = crate::app_hover_test::painted(&out);
         let rect_of = |s: &str| texts.iter().find(|(text, _)| text == s).map(|(_, r)| *r).unwrap_or_else(|| panic!("missing {s:?} in {texts:?}"));
@@ -523,6 +527,20 @@ mod tests {
         let pct_wk = rect_of("25%");
         assert!((pct_5h.center().y - pct_wk.center().y).abs() < 0.5, "5h and Week must share a baseline: {pct_5h:?} vs {pct_wk:?}");
         assert!(gemini.bottom() <= pct_5h.top(), "Gemini heading overlaps its 5h row: {gemini:?} vs {pct_5h:?}");
+        let date_5h = crate::composer::quota_reset_date(Some(five_reset));
+        let date_week = crate::composer::quota_reset_date(Some(week_reset));
+        let reset_5h = rect_of(&date_5h);
+        let reset_week = rect_of(&date_week);
+        assert!((reset_5h.center().y - reset_week.center().y).abs() < 0.5);
+        assert!(reset_5h.right() < reset_week.left());
+
+        let third_party = rect_of("Claude and GPT models");
+        assert!(reset_5h.bottom() <= third_party.top());
+        // The blocked 5h column shows 100% and the weekly unblock date, not its own reset.
+        assert_eq!(texts.iter().filter(|(s, _)| s == "100%").count(), 2);
+        assert_eq!(texts.iter().filter(|(s, _)| s == &date_5h).count(), 1);
+        assert_eq!(texts.iter().filter(|(s, _)| s == &date_week).count(), 3);
+        rect_of("No reset shown");
 
         let argon = rect_of("Gemini 4 Argon");
         let argon_wk = texts.iter().filter(|(text, _)| text == "Week").map(|(_, r)| *r).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
