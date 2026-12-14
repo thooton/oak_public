@@ -171,6 +171,11 @@ What a plugin works with:
   page paints with egui itself (the test `the_sdk_draws_what_egui_does` compares the two shape
   by shape). It covers what Oak's own screens use, not all of egui: no custom fonts, no
   `LayoutJob`, no meshes or custom shaders. What is missing is added to the table's end.
+- **`Host::agent_models`** (interface version 20) lists agent-compatible models and their effort
+  levels from Oak's model catalog for plugin settings pickers. Each gives the model id and name,
+  provider id and display name, and effort ids. The Advisor plugin publishes its settings for
+  Oak's session integration on the blackboard as `advisor.config`: `model`, `provider_id`,
+  `effort`, and `nudge_minutes`. It clears that entry when stopped.
 - **`&mut dyn App`** is the window, on the UI thread: the theme in use, opening and closing tabs,
   going Home, to the New screen, to Settings or to a plugin's page, the message box's text and attachments, files pasted or dropped on the window and the system's file picker, the hint over it, this
   machine's conversations, `insert_input` (text put at the message box's cursor, as if typed there, spaced from its neighbours if asked; version 11), starting one, drawing a transcript or a cloud list as Oak draws its own,

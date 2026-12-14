@@ -858,7 +858,7 @@ pub(crate) fn vault() -> Option<&'static Arc<Vault>> {
 /// What plugins tell each other: a value under a name.
 static SHARED: Mutex<Option<HashMap<String, Value>>> = Mutex::new(None);
 
-fn shared(name: &str) -> Option<Value> {
+pub(crate) fn shared(name: &str) -> Option<Value> {
     SHARED.lock().unwrap().as_ref().and_then(|m| m.get(name).cloned())
 }
 

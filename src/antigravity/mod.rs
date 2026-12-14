@@ -35,7 +35,7 @@ pub use auth::{
 pub use catalog::QuotaPool;
 pub use catalog::{context_window, efforts, max_output, model_name, models, serves};
 #[cfg(test)]
-pub(crate) use wire::request_body;
+pub(crate) use wire::{request_body, request_body_for};
 pub use wire::{preamble, stream};
 pub(crate) use wire::agy_contents;
 

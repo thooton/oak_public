@@ -187,14 +187,14 @@ impl Worker {
     /// (number, label, conversation id), the main session being 0.
     fn contacts(&self) -> (String, Vec<(u64, String, String)>) {
         let c = self.conv.lock().unwrap();
-        let mine = |agents: &[crate::store::AgentRef]| agents.iter().map(|a| (a.id, agent_label(a.id, &a.name), a.conv.clone())).collect::<Vec<_>>();
+        let mine = |c: &Conversation| c.agents.iter().filter(|a| Some(a.id) != c.advisor.child).map(|a| (a.id, agent_label(a.id, &a.name), a.conv.clone())).collect::<Vec<_>>();
         match c.parent.clone() {
-            None => (MAIN_LABEL.to_string(), mine(&c.agents)),
+            None => (MAIN_LABEL.to_string(), mine(&c)),
             // A sub-orchestrator writes to the main session and its own
             // agents (numbered by it), not to its siblings.
             Some(parent) if c.spawner => {
                 let me = agent_label(c.agent_id, &c.title);
-                let own = mine(&c.agents);
+                let own = mine(&c);
                 drop(c);
                 (me, std::iter::once((0, MAIN_LABEL.to_string(), parent)).chain(own).collect())
             }
@@ -204,7 +204,7 @@ impl Worker {
                 let (title, siblings) = match find_session(&parent) {
                     Some(p) => {
                         let pc = p.conv.lock().unwrap();
-                        (pc.title.clone(), mine(&pc.agents))
+                        (pc.title.clone(), mine(&pc))
                     }
                     None => (String::new(), vec![]),
                 };
@@ -243,6 +243,12 @@ impl Worker {
         };
         let s = find_session(&conv).ok_or(format!("{label} isn't running."))?;
         let idle = s.state() == "idle";
+        let advisor = self.conv.lock().unwrap().is_advisor && id == 0;
+        if advisor {
+            let from = agy::conv_id(&self.conv.lock().unwrap());
+            super::advisor::reply(&s, &from, false, message);
+            return Ok("Sent to the parent with its next request.".into());
+        }
         // A Freebuff agent gets it as a plain message, as its first prompt.
         let freebuff = api::Provider::of(&s.conv.lock().unwrap().model) == api::Provider::Freebuff;
         s.deliver(if freebuff { message.trim().to_string() } else { agent_message(&me, false, message) });

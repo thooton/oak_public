@@ -45,6 +45,9 @@ pub(crate) struct SessionInfo {
     pub(crate) notes: Vec<store::Note>,
     /// The subagents it started: number, name, conversation, state.
     pub(crate) agents: Vec<(u64, String, String, AgentState)>,
+    advisor_child: Option<u64>,
+    /// None where Advisor can't be enabled; otherwise (loaded, nudges).
+    advisor: Option<(bool, bool)>,
     /// For a subagent: its number, and the session that started it
     /// (conversation and title).
     pub(crate) parent: Option<(u64, String, String)>,
@@ -142,6 +145,8 @@ impl SessionInfo {
             meters: vec![],
             notes: vec![],
             agents: vec![],
+            advisor_child: None,
+            advisor: None,
             parent: None,
             swarm: None,
             note_separate_system: false,
@@ -225,6 +230,9 @@ impl SessionInfo {
                 .iter()
                 .map(|a| (a.id, a.name.clone(), a.conv.clone(), AgentState::Idle))
                 .collect(),
+            advisor_child: c.advisor.child,
+            advisor: (agent::advisor::eligible(&c) && agent::advisor::installed())
+                .then(|| (agent::advisor::loaded(&c), c.advisor.nudges)),
             parent: c.parent.clone().map(|p| (c.agent_id, p, String::new())),
             swarm: c.swarm.as_ref().map(swarm_row),
             note_separate_system: crate::cloud::is_key(&c.id),
@@ -345,6 +353,8 @@ pub(crate) struct BoxActions {
     /// Open the fallbacks dialog (`fallback_dialog`).
     fallbacks: bool,
     tool_policy: Option<tools::Policy>,
+    advisor: Option<bool>,
+    advisor_nudges: Option<bool>,
 }
 
 impl App {
@@ -442,6 +452,14 @@ impl App {
             c.tool_policy = policy;
             c.cache.cold();
             c.save();
+        }
+        if let Some(s) = self.sessions.get(key) {
+            if let Some(on) = act.advisor {
+                agent::advisor::set_enabled(&mut s.conv.lock().unwrap(), on);
+            }
+            if let Some(on) = act.advisor_nudges {
+                agent::advisor::set_nudges(&mut s.conv.lock().unwrap(), on);
+            }
         }
         if act.edit_start {
             self.goal_edit = Some(GoalEdit {
@@ -1218,8 +1236,30 @@ fn link_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, font: &FontId, act: &mu
     // The subagents it started: a dot while one works, a spinner while it
     // pauses, an empty circle once paused; a click opens it.
     for (n, name, conv, state) in &info.agents {
-        if agent_row(ui, t, font, *n, name, *state) {
+        let advisor = Some(*n) == info.advisor_child;
+        if agent_row(ui, t, font, (!advisor).then_some(*n), name, *state) {
             act.open = Some(conv.clone());
+        }
+    }
+    if let Some((loaded, nudges)) = info.advisor {
+        let mut enabled = loaded;
+        let label = if loaded { "Advisor enabled" } else { "Enable Advisor" };
+        if ui.checkbox(&mut enabled, RichText::new(label).small().color(ADVISOR_PURPLE))
+            .on_hover_text("Load Advisor in this conversation. Its session starts on the first consultation.")
+            .changed()
+        {
+            act.advisor = Some(enabled);
+        }
+        if loaded {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Advisor Nudges").small());
+                if crate::widgets::switch(ui, t, nudges, vec2(26.0, 14.0))
+                    .on_hover_text("Remind this agent when it hasn't consulted Advisor. Set the interval in Plugins → Advisor.")
+                    .clicked()
+                {
+                    act.advisor_nudges = Some(!nudges);
+                }
+            });
         }
     }
 
@@ -1347,24 +1387,27 @@ fn goal_rows(
     }
 }
 
-/// A subagent's row: "agent", its state (`AgentState`), its number and
-/// name. True when clicked (it opens).
-fn agent_row(ui: &mut Ui, t: &Theme, font: &FontId, n: u64, name: &str, state: AgentState) -> bool {
+const ADVISOR_PURPLE: Color32 = Color32::from_rgb(171, 124, 240);
+
+/// A subagent's row. Advisor (no number shown) uses purple.
+fn agent_row(ui: &mut Ui, t: &Theme, font: &FontId, n: Option<u64>, name: &str, state: AgentState) -> bool {
+    let label = if n.is_some() { "agent" } else { "Advisor" };
+    let accent = if n.is_some() { t.accent } else { ADVISOR_PURPLE };
     let (r, resp) = row_rect(ui);
     let lit = resp.hovered();
     let p = ui.painter();
     let g = p.text(
         egui::pos2(r.left(), r.center().y),
         Align2::LEFT_CENTER,
-        "agent",
+        label,
         font.clone(),
-        t.accent,
+        accent,
     );
     let mut x = g.right() + 8.0;
     let dot = egui::pos2(x + 3.0, r.center().y);
     match state {
         AgentState::Idle => {}
-        AgentState::Working => state_dot(p, t, dot, false),
+        AgentState::Working => { p.circle_filled(dot, 3.0, accent); },
         AgentState::Pausing => {
             egui::Spinner::new()
                 .size(9.0)
@@ -1376,7 +1419,8 @@ fn agent_row(ui: &mut Ui, t: &Theme, font: &FontId, n: u64, name: &str, state: A
     if state != AgentState::Idle {
         x += 12.0;
     }
-    let label = clip_width(ui, &format!("{n}, {name}"), font, r.right() - x);
+    let title = n.map_or_else(String::new, |n| format!("{n}, {name}"));
+    let label = clip_width(ui, &title, font, r.right() - x);
     ui.painter().text(
         egui::pos2(x, r.center().y),
         Align2::LEFT_CENTER,
@@ -1390,8 +1434,9 @@ fn agent_row(ui: &mut Ui, t: &Theme, font: &FontId, n: u64, name: &str, state: A
         AgentState::Pausing => "pausing",
         AgentState::Paused => "paused",
     };
+    let tip = n.map_or_else(|| format!("Advisor ({state})"), |n| format!("Agent {n}: {name} ({state})"));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(format!("Agent {n}: {name} ({state})"))
+        .on_hover_text(tip)
         .clicked()
 }
 

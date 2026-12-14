@@ -46,6 +46,7 @@ pub(crate) mod pulse;
 pub(crate) mod repl;
 mod reply;
 mod rewrite;
+pub(crate) mod advisor;
 mod subagents;
 pub(crate) mod swarm;
 pub(crate) mod title;
@@ -1986,7 +1987,7 @@ impl Worker {
             c.save();
             return;
         }
-        if matches!(c.agy.role, crate::antigravity::agy::Role::Subagent { .. }) {
+        if !c.is_advisor && matches!(c.agy.role, crate::antigravity::agy::Role::Subagent { .. }) {
             drop(c);
             let quiet = std::mem::take(&mut self.live.lock().unwrap().quiet_stop);
             let mut c = self.conv.lock().unwrap();
@@ -2001,7 +2002,8 @@ impl Worker {
             }
             return;
         }
-        let from = agent_label(c.agent_id, &c.title);
+        let advisor = c.is_advisor;
+        let from = if advisor { agy::conv_id(&c) } else { agent_label(c.agent_id, &c.title) };
         let reply = reply_text(&c);
         drop(c);
         let (error, quiet) = {
@@ -2023,7 +2025,8 @@ impl Worker {
             (None, None) => "(The agent was stopped before it finished its turn.)".into(),
         };
         if let Some(s) = find_session(&parent) {
-            s.deliver(agent_message(&from, true, &body));
+            if advisor { advisor::reply(&s, &from, true, &body); }
+            else { s.deliver(agent_message(&from, true, &body)); }
         }
     }
 
@@ -2770,6 +2773,10 @@ impl Worker {
         goal.extend(self.take_held());
         if !goal.is_empty() {
             self.push("user", goal);
+        }
+        let advisor_note = advisor::notice(&mut self.conv.lock().unwrap(), api::now_ms());
+        if let Some(note) = advisor_note {
+            self.push("user", vec![oak::text(&note)]);
         }
         self.report_changes();
     }

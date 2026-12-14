@@ -316,7 +316,9 @@ pub fn efforts(id: &str) -> Vec<&'static str> {
             .collect();
     }
     let pub_id = public_id(id);
-    if pub_id.starts_with("gpt-oss") {
+    if pub_id == "gemini-4-neon" {
+        vec!["low", "medium", "high", "xhigh"]
+    } else if pub_id.starts_with("gpt-oss") {
         vec!["medium"]
     } else if pub_id.starts_with("claude-opus-4") || pub_id.starts_with("claude-sonnet-4") {
         vec!["high"]
@@ -458,6 +460,14 @@ pub(crate) fn request_model_id(model_id: &str, effort: Option<&str>) -> String {
     let cat = CATALOG.lock().unwrap();
     match cat.routing.get(pub_id) {
         Some(r) => r.resolve(effort, pub_id),
+        // Advisor can be set to Neon before model discovery has populated
+        // the catalog. The native endpoint still needs a concrete tier.
+        None if pub_id == "gemini-4-neon" => match effort {
+            Some("high") => "gemini-4-neon-high",
+            Some("medium") => "gemini-4-neon-medium",
+            Some("xhigh" | "max" | "ultra") => "gemini-4-neon-xhigh",
+            _ => "gemini-4-neon-low",
+        }.into(),
         None => pub_id.to_string(),
     }
 }

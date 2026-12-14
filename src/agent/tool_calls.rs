@@ -537,6 +537,9 @@ impl Worker {
 
     /// Why a call of tool `name` can't run yet: its kit isn't loaded.
     pub(crate) fn unloaded(&self, name: &str) -> Option<String> {
+        if name == advisor::SEND_TOOL {
+            return (!advisor::loaded(&self.conv.lock().unwrap())).then(|| "Advisor isn't loaded in this session. The user must enable it first.".into());
+        }
         // A protocol's tool (BLENDER, BLENDER_SCENE_INFO, or an older Oak's
         // mcp__blender__get_scene_info).
         if name.starts_with("mcp__")
@@ -578,6 +581,12 @@ impl Worker {
     /// can't be added mid-conversation, until its tool is in the list).
     fn load(&self, call: &Value, input: &Value, stop: &str) -> (Value, bool) {
         let fail = |e: String| (result_block(call, json!(e), true), false);
+        if input["name"].as_str().is_some_and(|n| n.trim().eq_ignore_ascii_case(advisor::KIT)) && advisor::installed() {
+            return match advisor::load_tool(self, input) {
+                Ok(text) => (result_block(call, json!(text), false), false),
+                Err(why) => fail(why),
+            };
+        }
         if let Some(server) = crate::mcp::find(input["name"].as_str().unwrap_or(""))
             .filter(|_| !crate::local::basic(&self.conv.lock().unwrap().model))
         {
@@ -668,6 +677,12 @@ impl Worker {
         let asked = input["name"].as_str().unwrap_or("").trim();
         if asked.is_empty() {
             return fail("Give the kit to unload as `name`.".into());
+        }
+        if asked.eq_ignore_ascii_case(advisor::KIT) && advisor::installed() {
+            return match advisor::unload(self) {
+                Ok(text) => (result_block(call, json!(text), false), false),
+                Err(why) => fail(why),
+            };
         }
         let kit = crate::mcp::kit_named(asked);
         let (loaded, in_swarm) = {
@@ -1161,6 +1176,7 @@ impl Worker {
             }
             "PROGRESS_REMOVE" => self.edit(|c| memory_tool(c, name, input, api::now_ms())),
             "EXECUTE" => return self.execute(call_id, input, &folder),
+            advisor::SEND_TOOL => self.advisor_send(input["message"].as_str().unwrap_or("")),
             "AGENT_NEW" => self.agent_new(input),
             "AGENT_SEND" => self.agent_send(id, input["message"].as_str().unwrap_or("")),
             "AGENT_LIST" => Ok(self.agent_list()),

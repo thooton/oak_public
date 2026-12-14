@@ -906,7 +906,13 @@ pub(super) fn ids(c: &Conversation) -> oak::AgyIds {
 impl Worker {
     fn agy_send(&self, to: &str, msg: &str) -> Out {
         let to = to.trim();
-        let (me, target) = {
+        if to.eq_ignore_ascii_case("Advisor") && super::advisor::installed() {
+            return match self.advisor_send(msg) {
+                Ok(text) => ok(text),
+                Err(why) => err(why),
+            };
+        }
+        let (me, target, advisor_parent) = {
             let c = self.conv.lock().unwrap();
             let me = conv_id(&c);
             let parent = match &c.agy.role {
@@ -914,12 +920,17 @@ impl Worker {
                 _ => None,
             };
             let sub = c.agy.subagents.iter().find(|s| s.id == to && !s.killed).map(|s| s.oak.clone());
-            (me, parent.or(sub))
+            let advisor_parent = c.is_advisor && parent.is_some();
+            (me, parent.or(sub), advisor_parent)
         };
         let Some(s) = target.as_deref().and_then(find_session) else {
             return err(format!("recipient {} not found", json!(to)));
         };
-        s.deliver(agy::message(api::now_ms(), &me, false, msg));
+        if advisor_parent {
+            super::advisor::reply(&s, &me, false, msg);
+        } else {
+            s.deliver(agy::message(api::now_ms(), &me, false, msg));
+        }
         self.conv.lock().unwrap().agy.messaged = true;
         ok(format!("Message sent to {}.", json!(to)))
     }

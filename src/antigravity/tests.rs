@@ -38,6 +38,7 @@ fn provider_routing_never_collides_with_claude() {
     assert_eq!(Kind::of("antigravity/claude-opus-4-6"), Kind::Antigravity);
     assert_eq!(Kind::of("claude-opus-4-6"), Kind::Claude);
     assert_eq!(Kind::of("antigravity/gemini-3.8-flash"), Kind::Antigravity);
+    assert_eq!(catalog::request_model_id("antigravity/gemini-4-neon", Some("high")), "gemini-4-neon-high");
     assert_eq!(catalog::request_model_id("antigravity/gemini-3.8-flash", Some("high")), "gemini-3.8-flash-high");
     assert_eq!(catalog::request_model_id("antigravity/gemini-3.1-pro", Some("high")), "gemini-pro-agent");
     assert_eq!(catalog::request_model_id("antigravity/claude-opus-4-6", Some("high")), "claude-opus-4-6-thinking");

@@ -19,6 +19,15 @@ pub fn definitions_as(agent: bool, spawner: bool, local: bool, goal: bool) -> Ve
 /// checked and repaired against.
 pub fn run_definitions(agent: bool, spawner: bool, local: bool, goal: bool) -> Vec<Value> {
     let Value::Array(mut all) = definitions_with(agent && !spawner) else { unreachable!() };
+    if !agent && !local && crate::agent::advisor::installed() {
+        use crate::agent::advisor::{DESCRIPTION, SEND_TOOL};
+        all.push(json!({
+            "name": SEND_TOOL,
+            "description": DESCRIPTION,
+            "input_schema": {"type": "object", "properties": {"message": {"type": "string"}}, "required": ["message"]},
+            "eager_input_streaming": true,
+        }));
+    }
     // Fast browsing (Settings) changes BROWSER's actions.
     all.retain(|d| crate::browser::fast::offered(d["name"].as_str().unwrap_or("")));
     if agent {
@@ -115,16 +124,16 @@ pub fn chat_definitions_for(policy: &Policy) -> Vec<Value> {
 /// (`crate::mcp`, this repository's `protocols/`): there only while
 /// switched on.
 pub fn kits_for(agent: bool) -> Vec<&'static str> {
-    KITS.iter().map(|(k, _)| *k).filter(|k| !agent || *k == "WINDOW" || *k == "MONITOR").filter(|k| !NATIVE.contains(k) || crate::mcp::enabled(&k.to_lowercase())).collect()
+    KITS.iter().map(|(k, _)| *k).filter(|k| !agent || *k == "WINDOW" || *k == "MONITOR").filter(|k| !NATIVE.contains(k) || crate::mcp::enabled(&k.to_lowercase())).filter(|k| *k != "ADVISOR" || crate::agent::advisor::installed()).collect()
 }
 
 pub(crate) fn available_kits(agent: bool, policy: &Policy) -> Vec<&'static str> {
-    kits_for(agent).into_iter().filter(|kit| policy.kit(kit)).collect()
+    kits_for(agent).into_iter().filter(|kit| policy.kit(kit) && (*kit != "ADVISOR" || policy.allows("ADVISOR_SEND"))).collect()
 }
 
 /// The kits: what each is, as LOAD's description says (BROWSER's and
 /// WINDOW's from their protocol files).
-const KITS: &[(&str, &str)] = &[("AGENT", "subagents (only when the user asks for them)"), ("BROWSER", ""), ("WINDOW", ""), ("MONITOR", "watching a command's or task's output: each new line, or each matching a filter, comes to you as a notification as it appears, with no waiting or polling"), ("SWARM", "coordinating a swarm of agents on a shared board (only once the user starts one with /swarm)")];
+const KITS: &[(&str, &str)] = &[("AGENT", "subagents (only when the user asks for them)"), ("ADVISOR", "a persistent second-opinion agent (only when the user explicitly enables Advisor for this session)"), ("BROWSER", ""), ("WINDOW", ""), ("MONITOR", "watching a command's or task's output: each new line, or each matching a filter, comes to you as a notification as it appears, with no waiting or polling"), ("SWARM", "coordinating a swarm of agents on a shared board (only once the user starts one with /swarm)")];
 
 /// Oak's kits that are protocols as well.
 const NATIVE: [&str; 2] = ["BROWSER", "WINDOW"];
@@ -133,6 +142,9 @@ const NATIVE: [&str; 2] = ["BROWSER", "WINDOW"];
 /// subagent's AGENT is always there; a swarm's member has SWARM from its
 /// start).
 pub fn kit_of(tool: &str, agent: bool) -> Option<&'static str> {
+    if tool == crate::agent::advisor::SEND_TOOL {
+        return Some(crate::agent::advisor::KIT);
+    }
     if tool.starts_with("SWARM_") {
         return Some("SWARM");
     }

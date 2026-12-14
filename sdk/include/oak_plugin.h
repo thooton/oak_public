@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 19
+#define OAK_API_VERSION 20
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -2241,6 +2241,12 @@ struct OakApi {
      * `[::1]`) bypass the proxy so local OAuth callbacks still land.
      */
     bool (*background_browser_open_with_proxy)(OakStr url, OakStr proxy, OakSink out, void *user);
+
+    /* Lists models Oak can use for agents from its signed-in providers.
+     * Out gets a JSON array of {id, name, provider, provider_id, efforts},
+     * where provider is the display name and efforts are effort ids. Any thread.
+     */
+    void (*agent_models)(OakSink out, void *user);
 };
 
 /* Text from a C string, and from a literal. */

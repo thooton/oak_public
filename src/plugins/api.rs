@@ -440,6 +440,15 @@ fn chat_from(text: &str) -> oak_sdk::chat::Chat {
 }
 
 impl HostApi for Oak {
+    unsafe extern "C" fn agent_models(out: OakSink, user: *mut c_void) {
+        use crate::api::Provider;
+        let models: Vec<_> = crate::api::known_models().into_iter()
+            .filter(|m| !matches!(m.provider, Provider::Local | Provider::Plugin))
+            .map(|m| json!({"id": m.id, "name": m.name, "provider": m.provider.name(), "provider_id": m.provider.id(), "efforts": crate::agent::efforts(&m.id)}))
+            .collect();
+        give_text(out, user, &json!(models).to_string());
+    }
+
     unsafe extern "C" fn add_claude_usage_cutoff(five_hour: f32, weekly: f32) -> bool {
         let Some(cutoff) = crate::api::UsageCutoff::new(five_hour, weekly) else { return false };
         let mut added = false;

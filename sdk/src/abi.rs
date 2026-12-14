@@ -39,7 +39,7 @@ use std::ffi::{c_char, c_void};
 /// Changes only if the interface is ever broken (never, by intent).
 pub const OAK_ABI: u32 = 1;
 /// Counts up whenever functions are added at the table's end.
-pub const OAK_API_VERSION: u32 = 19;
+pub const OAK_API_VERSION: u32 = 20;
 /// The symbol a plugin exports: `const OakPlugin *oak_plugin(void)`.
 pub const ENTRY_SYMBOL: &[u8] = b"oak_plugin\0";
 
@@ -2133,6 +2133,13 @@ c_api! {
     /// empty connects directly). Loopback addresses (`localhost`, `127.0.0.1`,
     /// `[::1]`) bypass the proxy so local OAuth callbacks still land.
     fn background_browser_open_with_proxy(url: OakStr, proxy: OakStr, out: OakSink, user: *mut c_void) -> bool;
+
+    // Version 20: model pickers for plugins that configure agents.
+
+    /// Lists models Oak can use for agents from its signed-in providers.
+    /// Out gets a JSON array of {id, name, provider, provider_id, efforts},
+    /// where provider is the display name and efforts are effort ids. Any thread.
+    fn agent_models(out: OakSink, user: *mut c_void);
 }
 
 /// The C header: everything declared above, in C.

@@ -213,6 +213,9 @@ fn through_load<'a>(name: &str, input: &'a Value) -> Option<(String, &'a Value)>
     }
     let inner = input.get("input").filter(|v| v.is_object())?;
     let kit = input["name"].as_str()?.trim();
+    if kit.eq_ignore_ascii_case(crate::agent::advisor::KIT) {
+        return Some((crate::agent::advisor::SEND_TOOL.into(), inner));
+    }
     if let Some(f) = FAMILIES.iter().map(|(f, _)| *f).find(|f| f.eq_ignore_ascii_case(kit) && defs::kits_for(false).contains(f)) {
         return Some((f.to_string(), inner));
     }

@@ -1078,6 +1078,10 @@ pub struct Conversation {
     /// The subagents this session started, by number.
     #[serde(default)]
     pub agents: Vec<AgentRef>,
+    #[serde(default, skip_serializing_if = "crate::agent::advisor::State::is_empty")]
+    pub(crate) advisor: crate::agent::advisor::State,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub(crate) is_advisor: bool,
     #[serde(default)]
     pub next_agent_id: u64,
     /// Messages from other sessions (subagents, or for a subagent the main

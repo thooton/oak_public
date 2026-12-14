@@ -544,7 +544,10 @@ can't read.
   runs on agy's harness only under a parent on it (agy's subagents, workflow agents and swarm
   workers): AGENT new and set, Oak's swarm (add, model), a subagent's session box and its
   requests refuse Antigravity's Gemini models for an agent Oak's harness started
-  (`agy::refuses_sub`, `agy::refuses_model`).
+  (`agy::refuses_sub`, `agy::refuses_model`). Advisor is an exception: it runs as a native `self`
+  child and uses agy's prompt, tool declarations, message envelopes and request labels even when
+  its parent is on a different harness. A native parent consults it via the existing `send_message`
+  tool addressed to `Advisor`, not an added Antigravity tool declaration.
 - Quick keeps a conversation itself (its thread on Quick's server), so a request sends only its
   newest user turn. A conversation that other providers' models worked on since Quick's own last
   reply sends what it missed too, as `<conversation_so_far>` in that message (`agent::unseen_by`,
@@ -1563,6 +1566,18 @@ session, and files back from it) and **Move to another account** when one runs o
 backend** (`oak_sdk::CloudBackend`) is another service with accounts of its own that sessions run
 through, with its own tab on Home and its own choice on the New screen; a session whose backend
 isn't loaded stays in its tab and says so.
+
+## Advisor
+
+The Advisor plugin adds a single persistent Advisor to each opted-in coding conversation.
+**Enable Advisor** in the session box is the user's explicit opt-in. Models cannot load it on
+their own. From then on, `ADVISOR_SEND` (or `LOAD` with `name=ADVISOR` and a `message` in
+`input` where the tool is not listed) sends a consultation. It starts the Advisor on the first
+send, reuses it on later sends, and returns replies with the parent's next request like a
+subagent. Its purple row opens its own transcript. Unloading leaves that transcript intact.
+**Advisor Nudges**, off by default, reminds the agent on its next request once the selected
+interval goes by without a consultation. Nudges do not start a new turn by themselves.
+The plugin's settings choose the model, effort, and nudge interval for all conversations.
 
 ## Plugins
 

@@ -338,7 +338,24 @@ pub(crate) fn checked(call: impl FnOnce(OakSink, *mut c_void) -> bool) -> Result
     if ok { Ok(text) } else { Err(text) }
 }
 
+/// A model an agent can use, for plugin settings pickers.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct AgentModel {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    pub provider_id: String,
+    pub efforts: Vec<String>,
+}
+
 impl Host {
+    /// Models from signed-in providers that can run agents (Oak 20).
+    pub fn agent_models(&self) -> Vec<AgentModel> {
+        if api().api < 20 { return vec![]; }
+        let (_, json) = text_from(|out, user| unsafe { (api().agent_models)(out, user) });
+        serde_json::from_str(&json).unwrap_or_default()
+    }
+
     /// Oak's version ("0.2.214").
     pub fn version(&self) -> String {
         text_from(|out, user| unsafe { (api().version)(out, user) }).1

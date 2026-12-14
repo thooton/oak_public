@@ -138,7 +138,9 @@ impl Worker {
     fn run_script(&self, conv: &str, host: &Arc<code_mode::Host>, call_id: &str, code: &str, note: Option<String>, script: &Script) -> (Result<Value, String>, bool) {
         let (agent, spawner, local, mut kits, policy) = {
             let c = self.conv.lock().unwrap();
-            (c.parent.is_some(), c.spawner, crate::local::basic(&c.model), c.prefix.kits.clone(), c.tool_policy.clone())
+            let mut kits = c.prefix.kits.clone();
+            if advisor::loaded(&c) { kits.push(advisor::KIT.into()); }
+            (c.parent.is_some(), c.spawner, crate::local::basic(&c.model), kits, c.tool_policy.clone())
         };
         if local && !self.conv.lock().unwrap().goal.is_empty() {
             kits.push("GOAL".into());
