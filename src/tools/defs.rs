@@ -8,6 +8,7 @@ use super::*;
 /// one tool, every kit's included (LOAD and UNLOAD aren't). A sub-orchestrator
 /// (`spawner`) sees AGENT as the main session does (its own agents),
 /// without ASK and progress meters.
+#[cfg(test)]
 pub fn definitions_as(agent: bool, spawner: bool, local: bool, goal: bool) -> Vec<Value> {
     let mut all = run_definitions(agent, spawner, local, goal);
     all.retain(|d| d["name"] != "LOAD" && d["name"] != "UNLOAD");
@@ -66,13 +67,18 @@ fn search_tool(images: bool) -> Value {
 /// is (`kit_of`), and LOAD for the others. A local model has no kits but
 /// GOAL, which comes with a goal.
 pub fn definitions_with_kits(agent: bool, spawner: bool, local: bool, kits: &[String]) -> Vec<Value> {
+    definitions_with_policy(agent, spawner, local, kits, &Policy::default())
+}
+
+pub fn definitions_with_policy(agent: bool, spawner: bool, local: bool, kits: &[String], policy: &Policy) -> Vec<Value> {
     let has = |k: &str| kits.iter().any(|x| x == k);
     let mut all = run_definitions(agent, spawner, local, has("GOAL"));
-    let loadable = kits_for(agent);
+    let loadable = available_kits(agent, policy);
     // MCP servers are kits too (`crate::mcp`), not for a local model.
-    let servers = if local { vec![] } else { crate::mcp::kits() };
+    let servers = if local { vec![] } else { crate::mcp::kits().into_iter().filter(|(n, _)| policy.allows(n)).collect() };
     all.retain(|d| {
         let name = d["name"].as_str().unwrap_or("");
+        if !policy.allows(name) { return false; }
         match name {
             "LOAD" | "UNLOAD" => !loadable.is_empty() || !servers.is_empty(),
             // A swarm's member talks on the board only: no AGENT.
@@ -89,7 +95,7 @@ pub fn definitions_with_kits(agent: bool, spawner: bool, local: bool, kits: &[St
     if !local {
         for k in kits {
             if let Some(server) = crate::mcp::server_of_kit(k) {
-                out.extend(crate::mcp::tool_defs(&server));
+                out.extend(crate::mcp::tool_defs(&server, policy));
             }
         }
     }
@@ -98,9 +104,9 @@ pub fn definitions_with_kits(agent: bool, spawner: bool, local: bool, kits: &[St
 
 /// The tools a chat gets (`CHAT_TOOLS`), the same for every model: no
 /// kits, no LOAD.
-pub fn chat_definitions() -> Vec<Value> {
+pub fn chat_definitions_for(policy: &Policy) -> Vec<Value> {
     let mut all = run_definitions(false, false, false, false);
-    all.retain(|d| chat_allows(d["name"].as_str().unwrap_or("")));
+    all.retain(|d| d["name"].as_str().is_some_and(|n| chat_allows(n) && policy.allows(n)));
     families(all, false)
 }
 
@@ -110,6 +116,10 @@ pub fn chat_definitions() -> Vec<Value> {
 /// switched on.
 pub fn kits_for(agent: bool) -> Vec<&'static str> {
     KITS.iter().map(|(k, _)| *k).filter(|k| !agent || *k == "WINDOW" || *k == "MONITOR").filter(|k| !NATIVE.contains(k) || crate::mcp::enabled(&k.to_lowercase())).collect()
+}
+
+pub(crate) fn available_kits(agent: bool, policy: &Policy) -> Vec<&'static str> {
+    kits_for(agent).into_iter().filter(|kit| policy.kit(kit)).collect()
 }
 
 /// The kits: what each is, as LOAD's description says (BROWSER's and
@@ -164,11 +174,11 @@ fn load_tool(kits: &[&str], servers: &[(String, String)]) -> Value {
 /// For a kit loaded where tools can't be added mid-conversation: its tool
 /// as text (what it does, its actions and their fields), since the model
 /// calls it through LOAD until it joins the list.
-pub fn kit_help(kit: &str, agent: bool) -> String {
-    if kit == "BROWSER" {
+pub fn kit_help_for(kit: &str, agent: bool, policy: &Policy) -> String {
+    if kit == "BROWSER" && policy.is_empty() {
         return browser_help();
     }
-    let all = definitions_as(agent, false, false, false);
+    let all = families(run_definitions(agent, false, false, false).into_iter().filter(|d| d["name"].as_str().is_some_and(|n| policy.allows(n))).collect(), agent);
     let Some(d) = all.iter().find(|d| d["name"] == kit) else { return String::new() };
     let required: Vec<&str> = d["input_schema"]["required"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).collect();
     let fields: Vec<String> = d["input_schema"]["properties"]
@@ -331,8 +341,8 @@ fn definitions_with(agent: bool) -> Value {
             json!({"command": {"type": "string"}, "summary": {"type": "string", "description": SUMMARY}}), &["command", "summary"]),
         tool("TASK_GET_NEW_OUTPUT", "the lines task `id` printed since the last call, and whether it is still running",
             json!({"id": {"type": "integer"}}), &["id"]),
-        // No TASK_WAIT: the model isn't given it (`RETIRED`); it is told when
-        // a task ends, and MONITOR brings its lines as they come.
+        tool("TASK_WAIT", "wait for task `id` to finish, up to `timeout` seconds; the user can interrupt the wait",
+            json!({"id": {"type": "integer"}, "timeout": {"type": "integer", "description": format!("Seconds to wait (1 to {TASK_WAIT_MAX})")}}), &["id", "timeout"]),
         tool("TASK_LIST", "the tasks: ID, running time, status, start of the command", json!({}), &[]),
         tool("TASK_DELETE", "stop task `id` (SIGINT, then SIGKILL after 2 seconds) and remove it",
             json!({"id": {"type": "integer"}}), &["id"]),

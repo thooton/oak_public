@@ -1,8 +1,7 @@
 //! The prefix invariant: what a conversation has sent the model (the
 //! system prompt, the tools and the messages before the latest) is never
-//! changed. Requests only add to it. The one exception is Smart context
-//! acting: a summary that replaces the start of the conversation (or a
-//! revert the user makes) is the only moment the prefix is rebuilt.
+//! changed. Requests only add to it, except on a summary, a user change
+//! to Allowed tools, or a revert.
 //!
 //! Anything that changes meanwhile reaches the model at the end of the
 //! messages instead:
@@ -19,8 +18,8 @@
 //! newer Oak with other prompt text, another model, role or scratchpad
 //! leaves it as it was), the tools, the date and the effort. The cache
 //! expiring, another account or model, the settings, a restart: none of
-//! them renews it. Only a summary does (`State::cut`): then everything is
-//! brought up to date at once. NOTE calls keep their text as the model
+//! them renews it. A summary (`State::cut`) or a change in Allowed tools
+//! brings it up to date at once. NOTE calls keep their text as the model
 //! wrote it: the session memory shows the notes as they are now.
 //!
 //! A loaded kit stays where its LOAD put it, so the history the model sees
@@ -144,6 +143,9 @@ pub struct Pin {
     pub kits: Vec<String>,
     pub effort: Option<String>,
     pub tools: Vec<Value>,
+    /// Tool settings used to render this prefix. None is from before Allowed tools.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_policy: Option<crate::tools::Policy>,
     /// The working folder the system prompt names. A CD's result tells the
     /// model of the new one, so no message is needed (empty in a pin from
     /// an older Oak: the folder then is the folder now, as it never changed).
@@ -401,7 +403,7 @@ impl State {
     }
 
     /// For a request: what it goes with (the pin, renewed first when a
-    /// summary acted since: nothing else renews it), with system messages
+    /// summary acted or the user changed Allowed tools), with system messages
     /// added for what changed since (before transcript message `n`, after
     /// the user turn that ends it).
     pub fn prepare(&mut self, s: Setup) -> Pin {
@@ -411,7 +413,18 @@ impl State {
         }
         // A summary acted (its cut moved, or covers a kit's LOAD).
         let summary = self.cut != Some(s.cut) || self.pin.as_ref().is_some_and(|p| s.base.kits.iter().any(|k| !p.kits.contains(k)));
-        if self.pin.is_none() || summary {
+        let tool_settings_changed = self.pin.as_ref().is_some_and(|p| {
+            match (&p.tool_policy, &s.now.tool_policy) {
+                (Some(old), Some(now)) => old != now,
+                (None, Some(now)) => !now.is_empty() || p.tools.iter().any(|t| {
+                    // Restore TASK wait to catalogs pinned before it was brought back.
+                    t["name"] == "REPL" || (t["name"] == "TASK" && !t["input_schema"]["properties"]["action"]["enum"]
+                        .as_array().is_some_and(|a| a.contains(&json!("wait"))))
+                }),
+                (_, None) => false,
+            }
+        });
+        if self.pin.is_none() || summary || tool_settings_changed {
             self.renew(s.n, s.cut, &s.base);
             self.rejoin(&s);
         }
@@ -422,8 +435,11 @@ impl State {
             if p.folder.is_empty() {
                 p.folder = s.now.folder.clone();
             }
-            if p.tools.is_empty() {
+            if p.tools.is_empty() && p.tool_policy.is_none() {
                 p.tools = s.base.tools.clone();
+            }
+            if p.tool_policy.is_none() {
+                p.tool_policy = s.now.tool_policy.clone();
             }
             if p.model.is_empty() {
                 p.model = s.now.model.clone();
@@ -699,7 +715,7 @@ mod tests {
     }
 
     fn now(day: &str, effort: &str, tools: Vec<Value>) -> Pin {
-        Pin { day: day.into(), kits: vec![], effort: Some(effort.into()), tools, folder: "F".into(), model: "M".into(), system: String::new(), notes_limit: 0 }
+        Pin { day: day.into(), kits: vec![], effort: Some(effort.into()), tools, folder: "F".into(), model: "M".into(), system: String::new(), notes_limit: 0, ..Default::default() }
     }
 
     fn setup(mode: Mode, n: usize, now: Pin) -> Setup {

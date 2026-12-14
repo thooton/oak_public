@@ -1,10 +1,9 @@
 <!--
 The part of OAK's system prompt that every role shares: the harness, its
-tools and its messages. Each role's prompt (any other file in prompts/,
-found by build.rs) says who the model is and how it works with the user,
-and puts this text where it has {{tools}} (after it, without one). Edit
-freely: the prompts are bundled into the binary when OAK is built, so
-changes apply from the next build on.
+tools and its messages. Each built-in or custom prompt says who the model
+is and how it works with the user, and puts this text where it has {{tools}}
+(or after the prompt if it has no placeholder). This shared text and the
+built-in prompts are bundled into the binary.
 
 In this file and the roles' alike: {{folder}}, {{scratch}}, {{date}}, {{model}},
 {{os}} (Windows, Linux, ...) and {{notes_limit}} (the notes' limit, in

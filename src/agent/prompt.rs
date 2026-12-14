@@ -22,12 +22,16 @@ pub(crate) struct Role {
     pub(crate) offered: bool,
 }
 
-// `ROLES`: every file in prompts/ but tools.md and chat.md, bundled into the binary
-// when OAK is built (build.rs). The first (Normal) is the default, and
-// stands in for an unknown id (a role since removed, one whose plugin isn't
-// loaded, or none in conversations from before roles). To add one, put its
-// file in prompts/, or have a plugin register it (`oak_sdk::Role`).
+// The compiled-in roles. Normal comes first and stands in for unknown ids.
 include!(concat!(env!("OUT_DIR"), "/roles.rs"));
+
+/// A user-created system prompt, saved in Settings and copied into each conversation.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct CustomPrompt {
+    pub id: String,
+    pub name: String,
+    pub text: String,
+}
 
 /// A super agent's role (prompts/super.md): a conversation in a folder
 /// that gives the work to subagents there (the New screen's Super agent,
@@ -45,7 +49,7 @@ pub(crate) fn add_roles(roles: &[oak_sdk::Role]) {
     let keep = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
     let mut extra: Vec<Role> = vec![];
     for r in roles {
-        if r.id.is_empty() || ROLES.iter().chain(&extra).any(|x| x.id == r.id) {
+        if r.id.is_empty() || r.id.starts_with("custom:") || ROLES.iter().chain(&extra).any(|x| x.id == r.id) {
             continue;
         }
         extra.push(Role { id: keep(&r.id), name: keep(if r.name.is_empty() { &r.id } else { &r.name }), text: keep(&r.text), icon: keep(&r.icon), offered: r.offered });
@@ -64,7 +68,12 @@ pub(crate) fn offered() -> impl Iterator<Item = &'static Role> {
     all().filter(|r| r.offered)
 }
 
-/// The role with this id (the default for an unknown or empty one).
+/// The role text of a conversation, using its saved copy of a custom preset.
+pub(crate) fn text(c: &Conversation) -> &str {
+    c.custom_prompt.as_ref().map_or_else(|| role(&c.role).text, |p| p.text.as_str())
+}
+
+/// The built-in or plugin role with this id (Normal for an unknown or empty one).
 pub(crate) fn role(id: &str) -> &'static Role {
     all().find(|r| r.id == id).unwrap_or(&ROLES[0])
 }
@@ -87,9 +96,8 @@ fn with_notes_limit(text: String, notes_limit: u64) -> String {
     text.replace("{{notes_limit}}", &crate::agent::with_commas(notes_limit))
 }
 
-/// The system prompt: the role's prompt (`role`, an id in `ROLES`) with the
-/// tool instructions in it, both bundled into the binary (changing them
-/// takes a rebuild). `agent` names a subagent; `model` is the conversation's
+/// Renders a built-in role around the shared tool instructions in tests.
+/// `agent` names a subagent; `model` is the conversation's
 /// model id, which the prompt names. A model on the user's own server
 /// (`local::basic`, or a plugin's) gets only the `{{#local}}` blocks (the tools it has),
 /// and `{{#goal}}` only with a goal. Every kit loaded.
@@ -99,7 +107,7 @@ pub(crate) fn system_prompt(folder: &Path, scratch: &Path, model: &str, agent: O
     if goal {
         kits.push("GOAL".into());
     }
-    system_prompt_on(&crate::time::today_utc(), folder, scratch, model, agent, &kits, role, crate::agent::notes_limit())
+    system_prompt_on(&crate::time::today_utc(), folder, scratch, model, agent, &kits, self::role(role).text, crate::agent::notes_limit())
 }
 
 /// `system_prompt` dated `day`, with `kits` loaded (LOAD; a local model's
@@ -114,12 +122,12 @@ pub(crate) fn system_prompt_on(
     model: &str,
     agent: Option<&str>,
     kits: &[String],
-    role: &str,
+    role_text: &str,
     notes_limit: u64,
 ) -> String {
     let has = |k: &str| kits.iter().any(|x| x == k);
     let local = crate::local::basic(model);
-    let text = with_tools(self::role(role).text, TOOLS);
+    let text = with_tools(role_text, TOOLS);
     let swarm = has("SWARM");
     let text = keep_blocks(&text, &[("full", !local), ("local", local), ("goal", !local || has("GOAL")), ("window", has("WINDOW")), ("monitor", has("MONITOR")), ("agents", has("AGENT")), ("swarm", swarm), ("member", swarm), ("solo", !swarm)]);
     let out = with_notes_limit(fill_prompt(&text, folder, scratch, day, &crate::api::model_name(model), agent), notes_limit);
@@ -332,7 +340,7 @@ mod tests {
     /// it until then.
     #[test]
     fn kits_add_their_blocks() {
-        let p = |kits: &[&str]| system_prompt_on("2026-11-06", Path::new("F"), Path::new("S"), "claude-opus-5-5", None, &kits.iter().map(|k| k.to_string()).collect::<Vec<_>>(), "normal", 2_000);
+        let p = |kits: &[&str]| system_prompt_on("2026-11-06", Path::new("F"), Path::new("S"), "claude-opus-5-5", None, &kits.iter().map(|k| k.to_string()).collect::<Vec<_>>(), role("normal").text, 2_000);
         let (none, all) = (p(&[]), p(&["WINDOW", "AGENT"]));
         assert!(!none.contains("GUI app") && !none.contains("Subagents (AGENT) suit") && none.contains("Goals: the user"));
         assert!(all.contains("GUI app") && all.contains("Subagents (AGENT) suit"));

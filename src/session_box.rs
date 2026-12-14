@@ -57,6 +57,10 @@ pub(crate) struct SessionInfo {
     pub(crate) chat: bool,
     /// In Code Mode (`Conversation::code_mode`): no Freebuff.
     pub(crate) code_mode: bool,
+    /// A named prompt to show in the conversation info, and its live tool choices.
+    pub(crate) prompt_name: Option<String>,
+    pub(crate) tool_mode: Option<crate::agent_options::ToolMode>,
+    pub(crate) tool_policy: tools::Policy,
 }
 
 /// A swarm's row in the session box (`SessionInfo::swarm`): for the
@@ -143,6 +147,9 @@ impl SessionInfo {
             note_separate_system: false,
             chat: false,
             code_mode: false,
+            prompt_name: None,
+            tool_mode: None,
+            tool_policy: Default::default(),
         };
         let Some(s) = session else {
             let folder = settings.folder.trim();
@@ -191,6 +198,17 @@ impl SessionInfo {
             c.folder.display().to_string()
         };
         let mut info = SessionInfo {
+            prompt_name: (!c.chat && !agent::agy::on(&c) && c.provider() != api::Provider::Quick).then(|| {
+                c.custom_prompt.as_ref().map_or_else(|| agent::prompt::role(&c.role).name.into(), |p| p.name.clone())
+            }),
+            tool_mode: Some(crate::agent_options::ToolMode {
+                chat: c.chat,
+                code: c.code_mode,
+                local: crate::local::basic(&c.model),
+                agy: agent::agy::on(&c).then(|| c.agy.role.clone()),
+                mix: c.mix.is_some(),
+            }),
+            tool_policy: c.tool_policy.clone(),
             new: false,
             // (A new goal waiting to go out starts unpaused.)
             goal_paused: c.goal_paused
@@ -326,6 +344,7 @@ pub(crate) struct BoxActions {
     rename: bool,
     /// Open the fallbacks dialog (`fallback_dialog`).
     fallbacks: bool,
+    tool_policy: Option<tools::Policy>,
 }
 
 impl App {
@@ -416,6 +435,14 @@ impl App {
         info: &SessionInfo,
         act: BoxActions,
     ) {
+        if let Some(policy) = act.tool_policy
+            && let Some(s) = self.sessions.get(key)
+        {
+            let mut c = s.conv.lock().unwrap();
+            c.tool_policy = policy;
+            c.cache.cold();
+            c.save();
+        }
         if act.edit_start {
             self.goal_edit = Some(GoalEdit {
                 key: key.to_string(),
@@ -983,6 +1010,16 @@ pub(crate) fn session_rows(
     if !info.meters.is_empty() {
         ui.add_space(4.0);
         meter_rows(ui, t, &info.meters, act);
+    }
+    if let Some(name) = &info.prompt_name {
+        ui.add(egui::Label::new(RichText::new(format!("System prompt: {name}")).small().color(t.ink2)).truncate())
+            .on_hover_text(name);
+    }
+    if let Some(mode) = &info.tool_mode {
+        let mut policy = info.tool_policy.clone();
+        if crate::agent_options::allowed_tools(ui, "session-tools", mode, &mut policy, 190.0) {
+            act.tool_policy = Some(policy);
+        }
     }
     link_rows(ui, t, info, &font, act);
 }

@@ -449,8 +449,8 @@ can't read.
   an hour when a long enough pause is likely, else 5 minutes.
 - The prefix invariant (`src/prefix.rs`, no setting): what a conversation has sent the model (the
   system prompt as rendered, the session memory and context block, the tools, every message) is
-  never changed; requests only add to it. Smart context acting (a summary replacing the older part)
-  is the only moment it is rebuilt. The cache expiring, another account or model, an effort, date,
+  kept as sent; requests only add to it until Smart context acts (a summary replaces the older part)
+  or the user changes Allowed tools (the next request rebuilds the prefix without clearing history). The cache expiring, another account or model, an effort, date,
   goal, note, notes-limit or instruction-file change, smart context turned off or on, a save and
   restart, a newer Oak's prompt text: none of them changes it. What changes reaches the model after
   the latest user turn ("Today's date is now", "The limit on your notes is now", a tool
@@ -601,10 +601,9 @@ can't read.
 **The agent** (`src/agent.rs`, `src/agent/`). One worker thread per conversation. Its tools
 (`src/tools/defs.rs`): READ, WRITE, EDIT, EXECUTE, SEARCH, FETCH, SCREENSHOT, DISPLAY, ASK,
 ACCOUNTS, LOAD, UNLOAD, and TASK, NOTE, HEARTBEAT, PROGRESS and GOAL, which each take an
-`action` and show as tools of their own (`TASK action=output` is TASK_GET_NEW_OUTPUT). TASK has no
-`wait`: TASK_WAIT is retired (`tools::RETIRED`), its code kept but its definition gone, so the model
-isn't given it and a call is refused with what to do instead (a task says when it ends; MONITOR
-brings its lines). LOAD loads a kit (AGENT, BROWSER, WINDOW, MONITOR, or another protocol by its name): a tool and its instructions, left out of the
+`action` and show as tools of their own (`TASK action=output` is TASK_GET_NEW_OUTPUT).
+`TASK action=wait` is on by default and waits up to 180 seconds for a background task to finish.
+The user can interrupt it or turn it off under Allowed tools. LOAD loads a kit (AGENT, BROWSER, WINDOW, MONITOR, or another protocol by its name): a tool and its instructions, left out of the
 prompt until needed; UNLOAD takes one the model is done with back out (see the prefix above).
 NOTE's actions: new, update (the whole text), edit (an exact `old_string` to `new_string`, as
 EDIT), append (a new line at the end), delete (`id`, or several at once with `ids`; unknown ids
@@ -754,12 +753,21 @@ through PrintWindow: the add-on's `window_frame` saves `bpy.ops.screen.screensho
 input/shot and the dedicated interactive Blender preview use these. The preview selects only the
 shown agent's Blender, independently of WINDOW's current app; subagent views work too.
 
-- The system prompt is `prompts/<role>.md` (who the model is; every file but `tools.md` and
-  `chat.md` is a role offered on the New screen, `super.md` only as its Super agent; plugins can add roles) with `prompts/tools.md` in place of `{{tools}}`. `{{folder}}`,
-  `{{scratch}}`, `{{date}}`, `{{os}}`, `{{model}}` and `{{agent}}` are filled in, `{{#windows}}`,
-  `{{#unix}}`, `{{#main}}`, `{{#agent}}`, `{{#full}}`, `{{#local}}`, `{{#goal}}` and kit blocks are kept only where they apply, and
-  comments are dropped (`build.rs`, `src/agent/prompt.rs`). It is compiled in: a change takes a
-  rebuild. It calls the model Oak, whichever lab made it.
+- On New > Local folder (and Code Mode), Normal and Normal codex are built-in, read-only system
+  prompt presets. Super agent has its own built-in role, and plugins can add roles. The `+` adds
+  a custom named prompt; right-click a custom prompt to edit it. Presets are saved in settings;
+  each new conversation keeps its own copy. Oak adds `prompts/tools.md` at `{{tools}}` or after
+  the preset. `{{folder}}`, `{{scratch}}`, `{{date}}`, `{{os}}`, `{{model}}` and `{{agent}}` are
+  filled in, conditional blocks are kept where they apply, and comments are dropped
+  (`src/agent/prompt.rs`). Quick and Antigravity Gemini use their own system prompts; Freebuff
+  receives Oak's as part of its setup briefing, not as its native system prompt.
+- Allowed tools, below the prompt picker and in the conversation info sidebar, lets the user
+  search groups and toggle individual tools and family actions. New screen choices are saved as
+  defaults; sidebar changes are saved to that conversation. Disabled Oak tools and actions are
+  left out of new definitions and blocked at dispatch, including attempts from an older request.
+  Historical messages, shared prose, and a provider's own tool descriptions can still mention
+  disabled tools. Model and kit requirements still apply. This is a tool control, not a sandbox:
+  a different allowed tool (such as EXECUTE) can still perform overlapping operations.
 - SEARCH (`src/tools/search.rs`) asks one provider, the next when it fails or finds nothing:
   Google (through Serper) only when `SERPER_API_KEY` is set, then Firecrawl, Parallel, Exa and
   Tavily, which need no key (`FIRECRAWL_API_KEY`, `PARALLEL_API_KEY`, `EXA_API_KEY` and
@@ -792,12 +800,11 @@ shown agent's Blender, independently of WINDOW's current app; subagent views wor
   output line; a task opens its output file), its menu opens Oak or hides it. When they have all
   ended it says so in a notification and goes. It runs from a copy of oak.exe (`tray/Oak
   tasks.exe` in Oak's folder), not oak.exe itself, and not when Oak is restarting. A
-  TASK wait (retired: only in conversations from before) under way when Oak closes (Pause all and
+  TASK wait under way when Oak closes (Pause all and
   close, or Exit now with the tasks kept) isn't ended or answered with "Oak closed": the next Oak runs
   it again first thing, for what was left of its timeout (only the time Oak ran counts,
   `Conversation::task_waits`), and its result says how long Oak was closed; a task that ended
-  meanwhile reports its real running time. Carried on this way (`tools::CARRIED`), it runs out
-  although new TASK wait calls are refused (`tools::validate_as`). Other calls cut
+  meanwhile reports its real running time. Other calls cut
   off by a close get a result saying so. Every
   command's PATH starts with Oak's `bin/` folder, which holds the ripgrep bundled at build time
   (`src/toolbin.rs`; written there on a run's first command when missing or different), and the

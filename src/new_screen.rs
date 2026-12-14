@@ -106,6 +106,14 @@ impl App {
             self.local_rows(ui, t);
             ui.add_space(16.0);
             self.role_row(ui, t);
+            ui.add_space(12.0);
+            let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
+            let code = self.new_here == Here::Code;
+            let agy = (!code && agent::agy::harness_model(provider, &self.settings.model)).then_some(crate::antigravity::agy::Role::Main);
+            let mode = crate::agent_options::ToolMode { code, local: crate::local::basic(&self.settings.model), agy, ..Default::default() };
+            if crate::agent_options::allowed_tools(ui, "new-tools", &mode, &mut self.settings.tool_policy, 280.0) {
+                store::save_settings(&self.settings);
+            }
             ui.add_space(16.0);
         }));
     }
@@ -295,23 +303,20 @@ impl App {
         });
     }
 
-    /// Who the model is and how it works with the user; the tool
-    /// instructions are the same for all (`agent::prompt::ROLES`).
+    /// Who the model is and how it works with the user.
     fn role_row(&mut self, ui: &mut Ui, t: &Theme) {
         caption(ui, "System prompt", t.ink3);
-        ui.horizontal_wrapped(|ui| {
-            if crate::freebuff::serves(&self.settings.model) {
-                ui.label(RichText::new("Not used by this model: Freebuff sends its own").color(t.ink3));
-                return;
-            }
-            let shown = agent::prompt::role(&self.settings.role).id;
-            for r in agent::prompt::offered() {
-                if ui.selectable_label(shown == r.id, r.name).clicked() && shown != r.id {
-                    self.settings.role = r.id.to_string();
-                    store::save_settings(&self.settings);
-                }
-            }
-        });
+        crate::agent_options::prompt_picker(ui, t, &mut self.settings);
+        let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
+        let note = match provider {
+            api::Provider::Quick => Some("Quick uses its own system prompt."),
+            api::Provider::Freebuff => Some("Freebuff uses its own system prompt; Oak sends this preset in its setup briefing."),
+            _ if self.new_here != Here::Code && agent::agy::harness_model(provider, &self.settings.model) => Some("This model uses Antigravity’s system prompt."),
+            _ => None,
+        };
+        if let Some(note) = note {
+            ui.label(RichText::new(note).small().color(t.ink3));
+        }
     }
 
     /// Starts a conversation with a message, a goal, or both; a super
@@ -372,6 +377,17 @@ impl App {
         let cmd = cmd.filter(|_| !chat);
         store::save_settings(&self.settings);
         let now = api::now_ms();
+        let custom_prompt = if chat || named.is_some() { None } else {
+            self.settings.custom_prompts.iter().find(|p| p.id == self.settings.role).cloned()
+        };
+        let role = if chat {
+            String::new()
+        } else if let Some(p) = &custom_prompt {
+            p.id.clone()
+        } else {
+            agent::prompt::role(named.as_ref().map_or(self.settings.role.as_str(), |(role, _)| role.as_str())).id.to_string()
+        };
+        let tool_policy = if chat || named.is_some() { Default::default() } else { self.settings.tool_policy.clone() };
         let mut conv = Conversation {
             id: now.to_string(),
             title: String::new(),
@@ -379,7 +395,9 @@ impl App {
             provider: Some(provider),
             model: self.settings.model.clone(),
             effort: agent::effort_for(&self.settings.model, &self.settings.effort),
-            role: if chat { String::new() } else { agent::prompt::role(named.as_ref().map_or(self.settings.role.as_str(), |(role, _)| role.as_str())).id.to_string() },
+            role,
+            custom_prompt,
+            tool_policy,
             chat,
             code_mode,
             messages: Default::default(),

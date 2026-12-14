@@ -2069,15 +2069,17 @@ static BRIEFINGS: LazyLock<Mutex<std::collections::HashMap<String, (String, Brie
 /// as first sent until that message changes (a summary replaced what it
 /// began), so the notes, kits and day the prompt holds don't change it, as
 /// on other providers; after a restart, the file as it was written. None for
-/// a request without Oak's prompt and tools (a title).
+/// a request without Oak's prompt (a title). With READ off, it goes inline.
 fn oak_briefing(body: &Request) -> Option<Briefing> {
-    if body.system.trim().is_empty() || body.tools.is_empty() || body.purpose == oak::Purpose::Title {
+    if body.system.trim().is_empty() || body.purpose == oak::Purpose::Title {
         return None;
     }
     let first = hash_hex(&body.messages.first()?.to_string());
     let key = body.conv.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| chat_key(body));
     let mut sent = BRIEFINGS.lock().unwrap_or_else(|e| e.into_inner());
-    let path = body.scratch.as_deref().filter(|s| !s.is_empty()).map(|s| std::path::Path::new(s).join(crate::freebuff_tools::briefing_name(&key)));
+    // A conversation with READ switched off cannot pass the file gate.
+    let path = body.scratch.as_deref().filter(|s| !s.is_empty() && body.tools.iter().any(|t| t["name"] == "READ"))
+        .map(|s| std::path::Path::new(s).join(crate::freebuff_tools::briefing_name(&key)));
     let pinned = sent.get(&key).filter(|(h, _)| *h == first).map(|(_, b)| b.clone());
     let restarted = !sent.contains_key(&key);
     let text = match (&pinned, &path) {
@@ -2880,6 +2882,8 @@ mod tests {
         b.scratch = Some(scratch.to_string_lossy().into_owned());
         b.system = "You are Oak.".into();
         b.tools = vec![json!({"name": "TASK", "description": "Background commands.", "input_schema": {"type": "object"}})];
+        assert!(Gate::of(&b).is_none(), "with READ disabled the briefing is inline");
+        b.tools.push(json!({"name": "READ"}));
         let f = oak_briefing(&b).unwrap().file.unwrap();
         assert!(f.shown.starts_with(".oak/tmp/temp9/") && f.shown.ends_with(".md"), "{}", f.shown);
         let text = std::fs::read_to_string(&f.path).unwrap();

@@ -107,6 +107,7 @@ mod home;
 mod markdown;
 mod mcp_view;
 mod new_screen;
+mod agent_options;
 mod pausing;
 mod plugin_app;
 mod plugin_prefs;

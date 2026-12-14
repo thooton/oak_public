@@ -136,14 +136,14 @@ impl Worker {
     /// `done` message, or why there is none. The bool is true when the user
     /// interrupted it.
     fn run_script(&self, conv: &str, host: &Arc<code_mode::Host>, call_id: &str, code: &str, note: Option<String>, script: &Script) -> (Result<Value, String>, bool) {
-        let (agent, spawner, local, mut kits) = {
+        let (agent, spawner, local, mut kits, policy) = {
             let c = self.conv.lock().unwrap();
-            (c.parent.is_some(), c.spawner, crate::local::basic(&c.model), c.prefix.kits.clone())
+            (c.parent.is_some(), c.spawner, crate::local::basic(&c.model), c.prefix.kits.clone(), c.tool_policy.clone())
         };
         if local && !self.conv.lock().unwrap().goal.is_empty() {
             kits.push("GOAL".into());
         }
-        let tools = tools::definitions_with_kits(agent, spawner, local, &kits);
+        let tools = tools::definitions_with_policy(agent, spawner, local, &kits, &policy);
         if let Err(e) = host.send(&json!({"t": "eval", "code": code, "tools": tools, "note": note})) {
             code_mode::drop_host(conv, host);
             return (Err(e), false);
@@ -226,6 +226,10 @@ impl Worker {
     /// One call a script made: `$` (a command), `_file`, `_edit` or `tool`
     /// (one of Oak's tools by name).
     fn script_call(&self, call_id: &str, name: &str, input: &Value, script: &Script) -> Answer {
+        let tool = match name { "$" => "EXECUTE", "_file" => "READ", "_edit" => "EDIT", _ => "REPL" };
+        if let Some(e) = self.tool_blocked("REPL").or_else(|| self.tool_blocked(tool)) {
+            return Answer::err(e);
+        }
         match name {
             "$" => self.script_shell(call_id, input, script),
             "_file" => self.script_file(input, script),

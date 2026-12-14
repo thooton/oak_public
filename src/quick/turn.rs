@@ -1510,6 +1510,19 @@ fn run_call(
         );
         return Ok((result, Some(Ok(shown))));
     }
+    let policy = crate::agent::tool_policy_for(turn.local());
+    if !policy.is_empty() {
+        // Do not fall back to the sessionless snippet runner under a policy:
+        // Oak's worker must check each call in the snippet.
+        let blocked = if is_snippet(name) {
+            Some("Blocked: local snippets must run through the conversation's Allowed tools checks.".into())
+        } else {
+            permission_keys(name).iter().find_map(|name| policy.refusal(name))
+        };
+        if let Some(e) = blocked {
+            return Ok((Err(e), None));
+        }
+    }
     Ok((run_tool_alive(sock, ctl, name, args, folder)?, None))
 }
 
@@ -2199,6 +2212,21 @@ pub(crate) fn unix_ls(command: &str, folder: &std::path::Path) -> Option<Result<
         out = "(empty)".into();
     }
     Some(Ok(crate::tools::clip(&out)))
+}
+
+/// The Oak permissions for Quick's local aliases (not tools on Quick's server).
+fn permission_keys(name: &str) -> &[&'static str] {
+    match name {
+        "READ" | "file_read" | "read_file" | "folder_list" | "list_dir" | "list_directory"
+        | "file_matches" | "file_type" | "file_upload" | "fdfind" | "fd" | "ripgrep" | "rg" | "grep" => &["READ"],
+        "WRITE" | "file_write" | "write_file" | "folder_create" | "file_delete" => &["WRITE"],
+        "file_copy" => &["READ", "WRITE"],
+        "EDIT" | "file_edit" => &["EDIT"],
+        "SEARCH" => &["SEARCH"],
+        "FETCH" => &["FETCH"],
+        "EXECUTE" | "bash" | "shell" | "run_command" | "execute_command" | "run_shell" | "run_python" | "python" => &["EXECUTE"],
+        _ => &[],
+    }
 }
 
 /// Runs one of Quick's tool calls in `folder`. Quick names its tools as its

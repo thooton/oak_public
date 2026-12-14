@@ -195,6 +195,11 @@ fn find_session(id: &str) -> Option<Session> {
     SESSIONS.lock().unwrap().get(id).cloned()
 }
 
+/// A Quick turn also handles some local adapter calls outside the worker.
+pub(crate) fn tool_policy_for(id: &str) -> tools::Policy {
+    find_session(id).map_or_else(tools::Policy::default, |s| s.conv.lock().unwrap().tool_policy.clone())
+}
+
 /// Whether conversation `id` runs with its goal active, so ASK asks
 /// asynchronously (`tool_calls::goal_active`): a Quick turn asks its
 /// decision cards at once then (`quick::Turn::ask_now`).

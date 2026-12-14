@@ -73,6 +73,8 @@ impl Worker {
             effort: effort.clone(),
             // Its system prompt is the main session's role's.
             role: c.role.clone(),
+            custom_prompt: c.custom_prompt.clone(),
+            tool_policy: c.tool_policy.clone(),
             last_message_at: now,
             rolling: rolling::State { off: c.rolling.off, ..Default::default() },
             parent: Some(c.id.clone()),

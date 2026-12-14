@@ -125,6 +125,9 @@ impl Worker {
         let input = &call["input"];
         let name = input[native::KEY]["name"].as_str().unwrap_or("").to_string();
         let args = input[native::KEY]["args"].clone();
+        if let Some(e) = self.tool_blocked(native::permission_name(&name)) {
+            return (result_block(call, json!(format!("{TOOL_ERROR}{e}")), true), false);
+        }
         let call_id = call["id"].as_str().unwrap_or("").to_string();
         let start = api::now_ms();
         let step = self.agy_step(&call_id);
@@ -1053,6 +1056,8 @@ fn start_agent(parent: &Arc<store::Shared>, ctx: &eframe::egui::Context, title: 
         model,
         effort,
         role: c.role.clone(),
+        custom_prompt: c.custom_prompt.clone(),
+        tool_policy: c.tool_policy.clone(),
         last_message_at: api::now_ms(),
         rolling: rolling::State { off: c.rolling.off, ..Default::default() },
         parent: Some(c.id.clone()),
@@ -1675,7 +1680,8 @@ impl Worker {
         c.messages.load_from(cut);
         let id = conv_id(c);
         let system = agy::system_prompt(&c.agy.role, &c.folder, &id);
-        let tools = agy::declarations(&c.agy.role);
+        let mut tools = agy::declarations(&c.agy.role);
+        tools.retain(|t| t["name"].as_str().is_some_and(|n| c.tool_policy.allows(native::permission_name(n))));
         let p = api::preamble(&c.model, &system, &Value::Array(tools.clone()));
         if start || preamble_changed(c, &p) {
             let at = if start { 0 } else { n };

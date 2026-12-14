@@ -1,11 +1,4 @@
-//! Bundles the system prompts: every file in prompts/ but tools.md and
-//! chat.md (a chat's whole prompt, `agent::prompt::CHAT`) is a role
-//! (`agent::prompt::ROLES`), named after its file with the first letter
-//! capitalized and dashes as spaces, that the New screen offers; super.md, a super agent's
-//! (`agent::prompt::SUPER_ROLE`), is offered only as its Super agent
-//! choice. Normal comes first, as the default; the others follow in
-//! alphabetical order. Also bundles ripgrep (`ripgrep()`)
-//! and sets the version (`version()`).
+//! Bundles the built-in roles, ripgrep (`ripgrep()`) and the version (`version()`).
 
 use std::fmt::Write;
 use std::io::Read;
@@ -16,26 +9,14 @@ fn main() {
     ripgrep();
     println!("cargo:rerun-if-changed=prompts");
     let dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("prompts");
-    let mut roles: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&dir)
-        .expect("reading prompts/")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file())
-        .filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p)))
-        .filter(|(id, _)| id != "tools" && id != "chat" && !id.is_empty() && !id.starts_with('.'))
-        .collect();
-    roles.sort_by(|a, b| (a.0 != "normal", &a.0).cmp(&(b.0 != "normal", &b.0)));
-    assert!(!roles.is_empty(), "prompts/ has no role besides tools.md");
-    let mut out = String::from("/// The roles, from prompts/ (made by build.rs).\npub(crate) const ROLES: &[Role] = &[\n");
-    for (id, path) in &roles {
-        let mut name = id.chars();
-        let name: String = name.next().map(|c| c.to_uppercase().chain(name).collect()).unwrap_or_default();
-        // normal-codex.md is "Normal codex".
-        let name = name.replace(['-', '_'], " ");
+    let mut out = String::from("/// Built-in roles (made by build.rs).\npub(crate) const ROLES: &[Role] = &[\n");
+    for (id, name, icon, offered) in [
+        ("normal", "Normal", "", true),
+        ("normal-codex", "Normal codex", "", true),
+        ("super", "Super agent", "\u{f1bb}", false),
+    ] {
+        let path = dir.join(format!("{id}.md"));
         let path = path.to_str().expect("a prompt's path isn't UTF-8");
-        // (A super agent's role is the New screen's Super agent, not a
-        // System prompt choice; its tabs have Oak's tree.)
-        let (name, icon, offered) = if id == "super" { ("Super agent".to_string(), "\u{f1bb}", false) } else { (name, "", true) };
         writeln!(out, "    Role {{ id: {id:?}, name: {name:?}, text: include_str!({path:?}), icon: {icon:?}, offered: {offered} }},").unwrap();
     }
     out.push_str("];\n");

@@ -37,14 +37,9 @@ impl Worker {
     /// as with any call, paused or not, and once they end the turn carries
     /// on (when resumed, if paused), as it would have without the restart.
     pub(super) fn carry_on_waits(&self) {
-        let mut calls = std::mem::take(&mut *self.open_waits.lock().unwrap());
+        let calls = std::mem::take(&mut *self.open_waits.lock().unwrap());
         if calls.is_empty() {
             return;
-        }
-        // TASK wait is retired (`tools::RETIRED`), but a wait from before
-        // that Oak closed on still runs out.
-        for c in &mut calls {
-            c[tools::CARRIED] = json!(true);
         }
         self.set(|l| l.busy = true);
         std::thread::scope(|s| Batch::new(self, s).finish(&calls, ""));
@@ -421,6 +416,11 @@ impl Worker {
         })
     }
 
+    /// The user's live tool policy, checked independently of what the model was sent.
+    pub(super) fn tool_blocked(&self, name: &str) -> Option<String> {
+        self.conv.lock().unwrap().tool_policy.refusal(name)
+    }
+
     /// Runs one tool call and returns its tool_result block, and whether
     /// the user sent a message.
     pub(super) fn run_call(&self, call: &Value, stop: &str) -> (Value, bool) {
@@ -445,6 +445,13 @@ impl Worker {
         } else if let Some(e) = self.chat_refuses(name) {
             // First: a chat runs nothing else, whatever the call is.
             (e, true, false)
+        } else if let Some(e) = self.tool_blocked(name) {
+            if name == "BROWSER_ACT" {
+                crate::browser::fast::cancel(call["id"].as_str().unwrap_or(""));
+            } else if name == "TASK_WAIT" {
+                self.end_wait(call["id"].as_str().unwrap_or(""));
+            }
+            return (result_block(call, json!(e), true), false);
         } else if call["input"].get(crate::antigravity::NATIVE_KEY).is_some() {
             // A call Gemini made with one of Antigravity's tools: run as agy
             // runs it (`agy`).
@@ -478,7 +485,7 @@ impl Worker {
             }
         } else if let Err(e) = &canon {
             (format!("Invalid input: {e}"), true, false)
-        } else if let Err(e) = tools::validate_as(name, input, call.get(tools::CARRIED).is_some()) {
+        } else if let Err(e) = tools::validate(name, input) {
             (format!("Invalid input: {e}"), true, false)
         } else if name == "DISPLAY" {
             // The files go with the result for the chat to show (never sent).
@@ -577,7 +584,7 @@ impl Worker {
             return self.load_server(call, &server, input);
         }
         let kit = input["name"].as_str().unwrap_or("").trim().to_uppercase();
-        let (agent, label, mode, loaded, in_swarm) = {
+        let (agent, label, mode, loaded, in_swarm, policy) = {
             let c = self.conv.lock().unwrap();
             let agent = c.parent.is_some();
             let label = agent.then(|| super::swarm::self_label(&c));
@@ -587,15 +594,19 @@ impl Worker {
                 crate::prefix::mode(c.provider(), &c.model),
                 c.prefix.kits.contains(&kit),
                 c.swarm.is_some(),
+                c.tool_policy.clone(),
             )
         };
         // SWARM is the coordinator's, once the user starts a swarm (/swarm).
         if kit == "SWARM" && !in_swarm {
             return fail("SWARM is for a swarm the user starts with /swarm; there is none here.".into());
         }
-        let kits = tools::kits_for(agent);
+        if !policy.kit(&kit) {
+            return fail(format!("Blocked: {kit} is disabled in Allowed tools for this conversation."));
+        }
+        let kits = tools::available_kits(agent, &policy);
         if !kits.contains(&kit.as_str()) {
-            let servers: Vec<String> = crate::mcp::kits().into_iter().map(|(n, _)| n).collect();
+            let servers: Vec<String> = crate::mcp::kits().into_iter().map(|(n, _)| n).filter(|n| policy.allows(n)).collect();
             let all: Vec<String> = kits.iter().map(|k| k.to_string()).chain(servers).collect();
             return fail(format!(
                 "No kit {kit} here: you can load {}.",
@@ -630,13 +641,13 @@ impl Worker {
             Some(crate::prefix::Mode::Generic) => format!(
                 "Its tool isn't in your tool list: {}, with name={kit} and the tool's input in `input`, e.g. {{\"name\": \"{kit}\", \"input\": {{\"action\": \"...\"}}}}.\n{}",
                 crate::prefix::THROUGH_LOAD,
-                tools::kit_help(&kit, agent)
+                tools::kit_help_for(&kit, agent, &policy)
             ),
             // Freebuff, whose tools are its CLI's: Oak's go through its
             // run_terminal_command (`freebuff_tools::briefing`).
             None => format!(
                 "Its tool isn't in your tool list: call it as Oak's other tools, in a run_terminal_command of Oak calls, as {kit}(action=\"...\").\n{}",
-                tools::kit_help(&kit, agent)
+                tools::kit_help_for(&kit, agent, &policy)
             ),
             _ => format!("The {kit} tool is in your tool list now."),
         };
@@ -706,16 +717,20 @@ impl Worker {
     ) -> (Value, bool) {
         let fail = |e: String| (result_block(call, json!(e), true), false);
         let kit = crate::mcp::kit_id(server);
-        let (mode, loaded, chat) = {
+        let (mode, loaded, chat, policy) = {
             let c = self.conv.lock().unwrap();
             (
                 crate::prefix::mode(c.provider(), &c.model),
                 crate::mcp::loaded_in(&c.prefix.kits, server),
                 c.chat,
+                c.tool_policy.clone(),
             )
         };
         if chat {
             return fail(format!("{kit} isn't available in a chat."));
+        }
+        if let Some(e) = policy.refusal(&kit) {
+            return fail(e);
         }
         if let Some(inner) = input.get("input").filter(|v| !v.is_null()) {
             if !loaded {
@@ -761,7 +776,7 @@ impl Worker {
             c.save();
         }
         let through_load = mode == Some(crate::prefix::Mode::Generic);
-        let mut text = crate::mcp::load_text(server, through_load);
+        let mut text = crate::mcp::load_text(server, through_load, &policy);
         if matches!(server.transport, crate::mcp::Transport::Builtin("blender")) {
             let caller = self.blender_caller();
             let canceled = caller.cancelled.clone();
@@ -816,6 +831,14 @@ impl Worker {
         let Some((server, tool)) = crate::mcp::resolve_tool(name) else {
             return fail(format!("No protocol has a tool {name}."));
         };
+        if let Some(e) = {
+            let c = self.conv.lock().unwrap();
+            c.tool_policy.refusal(&server.family).or_else(|| {
+                (!c.tool_policy.is_empty()).then(|| crate::mcp::tool_key(&server, &tool)).and_then(|key| c.tool_policy.refusal(&key))
+            })
+        } {
+            return fail(e);
+        }
         if !crate::mcp::enabled(&server.name) {
             return fail(format!(
                 "The user switched {} off (Home > Protocols).",
@@ -932,7 +955,8 @@ impl Worker {
             return fail("BROWSER isn't available to a subagent.".into());
         }
         let Some((name, input)) = canon.filter(|(n, _)| *n != "BROWSER_HELP") else {
-            let help = tools::browser_help();
+            let policy = self.conv.lock().unwrap().tool_policy.clone();
+            let help = tools::kit_help_for("BROWSER", agent, &policy);
             return match canon {
                 Some(_) => (result_block(call, json!(help), false), false),
                 None => fail(format!("Give `action`, one of these.\n{help}")),

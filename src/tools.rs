@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 mod defs;
-pub use defs::{browser_help, chat_definitions, definitions_with_kits, kit_help, kit_of, kits_for, models_text};
+pub use defs::{definitions_with_kits, definitions_with_policy, chat_definitions_for, kit_help_for, kit_of, kits_for, models_text};
+pub(crate) use defs::available_kits;
 mod image_search;
 mod search;
 pub use image_search::{count as image_count, images, wanted as wants_images};
@@ -90,18 +91,75 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ]),
 ];
 
-/// Tools OAK still runs but the model is no longer given (they have no
-/// definition): calls from conversations before they went still show and
-/// are named as their family's action, and a TASK wait Oak closed on can
-/// carry on, but a new call is refused (`validate`) with what to do instead.
-pub const RETIRED: [(&str, &str); 1] = [(
-    "TASK_WAIT",
-    "TASK has no action wait: you are told when a task finishes, so keep working or end your turn; TASK action=output reads its output so far, and the MONITOR kit (LOAD) brings you its new lines as they come",
-)];
+/// Tools individually switched off by the user. No entries means Oak's defaults.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct Policy(std::collections::BTreeSet<String>);
 
-/// Why a call of `tool` is refused, if it is a retired one (`RETIRED`).
-pub fn retired(tool: &str) -> Option<&'static str> {
-    RETIRED.iter().find(|(t, _)| *t == tool).map(|(_, why)| *why)
+impl Policy {
+    pub fn is_empty(&self) -> bool { self.0.is_empty() }
+
+    pub fn allows(&self, name: &str) -> bool { !self.0.contains(name) }
+
+    pub(crate) fn set(&mut self, name: &str, on: bool) {
+        if on { self.0.remove(name); } else { self.0.insert(name.into()); }
+    }
+
+    pub(crate) fn refusal(&self, name: &str) -> Option<String> {
+        (!self.allows(name)).then(|| format!("Blocked: {} is disabled in Allowed tools for this conversation.", shown_name(name)))
+    }
+
+    pub(crate) fn kit(&self, kit: &str) -> bool {
+        self.allows(kit) && FAMILIES.iter().find(|(f, _)| *f == kit).is_none_or(|(_, actions)| {
+            actions.iter().any(|(_, name)| crate::browser::fast::offered(name) && self.allows(name))
+        })
+    }
+}
+
+/// Tools offered by the selected harness, grouped for the Allowed tools panel.
+pub(crate) fn catalog(chat: bool, code: bool, local: bool, agy: Option<&crate::antigravity::agy::Role>) -> std::collections::BTreeMap<String, Vec<(String, String)>> {
+    let mut groups = std::collections::BTreeMap::<String, Vec<(String, String)>>::new();
+    let mut add = |group: &str, key: &str, label: &str| {
+        groups.entry(group.into()).or_default().push((key.into(), label.into()));
+    };
+    if let Some(role) = agy {
+        for d in crate::antigravity::agy::declarations(role) {
+            if let Some(name) = d["name"].as_str() {
+                add("Antigravity", crate::antigravity::native::permission_name(name), name);
+            }
+        }
+        return groups;
+    }
+    for d in defs::run_definitions(false, false, local, true) {
+        let Some(name) = d["name"].as_str() else { continue };
+        if chat && !chat_allows(name) { continue; }
+        if let Some((family, action)) = family_of(name) {
+            add(family, name, action);
+        } else {
+            let group = match name {
+                "READ" | "WRITE" | "EDIT" | "CD" => "Files and folders",
+                "EXECUTE" => "Commands",
+                "SEARCH" | "FETCH" => "Web",
+                "LOAD" | "UNLOAD" => "Kits",
+                _ => "Conversation",
+            };
+            add(group, name, name);
+        }
+    }
+    if !chat && !local {
+        for (kit, _) in crate::mcp::kits() {
+            add("MCP kits", &kit, &kit);
+            if let Some(server) = crate::mcp::server_of_kit(&kit)
+                && let Some(offer) = crate::mcp::offer(&server)
+            {
+                for (action, _) in crate::mcp::actions(&server, &offer) {
+                    add(&kit, &crate::mcp::action_key(&kit, &action), &action);
+                }
+            }
+        }
+    }
+    if code { add("Code Mode", "REPL", "REPL"); }
+    groups
 }
 
 /// Whether a tool OAK runs is only for a session the user started: those
@@ -129,7 +187,7 @@ pub fn canonical(name: &str, input: &Value) -> Result<(String, Value), String> {
     let Some((_, actions)) = FAMILIES.iter().find(|(f, _)| *f == name) else {
         return Ok((name.to_string(), input.clone()));
     };
-    let list = actions.iter().filter(|(_, t)| retired(t).is_none()).map(|(a, _)| *a).collect::<Vec<_>>().join(", ");
+    let list = actions.iter().map(|(a, _)| *a).collect::<Vec<_>>().join(", ");
     let action = input["action"].as_str().map(|a| a.trim().to_lowercase());
     let Some(action) = action else {
         return Err(format!("Missing required field `action` (one of {list})"));
@@ -240,8 +298,8 @@ pub fn definitions(agent: bool) -> Value {
 /// No notes, heartbeats, progress meters, subagents (it serves one request
 /// at a time), SCREENSHOT or SEARCH's images (it sees no images); GOAL only while a goal
 /// is set, so that one can be finished.
-pub const LOCAL_TOOLS: [&str; 12] = [
-    "READ", "WRITE", "EDIT", "EXECUTE", "TASK_NEW", "TASK_GET_NEW_OUTPUT", "TASK_LIST", "TASK_DELETE", "SEARCH", "FETCH", "ASK", "DISPLAY",
+pub const LOCAL_TOOLS: [&str; 13] = [
+    "READ", "WRITE", "EDIT", "EXECUTE", "TASK_NEW", "TASK_GET_NEW_OUTPUT", "TASK_WAIT", "TASK_LIST", "TASK_DELETE", "SEARCH", "FETCH", "ASK", "DISPLAY",
 ];
 /// All a chat (`store::Conversation::chat`) has: the web and the
 /// conversation itself. Nothing that reaches the user's files or runs
@@ -334,21 +392,8 @@ pub fn display(folder: &Path, input: &Value) -> Result<(String, Vec<Value>), Str
 /// A family's call (`TASK` with an action) is checked as the action's
 /// tool (`canonical`).
 pub fn validate(name: &str, input: &Value) -> Result<(), String> {
-    validate_as(name, input, false)
-}
-
-/// Marks a call Oak carries on from before it closed (a TASK wait), which
-/// a retired tool's call may be (`validate_as`).
-pub const CARRIED: &str = "_oak_carried";
-
-/// `validate`, letting a retired tool's call through when it is carried
-/// on from before (`carried`, `CARRIED`): such a tool has no schema left.
-pub fn validate_as(name: &str, input: &Value, carried: bool) -> Result<(), String> {
     let (name, input) = canonical(name, input)?;
     let (name, input) = (name.as_str(), &input);
-    if let Some(why) = retired(name) {
-        return if carried { Ok(()) } else { Err(why.to_string()) };
-    }
     let defs = defs::run_definitions(false, false, false, false);
     let def = defs.iter().find(|d| d["name"] == name).ok_or(format!("Unknown tool {name}"))?;
     let schema = &def["input_schema"];
@@ -1029,21 +1074,16 @@ mod tests {
     /// TASK wait is retired: no model is given it, and a call is refused
     /// (unless carried on from before), with what to do instead.
     #[test]
-    fn task_wait_is_retired() {
-        for agent in [false, true] {
-            let defs = definitions(agent);
-            let task = defs.as_array().unwrap().iter().find(|d| d["name"] == "TASK").unwrap();
-            assert!(!task["input_schema"]["properties"]["action"]["enum"].as_array().unwrap().iter().any(|a| a == "wait"));
-            assert!(!task["description"].as_str().unwrap().contains("wait"));
-        }
-        let wait = json!({"action": "wait", "id": 1, "timeout": 5});
-        assert!(validate("TASK", &wait).unwrap_err().starts_with("TASK has no action wait"));
-        assert!(validate_as("TASK", &wait, true).is_ok());
-        assert_eq!(canonical("TASK", &json!({"action": "nap"})).unwrap_err(), "Unknown action `nap` for TASK: use one of new, output, list, delete");
-        let kits = definitions_with_kits(false, false, false, &["MONITOR".into()]);
-        assert!(kits.iter().any(|d| d["name"] == "MONITOR"));
-        assert!(!definitions_with_kits(true, false, false, &[]).iter().any(|d| d["name"] == "MONITOR"));
-        assert!(kit_help("MONITOR", true).contains("- action: start|stop|list"));
+    fn task_wait_is_enabled_by_default_and_can_be_hidden() {
+        let mut policy = Policy::default();
+        let actions = |p: &Policy| definitions_with_policy(false, false, false, &[], p).into_iter()
+            .find(|d| d["name"] == "TASK").unwrap()["input_schema"]["properties"]["action"]["enum"].clone();
+        assert!(actions(&policy).as_array().unwrap().contains(&json!("wait")));
+        assert!(validate("TASK", &json!({"action": "wait", "id": 1, "timeout": 2})).is_ok());
+        policy.set("TASK_WAIT", false);
+        assert!(!actions(&policy).as_array().unwrap().contains(&json!("wait")));
+        assert!(actions(&policy).as_array().unwrap().contains(&json!("output")));
+        assert!(policy.refusal("TASK_WAIT").unwrap().contains("Blocked"));
     }
 
     /// A kit's tools are there once it is loaded; LOAD offers the others.
@@ -1068,7 +1108,7 @@ mod tests {
         assert!(!names(definitions_with_kits(false, false, true, &[])).iter().any(|n| n == "LOAD" || n == "GOAL"));
         assert!(names(definitions_with_kits(false, false, true, &kits(&["GOAL"]))).contains(&"GOAL".into()));
         assert_eq!((kit_of("BROWSER_GOTO", false), kit_of("AGENT_NEW", false), kit_of("AGENT_SEND", true), kit_of("READ", false)), (Some("BROWSER"), Some("AGENT"), None, None));
-        assert!(kit_help("AGENT", false).contains("- action: new|send"));
+        assert!(kit_help_for("AGENT", false, &Policy::default()).contains("- action: new|send"));
     }
 
     /// A sub-orchestrator manages agents of its own, but still can't ask

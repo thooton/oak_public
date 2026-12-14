@@ -496,9 +496,10 @@ fn description_of(t: &Value) -> String {
 /// Server `name`'s tool as the model gets it: one tool named after the
 /// server, its tools as actions (`BLENDER` with `"action": "scene_info"`),
 /// each with what it does and its fields, all fields side by side.
-pub fn tool_defs(c: &Config) -> Vec<Value> {
+pub fn tool_defs(c: &Config, policy: &crate::tools::Policy) -> Vec<Value> {
+    if !policy.allows(&c.family) { return vec![]; }
     let Some(o) = offer(c) else { return vec![] };
-    let acts = actions(c, &o);
+    let acts: Vec<_> = actions(c, &o).into_iter().filter(|(a, _)| policy.allows(&action_key(&c.family, a))).collect();
     if acts.is_empty() {
         return vec![];
     }
@@ -527,6 +528,16 @@ pub fn tool_defs(c: &Config) -> Vec<Value> {
     let intro = if c.description.is_empty() { format!("{} (MCP server {}).", c.title, c.name) } else { format!("{}: {}.", c.title, c.description.trim_end_matches('.')) };
     let description = format!("{intro} Fields go beside `action`. `action`:\n{}", lines.join("\n"));
     vec![json!({"name": c.family, "description": description, "input_schema": {"type": "object", "properties": props, "required": ["action"]}, "eager_input_streaming": true})]
+}
+
+pub(crate) fn action_key(family: &str, action: &str) -> String {
+    format!("{family}_{}", action.to_uppercase())
+}
+
+/// The same key for current calls and old MCP aliases.
+pub(crate) fn tool_key(c: &Config, tool: &str) -> String {
+    let action = offer(c).and_then(|o| actions(c, &o).into_iter().find(|(_, t)| t["name"] == tool).map(|(a, _)| a));
+    action_key(&c.family, &action.unwrap_or_else(|| action_name(&c.name, tool)))
 }
 
 /// A call of a protocol's tool (`BLENDER` with its action) as Oak runs and
@@ -666,10 +677,10 @@ pub fn prompt_section(kits: &[String]) -> String {
 
 /// LOAD's text for server `c`, and with `through_load` how to call its
 /// tool until it joins the list.
-pub fn load_text(c: &Config, through_load: bool) -> String {
+pub fn load_text(c: &Config, through_load: bool, policy: &crate::tools::Policy) -> String {
     let o = offer(c).unwrap_or_default();
     let mut out = format!("Loaded {} (MCP server{}).", c.family, if o.server.is_empty() { String::new() } else { format!(": {}", o.server) });
-    let def = tool_defs(c);
+    let def = tool_defs(c, policy);
     if def.is_empty() {
         out += " It lists no tools.";
     } else if through_load {
@@ -1453,7 +1464,7 @@ mod kit_tests {
         let section = prompt_section(&kits);
         assert!(section.starts_with("# MCP Server Instructions"));
         assert!(section.contains("BLENDER action=scene_info") && !section.contains("get_scene_info"), "{section}");
-        assert!(load_text(&c, true).contains("name=BLENDER"));
+        assert!(load_text(&c, true, &Default::default()).contains("name=BLENDER"));
         // A local model gets none of it.
         let local = crate::tools::definitions_with_kits(true, false, true, &kits);
         assert!(!local.iter().any(|d| d["name"] == "BLENDER"));

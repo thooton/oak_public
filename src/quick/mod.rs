@@ -1715,7 +1715,7 @@ fn rebriefing(r: &Request) -> String {
 /// kits it loaded), or a fresh session's when it carries none; not those a
 /// snippet can't call (`calls::offered`).
 pub(crate) fn oak_tools(r: &Request) -> Vec<Value> {
-    let tools = if r.tools.is_empty() {
+    let tools = if r.tools.is_empty() && r.conv.is_none() {
         crate::tools::definitions_with_kits(false, false, false, &[])
     } else {
         r.tools.clone()

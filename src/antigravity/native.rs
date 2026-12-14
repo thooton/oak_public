@@ -26,6 +26,15 @@ pub fn on(model: &str) -> bool {
     super::catalog::public_id(model).starts_with("gemini-")
 }
 
+/// The Allowed tools key for a native call (also shared by its declaration).
+pub(crate) fn permission_name(name: &str) -> &str {
+    match name {
+        "read_file" => "READ", "write_file" => "WRITE", "edit_file" => "EDIT",
+        "run_command" => "EXECUTE", "search_web" => "SEARCH", "ask_question" => "ASK",
+        _ => name,
+    }
+}
+
 /// An agy call as it goes in the transcript: (the name the chat shows it
 /// as, input carrying the agy call under `KEY`). None for a tool agy
 /// doesn't have.

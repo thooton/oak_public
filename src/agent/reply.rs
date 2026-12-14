@@ -363,7 +363,8 @@ impl Worker {
         let now = api::now_ms();
         let due = c.cache.expires_at()? - 30_000;
         let fits =
-            !dead && !c.cache.cold && last.base == c.rolling.base() && last.messages == messages;
+            !dead && !c.cache.cold && last.base == c.rolling.base() && last.messages == messages
+                && c.prefix.pin.as_ref().and_then(|p| p.tool_policy.as_ref()) == Some(&c.tool_policy);
         (fits && now < due + 25_000 && due - c.cache.asked < KEEP_ALIVE_FOR).then_some(due)
     }
 
@@ -428,7 +429,8 @@ impl Worker {
         // A model on the user's own server (or a plugin's) gets the basics
         // only, and the goal's tools while there is one.
         let local = crate::local::basic(&c.model);
-        let mut kits = c.prefix.kits.clone();
+        let policy = c.tool_policy.clone();
+        let mut kits: Vec<String> = c.prefix.kits.iter().filter(|k| policy.kit(k)).cloned().collect();
         if local && !c.goal.is_empty() {
             kits.push("GOAL".into());
         }
@@ -450,18 +452,18 @@ impl Worker {
         // Code Mode's one tool is REPL; the others are functions in it.
         let (code_mode, spawner) = (c.code_mode && !c.chat, c.spawner);
         let inner =
-            |kits: &[String]| tools::definitions_with_kits(agent.is_some(), spawner, local, kits);
+            |kits: &[String]| tools::definitions_with_policy(agent.is_some(), spawner, local, kits, &policy);
         let is_chat = c.chat;
         // A Mix has SWITCH too (`crate::mix`).
         let mix = c.mix.is_some() && !c.chat && !code_mode;
         let defs = |kits: &[String]| {
             if is_chat {
-                tools::chat_definitions()
+                tools::chat_definitions_for(&policy)
             } else if code_mode {
-                vec![crate::code_mode::tool_definition()]
+                if policy.allows("REPL") { vec![crate::code_mode::tool_definition()] } else { vec![] }
             } else {
                 let mut defs = inner(kits);
-                if mix {
+                if mix && policy.allows(crate::mix::TOOL) {
                     defs.push(crate::mix::tool_definition());
                 }
                 defs
@@ -511,6 +513,7 @@ impl Worker {
             model,
             system: String::new(),
             notes_limit,
+            tool_policy: Some(policy.clone()),
         };
         let base = crate::prefix::Pin {
             kits: held,
@@ -521,7 +524,7 @@ impl Worker {
         // tools and effort, and messages for what changed since
         // (`crate::prefix`).
         let mode = crate::prefix::mode(provider, &c.model);
-        let (chat, role, model_now) = (c.chat, c.role.clone(), c.model.clone());
+        let (chat, role, model_now) = (c.chat, super::prompt::text(&c).to_string(), c.model.clone());
         let render = |pin: &crate::prefix::Pin| {
             // (The folder and model the prompt was first sent with: a CD's
             // result and a message say the new ones.)
@@ -530,9 +533,9 @@ impl Worker {
             } else {
                 &pin.model
             };
-            if chat {
+            let prompt = if chat {
                 super::prompt::chat_prompt(&pin.day, model, pin.notes_limit)
-            } else if code_mode {
+            } else if code_mode && policy.allows("REPL") {
                 let base = system_prompt_on(
                     &pin.day,
                     Path::new(&pin.folder),
@@ -559,11 +562,16 @@ impl Worker {
                     &role,
                     pin.notes_limit,
                 );
-                if mix {
+                if mix && policy.allows(crate::mix::TOOL) {
                     format!("{}\n\n{}", base.trim_end(), crate::mix::prompt().trim_end())
                 } else {
                     base
                 }
+            };
+            if policy.is_empty() {
+                prompt
+            } else {
+                format!("{prompt}\n\nThe user restricted Allowed tools for this conversation. Only use tools and actions currently offered; older instructions or messages may refer to tools that are no longer available.")
             }
         };
         let (pin, system) = match mode {
@@ -1042,11 +1050,11 @@ impl Worker {
                 )
             };
             if let Some((call, partial)) = fast {
-                let (conv, folder, sub) = {
+                let (conv, folder, allowed) = {
                     let c = self.conv.lock().unwrap();
-                    (c.id.clone(), c.folder.clone(), c.parent.is_some())
+                    (c.id.clone(), c.folder.clone(), !c.code_mode && c.parent.is_none() && c.tool_policy.allows("BROWSER_ACT"))
                 };
-                if !sub {
+                if allowed {
                     crate::browser::fast::feed(&conv, &call, &partial, &folder);
                 }
             }

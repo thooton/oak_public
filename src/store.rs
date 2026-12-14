@@ -915,6 +915,12 @@ pub struct Conversation {
     /// `agent::prompt::ROLES` (empty, from before roles: the default).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub role: String,
+    /// A copy of a user preset at creation, so editing it affects only new conversations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_prompt: Option<crate::agent::prompt::CustomPrompt>,
+    /// Tool choices for this conversation, independent of the New screen defaults.
+    #[serde(default, skip_serializing_if = "crate::tools::Policy::is_empty")]
+    pub tool_policy: crate::tools::Policy,
     /// A chat: conversation only, no project. It has no working folder,
     /// its own system prompt (`agent::prompt::CHAT`) and only the tools
     /// in `tools::CHAT_TOOLS` (web search and fetch, ASK, notes): no file,
@@ -2318,6 +2324,10 @@ pub struct Settings {
     /// The system prompt for new conversations (an id in
     /// `agent::prompt::ROLES`; empty or unknown: the default).
     pub role: String,
+    /// User-created system prompt presets, in display order.
+    pub custom_prompts: Vec<crate::agent::prompt::CustomPrompt>,
+    /// Default tool choices for new folder conversations.
+    pub tool_policy: crate::tools::Policy,
     /// Smart context for new conversations.
     pub rolling: bool,
     /// Summarize past this many tokens of context...
@@ -2411,6 +2421,8 @@ impl Default for Settings {
             model: String::new(),
             effort: "high".into(),
             role: String::new(),
+            custom_prompts: vec![],
+            tool_policy: Default::default(),
             rolling: true,
             roll_trigger: crate::rolling::DEFAULT.trigger,
             roll_keep: crate::rolling::DEFAULT.keep,
