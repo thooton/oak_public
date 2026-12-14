@@ -762,9 +762,11 @@ shown agent's Blender, independently of WINDOW's current app; subagent views wor
   (`src/agent/prompt.rs`). Quick and Antigravity Gemini use their own system prompts; Freebuff
   receives Oak's as part of its setup briefing, not as its native system prompt.
 - Allowed tools, below the prompt picker and in the conversation info sidebar, lets the user
-  search groups and toggle individual tools and family actions. New screen choices are saved as
-  defaults; sidebar changes are saved to that conversation. Disabled Oak tools and actions are
-  left out of new definitions and blocked at dispatch, including attempts from an older request.
+  search groups and toggle individual tools and family actions. On New, the list is taller, opening
+  it scrolls the form to the bottom, and wheel scrolling inside it doesn't scroll the form.
+  New screen choices are saved as defaults; sidebar changes are saved to that conversation.
+  Disabled Oak tools and actions are left out of new definitions and blocked at dispatch,
+  including attempts from an older request.
   Historical messages, shared prose, and a provider's own tool descriptions can still mention
   disabled tools. Model and kit requirements still apply. This is a tool control, not a sandbox:
   a different allowed tool (such as EXECUTE) can still perform overlapping operations.

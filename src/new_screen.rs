@@ -52,7 +52,8 @@ impl App {
     /// above the message box.
     pub(crate) fn new_screen(&mut self, ui: &mut Ui, t: &Theme) {
         let gravity = crate::gravity::is(t);
-        let top = ui.available_height() * if gravity { 0.08 } else { 0.14 };
+        let height = ui.available_height();
+        let top = height * if gravity { 0.08 } else { 0.14 };
         ScrollArea::vertical().id_salt("new-screen").auto_shrink([false, false]).show(ui, |ui| column(ui, 640.0, |ui| {
             ui.add_space(top);
             let title = self.new_kind().map_or_else(|| "New conversation".to_string(), |k| k.heading());
@@ -111,10 +112,15 @@ impl App {
             let code = self.new_here == Here::Code;
             let agy = (!code && agent::agy::harness_model(provider, &self.settings.model)).then_some(crate::antigravity::agy::Role::Main);
             let mode = crate::agent_options::ToolMode { code, local: crate::local::basic(&self.settings.model), agy, ..Default::default() };
-            if crate::agent_options::allowed_tools(ui, "new-tools", &mode, &mut self.settings.tool_policy, 280.0) {
+            let list_height = (height - 112.0).clamp(64.0, 560.0);
+            let tools = crate::agent_options::allowed_tools(ui, "new-tools", &mode, &mut self.settings.tool_policy, crate::agent_options::ToolsLayout::New(list_height));
+            if tools.changed {
                 store::save_settings(&self.settings);
             }
             ui.add_space(16.0);
+            if tools.opened {
+                ui.scroll_to_cursor_animation(Some(Align::BOTTOM), egui::style::ScrollAnimation::duration(0.16));
+            }
         }));
     }
 

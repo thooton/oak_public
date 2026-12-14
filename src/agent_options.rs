@@ -116,6 +116,18 @@ pub(crate) struct ToolMode {
     pub(crate) mix: bool,
 }
 
+pub(crate) enum ToolsLayout {
+    /// The list fills the given height and scrolls independently of the form.
+    New(f32),
+    Sidebar,
+}
+
+pub(crate) struct ToolsResponse {
+    pub(crate) changed: bool,
+    /// The New screen can scroll once the panel has reached its full height.
+    pub(crate) opened: bool,
+}
+
 /// Collapsed by default; the search and individual groups remember their UI state.
 /// A check means allowed, not that the tool is already loaded or usable with this model.
 pub(crate) fn allowed_tools(
@@ -123,10 +135,14 @@ pub(crate) fn allowed_tools(
     id: &str,
     mode: &ToolMode,
     policy: &mut tools::Policy,
-    height: f32,
-) -> bool {
+    layout: ToolsLayout,
+) -> ToolsResponse {
+    let (height, in_form) = match layout {
+        ToolsLayout::New(height) => (height, true),
+        ToolsLayout::Sidebar => (190.0, false),
+    };
     let mut changed = false;
-    egui::CollapsingHeader::new("Allowed tools")
+    let panel = egui::CollapsingHeader::new("Allowed tools")
         .id_salt(id)
         .show(ui, |ui| {
             let search_id = ui.scope_id().with("tool-search");
@@ -153,7 +169,9 @@ pub(crate) fn allowed_tools(
             ScrollArea::vertical()
                 .id_salt("tool-list")
                 .max_height(height)
-                .auto_shrink([false, true])
+                // Otherwise a nested list is capped by the space left on screen.
+                .min_scrolled_height(if in_form { height } else { 64.0 })
+                .auto_shrink([false, !in_form])
                 .show(ui, |ui| {
                     let mut any = false;
                     for (group, entries) in catalog {
@@ -200,5 +218,25 @@ pub(crate) fn allowed_tools(
                     .weak(),
             );
         });
-    changed
+    let opened = if in_form {
+        // Let the list use the wheel first, but don't let unused wheel movement
+        // reach the form at either end of the list.
+        if panel
+            .body_response
+            .as_ref()
+            .is_some_and(|body| ui.rect_contains_pointer(body.rect))
+        {
+            ui.input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);
+        }
+        let open = panel.fully_open();
+        let state = ui.make_persistent_id((id, "fully-open"));
+        ui.data_mut(|data| {
+            let was_open = data.get_temp::<bool>(state).unwrap_or(open);
+            data.insert_temp(state, open);
+            open && !was_open
+        })
+    } else {
+        false
+    };
+    ToolsResponse { changed, opened }
 }

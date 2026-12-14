@@ -1017,7 +1017,7 @@ pub(crate) fn session_rows(
     }
     if let Some(mode) = &info.tool_mode {
         let mut policy = info.tool_policy.clone();
-        if crate::agent_options::allowed_tools(ui, "session-tools", mode, &mut policy, 190.0) {
+        if crate::agent_options::allowed_tools(ui, "session-tools", mode, &mut policy, crate::agent_options::ToolsLayout::Sidebar).changed {
             act.tool_policy = Some(policy);
         }
     }
