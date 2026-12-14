@@ -518,16 +518,19 @@ impl App {
         ui.end_row();
         if let Some(i) = remove {
             self.settings.or_models.remove(i);
-            self.or_models_changed();
+            self.or_models_changed(ui.ctx());
         }
         if self.or_picker.is_some() {
             self.or_model_picker(ui.ctx(), t);
         }
     }
 
-    fn or_models_changed(&mut self) {
+    fn or_models_changed(&mut self, ctx: &egui::Context) {
         openrouter::set_added(&self.settings.or_models);
         store::save_settings(&self.settings);
+        if openrouter::on() {
+            self.fetch_models(ctx);
+        }
     }
 
     /// OpenRouter's models that call tools, searchable by name or id: a
@@ -685,7 +688,7 @@ impl App {
                 Some(i) => drop(self.settings.or_models.remove(i)),
                 None => self.settings.or_models.push(a),
             }
-            self.or_models_changed();
+            self.or_models_changed(ctx);
         }
         if !close && !modal.should_close() {
             self.or_picker = Some(query);
