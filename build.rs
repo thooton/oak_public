@@ -1,7 +1,7 @@
 //! Bundles the system prompts: every file in prompts/ but tools.md and
 //! chat.md (a chat's whole prompt, `agent::prompt::CHAT`) is a role
 //! (`agent::prompt::ROLES`), named after its file with the first letter
-//! capitalized, that the New screen offers; super.md, a super agent's
+//! capitalized and dashes as spaces, that the New screen offers; super.md, a super agent's
 //! (`agent::prompt::SUPER_ROLE`), is offered only as its Super agent
 //! choice. Normal comes first, as the default; the others follow in
 //! alphabetical order. Also bundles ripgrep (`ripgrep()`)
@@ -30,6 +30,8 @@ fn main() {
     for (id, path) in &roles {
         let mut name = id.chars();
         let name: String = name.next().map(|c| c.to_uppercase().chain(name).collect()).unwrap_or_default();
+        // normal-codex.md is "Normal codex".
+        let name = name.replace(['-', '_'], " ");
         let path = path.to_str().expect("a prompt's path isn't UTF-8");
         // (A super agent's role is the New screen's Super agent, not a
         // System prompt choice; its tabs have Oak's tree.)

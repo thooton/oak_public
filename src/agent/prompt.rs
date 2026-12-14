@@ -10,7 +10,8 @@ use super::*;
 pub(crate) struct Role {
     /// Kept in the conversation (`Conversation::role`) and the settings.
     pub(crate) id: &'static str,
-    /// The file's name with the first letter capitalized.
+    /// The file's name with the first letter capitalized and dashes as
+    /// spaces.
     pub(crate) name: &'static str,
     /// prompts/<id>.md: `{{tools}}` marks where the tool instructions go.
     text: &'static str,
