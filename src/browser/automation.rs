@@ -186,17 +186,12 @@ fn call(inst: &Instance, page: &Cdp, method: &str, params: Value) -> Result<Valu
     if inst.is_closed() {
         return Err(CLOSED.into());
     }
-    page.call_until(method, params, Duration::from_secs(4), &|| {
+    // A page behind a slow proxy can take many seconds to answer: a call that
+    // gives up early would report a page mid-navigation as a broken browser.
+    page.call_until(method, params, Duration::from_secs(20), &|| {
         inst.is_closed().then(|| CLOSED.into())
     })
-    .map_err(|_| {
-        if inst.is_closed() {
-            CLOSED
-        } else {
-            ACTION_FAILED
-        }
-        .into()
-    })
+    .map_err(|e| format!("{ACTION_FAILED} ({e})"))
 }
 
 fn address(inst: &Instance, page: &Cdp) -> Result<Address, String> {
