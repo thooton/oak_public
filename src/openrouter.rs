@@ -44,17 +44,34 @@ pub struct Model {
 
 /// The OpenRouter models in the model picker, before those added in
 /// Settings (`set_added`); DeepSeek first (the summarizer's, `rolling`).
-/// DeepSeek V4.1 Flash 1017 writes up to 393k tokens, but several of the
-/// cheapest full-precision providers stop at 131k; no reply needs more.
-/// Its ceiling of $0.15/$0.60 lets in Morph, DeepInfra and InferenceNet
-/// (fp8, $0.04–0.15 in, $0.24–0.55 out, October 2026), and keeps out those
-/// at or near list price (BaseTen at $0.30/$1.20, DigitalOcean, Cohere,
-/// Particle AI). Gemma 4 31B's providers stop at 8k to 262k: 32k keeps
-/// most of them; its ceiling of $0.15/$0.40 lets in all but the dearest
-/// (Modal, SambaNova, ModelRun, SiliconFlow; November 2026). The free ones
-/// have one provider each (Google AI Studio, Particle AI, NVIDIA), capped
-/// at $0 so a request never falls through to a paid one.
+/// DeepSeek V4.1 Flash 1214 (DeepSeek's December 14 update) writes up to
+/// 943k tokens, but several of the cheapest full-precision providers stop
+/// short of that (Prime Intellect at 131k, StepFun at 384k); no reply needs
+/// more than 131k. Its ceiling of $0.15/$0.60 lets in the cheapest
+/// providers (Inferact, Wafer, StepFun, Morph, DeepInfra, Cohere and
+/// Makora at $0.018–0.10 in, $0.20–0.60 out, December 2026), and keeps out
+/// those at or near list price (Crusoe at $0.21/$0.88, Chutes, BaseTen,
+/// Alibaba and the maker's own at $0.30/$1.20). 1017, the checkpoint before
+/// it, stays for conversations still on it. Gemma 4 31B's providers stop at
+/// 8k to 262k: 32k keeps most of them; its ceiling of $0.15/$0.40 lets in
+/// all but the dearest (Modal, SambaNova, ModelRun, SiliconFlow; November
+/// 2026). The free ones have one provider each (Google AI Studio,
+/// Particle AI, NVIDIA), capped at $0 so a request never falls through to a
+/// paid one.
 pub const MODELS: &[Model] = &[
+    Model {
+        id: "deepseek/deepseek-v4.1-flash-1214",
+        name: "DeepSeek V4.1 Flash 1214",
+        max_output: 131_072,
+        context: 1_048_576,
+        max_price: Some((0.15, 0.60)),
+        list_price: Some((0.30, 1.20)),
+        // As 1017's reasoning budget out of 100: low 50, high 75 (its
+        // default), max 100 (the model card's encoding notes; December's
+        // update kept the API as it was).
+        efforts: &["low", "high", "max"],
+        reasoning: true,
+    },
     Model {
         id: "deepseek/deepseek-v4.1-flash-1017",
         name: "DeepSeek V4.1 Flash 1017",
@@ -1156,7 +1173,7 @@ mod tests {
         assert_eq!(body["system"], "You are Oak.");
         assert!(body.get("thread").is_none() && body.get("context_management").is_none() && body.get("models").is_none());
         assert_eq!(body["output_config"]["effort"], "high");
-        assert!(serves("deepseek/deepseek-v4.1-flash-1017") && !serves("claude-opus-5-5"));
+        assert!(serves("deepseek/deepseek-v4.1-flash-1214") && !serves("claude-opus-5-5"));
         assert_eq!(api::max_output(MODELS[0].id), 131_072);
         // With no key here, no figures to rank by: OpenRouter's routing,
         // nothing dearer than the ceiling, fp4 allowed but not int4.
@@ -1213,8 +1230,8 @@ mod tests {
     #[test]
     fn built_in_models() {
         let ids: Vec<&str> = MODELS.iter().map(|m| m.id).collect();
-        assert_eq!(ids, ["deepseek/deepseek-v4.1-flash-1017", "google/gemma-4-31b-it", "google/gemma-4-31b-it:free", "particle-ai/particle-1:free", "nvidia/nemotron-3.5-super-vl:free"]);
-        for id in &ids[2..] {
+        assert_eq!(ids, ["deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1017", "google/gemma-4-31b-it", "google/gemma-4-31b-it:free", "particle-ai/particle-1:free", "nvidia/nemotron-3.5-super-vl:free"]);
+        for id in &ids[3..] {
             let req = Request { model: id.to_string(), thinking: true, ..Default::default() };
             let body = body_for(&req);
             assert_eq!(body["provider"]["max_price"], json!({"prompt": 0.0, "completion": 0.0}), "{id}");

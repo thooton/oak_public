@@ -125,7 +125,9 @@ fn live_openrouter() {
     assert!(crate::openrouter::KEYS.load(), "no OpenRouter key in OAK_DIR");
     let models: Vec<String> = std::env::var("OAK_TEST_MODELS")
         .map(|m| m.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
-        .unwrap_or_else(|_| crate::openrouter::MODELS[1..].iter().map(|m| m.id.to_string()).collect());
+        .unwrap_or_else(|_| {
+            crate::openrouter::MODELS.iter().filter(|m| !m.id.starts_with("deepseek/")).map(|m| m.id.to_string()).collect()
+        });
     let runs: usize = std::env::var("OAK_TEST_RUNS").ok().and_then(|r| r.parse().ok()).unwrap_or(3);
     let threads: Vec<_> = models
         .iter()

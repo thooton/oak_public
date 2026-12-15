@@ -915,8 +915,8 @@ shown agent's Blender, independently of WINDOW's current app; subagent views wor
   (a message's icon, or right-click inside a reply) takes the conversation back, not the files.
 - A safety classifier's refusal is retried as failed requests are, then every minute and a half;
   there is no fallback to another model (a conversation's fallbacks included). OpenRouter's built-in models (`openrouter::MODELS`) are
-  DeepSeek V4.1 Flash 1017, Gemma 4 31B, and the free Gemma 4 31B, Particle-1 and Nemotron 3.5
-  Super VL (capped at $0, so they never fall through to a paid provider). Settings' "OpenRouter
+  DeepSeek V4.1 Flash 1214 and, for conversations still on it, 1017; Gemma 4 31B; and the free Gemma 4
+  31B, Particle-1 and Nemotron 3.5 Super VL (capped at $0, so they never fall through to a paid provider). Settings' "OpenRouter
   models" row adds more: Add… opens OpenRouter's list (`/models`, fetched without a key; only models
   that call tools), searchable, where a click adds or removes one; the row's buttons remove one.
   Added ones are kept as `or_models` in settings.json, as the list described them, and go to any

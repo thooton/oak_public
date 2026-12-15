@@ -645,7 +645,7 @@ fn and(v: &[&str]) -> String {
     }
 }
 
-/// " DeepSeek V4.1 Flash 1017: only low, high and max.": for a model with
+/// " DeepSeek V4.1 Flash 1214: only low, high and max.": for a model with
 /// fewer of the standard effort levels than Claude (`agent::effort_for`;
 /// the others go up to the next), else "".
 fn fewer_efforts(name: &str, levels: &[&str]) -> String {
