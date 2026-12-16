@@ -1,0 +1,214 @@
+# Build and test
+
+How to build, run and test Oak, including the build script, command-line modes, test layout and environment variables. Source files: `build.rs`, `Cargo.toml`, `clippy.toml`, `src/cli.rs`, `src/lib.rs`, `src/bench.rs`, `src/startup.rs`, `src/window.rs`, `src/measure.rs`, `src/gateway.rs`, `src/winctl.rs`, `src/tray.rs`, `src/agent/prompt.rs`, and the test modules under `src/` and `sdk/`.
+
+## Requirements
+
+- Rust stable with edition 2024 support. `Cargo.toml` sets `edition = "2024"` and the workspace includes `sdk` and `plugins/hello`.
+- Windows 10 or 11 with [Git for Windows](https://gitforwindows.org/). Agent commands run in the MSYS bash installed by Git, with Oak's `bin` folder first on `PATH`.
+- Linux with X11 or Wayland and `bash`. The release workflow installs `build-essential`, `pkg-config`, `libudev-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libegl1-mesa-dev`, `libgl1-mesa-dev`, `libx11-dev`, `libxi-dev`, `libxcursor-dev`, `libxrandr-dev` and `libxinerama-dev`.
+- Optional, for agent tools: Chrome, Chromium, Brave or Edge for FETCH render, SCREENSHOT and the BROWSER kit; `curl` on `PATH` for image search without a key and for the build script's ripgrep download; Blender for the BLENDER kit.
+- Optional, for tests: Xvfb, xdotool and ImageMagick on Linux for GUI runs and screenshots; Python with Tk on Windows for `closes_tk_apps_and_cmd_wrappers`; Node.js 18 or later for Code Mode (`OAK_NODE` overrides the executable); `git` and `gh` for `oak git`, `oak gh` and the updater's login fallback.
+
+## Build commands
+
+```sh
+cargo build
+cargo run --release
+cargo build --release --locked
+cargo test
+cargo clippy --all-targets
+```
+
+`src/main.rs` only calls `oak::main` in `src/lib.rs`. The app lives in the library so plugins build against the same crate graph. `plugins/hello` is the Rust example plugin; `plugins/hello-c/hello.c` is the C example, compiled by its test.
+
+The release workflow runs `cargo build --release --locked` on Windows and Linux and does not run the test suite or clippy; see [releases.md](releases.md). `AGENTS.md` asks for `cargo build && cargo clippy --all-targets` before a change is finished.
+
+### Profiles and dependencies
+
+`Cargo.toml` is set up for fast local rebuilds:
+
+- `[profile.dev]` keeps line tables only (`debug = "line-tables-only"`), and `[profile.dev.package."*"]` sets `debug = false` for dependencies. On Windows a full PDB reached 510 MB and was rewritten at every link.
+- `[profile.release]` sets `incremental = true`, so a change rebuilds in roughly 10 to 20 seconds instead of about 80 seconds, with frames as fast. CI sets `CARGO_INCREMENTAL=0` and builds published binaries as full builds.
+- `[profile.dev.package.image]` sets `opt-level = 3` for image decoding and scaling, keeping debug builds and tests quick without optimizing the rest of the crate.
+- `reqwest` is built with `rustls-no-provider`, and `rustls` uses the `ring` provider. `api::tls_provider` installs it; every HTTP client must be made through `api::client_builder`. `clippy.toml` sets `disallowed-methods` for `reqwest::Client::builder`, `reqwest::Client::new`, `reqwest::blocking::Client::builder` and `reqwest::blocking::Client::new` so the plain constructors are rejected.
+
+## Build script
+
+`build.rs` generates the built-in roles, bundles ripgrep and computes the version. It runs for `oak` and for workspace builds.
+
+### Roles
+
+`build.rs` embeds `prompts/normal.md`, `prompts/normal-codex.md` and `prompts/super.md` into `OUT_DIR/roles.rs` as the built-in `Role` entries (`normal` offered, `normal-codex` offered, `super` not offered). `cargo:rerun-if-changed=prompts` reruns the script when a prompt changes. `src/agent/prompt.rs` includes `prompts/tools.md` and `prompts/chat.md` directly and includes the generated `roles.rs`.
+
+### Ripgrep
+
+`build.rs` downloads the latest [ripgrep](https://github.com/BurntSushi/ripgrep/releases) release for the target with `curl`, checks the archive against the release's `.sha256`, extracts the executable and writes `OUT_DIR/ripgrep.rs` with `RG_VERSION` and the bytes as `RG`.
+
+- The latest tag comes from the `Location` header of `releases/latest` (`curl -sSI --max-time 20`), so no GitHub API rate limit applies. Archives are `ripgrep-<version>-<triple>.zip` on Windows and `.tar.gz` elsewhere.
+- Triples are `<arch>-unknown-linux-musl` for Linux x86_64 and aarch64, `<arch>-pc-windows-msvc` for Windows x86_64 and aarch64, and `<arch>-apple-darwin` for macOS x86_64 and aarch64. Other targets fail with "ripgrep publishes no build for <arch> <os>".
+- Each version is kept in `OUT_DIR/ripgrep/<version>/rg` (or `rg.exe`), so rebuilds download nothing. Offline, the newest kept version is used with a warning. A downloaded executable is run with `--version` when host and target match; a bad download is removed.
+- `OAK_RIPGREP=<path>` bundles that executable instead and labels its version `"custom"`. The path must be a file.
+- With neither a download nor `OAK_RIPGREP`, a release build (`OAK_RELEASE=1`) panics and fails; any other build emits a warning and bundles no ripgrep.
+
+`src/toolbin.rs` writes the bundled executable to `bin/rg` (`bin/rg.exe` on Windows) in the data folder and puts `bin` first on the `PATH` of every agent command. The file is written once, to a temporary file and renamed into place; an existing identical file is left alone, a different one is replaced, and a build without ripgrep leaves any existing file. `bin` is the folder `src/toolbin.rs` manages; see [storage.md](storage.md).
+
+### Version and update repository
+
+`build.rs` also sets the compile-time values used by `src/update.rs`:
+
+- `OAK_VERSION`: `MAJOR.MINOR` from `Cargo.toml` and the patch equal to `git rev-list --count HEAD`, with a `-dev` suffix unless `OAK_RELEASE=1`. `OAK_BUILD_VERSION` overrides the whole string when non-empty.
+- `OAK_COMMIT`: the short (10 character) commit hash, or `unknown` when git fails.
+- `OAK_UPDATE_REPO`: `thooton/oak_public` by default; `OAK_UPDATE_REPO=owner/name` at build time names another repository; `OAK_UPDATE_REPO=none` builds with no update source.
+
+The script watches `.git/HEAD`, `packed-refs` and the branch HEAD points to (`cargo:rerun-if-changed`), so a new commit, checkout or fetch reruns it and updates the version. It reruns when `OAK_RELEASE`, `OAK_BUILD_VERSION`, `OAK_UPDATE_REPO` or `OAK_RIPGREP` changes. Versioning and the updater are described in [releases.md](releases.md).
+
+## CLI flags and modes
+
+`src/lib.rs` dispatches the binary before the window starts; `src/cli.rs` handles the pass-through commands. Flags (arguments starting with `-`) start the app unless handled below. Unknown first words do not start a window.
+
+| Command | Behavior |
+| --- | --- |
+| `oak` | Starts the window on the data folder (`OAK_DIR` or the default). |
+| `oak --no-plugins` | Starts without loading or reloading plugins. `OAK_PLUGINS=off` or `OAK_PLUGINS=0` has the same effect. |
+| `oak --version` | Prints `oak <VERSION> (<COMMIT>)` and exits. |
+| `oak --plugins` | Lists the plugins found and whether each runs, then exits. Does not take the data folder lock. |
+| `oak --mcp blender` | Serves Oak's Blender MCP server over stdio and exits when stdin closes. Other names print the supported list and exit with code 2. |
+| `oak --transcript ...` | Reads conversation files without writing them. With no target it lists the newest conversations; `--all` lists every one. With an id, file or unique file-name part it prints the stored transcript; `--sent` rebuilds what the latest request sent using the agent's own code; `--tools` prints whole tool definitions; `--json` prints JSON; `--from` and `--to` select a range; `--full` disables the 3000-character block cut. |
+| `oak git <args>` | Runs `git` with the given arguments in Oak's place, passing its exit code (127 if it cannot run). `src/cli.rs` replaces the process on Unix. |
+| `oak gh <args>` | Runs `gh` the same way. |
+| `oak -h`, `oak --help`, `oak help` | Prints usage and exits with code 0. |
+| Any other first word | Prints a refusal and the usage, and exits with code 2. Cloud-worker CLI words such as `push`, `resume` and `maintenance` are refused. |
+| `oak --window ...` | Windows hidden-desktop driver (`src/winctl.rs`). Other systems print a message and exit with code 1. The WINDOW kit uses the same desktop; see [protocols.md](protocols.md). |
+| `oak --measure-thinking [ids]` | Lists Claude conversations that keep earlier thinking, with the thinking tokens in their current view. `--probe [model] [--tool]` and `--probe-prefix [codex [model]]` make real API calls to measure thinking and prefix cache behavior (`src/measure.rs`). |
+| `oak --gateway` | Runs the headless model gateway on `127.0.0.1` (`src/gateway.rs`). It reads `gateway.json` in the data folder, serves `GET /v1/status` and `POST /v1/reply` with a bearer token, and exits with code 1 if the port is taken. The app also starts it when `gateway.json` has `"in_app": true`. |
+| `oak --ctrl-c <pid>...` | Windows helper that sends Ctrl+Break to the given process groups for command interrupts (`src/tasks.rs`). |
+| `oak --hold-jobs` | Windows legacy helper for old job holders (`src/lib.rs`, `src/tasks.rs`); exits immediately. |
+| `oak --tasks-tray` | Windows taskbar widget for tasks left running after Oak closes (`src/tray.rs`). |
+
+Window modes and the `--plugins` report do not take the data folder lock (`oak.lock`). The main app takes it before plugins load; `OAK_INSTANCE` is set on the Oak that holds it and inherited by everything Oak starts. See [storage.md](storage.md) for the lock behavior.
+
+`--transcript` accepts `--all`, `--sent`, `--tools`, `--json`, `--from <n>`, `--to <n>`, `--full` and `-h`/`--help`. Its output shows the stored transcript separately from `--sent`, because the request omits cleared tool output, other providers' reasoning, transcript lines and the summarized prefix. On Windows, output appears when piped or redirected, since the app has no console of its own.
+
+## Tests
+
+```sh
+cargo test
+cargo test <name>
+cargo test --release <name> -- --ignored --nocapture
+```
+
+Tests are ordinary Rust tests in the `oak` crate and the workspace. Most live inline in `#[cfg(test)] mod tests` beside the code; 125 files contain test modules. Dedicated test files include `src/agent/tests.rs`, `src/agent/switch_tests.rs`, `src/antigravity/tests.rs`, `src/api/limits/tests.rs`, `src/quick/live_test.rs`, `src/quick/models_test.rs`, `src/quick/outpost_test.rs`, `src/quick/switch_test.rs`, `src/window_view/tests.rs`, `src/tests.rs`, `src/app_hover_test.rs`, `src/handoff_test.rs` and `src/wire_anthropic_switch_test.rs`.
+
+Tests use `crate::temp_dir()` (a per-process folder under the system temp folder) and give test conversations, images and task output their own folders, so they do not touch the user's conversations. Live tests use `OAK_DIR` pointed at a scratch folder or a real profile as noted below.
+
+The plugin interface tests are in `sdk/src/abi.rs` and `src/plugins/api.rs`. `sdk/src/abi.rs` checks that `sdk/include/oak_plugin.h` and the version records in `sdk/abi/` match `sdk/src/abi.rs`, and that no version breaks an earlier one. After changing the interface, regenerate the header and record with `OAK_WRITE_HEADER=1 OAK_WRITE_ABI=1 cargo test -p oak-sdk`. `src/plugins/api.rs` checks the SDK against Oak's table in process. `docs/PLUGINS.md` explains the interface rules.
+
+### Benchmarks (no cost)
+
+Run with `cargo test --release <name> -- --ignored --nocapture`:
+
+- `bench_frames`: frames idle, scrolling and with a reply streaming in, startup time and picture memory. `BENCH_TURNS` sets the long conversation's length.
+- `bench_between_turns`: saving a ~1 MB and ~20 MB conversation, and refreshing and checking 200 tracked files.
+- `bench_streaming_reply`: a 40 kB reply streaming in at the end of a long conversation.
+- `bench_transcript_steps`: transcript rendering steps.
+- `bench_request_messages`: request message construction.
+- `bench_tool_turnaround`: what a conversation adds around EXECUTE, READ and WRITE calls. It talks to a fake model server supplied outside this repository through `OAK_API_BASE`; use a scratch `OAK_DIR`. Its protocol is not part of this repository.
+
+### Live provider and platform tests
+
+These use real services or the desktop and are ignored by default:
+
+- `live_rolling`, `live_images`, `live_agents`, `live_rewrite` and `live_cloud_list` (read only) run against signed-in Claude, OpenRouter and cloud accounts.
+- `live_openrouter` needs `OAK_DIR` pointing at a scratch folder with a copy of `openrouter.json`; `OAK_TEST_MODELS` selects models, `OAK_TEST_RUNS` sets runs per model (default 3), and `OAK_TEST_DUMP` writes request dumps.
+- `live_freebuff` uses `OAK_TEST_PROMPT` and `OAK_TEST_FOLDER`.
+- `live_search` exercises each configured search provider. `OAK_SEARCH_PROVIDER` (`google`, `serper` or another provider name) puts that provider first in the search order.
+- `live_images_search` uses `OAK_TEST_QUERY`.
+- `live_hidden_desktop` (Windows, after `cargo build`) opens Oak on a hidden desktop.
+- `closes_tk_apps_and_cmd_wrappers` (Windows, after `cargo build`, Python with Tk required) checks literal argument passing, quoted `cmd.exe /c` assignments, normal close and the five-second forced-close fallback. `OAK_TEST_PYTHON` overrides the Python path; `OAK_WINDOW_TEST_DIR` sets fixture and log folders.
+- `quick_live_turn` drives one real AWS Quick turn end to end (`OAK_DIR` with `quick.json`; `OAK_QUICK_PROMPT` sets the prompt, `OAK_QUICK_PROMPT_FILE` reads it from a file). Other `quick_live_*` tests cover file reads, folder listing, interrupt and carry-on, pause, large-message upload, switching conversations, editing, swarm members, clearing memories, incognito and compaction. Their variables include `OAK_QUICK_THREAD`, `OAK_QUICK_MODEL`, `OAK_QUICK_REPEAT`, `OAK_QUICK_CONV`, `OAK_QUICK_ASK`, `OAK_QUICK_EFFORT`, `OAK_QUICK_BIG`, `OAK_QUICK_UPLOAD_LINES` and `OAK_QUICK_ACCOUNT`.
+- `quick_models_are_listed` (`OAK_DIR` pointing at a real profile, read only) prints the picker's model list and checks Quick's models are present.
+- `quick_outpost_status`, `quick_outpost_stay_online`, `quick_outpost_ws_online`, `quick_outpost_shared_sockets`, `quick_outpost_keeper_holds` and `quick_outpost_calls_reach_the_turn` check the Quick outpost (`OAK_DIR`, `OAK_QUICK_LOGIN_A`, optional `OAK_QUICK_LOGIN_B`, `OAK_QUICK_KEEPER`, `OAK_QUICK_KEEP_MINUTES`).
+- `agy_prompt_matches_capture`, `agy_roles_match_captures`, `agy_contents_match_captures` and `agy_user_turns_match_captures` compare Antigravity requests with recorded captures (`AGY_CAPTURE`, `AGY_SYSTEM`, `AGY_FOLDER`, `AGY_MANIFEST`, `AGY_RT`).
+- `oak_over_stdio` (after `cargo build`) runs `oak --mcp blender` over stdio and calls it as an MCP client. `reference_server` needs `npx` and network access and uses `@modelcontextprotocol/server-everything`.
+- `installs_into_a_real_blender`, `with_blender_running` and `polyhaven_with_blender` need a real Blender installation; the last also needs network access. `private_instances_are_isolated_and_clean_up` and `a_fresh_instance_answers_its_next_call` need Windows, a desktop and Blender; `OAK_BLENDER_TEST_DIR` supplies fixtures.
+- `rolling_capture` runs against a local fake API: `OAK_API_BASE` must point at localhost, `OAK_CAPTURE_LOG` sets the fake's log, and `OAK_DIR` names a scratch folder with a throwaway account.
+- `drives_an_app` (Windows hidden desktop) and `snapshot` (taskbar widget rendering; `OAK_TRAY_SNAPSHOT` sets the output folder) cover platform-specific code.
+
+### Whole-app tests
+
+These open the app off-screen and some start real processes:
+
+- `whole_app_close_with_a_task` checks the close dialog when a background task runs.
+- `whole_app_tab_shortcuts` and `whole_app_close_inactive_tabs` check tab keyboard shortcuts and closing tabs.
+- `whole_app_preview_expands_and_fades` starts a real browser and checks the preview fade and expansion.
+- `upgrade_real_conversations` loads a copy of real conversations from `OAK_UPGRADE_FROM` and checks the format upgrade and backups.
+
+### Plugin tests
+
+Plugins load once per process, so run each plugin test alone:
+
+- `the_example_plugins_draw_in_the_window`: build `cargo build -p oak-hello`, set `OAK_PLUGINS=target/debug`; the test compiles the C example itself with `OAK_TEST_CC`, then `CC`, or `gcc` on Windows and `cc` elsewhere.
+- `reloading_picks_up_what_changed`: builds variants of the C example and reloads them.
+- `every_plugin_draws`: loads whatever `OAK_PLUGINS` holds and opens every registered screen. `OAK_PLUGIN_WAIT_MS`, `OAK_PLUGIN_SHOW`, `OAK_PLUGIN_TABS`, `OAK_PLUGIN_SEED` and `OAK_TEST_CC` adjust the run.
+- `handoff_in_a_whole_app`: runs a plugin from outside this repository against fake endpoints (also external) and needs `REFUSELESS_API_KEY`, `OAK_API_BASE`, `REFUSELESS_BASE_URL` and `OAK_PLUGINS`.
+
+## Virtual display on Linux
+
+For a GUI run or screenshot with a scratch data folder:
+
+```sh
+sudo apt-get install -y pkg-config build-essential xvfb xdotool imagemagick libgl1 libegl1 \
+  libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+export OAK_DIR=$(mktemp -d)
+xvfb-run -a -s "-screen 0 1280x800x24" ./target/debug/oak &
+```
+
+Drive the app with `xdotool` and capture the screen with `import -window root shot.png`, inside xvfb-run's `DISPLAY` and `XAUTHORITY`. Alternatively start `Xvfb :99` yourself and export `DISPLAY=:99`.
+
+`OAK_API_BASE` (`src/bench.rs`) redirects Claude API requests to a fake or recording proxy. `OAK_BENCH_LOG` appends one JSON line per benchmark timeline event (requests, tools, saves, summaries, turns) with Unix-millisecond times. `OAK_SHARED_CLIENT=0` makes a new HTTP client, with a new connection and TLS handshake, for every request instead of reusing Oak's client.
+
+On Windows, `oak --window` runs a GUI app on the hidden desktop `oak-apps`; `OAK_HIDDEN_DESKTOP` is set for Oak running there and filters synthetic pointer-leave events that Windows reports after posted moves. `OAK_FRAME_LOG` appends per-resize window geometry lines to `frame.log` in the data folder.
+
+## Environment variables
+
+Runtime and test variables in the binary:
+
+| Variable | Effect |
+| --- | --- |
+| `OAK_DIR` | Data folder to use instead of the default. |
+| `OAK_INSTANCE` | Set on the Oak holding the data folder lock; an Oak started with it reports the conflict on stderr and exits 1. |
+| `OAK_VERSION`, `OAK_COMMIT`, `OAK_UPDATE_REPO` | Set by `build.rs` for `src/update.rs`, not read at runtime. |
+| `OAK_RELEASE` | Build-time: `1` marks a release and makes a missing ripgrep fatal. |
+| `OAK_BUILD_VERSION` | Build-time: overrides the version string. |
+| `OAK_UPDATE_REPO` | Build-time: overrides the update repository (`none` disables updates). |
+| `OAK_RIPGREP` | Build-time: path to an `rg` executable to bundle. |
+| `OAK_NO_UPDATE` | Turns off update checks when present. |
+| `OAK_UPDATE_API` | Base URL for the updater's GitHub API requests (a fake or relay); no login is sent there. |
+| `OAK_PLUGINS` | Extra plugin folders separated by the OS path separator; `off` or `0` loads no plugins and reloads none. |
+| `OAK_PLUGIN_WAIT_MS`, `OAK_PLUGIN_SHOW`, `OAK_PLUGIN_TABS`, `OAK_PLUGIN_SEED` | Test knobs for the plugin drawing tests. |
+| `OAK_TEST_CC`, `CC` | C compiler used by the C example plugin test. |
+| `OAK_BROWSER` | Browser executable used by the BROWSER kit and browser helpers. |
+| `OAK_BLENDER` | Blender executable used by the BLENDER kit. |
+| `OAK_NODE` | Node.js executable used by Code Mode. |
+| `OAK_SEARCH_PROVIDER` | Search provider placed first in the SEARCH provider order (`serper` maps to Google). |
+| `OAK_API_BASE` | Base URL for Claude API requests; used by benchmarks, capture tests and fakes. |
+| `OAK_BENCH_LOG` | File receiving benchmark timeline JSON lines. |
+| `OAK_SHARED_CLIENT` | `0` disables the shared HTTP client. |
+| `OAK_TEST_GPU_LOSS` | Debug builds: destroys the GPU device after this many seconds, to try recovery. |
+| `OAK_FRAME_LOG` | Appends window frame geometry lines to `frame.log`. |
+| `OAK_HIDDEN_DESKTOP` | Set on `oak --window` hidden desktop; filters synthetic pointer-leave events. |
+| `OAK_UPGRADE_FROM` | Folder with real conversations for `upgrade_real_conversations`. |
+| `OAK_TRAY_SNAPSHOT` | Output folder for the taskbar widget snapshot test. |
+| `WGPU_BACKEND` | Backend override for eframe/wgpu. |
+
+The live and Quick tests use the `OAK_QUICK_*`, `OAK_TEST_*` and `AGY_*` variables listed under Tests above. Provider-specific environment variables such as `REFUSELESS_BASE_URL`, `NODECLUB_BASE_URL`, `MUSECODE_BASE_URL`, `OAK_CODEX_URL`, `OAK_ANTIGRAVITY_*` and `OAK_QUICK_HOST` belong to their providers; see [providers.md](providers.md).
+
+## Where to look
+
+- Getting started and installing a release: [../guide/getting-started.md](../guide/getting-started.md)
+- Releases, versioning and the updater: [releases.md](releases.md)
+- Data folder and persisted files: [storage.md](storage.md)
+- Agent runtime and tests that cover it: [agent-runtime.md](agent-runtime.md)
+- Plugin interface and its tests: [../PLUGINS.md](../PLUGINS.md), [plugins.md](plugins.md)
+- System overview: [../ARCHITECTURE.md](../ARCHITECTURE.md)

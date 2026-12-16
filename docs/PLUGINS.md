@@ -1,5 +1,7 @@
 # Plugins
 
+This is the plugin author guide. Start at [README.md](README.md) for the documentation index, [ARCHITECTURE.md](ARCHITECTURE.md) for the system overview, and [development/plugins.md](development/plugins.md) for Oak's side of the plugin host.
+
 Oak loads plugins when it starts: dynamic libraries (`.so` on Linux, `.dll` on Windows) that add
 to the window and change how Oak behaves. Oak itself stays one executable; with no plugins it is
 the whole app.
@@ -18,7 +20,7 @@ A plugin can add:
 | A choice on the New screen | `NewKind` | `OakNewKind` | Beside Local folder and Cloud: its form, and what the first message starts. |
 | A cloud backend | `CloudBackend` | `OakCloudBackend` | Another service cloud sessions run through: its accounts and its requests. Oak's cloud engine, list and transcript do the rest. |
 | What sessions are given | `SessionKit` | `OakSessionKit` | For Oak's own cloud sessions or a backend's: the server they reach, the setup script and variables of their environment, the first message's block, files to and from the user, moving to another account. |
-| A theme | `ThemeDef` | `OakThemeDef` | Nine colors, offered on Settings. |
+| A theme | `ThemeDef` | `OakThemeDef` | Nine colors and a line opacity, offered on Settings. |
 | A font | `FontDef` | `OakFontDef` | Four faces, offered on Settings; it can download them when first picked. |
 | A system prompt | `Role` | `OakRole` | Offered on the New screen (or only given by the plugin's own `NewKind`). |
 | A vault | `Vault` | `OakVault` | Somewhere else logins and keys are kept and renewed, for several machines. One at most. |
@@ -34,6 +36,10 @@ Two examples to copy: `plugins/hello` (Rust: a Home tab built from Oak's compone
 kept between runs and work on a thread; a theme, a settings page, a system prompt) and
 `plugins/hello-c/hello.c` (C, one file: the same kind of Home tab, through `oak_view.h`).
 
+For how these parts appear in the window, see [guide/interface.md](guide/interface.md) and
+[guide/conversations.md](guide/conversations.md). For Oak's side of each part, see
+[development/plugins.md](development/plugins.md).
+
 ## Using plugins
 
 Oak looks for libraries in, in this order:
@@ -43,7 +49,8 @@ Oak looks for libraries in, in this order:
 3. `plugins` beside the executable.
 
 - `oak --plugins` lists the folders, each library found and whether it runs, and what was
-  registered. It exits with 1 when a library doesn't run.
+  registered. It exits with 1 when a library found is not a usable plugin (wrong interface,
+  failed load or failed start).
 - Home → Plugins shows the same: each plugin's name, version and description, or why it isn't
   running, with a switch to turn it off or on. Switches are kept in `plugins.json` in Oak's folder
   and apply at the next start or Reload. A switched-off plugin's library is opened to read
@@ -62,7 +69,9 @@ over), and the plugins that need it aren't started again with it. Updating Oak d
 plugins, and they don't need rebuilding for it.
 
 A plugin is code with all of Oak's rights: it sees the logins Oak has and can do anything Oak
-can. Install only those you would run as a program.
+can. Install only those you would run as a program. For the files Oak keeps in its data folder,
+including plugin switches and prefs, see [guide/data-and-privacy.md](guide/data-and-privacy.md);
+the host's loading and reload rules are in [development/plugins.md](development/plugins.md).
 
 ## The interface, and why it stays stable
 
@@ -400,8 +409,11 @@ plugins load once per process.
 
 A Rust plugin can also be tested in Oak's own test process, without building a library:
 `oak_sdk::rt::attach(&TABLE)` points the SDK at Oak's table (`src/plugins/api.rs` has such tests).
+Full build and test commands for Oak are in [development/build-and-test.md](development/build-and-test.md).
 
 ## Where it is in the source
+
+Oak's side of the host is described in [development/plugins.md](development/plugins.md).
 
 - `sdk/src/abi.rs`: the interface (types, callbacks, constants, the table) and the header's
   generator. `sdk/include/oak_plugin.h`: the header. `sdk/abi/`: each version's record.

@@ -15,9 +15,13 @@ Key features include:
 
 ... and a lot more!
 
+## Documentation
+
+Oak's documentation is in [docs/README.md](docs/README.md): user guides under `docs/guide/`, development and architecture docs under `docs/development/` and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and the plugin author guide in [docs/PLUGINS.md](docs/PLUGINS.md).
+
 ## Installation
 
-Releases can be found for Windows, Mac, and Linux [on the Releases tab](https://github.com/thooton/oak_public/releases/).
+Releases can be found for Windows and Linux [on the Releases tab](https://github.com/thooton/oak_public/releases/).
 
 ## Contributing
 

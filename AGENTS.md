@@ -1,8 +1,13 @@
 # Oak
 
-Oak is a coding agent app for Windows and Linux, written in Rust. [SPEC.md](SPEC.md) describes
-how it behaves, in full (the repository's layout, building and testing, every part of the app):
-read the parts your change touches, and keep them true with it. Don't edit README.md.
+Oak is a coding agent app for Windows and Linux, written in Rust. Its documentation is in
+[docs/README.md](docs/README.md). [docs/guide/](docs/guide/getting-started.md) describes how Oak
+behaves, [docs/development/](docs/development/build-and-test.md) how it is built, its invariants
+and where to change things, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the overview.
+[docs/PLUGINS.md](docs/PLUGINS.md) is the plugin author guide. Read the docs covering what your
+change touches and keep them true with it: [docs/README.md](docs/README.md) lists the docs and
+which ones each kind of change updates. Update the owning doc instead of adding a new one or
+appending notes. Don't edit README.md.
 
 ```sh
 cargo build && cargo clippy --all-targets

@@ -1,0 +1,197 @@
+# Conversations
+
+A conversation is one ongoing exchange with a model: its transcript, working folder, system prompt, notes, goal and tools. Oak keeps each conversation in its own file and opens it in a tab next to Home.
+
+## Starting a conversation
+
+The New screen starts every conversation. The top row chooses where it runs:
+
+- `Local folder` starts a conversation in a folder on this computer. This is the default kind.
+- `Chat` starts a conversation with no folder, role or goal.
+- `Super agent` starts a coordinating agent in a folder, under a name.
+- `Code Mode` starts an experimental JavaScript REPL conversation in a folder.
+- `Cloud` starts a Claude Code session in Anthropic's cloud on one of your Claude accounts.
+
+The same row also lists cloud services and new conversation kinds that plugins add. Each choice has its own form below the row.
+
+For `Local folder` and `Code Mode`, the form has:
+
+- `Folder`: the working folder where the agent works. `Choose…` opens a folder picker, and a leading `~` expands to the home folder. Starting without a folder says `Folder required`; a folder that does not exist says `Folder not found`.
+- `Provider`, `Model` and `Effort`: the provider, model and thinking effort for the conversation. Only models allowed for the chosen kind are offered. Effort levels belong to the model; a saved level the model lacks shows its nearest level, and a model without effort says `Not supported by this model`.
+- `System prompt`: `Normal`, `Normal codex`, and any roles that plugins add. `+` adds a custom named prompt. Right-click a custom prompt to edit it. A custom prompt is copied into each conversation that uses it, and editing it affects new conversations only. A super agent always uses `prompts/super.md`. Quick, Freebuff and Antigravity's own harness show a note that they use their own prompt or handle the preset differently.
+- `Allowed tools`: a collapsed list with a `Search tools…` field. Each group has a count, and a check means allowed, not that the tool is loaded or usable with this model. `Model and kit requirements still apply.` Choices on the New screen are saved as defaults for new conversations. Opening the list scrolls the form to the bottom, and the wheel inside the list does not scroll the form. This is a tool control, not a sandbox: another allowed tool, such as EXECUTE, can still perform overlapping operations.
+
+For `Super agent`, the form has a `Name` field (up to 40 characters), `Folder`, `Provider`, `Model`, `Effort` and a `Create` button. It has no `System prompt` or `Allowed tools` rows and always uses `prompts/super.md`. The name becomes the conversation's title and is kept. Sending a first message creates the super agent as well. `Chat` shows only the provider, model and effort rows. `Code Mode` is greyed out with a note when Node.js 18 or later is not found.
+
+Starting requires a model, and a valid folder except for `Chat` and `Cloud`. Sending the first message, or a slash command, starts the conversation. `/goal` and `/swarm` on the New screen start a new conversation whose title is the first line of the text after the command, cut to 60 characters. The New screen's choices for model, effort, folder, prompt and allowed tools are saved in settings as the defaults for the next conversation.
+
+## Conversation kinds
+
+### Local folder
+
+A local folder conversation works in the chosen working folder with the full tool set allowed by its model and `Allowed tools`. Relative paths, commands and new tasks resolve from that folder. `CD` can move the working folder for the rest of the session. Each session gets a scratchpad at `.oak/tmp/tempN` in its working folder for scripts, downloads, screenshots and logs; Settings → Scratchpads can clear idle ones.
+
+### Chat
+
+A chat is a conversation without a project. It has no working folder, role, goal or scratchpad. Its system prompt is `prompts/chat.md` whole, and its only tools are SEARCH, FETCH, ASK and NOTE. Every other tool, including file tools, EXECUTE, tasks, DISPLAY, SCREENSHOT, CD, goals, heartbeats, progress, LOAD, UNLOAD and kits such as subagents and the browser, is refused at run time, whatever the model calls. Goal commands are dropped. Chat does not accept Freebuff or plugin-provided models, and its tab has a speech-bubble icon. A side chat of a chat is also a chat. Home says `Chat` for it instead of a folder.
+
+### Super agent
+
+A super agent is a conversation in a folder that coordinates other agents. Its role is `prompts/super.md`, saved as `"role": "super"`, so its subagents run in the same folder with the same role. It uses the Super agent view: user messages and its replies as a text conversation, its tool calls and thinking kept out, its subagents listed with model and effort pickers, and a `Local controls` section for the usual session controls. `Super agent` is not offered in the `System prompt` row on the New screen. A super agent cannot run `/swarm`. See [agent-and-tools.md](agent-and-tools.md) for subagents and [orchestration.md](../development/orchestration.md) for the implementation.
+
+### Code Mode
+
+Code Mode is experimental. It works in a folder, and its one tool is REPL: the model writes JavaScript, and every other tool is an async function inside the script (`await READ({path})`, families by `action`), with helpers such as `$` for the shell and `file`, `edit`, `write`, `log`, `searchTools` and `describeTool`. It uses the user's own Node.js 18 or later (`OAK_NODE`, then PATH and the usual install folders) and refuses to start without it. A direct call to another tool is refused; calls from a script go through Oak's usual checks.
+
+One persistent REPL context lasts for the conversation. After each script its variables are saved under `code-mode/` in the data folder and restored after a restart or a new host; promises, closures' hidden state and similar values that cannot be saved are named in the result. A script stops after 10 minutes, not counting ASK waits; an interrupt or ultrapause stops it, and a loop that never awaits has its host restarted. A host unused for 15 minutes is stopped. Freebuff is not offered, subagents are ordinary agents, and a side chat starts from a copy of the snapshot. The Home row says `<folder>, Code Mode`.
+
+### Cloud
+
+`Cloud` on the New screen starts a Claude Code session in Anthropic's cloud, on one of your Claude accounts. Plugin cloud backends add their own choices there. Cloud sessions without the needed account or service are unavailable with an explanation. Sessions are listed on Home's Cloud tab, and Oak only relays their transcript; local controls such as revert do not apply. Starting, viewing, stopping and carry-over are described in [providers-and-accounts.md](providers-and-accounts.md).
+
+### Plugin conversations
+
+A plugin can add a choice to the New screen that starts its own kind of conversation, with its own form. Plugin conversations open as a plugin tab. See [../PLUGINS.md](../PLUGINS.md) for the plugin author side.
+
+## The session box
+
+The session box sits at the top of a conversation, left of the transcript. It holds:
+
+- The title, with double-click or right-click `Rename…` to rename the conversation.
+- The folder. A click opens it in the system file manager; the right-click menu has `Open folder` and `Copy path`. A folder that no longer exists can only be copied.
+- The provider, model and effort pickers. Switching provider or model resets the prompt cache and is not written to the transcript. A conversation keeps its effort, fitted to the new model's levels.
+- `System prompt: <name>`, the preset the conversation was started with or the custom prompt's name.
+- `Fallbacks`, described below.
+- `Allowed tools`, collapsed. Changes here are saved to this conversation, while changes on the New screen change saved defaults. Disabled tools and actions are left out of new definitions and blocked at dispatch, including calls from an older request, though old messages and a provider's own tool descriptions can still mention them.
+- `goal` and the notes and tasks boxes, described under `Goals` and `Notes`.
+- Agent rows for the subagents this conversation started, with a dot while one works, a spinner while it pauses and a paused mark once paused; a click opens its conversation. The Advisor row shows its state or has an `Enable Advisor` checkbox, and an `Advisor Nudges` switch once it is loaded.
+- Progress meter rows, described below.
+- Heartbeat rows, each reading `beat every <interval>, <message>`; right-click to stop one.
+- Provider notes, such as `Uses its own agent and system prompt`, `Limited tools; no notes, heartbeats, progress meters, subagents, or screenshots.`, or `Code Mode (experimental): ...`.
+- A swarm row on a coordinator or member, showing the swarm title or the member's name and opening the coordinator.
+
+A subagent's session box shows its parent and, on the parent's row, its agents. A side chat has only its transcript and message box, not the session box.
+
+### Fallbacks
+
+`Fallbacks` lists backup models in priority order. Hovering shows the list; clicking opens it with `Move up`, `Move down`, `Remove` and `Add…`, where `Add…` offers the models the provider row offers, minus the conversation's own model and models already listed. Changes are saved at once.
+
+A conversation keeps its fallback list through forks and side chats; subagents start without one. When a request fails for good, or every account of its provider is at its limit, the conversation moves to the first fallback that is not its current model or one that failed this turn, that can run here, and that can take a request now. The request is sent again there. The move keeps the effort, leaves a cold cache, does not tell the model, and adds a transcript line `fell back to <model> on <provider>, after: <why>`. The conversation stays on that fallback. During a usage-limit wait, a fallback added or becoming available can take over too. A reply clears the turn's failed list; with none left the turn fails or waits for the reset. A model the user picks meanwhile goes first, and a safety refusal or interrupt never falls back. See [providers-and-accounts.md](providers-and-accounts.md) for limits and [providers.md](../development/providers.md) for the selection logic.
+
+### Progress meters
+
+The model can start progress meters with PROGRESS. A meter runs a shell command when set up and then on an interval. The last non-empty line the command prints gives the value: `x/y`, `N%` or a plain number, followed by optional note text. The session box shows the label on the left, the value on the right and a thin bar for `x/y` and `N%` values. Hovering shows the note, command, interval and last failure; a red `!` marks a failed last run. Right-click to remove a meter. A session holds at most 12 meters, and one run is killed after 120 seconds.
+
+## The message box
+
+The message box sits along the bottom of the conversation and grows as the text grows. Enter sends; Shift+Enter adds a line. Its left button column holds attach, pause and ultrapause.
+
+### Attachments and drafts
+
+Attach files with the paperclip button or by dropping them on the window (`Drop files to attach them`). Pasted images become attachments too. Attachments show in a strip above the message box and can be removed before sending.
+
+Images sent in a message are saved as files in the data folder and copied to `image-temp/`; a text block right after each image tells the model the copy's path and that it is deleted in one minute, so the model can copy it to its scratchpad to keep it. The model's context receives the image normally.
+
+Each conversation keeps its own draft and attachments while Oak runs. Closing the tab does not discard them. Drafts last only while Oak runs, so they do not survive a restart.
+
+### Queueing and steering
+
+Messages sent while Oak works are queued for the next request. A notice above the message box reads `<N> messages queued, next request` (or `awaiting answers`) and has an `Interrupt` button. Queued messages appear as cards in the transcript: `queued`, or `sent to Quick, read at its next step` when a running Quick turn has taken the message. Hover a card to edit it with the pencil button (`Save` or `Cancel`) or remove it with the X.
+
+`Interrupt` stops the current work and sends the queued messages next. After an interrupt, queued user messages are taken in order as the next user turn. A safety refusal or a usage limit has its own retry behavior; see [providers-and-accounts.md](providers-and-accounts.md).
+
+### Pause and ultrapause
+
+The pause button waits for the current request and its running commands to finish, keeping the reply; clicking it again, now showing Resume, continues. Pausing a conversation also pauses its subagents, and a spinner shows while the pause is taking hold. A pause survives a restart, including one requested while a request was still running.
+
+The ultrapause button stops everything at once: it discards the reply streaming in, kills running commands and the session's background tasks, and pauses the session. Resume asks for the dropped reply again. Ultrapause is unavailable while the session is paused.
+
+### Revert and rewind
+
+The revert icon on a message you sent asks `Remove this message and all later messages? Files are unchanged.` Confirming removes that message and everything after it from the conversation and restores the message as a draft, with its attachments, ahead of anything already in the message box. Edit it and send again to resend. Files on disk are never changed. What Oak is doing stops.
+
+In a local conversation, right-clicking a message or one of the model's items also offers `Revert to before this`. It removes that item and everything after it, stops whatever Oak is doing, and leaves files unchanged. `Fork from here` sits beside it and copies the conversation up to just before that point instead, leaving the source alone. Cloud sessions and the super agent view do not offer these transcript controls.
+
+## Replies and transcript
+
+Replies stream as they arrive. Text, thinking, tool calls and tool results appear as transcript blocks in order. Tool calls show a summary row and can be opened for their input and output; thinking is kept in its own block. Markdown is rendered, links to files open them, and images appear as pictures.
+
+Some blocks and lines are Oak's own marks rather than model text: a summary mark where Smart context summarized older messages and a line where its part ends; a cleared-output placeholder `[Old tool output, cleared to save context. Run the tool again if you need it.]` for older tool results; marks for goal changes, effort changes, a fallback, an account rotation, a usage-limit wait, the start of a swarm, and Quick compaction. A message that ends a turn has a bar with copy and its sent time; hovering shows the full date and time.
+
+A safety classifier's refusal is retried like a failed request, then again every minute and a half, and never falls back to another model. See [interface.md](interface.md) for transcript rendering controls and [agent-and-tools.md](agent-and-tools.md) for tool behavior.
+
+## Slash commands
+
+The message box recognizes two slash commands, and only at its very first character: `/goal <goal>` and `/swarm <task>`. The command must be followed by a space, a line break, or nothing. `/goals`, a leading space, text before the command, or different case is ordinary text. While one is typed, the message box border is green for `/goal` and yellow for `/swarm`.
+
+`/goal <goal>` sets the conversation's goal, without Endless, as the session box does. `/swarm <task>` makes the conversation a swarm's coordinator; see [swarms.md](swarms.md).
+
+On the New screen, either command starts a new conversation with that command, and the title comes from the first line of its text. Elsewhere it works only in an Oak conversation. A chat refuses both, Code Mode and super agents refuse `/swarm`, and Cloud sessions and plugin tabs treat it as ordinary text. An empty command shows a hint (`Write the goal after /goal` or `Write the task after /swarm`) and keeps the text. `/swarm` is also refused in conversations that cannot coordinate, such as side chats, subagents, and conversations on a local server, Freebuff or a plugin model.
+
+## Goals
+
+A goal tells the model to keep working until it calls GOAL finish. Clicking the `goal` row opens the editor with `Set` (or `Start` on a new conversation), `Cancel`, `Clear` when a goal exists, and an `Endless` checkbox. Clicking the goal text also opens the editor; `Edit goal` is its tooltip. `Endless` disables GOAL justify and finish, so the goal lasts until the user pauses or clears it.
+
+Once a goal is set, ending a turn does not hand control back: Oak sends an automatic message asking the model to continue. When the model finishes, GOAL justify gives the justification and GOAL finish ends the goal. A goal row with a goal shows `pause goal`; clicking it pauses automatic continuation without telling the model, and the row changes to `goal paused, resume`. Clearing the goal tells the model it no longer needs to call GOAL.
+
+While a goal is active (set, not paused, not finished), ASK returns at once and tells the model the user was asked asynchronously. The questions wait in the ASK card, across a restart too, and the answers or skip reach the model as a message that repeats the questions. A new ASK replaces still-unanswered questions and lists the replaced ones in its result. The GOAL tool and its actions are covered in [agent-and-tools.md](agent-and-tools.md).
+
+## Notes
+
+Notes are short pieces of memory the model keeps with NOTE for the rest of the session. They are sent with every request, so they outlive summaries. The `Notes` box under the session box shows the note count and their total size in tokens; opening it lists each note with its id. The size turns red once the model is told to tidy notes up (past 85% of the limit) or the notes are over their limit; hovering gives the size and limit.
+
+Settings → `Notes limit` caps all notes together, 2,000 tokens by default with choices of 1,000, 2,000, 4,000, 8,000 and 16,000. At the limit, NOTE refuses a new note or an update that makes a note longer; notes already over a lowered limit are kept but must be shortened or deleted first. A change mid-session reaches the model as a message. `Notes reminder` is on by default and reminds the model to prune notes past 85% of the limit or once they are over it; with it off, the model is never told to shrink notes unprompted, though the limit refusals still apply.
+
+NOTE actions are new, update (replace the whole text), edit (exact `old_string` to `new_string`), append, delete (`id`, or several with `ids`; unknown ids are skipped and named) and list. Each result reports the note's size and the total against the limit. The model's note text is what it sees; a plugin rewriter can show rewritten notes in the box without changing what the model reads.
+
+## Smart context and compaction
+
+The smart context box sits beside the message box, except on Quick conversations, which show `Compaction`. It has:
+
+- `Smart context` and a switch for this conversation (or, before a conversation starts, the default for new ones). Turning it off stops new summaries; the summary in use stays. A spinner shows while older context is being summarized, and a red `!` marks a failed summary with the reason on hover. A failed summary is retried after a reply, at least 5 minutes after the failure.
+- `Context` with the current size against the trigger and a meter. `Saved` shows `~<tokens>, <N>×` summaries, with the last summary's token use on hover. When the trigger and keep sizes are badly paired, a suggestion row replaces `Saved`: `For keep <x>k: trigger <y>k` or `For trigger <x>k: keep <y>k`; clicking the offered value applies it.
+- `Trigger` (default 120k tokens), `Keep` (default 40k tokens) and `Tool output kept` (default 20k tokens). The trigger is capped at 90% of the model's context window (or 90% of a shorter window), `Keep` is at most 75% of the trigger, and a suggested trigger is at least 4/3 of `Keep`. These sizes are saved in settings and apply to summaries made after a change.
+
+Past the trigger, Smart context summarizes the older part in the background and keeps the newest `Keep` tokens verbatim. The transcript itself only grows: a banner marks where a summary was made and a line marks where its part ends. A summary takes out at least 10,000 tokens, or for a local or plugin model a quarter of its trigger when that is less. When a request is refused as too long, the conversation is summarized at once. Old tool output is cleared from requests only when a summary is made: output older than the newest `Tool output kept` tokens becomes the cleared placeholder, while results under 600 characters stay. `0` clears all but the latest.
+
+`Compaction` on a Quick conversation is Quick's own `/compact`. The box has only the switch, `Context` (Quick's count of its thread, with a running estimate while a reply streams) and `Trigger`; the trigger is its own setting, defaulting to the smart context trigger and capped at 90% of the window. Quick's thread starts near 75k tokens, so a lower trigger compacts in vain. Past the trigger, after a reply, Oak asks Quick to compact the thread, and the same thread carries on from Quick's summary; the transcript gets a compaction line, and the next message repeats Oak's briefing for the tools. A compaction that fails, is skipped, or leaves the thread past the trigger is not tried again for 5 minutes unless the thread grows a tenth; a red mark shows why. A reply that passes the trigger yields after its next tool result so compaction can run between replies. When a summary was made on another model, Quick gets a fresh thread opened with the summary, the kept part and the briefing; a request Quick refuses as too long is summarized at once. See [quick.md](../development/quick.md) and [agent-runtime.md](../development/agent-runtime.md).
+
+## Managing conversations
+
+### Titles and rename
+
+After the first message, Oak names the conversation in the background. With an OpenRouter key it uses the OpenRouter title model picked in Settings; otherwise it uses the newest Haiku, and if no Haiku is available the conversation's own model at low effort. The title is one line of 2 to 8 words, without quotes or a trailing period, capped at 80 characters.
+
+Rename from a tab's or Home row's right-click menu (`Rename…`), or by double-clicking the title in the session box. The `Rename conversation` dialog accepts up to 200 characters and refuses an empty name. The id and history stay; the conversation file is renamed after the new title on the next save. A title still being generated does not replace a renamed title. Subagents keep their titles, since sessions address them by name.
+
+### Fork
+
+A conversation's menu has `Fork conversation` (on the tab or Home row). A fork is a new conversation with its own title (`Fork: <source title>`, with a single prefix even for a fork of a fork), id, scratchpad and tab. It copies the transcript, the summary in force, notes, marks, loaded kits and session memory, and waits for the user; the source carries on unchanged. Files in the working folder are shared, and the pictures in its transcript are the same blobs.
+
+A fork carries none of the running work: no tasks, subagents, goal, heartbeats, meters, inbox, seat, swarm (nor the `SWARM` kit) or usage totals. Its prefix pin is let go, so its first request renders the system prompt for the fork, naming its own scratchpad. Nothing links a fork to its source, so deleting either leaves the other. Forking runs off the window thread from a snapshot, so a long conversation does not block the window; a failed fork shows a toast and can be tried again.
+
+`Fork from here` in the right-click menu on a message or a model item copies the conversation up to just before that item, the same point `Revert to before this` goes back to, and leaves the source as it is.
+
+### Delete and open folder
+
+A Home row's right-click menu offers `Delete conversation`. The confirmation says: `The conversation, its side chat, its agents and its transcript files go. This can't be undone.` Deleting stops the conversation, closes its side chat, ends its browser, hidden windows and private Blender instances, and removes its files. Deleting a swarm's coordinator also removes its swarm folder.
+
+The same menu offers `Clear scratchpad`, which deletes the files in the session's `.oak/tmp` folder; it is disabled when the scratchpad is empty. `Open folder` opens the working folder, and the folder row in the session box does the same.
+
+### Tabs
+
+Conversations, cloud sessions and plugin tabs open as tabs that are remembered across restarts. Closing a tab never closes its conversation, its draft or its work. Ctrl+Shift+T, or the tab menu, reopens tabs closed since Oak started, newest first, in their places. Tab shortcuts are listed in [interface.md](interface.md).
+
+## Side chats
+
+The speech-bubble button in the title bar, left of the window buttons, opens the conversation's side chat in a resizable pane on the right. The pane shows only the side chat's transcript and message box, with attachment, pause and ultrapause controls. The side chat is an ordinary saved conversation linked to its source, not a subagent and not a Home row; it never reports back to the source.
+
+The first opening snapshots the saved conversation, including Smart context state, notes, the prefix as sent and the scratchpad it names, and adds an instruction message: the session was forked into a side chat for questions or small changes, and the model should not continue the earlier work unless the user asks. A chat's side chat gets a matching chat version. The snapshot is made off the window thread as a fork is, and the pane shows the side chat once it exists; clicks while it is being made do not create a second one.
+
+The side chat shares the working folder, so file changes it makes when the user asks are real, but it inherits no running tasks, subagents, goal or heartbeats. It waits for a question while the original keeps working independently. Closing the pane keeps the side chat and its draft; Ctrl+W closes the pane while it has focus. The bubble reopens the same side chat, even after restarting Oak; drafts last only this run. Its top bar has a `Delete chat` button immediately before the close X, with a confirmation dialog, and right-clicking the bubble also offers deletion. Deleting the source deletes its side chat.
+
+## Rewrites
+
+A plugin can register a rewriter that shows replies, and optionally thinking and notes, in rewritten form for the user. The model's context keeps the model's own text. Oak stores the rewrite under the rewriter's `_oak_` key in the block, which is never sent, shows the rewrite in place of the original, and starts unfinished rewrites again. The plugin says what is rewritten, chooses thinking's sections, and does the rewriting; a new rewriter epoch makes the notes' rewrites again. A plugin that rewrites replies can also turn off `Drafted a message` rows from transcripts.
+
+See [../README.md](../README.md) for the full documentation index and [data-and-privacy.md](data-and-privacy.md) for what conversations store on disk.

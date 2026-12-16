@@ -1,0 +1,142 @@
+# Oak's interface
+
+Oak draws its own window: a title bar, a tab strip or sidebar, and the active page. This guide describes the layout, Home, Settings, themes, the conversation view and the behavior shared by transcripts and controls. Implementation details are in [../development/ui.md](../development/ui.md).
+
+## Window and title bar
+
+The custom title bar is 32 points tall, with "Oak" at the left and minimize, maximize or restore, and close buttons at the right. Drag it to move the window; double-click to toggle maximize. The window resizes from its edges. Antigravity shows the Antigravity logo before the name, on the shell color with no bottom line.
+
+A tab strip runs below the title bar; Antigravity replaces it with a left sidebar. The Home page, Settings, a plugin settings page, the Usage page and conversations replace each other in the page area.
+
+The window opens with the size, place and maximized state it was closed with (`src/geometry.rs`): default 1200 by 800 points, minimum 760 by 480, stored in logical pixels independent of zoom and kept only after holding for a second. A place on no monitor is dropped; a partly off-screen place is moved onto the monitor and shrunk to fit. A maximized window reopens maximized on the same monitor and restores to its normal size and place. On Wayland only size and maximized state come back.
+
+## Tabs
+
+The first tab is Home, a forest picture (Alt+H). Conversation and plugin tabs follow in their opening order, kept across restarts. Drag a tab to move it; `x` or a middle click closes it. The right-click menu has **Rename…**, **Fork conversation**, **Close tab**, **Close others**, **Close tabs to the left**, **Close tabs to the right**, **Close inactive tabs**, **Close all tabs** and **Reopen closed tab**. Tabs scroll when they do not fit.
+
+The `+` tab opens the New conversation screen with the message box focused. Browser-like shortcuts apply:
+
+- Ctrl+W or Ctrl+F4 closes the shown tab even while typing; Ctrl+Backspace deletes a word. With a side chat pane focused, Ctrl+W closes that pane instead.
+- Ctrl+Tab and Ctrl+PageDown go to the next tab; Ctrl+Shift+Tab and Ctrl+PageUp go to the previous one, round the ends.
+- Ctrl+1 to Ctrl+8 pick a tab by position; Ctrl+9 picks the last.
+- Ctrl+Shift+T reopens tabs closed since Oak started, newest first, in their places.
+- Alt+H goes to Home, or toggles Home's menu when Home is shown.
+
+Closing a tab never closes its conversation, discards its draft or stops its work. In Antigravity a left sidebar (`src/gravity_side.rs`) replaces the strip: **New conversation**, **Home**, **Conversations**, **Usage**, a scrollable list of open tabs with the same shortcuts and menus, and **Settings** at the foot.
+
+## Home
+
+Home shows the wallpaper, anything plugins draw on it, and the Settings gear and menu button in its bottom right corner. The menu is shut at start. The menu button (an X while open), Alt+H on Home or a click on the Home tab opens it; Esc, the menu button or a click on the wallpaper shuts it.
+
+### Wallpaper
+
+The default is Oak's forest. Settings → Wallpaper opens a grid of thumbnails, three to a row: the forest first, then PNG, JPEG, GIF and WebP files from Oak's `wallpapers` data folder. The wallpaper under the pointer plays if animated; a click picks one and closes the grid, as do Esc, the X and a click outside. Wallpapers cover the window, cropped about the middle; animations decode on their own thread; small pixel art is drawn sharp.
+
+### Home menu
+
+The menu is one box in two cells. The left cell has tabs along its top: **Conversations**, **Cloud**, plugin tabs, then **Protocols** and **Plugins** last; plugins can add links at the right end of that row, beside any update notice. The right cell is headed **Providers** and holds the accounts, usage preview and version.
+
+A plugin tab has a maximize button at the right end of the tabs' row when the row has room; its hover text names the tab. It opens the plugin's page full screen under the title bar, edge to edge, with a slim bar holding the tab's icon, name and **Restore**. **Restore**, Esc or Alt+H goes back to Home's menu; opening another page or closing the tab also leaves full screen.
+
+- **Conversations** lists this machine's conversations. The search field (Ctrl+F opens the menu and focuses it) narrows the list to conversations whose title or folder contains every typed word in any case. Enter opens the first match, Esc clears it, and the query is not kept across restarts. The picker sorts by **Most recent** or **Scratchpad size** (biggest first, showing each size); the choice is saved. A click opens the conversation. The row menu offers fork, delete and scratchpad clearing; delete asks first because the conversation, its side chat, agents and transcript files go.
+- **Cloud** lists cloud sessions on your Claude accounts.
+- **Protocols** (`src/mcp_view.rs`) lists loadable protocols: Oak's own (**Browser**, **Window**, **Blender**) first, then files in the data folder's `protocols/` directory. Each row shows its title, switch, state (**Connected**, **Starting** or **Failed**), tool count and a line with its command or URL, why it cannot be used, or its last error. A click flips it; switching off ends its connection, and switching Browser or Window off also takes it out of LOAD. **Open folder** and **Reload** sit above; Reload rereads the files and ends connections whose configuration changed. The Blender row shows how many private agent Blenders run or whether the user's own is available, with **Install add-on** or **Update add-on**. Right-click has **Connect**, **Disconnect**, **Open file**, **Copy path** and **Open log**; Blender adds add-on installation, **Save add-on file...**, **Open Blender**, and **Copy Claude Code command** / **Copy Codex config** (`oak --mcp blender`). The Browser row shows the extension's connection and its **Set up browser extension** writes it to `browser-extension/` for Load unpacked. See [agent-and-tools.md](agent-and-tools.md) and [browser-and-window.md](browser-and-window.md).
+- **Plugins** (`src/plugins_view.rs`) lists every library found with name, version, description or why it is not running, and a switch. A click flips it; **Enable all**, **Disable all** and **Open folder** sit above. A running plugin with settings sections has a gear and **Settings** in its right-click menu; either opens its settings page under the plugin's name, and X or Esc goes back. Switches are stored by plugin id in `plugins.json` and apply at the next start or Reload: a changed row says **On after reload** or **Off after reload**, and **Restart to apply** restarts Oak. **Reload** rereads the folders without restarting: added or rebuilt libraries start, removed or switched-off ones stop, unchanged ones keep running, and the heading reports the result. Folders are checked every two seconds while the tab shows; a changed running plugin says **Changed on disk**. Loaded libraries are never unloaded, so a clean slate takes a restart; enabling a plugin enables its needs. See [../PLUGINS.md](../PLUGINS.md) and [../development/plugins.md](../development/plugins.md).
+- **Providers** groups accounts by provider with their add, sign-in, remove and vault controls. The usage preview shows what 1% of the 5-hour limit buys; clicking it opens the Usage page with charts of the usage log. The version reads `v<version>` at the right of the heading; the refresh button beside it checks for an update at once and reports the result.
+
+## Themes, fonts and zoom
+
+Settings → Theme offers the built-in and plugin themes; a click applies and saves one. Switching themes leaves tabs, conversations and the wallpaper alone.
+
+- **Oak**: jet black, white and oak green, square corners.
+- **Liquid Glass** (`src/glass.rs`): Antigravity's Hub dark Onyx colors with the iOS 27 dark Liquid Glass material. Glass covers what floats: the session box and chat corner boxes, menus, popups, tooltips, dialogs, toasts, the message box row and areas over Home's wallpaper; page cards stay flat Onyx. A selected item is the clear indicator lens, and a held switch lifts a lens over its knob. It casts no shadows, changes no layout or shapes, keeps square corners square, and shows what was painted under the glass.
+- **Antigravity** (`src/gravity.rs`): the Google Antigravity desktop Hub's dark Onyx palette moved toward blue, with the logo's gradient colors as accents. Corners are rounded on controls, menus, dialogs and Oak's boxes. The page sits in an inset rounded pane inside a shell, and a left sidebar replaces the tab strip. Boxes get a crisp one-pixel white hairline and a faint shadow instead of their stroke; the body stays flat and focus rings are unchanged. Home becomes a desktop (`src/gravity_home.rs`) over the dimmed wallpaper: a clock (its ring shows seconds), a calendar marking days of conversation activity, an overview of counts, recent conversations, running and paused work, and usage, with a dock at the bottom instead of the corner buttons.
+
+Oak uses IBM Plex Sans. Settings → Font appears only when a plugin adds a font choice; a plugin font downloads if absent, showing **downloading the font…** and any error.
+
+Ctrl+Plus (or Ctrl+=), Ctrl+Minus and Ctrl+0 zoom the whole window; Settings → Zoom has `−`, the percentage, `+` and **Reset** with the shortcuts on hover. The range is 20% to 500%, saved in `settings.json` across launches. On Linux, Settings → Touchpad scroll sets touchpad sensitivity from 1× to 8× (default 3×); the wheel is unchanged.
+
+## Settings
+
+Settings opens from the gear in a conversation's bottom left corner or in Home's bottom right corner: one box in the conversation's colors under a **Settings** heading. X or Esc returns to the page it was opened from. Each control saves its change to `settings.json` as it is made.
+
+| Row | What it does |
+| --- | --- |
+| **Theme** | Oak, Liquid Glass, Antigravity and plugin themes. |
+| **Font** | Shown only when a plugin adds a font choice. |
+| **Wallpaper** | Opens the wallpaper grid. |
+| **Zoom** | `−`, percentage, `+`, **Reset**. |
+| **Prompt cache** | **Auto** (default), **5 minutes** or **1 hour**; Auto uses conversation timing. |
+| **Server threads** | Off/On experimental server-side conversation threads (default off). |
+| **Keep cache warm** | On (default): Claude refreshes an idle conversation's cache for up to 30 minutes. |
+| **Cache diagnostics** | On (default): Claude reports cache misses in `usage.jsonl`. |
+| **Fast browsing** | Off/On experimental `BROWSER` `act` plan (default off). See [browser-and-window.md](browser-and-window.md). |
+| **Title model** | **Nemotron 3.5 Lightning** (free) or **Gemma 4 31B**; needs an OpenRouter key. |
+| **OpenRouter routing** | **Balanced**, **Cheapest**, **Fastest** or **OpenRouter**. |
+| **OpenRouter models** | Built-in and added models (click to remove); **Add…** opens the picker. |
+| **Local summaries** | **Local model** (default), **DeepSeek**, **Particle-1 (free)**, **Nemotron (free)** or **Haiku**; others fall back to local. |
+| **Connections** | Provider status; manage connections on Home. |
+| **Account rotation** | On (default): use the account with the most remaining usage at a limit; off: wait for a reset. |
+| **Notes limit** | **1,000**, **2,000** (default), **4,000**, **8,000** or **16,000** tokens; NOTE must shorten notes before growing past it. |
+| **Notes reminder** | On (default): remind the model to prune notes past 85% of the limit. |
+| **Scratchpads** | Total scratchpad size and **Clear when idle for**: **Never** (default), **1 hour**, **12 hours**, **1 day**, **7 days** or **1 month**. |
+| **Image zoom** | **Scroll** (default) or **Click**. |
+| **Touchpad scroll** | Linux only: 1× to 8× slider, default 3×. |
+
+Plugin settings are not in Settings: open them from the plugin's row on Home's Plugins tab.
+
+## Conversation view
+
+A conversation tab has the transcript in the middle, the session box and its side boxes at the top left, and the docked composer row at the bottom.
+
+### Transcript
+
+The transcript is a virtual list (`src/vlist.rs`) that lays out only what is on screen. A scroll bar sits at the right edge, with a minimap beside it when the window is at least 640 points wide; the minimap marks where the summarized older part ends. Far from the end, a **Back to the latest** bar appears at the bottom of the message column. See [conversations.md](conversations.md) for the blocks.
+
+### Session box and side boxes
+
+The session box sits at the top left and is hidden when the window is too narrow for it beside the transcript. Its rows are:
+
+- **Title**: double-click or right-click **Rename…** to rename; a new conversation reads **New conversation**, an untitled one **Untitled**.
+- **Folder**: a click opens it in the file manager; right-click has **Open folder** and **Copy path**. A new conversation without a folder says `no folder chosen`; a chat says `Chat, no files or commands`; a missing folder can only be copied.
+- **Provider**, **Model** and **effort**: provider opens providers and models; model lists the provider's models and notes that switching resets the prompt cache, or says `no model`; effort lists the model's levels or `none` with **Not supported by this model**.
+- **Fallback**: `none` or the fallback names, opening the **Fallbacks** dialog: an ordered list with move up, down and remove, **Add…**, and **Done**; changes save as made.
+- Any goal, progress meters, subagents, Advisor controls, heartbeats, parent or swarm rows that apply. Subagent rows open the subagent; a coordinator's swarm row shows how many members work, and a member's row opens its coordinator; **Stop heartbeat** stops a heartbeat; the goal row opens the editor with **Clear** and **Endless**. Switching model asks **Switch to <name>?** with **Switch** and **Cancel**.
+
+Below the session box, **Notes** shows the note count, size and limit and lists the notes; **Tasks** shows the task count, running count and tasks, with a click showing a task's command and output. See [conversations.md](conversations.md) and [agent-and-tools.md](agent-and-tools.md).
+
+### Message box and composer row
+
+The message box is docked to the bottom, level with its buttons and side boxes as contents change its height. It starts four lines tall, grows up to 300 points or 40% of the window height (whichever is lower), then scrolls. Above it sit attachment thumbnails or names with a remove button on hover, and notices: queued messages with **Interrupt**, a session error, and why the last message could not go. Dragging files over the window shows **Drop files to attach them**.
+
+Left of the box, a conversation has attach `+` (**Attach files**), pause or resume, and ultrapause. Pause waits for the current request and running commands and keeps the reply; ultrapause kills running commands and background tasks, discards the reply in progress and pauses. **Settings** sits in the bottom left corner. Plugins can add a box left of the buttons, small buttons in the box's top right corner (the text wraps before them), and rows in the bottom-left corner above Settings. A speech-bubble button in the title bar opens or closes the side chat pane; when a retained side chat exists and its pane is closed, right-clicking it offers **Delete side chat**.
+
+Right of the box sit the smart context box and the account box. When the window narrows they drop in this order: the Settings label (leaving the gear), the account box, a plugin's box, then smart context. The smart context box shows **Smart context** with its switch, **Context** against the trigger, **Saved** or a size suggestion, and **Trigger**, **Keep** and **Tool output kept**; a spinner means a summary is being made and a red `!` a failed one. Quick conversations show a **Compaction** box with its switch, **Context** and **Trigger**. The account box shows the provider's account view, or `+ Add account on Home`. See [conversations.md](conversations.md) and [providers-and-accounts.md](providers-and-accounts.md).
+
+The side chat pane opens to the right of the conversation and message box, resizable, with its own transcript and composer controls and no session box. It is a retained fork, not a subagent; closing the pane only hides it. See [conversations.md](conversations.md).
+
+When the model asks for the user's browser tab or window, a **Permission** card sits at the transcript's end with the reason, the choices (the suggested one picked), **Allow**, **Decline** and "asked anew each time". While it waits the status line says `Waiting for your permission`; a user message withdraws it, and decline or 15 minutes without an answer gives the model an error.
+
+While a model's browser is open, a small preview sits beside the transcript; a click or Ctrl+Shift+B expands it over the window, and the X, a click beside it, Ctrl+Shift+B or Esc returns. A Blender preview shows under it while the shown agent has BLENDER loaded, and a Windows WINDOW app has its own preview under that. See [browser-and-window.md](browser-and-window.md). A swarm coordinator's tab can show **Board**, **Members** and **Graph** instead of the transcript; see [swarms.md](swarms.md).
+
+## Transcript and text behavior
+
+- **Markdown, links and images.** Replies render as Markdown with highlighted code; links to local files open them. Clicking an image opens a viewer over the window, under the title bar, with **Open externally** and **Close (Esc)**; zoom and pan follow Settings → Image zoom.
+- **Times.** Hovering an item with a recorded time (message, reply, image or file, tool or thinking row, a line Oak added) shows its full date and time; items without a recorded time show none. A control's own tooltip wins.
+- **Find.** Ctrl+F opens a bar over the transcript's top right with **Find in conversation**. It searches messages as shown, counts (`x of n` or `No matches`), marks matches, and steps with Enter, Shift+Enter, F3 or its arrows; **Close (Esc)** closes it. With a side chat open, shortcuts go to the pane last clicked.
+- **Selection and copy.** Ctrl+A after selecting text in a message selects the whole message, copied as it reads. Right-clicking transcript or plugin-chat text opens **Copy** (keeping the selection), **Copy message**, **Copy link address** over a link, and **Revert to before this** where it applies.
+- **Middle-click scrolling.** A middle click in a transcript or plugin chat shows a ring where pressed and scrolls faster the further the pointer moves above or below it. Releasing after moving ends it; after a plain click it runs until the next click, Esc, the wheel or focus loss. It leaves text selection alone, and a middle click on a tab still closes the tab.
+- **Text fields and recall.** Every text field has a right-click menu with **Cut**, **Copy**, **Paste** and **Select all** that keeps selection and focus; a masked field has no Cut or Copy. Up in an empty message box brings back the last message sent from that tab (after a restart, the conversation's last user message), cursor at the end, to edit or send again; it sends nothing. With text in the box, Up moves the cursor.
+- **Drag and drop, menus and dialogs.** Dropped files and pasted images attach to the message. Menus close on Esc or a click outside; dialogs close with their X, Esc or a click outside where dismissible, and destructive choices ask first.
+
+## Notifications, closing and tray
+
+Toasts appear at the window's top right below the title bar and tabs. They stay for 4 seconds (8 for errors), fade out over their last 0.4 seconds, and at most four show at once; a click dismisses one.
+
+Closing Oak while conversations are active asks **Close Oak?** with the active count. If background tasks run, a checkbox keeps them running after Oak closes (their output goes to a file; on Windows a taskbar widget counts them; the next Oak sees them in Tasks and is told when they end). **Pause all and close** lets each conversation finish its current request and commands; **Exit now** ultrapauses every conversation, kills running commands and tasks and discards replies in progress; **Cancel** keeps Oak open. On the next start, conversations stopped by the close or a restart get **Resume** or **Leave paused**.
+
+On Windows, when Oak closes with background tasks left running, a taskbar notification-area icon shows how many still run. Clicking it lists the tasks with their conversation, running time or end, and last output line; clicking a task opens its output file. Its right-click menu opens Oak or hides the icon while tasks keep running. The icon closes when Oak starts again or all tasks end, with a notification.
+
+## What updates live
+
+The window redraws as replies stream, sessions change state, and tool rows and task output grow. Usage countdowns refresh at least every 30 seconds, and plugin folders are checked every two seconds while the Plugins tab is shown. Provider requests, tool execution, summaries, task output and update checks run on worker threads; the window does not block on them.
