@@ -418,6 +418,9 @@ struct App {
     /// (`home::LOCAL_TAB`, also when empty), the cloud sessions
     /// (`home::CLOUD_TAB`), or a plugin's tab, by its id.
     home_list: String,
+    /// The Home plugin tab named by `home_list` is open full screen under
+    /// the title bar (`home::App::plugin_maximized`).
+    home_max: bool,
     /// The Home tab whose page `Page::Plugin` shows, by its id.
     plugin_page: String,
     /// The private browser, kept only while its plugin page is shown.
@@ -848,6 +851,9 @@ impl eframe::App for App {
 impl App {
     /// The page shown under the tabs.
     fn show_page(&mut self, ui: &mut Ui, t: &Theme, plain: egui::Frame) {
+        if self.page != Page::Home {
+            self.home_max = false;
+        }
         let mut central = |f: &mut dyn FnMut(&mut Ui)| {
             egui::CentralPanel::default()
                 .frame(plain)

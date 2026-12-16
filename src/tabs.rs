@@ -281,7 +281,11 @@ impl App {
     /// Shows Home; on Home already, opens or closes its menu.
     pub(crate) fn go_home_or_toggle_menu(&mut self) {
         if self.page == Page::Home {
-            self.home_menu = !self.home_menu;
+            if self.home_max {
+                self.home_max = false;
+            } else {
+                self.home_menu = !self.home_menu;
+            }
         } else {
             self.page = Page::Home;
         }

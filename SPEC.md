@@ -237,7 +237,10 @@ it, and Esc, the button (an X then) or a click on the wallpaper shuts it. It is 
 side has the tabs Conversations and Cloud, then those plugins add, then
 Protocols and Plugins (and at the row's right end the links plugins add), its right side the providers' accounts, a usage preview and the version. The Conversations tab's search field (Ctrl+F, which opens the menu too) narrows the list to
 conversations whose title or folder has every word typed, in any case; Enter opens the first, Esc
-clears it, and the query isn't kept across restarts. The picker beside it sorts the list by the
+clears it, and the query isn't kept across restarts. A plugin's tab has a maximize button at the
+right end of the tabs' row (when the row has room): it opens the plugin's page full screen under
+the title bar, edge to edge, with a slim bar of the tab's icon, name and Restore; Restore, Esc or
+Alt+H goes back to Home's menu. The picker beside it sorts the list by the
 latest message or by scratchpad size, biggest first (each row then shows its size; kept in settings).
 Conversations,
 cloud sessions and plugins' tabs open as tabs, which are remembered. The browsers' tab keys work, Home

@@ -22,6 +22,15 @@ impl App {
     /// signed-in accounts on the right, each under a small heading; it is
     /// shut at start, and a click on the wallpaper or Esc shuts it again.
     pub(crate) fn home(&mut self, ui: &mut Ui, t: &Theme) {
+        // A Home plugin tab opened full screen takes the window below the
+        // title bar instead of the menu's card.
+        if self.home_max {
+            if self.home_menu && plugin_tab(&self.home_list).is_some() {
+                self.plugin_maximized(ui.ctx(), t);
+                return;
+            }
+            self.home_max = false;
+        }
         let rect = ui.max_rect();
         let round = crate::gravity::is(t);
         self.paint_wallpaper(ui, rect);
@@ -190,12 +199,85 @@ impl App {
             t,
             Rect::from_min_max(head.min, egui::pos2(right, head.bottom())),
         );
+        // A plugin tab can be opened full screen: its button sits at the
+        // tab row's right end, left of the update and the plugins' links.
+        let plugin = plugin_tab(&self.home_list);
+        let max_w = if plugin.is_some() && right - update_w - head.left() >= 220.0 {
+            HOME_MAX_W
+        } else {
+            0.0
+        };
         let tabs_head = Rect::from_min_max(
             head.min,
-            egui::pos2((right - update_w).max(head.left()), head.bottom()),
+            egui::pos2((right - update_w - max_w).max(head.left()), head.bottom()),
         );
         if let Some(pick) = home_tabs(ui, t, tabs_head, &self.home_list) {
             self.home_list = pick;
+        }
+        if let Some(tab) = plugin
+            && max_w > 0.0
+        {
+            let r = Rect::from_min_max(
+                egui::pos2(tabs_head.right(), head.top()),
+                egui::pos2(tabs_head.right() + max_w, head.bottom()),
+            );
+            if maximize_button(ui, t, r, &tab.label()) {
+                self.home_max = true;
+            }
+        }
+    }
+
+    /// The Home plugin tab `home_list` names, full screen: a slim bar with
+    /// its icon, name and Restore, and under that the tab as `show` draws
+    /// it, edge to edge below the title bar. Esc or Restore goes back to
+    /// Home's menu.
+    fn plugin_maximized(&mut self, ctx: &egui::Context, t: &Theme) {
+        let Some(tab) = plugin_tab(&self.home_list) else {
+            self.home_max = false;
+            return;
+        };
+        let area = Rect::from_min_max(
+            egui::pos2(ctx.content_rect().left(), ctx.content_rect().top() + TITLE_H),
+            ctx.content_rect().max,
+        );
+        let (label, icon, icon_is_text) = (tab.label(), tab.icon(), tab.icon_is_text());
+        let mut restore = false;
+        egui::Area::new(Id::unique("home-plugin-max"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(area.min)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(area.size(), Sense::click());
+                let p = ui.painter().clone();
+                p.rect_filled(rect, 0.0, t.bg);
+                let bar = Rect::from_min_size(rect.min, vec2(rect.width(), HOME_MAX_BAR));
+                p.rect_filled(bar, 0.0, t.panel);
+                p.hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0, t.line));
+                let mut x = bar.left() + 14.0;
+                if !icon.is_empty() {
+                    let font = if icon_is_text { FontId::proportional(14.0) } else { markdown::icon_font(12.5) };
+                    let g = p.layout_no_wrap(icon, font, t.accent);
+                    let gw = g.size().x;
+                    p.galley(egui::pos2(x, bar.center().y - g.size().y / 2.0), g, t.accent);
+                    x += gw + 8.0;
+                }
+                p.text(egui::pos2(x, bar.center().y), Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.ink2);
+                let btn = Rect::from_min_size(egui::pos2(bar.right() - 94.0, bar.top() + 3.0), vec2(84.0, bar.height() - 6.0));
+                let resp = ui.interact(btn, Id::unique("home-plugin-restore"), Sense::click());
+                p.rect_filled(btn, 5.0, if resp.hovered() { t.panel2 } else { Color32::TRANSPARENT });
+                p.rect_stroke(btn, 5.0, Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
+                p.text(btn.center(), Align2::CENTER_CENTER, "Restore", FontId::proportional(12.0), if resp.hovered() { t.ink } else { t.ink2 });
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Restore Home (Esc)").clicked() {
+                    restore = true;
+                }
+                let body = Rect::from_min_max(egui::pos2(rect.left(), bar.bottom()), rect.max);
+                ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+                    ui.shrink_clip_rect(body);
+                    tab.show(ui, self);
+                });
+            });
+        let esc = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if restore || esc {
+            self.home_max = false;
         }
     }
 
@@ -943,8 +1025,33 @@ const PREVIEW_H: f32 = 124.0;
 /// Home's corner buttons: their size, and their room from the window's edges.
 const CORNER_BTN: f32 = 34.0;
 const CORNER_MARGIN: f32 = 14.0;
+/// The maximize button at the right end of Home's tab row, and the bar over
+/// a plugin tab opened full screen.
+const HOME_MAX_W: f32 = 30.0;
+const HOME_MAX_BAR: f32 = 32.0;
 /// The menu button's icon (three lines).
 const MENU_ICON: &str = "\u{f0c9}";
+
+/// The maximize button at the right end of Home's tab row (four corner
+/// brackets, as a full screen icon); true when clicked.
+fn maximize_button(ui: &mut Ui, t: &Theme, rect: Rect, label: &str) -> bool {
+    let resp = ui.interact(rect, Id::unique("home-tab-maximize"), Sense::click());
+    if resp.hovered() {
+        let fill = if crate::gravity::is(t) { crate::gravity::selected() } else { t.panel2 };
+        ui.painter().rect_filled(Rect::from_center_size(rect.center(), vec2(26.0, 26.0)), 5.0, fill);
+    }
+    let c = rect.center();
+    let stroke = Stroke::new(1.4, if resp.hovered() { t.ink } else { t.ink3 });
+    let (d, arm) = (4.8, 3.2);
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let corner = c + vec2(sx * d, sy * d);
+        ui.painter().line_segment([corner + vec2(-sx * arm, 0.0), corner], stroke);
+        ui.painter().line_segment([corner, corner + vec2(0.0, -sy * arm)], stroke);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("Maximize {label} to full screen"))
+        .clicked()
+}
 
 /// A square button over the wallpaper: a solid tile, with `icon` drawn in
 /// it; whether it was clicked.
