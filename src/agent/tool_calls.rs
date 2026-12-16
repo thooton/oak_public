@@ -1,7 +1,8 @@
-//! Running the model's tool calls: together, each as soon as it has
-//! streamed in (calls on a file one of them writes keep their order, ASK
-//! runs on its own), each by name, with EXECUTE, the task tools and ASK
-//! here; files are tracked for changes on disk.
+//! Running the model's tool calls: the read-only ones together, each as
+//! soon as it has streamed in, and every other call (a write, a command,
+//! the browser, window, MCP, ASK, CD, REPL and the rest) on its own, in the
+//! order the calls were made; each by name, with EXECUTE, the task tools
+//! and ASK here; files are tracked for changes on disk.
 
 use super::*;
 use crate::tools::Head;
@@ -274,8 +275,8 @@ impl Worker {
         }
     }
 
-    /// Runs the tool calls of a reply (see `Batch`), all at once. True when
-    /// the user sent a message.
+    /// Runs the tool calls of a reply (see `Batch`): read-only ones together,
+    /// every other call in order. True when the user sent a message.
     #[cfg(test)]
     pub(crate) fn run_calls(&self, calls: &[Value], stop: &str) -> bool {
         std::thread::scope(|s| Batch::new(self, s).finish(calls, stop))
@@ -1824,9 +1825,8 @@ impl<'scope, 'env> Batch<'scope, 'env> {
         if !std::mem::take(&mut self.dirty) && !last {
             return;
         }
-        let folder = self.w.conv.lock().unwrap().folder.clone();
         let stopped = self.stopped.load(Ordering::SeqCst);
-        for (i, deps) in waits_for(&self.calls, &folder).into_iter().enumerate() {
+        for (i, deps) in waits_for(&self.calls).into_iter().enumerate() {
             if self.started[i] {
                 continue;
             }
@@ -1980,57 +1980,30 @@ pub(crate) fn asks_alongside(call: &Value) -> bool {
 }
 
 /// For each of a reply's tool calls, the calls before it that it waits
-/// for; the rest run at the same time. ASK, CD and REPL wait for all before
-/// them, and all after them wait for them (they run on their own); a call on a file waits
-/// for the calls before it on that file when one of them writes it
-/// (WRITE, EDIT, a SCREENSHOT saved there). Calls on one file thus run in
-/// the order they were made.
-pub(crate) fn waits_for(calls: &[Value], folder: &Path) -> Vec<Vec<usize>> {
-    let touches: Vec<(Vec<String>, bool, bool)> = calls
+/// for. A call that only reads (`tools::read_only`) runs at the same time
+/// as the other read-only calls around it, but never crosses a call that
+/// changes something: it waits for every earlier one, and every later one
+/// waits for it. Every other call runs on its own: it waits for all the
+/// calls before it, and all the calls after it wait for it. So the calls
+/// of a reply take effect in the order they were made. (A Quick decision
+/// card that runs alongside the reply, `asks_alongside`, runs at once and
+/// holds nothing up.)
+pub(crate) fn waits_for(calls: &[Value]) -> Vec<Vec<usize>> {
+    let aside: Vec<bool> = calls.iter().map(asks_alongside).collect();
+    let own: Vec<bool> = calls
         .iter()
-        .map(|c| {
-            let name = c["name"].as_str().unwrap_or("");
-            // Windows paths ignore case. DISPLAY reads several.
-            let mut paths: Vec<String> = c["input"]["path"]
-                .as_str()
-                .into_iter()
-                .map(|p| tools::path_key(&tools::resolve(folder, p)))
-                .collect();
-            if name == "DISPLAY" {
-                let more = c["input"]["paths"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|p| p.as_str());
-                paths.extend(more.map(|p| tools::path_key(&tools::resolve(folder, p.trim()))));
-            }
-            // The browser's calls act on one page: in the order they were
-            // made (also those made through LOAD, before BROWSER is in the
-            // tool list).
-            let browser = tools::canonical_name(name, &c["input"]).starts_with("BROWSER");
-            if browser {
-                paths.push("\0browser".into());
-            }
-            // CD changes what every later call's paths and commands mean.
-            // REPL scripts share one context: one at a time, in order. A
-            // Mix's SWITCH hands over after what came before it.
-            (
-                paths,
-                browser || matches!(name, "WRITE" | "EDIT" | "SCREENSHOT"),
-                matches!(name, "ASK" | "CD" | "REPL" | "SWITCH") && !asks_alongside(c),
-            )
-        })
+        .zip(&aside)
+        .map(|(c, &a)| !a && !tools::read_only(c["name"].as_str().unwrap_or(""), &c["input"]))
         .collect();
     (0..calls.len())
         .map(|i| {
-            let (paths, writes, ask) = &touches[i];
-            (0..i)
-                .filter(|&j| {
-                    let (earlier, wrote, asked) = &touches[j];
-                    *ask || *asked
-                        || ((*writes || *wrote) && paths.iter().any(|p| earlier.contains(p)))
-                })
-                .collect()
+            if aside[i] {
+                vec![]
+            } else if own[i] {
+                (0..i).collect()
+            } else {
+                (0..i).filter(|&j| own[j]).collect()
+            }
         })
         .collect()
 }

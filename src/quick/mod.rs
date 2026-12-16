@@ -1797,7 +1797,7 @@ fn briefing(r: &Request) -> String {
     };
     let main = r.seat == oak::Seat::Main || r.seat == oak::Seat::Coordinator;
     let mut tips = vec![
-        "All the calls in one snippet run at the same time (calls on a file one of them writes keep their order), so independent calls can go together in one snippet; the result lists each call's result in order.".to_string(),
+        "All the calls in one snippet run in the order written (the read-only ones at the same time), so independent reads can go together in one snippet and calls that depend on each other run in order; the result lists each call's result in order.".to_string(),
         "Each EXECUTE or TASK command starts in a fresh shell that is already in the working folder. TASK suits servers, watchers and other long-running commands. ripgrep (`rg`) is on the PATH for searching.".to_string(),
         "Your other device tools (folder_list, ripgrep, fdfind, file_*) still work too; Oak's are just the better fit here.".to_string(),
     ];

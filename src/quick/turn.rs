@@ -1528,8 +1528,8 @@ fn run_call(
 
 /// Runs a snippet's Oak calls (`oak`) through the conversation's own agent,
 /// which runs them as it runs any model's calls: each is a block of the
-/// reply (`Turn::oak_call`), so Oak shows, runs and tracks it as its own,
-/// all at once (those on a file one writes in order). The turn waits for
+/// reply (`Turn::oak_call`), so Oak shows, runs and tracks it as its own, in
+/// order (the read-only ones at the same time). The turn waits for
 /// their results (`ran`), keeping the socket read meanwhile, and Quick gets
 /// them all in one answer (`calls::answer`).
 fn run_oak_alive(
@@ -1816,8 +1816,8 @@ fn attached_document(b: &Value, thread: &str) -> String {
 
 /// A snippet's Oak calls run here, for a turn no conversation's agent reads
 /// (another thread's call, a test): those Oak runs without a session (READ,
-/// WRITE, EDIT, EXECUTE, SEARCH and FETCH), all at once, each file's in
-/// order.
+/// WRITE, EDIT, EXECUTE, SEARCH and FETCH). The read-only ones run together;
+/// every other one runs on its own, in the order the calls were made.
 fn run_oak_direct(args: &Value, folder: &std::path::Path) -> Result<String, String> {
     let tools = crate::tools::definitions_with_kits(false, false, false, &[]);
     let code = snippet_code(args);
@@ -1826,28 +1826,31 @@ fn run_oak_direct(args: &Value, folder: &std::path::Path) -> Result<String, Stri
         Err(e) => vec![crate::quick::calls::as_python(code, &tools).ok_or(e)?],
     };
     let ctl = CURRENT_CTL.with(|c| c.borrow().clone());
-    // The calls on one file go one after another, in order; the rest at once.
-    let mut groups: Vec<(Option<String>, Vec<usize>)> = vec![];
+    // Read-only calls run together; a call that changes anything runs on its
+    // own, after the calls before it and before those after it.
+    let mut waves: Vec<Vec<usize>> = vec![];
+    let mut reads: Vec<usize> = vec![];
     for (k, c) in oak.iter().enumerate() {
-        let path = c.input["path"]
-            .as_str()
-            .map(|p| resolve(folder, p).to_string_lossy().to_lowercase());
-        match groups
-            .iter_mut()
-            .find(|g| path.is_some() && g.0 == path)
-        {
-            Some(g) => g.1.push(k),
-            None => groups.push((path, vec![k])),
+        if crate::tools::read_only(&c.name, &c.input) {
+            reads.push(k);
+        } else {
+            if !reads.is_empty() {
+                waves.push(std::mem::take(&mut reads));
+            }
+            waves.push(vec![k]);
         }
+    }
+    if !reads.is_empty() {
+        waves.push(reads);
     }
     let results: Vec<Mutex<Option<Result<String, String>>>> =
         (0..oak.len()).map(|_| Mutex::new(None)).collect();
-    std::thread::scope(|s| {
-        for (_, ks) in &groups {
-            let (ctl, oak, results) = (ctl.clone(), &oak, &results);
-            s.spawn(move || {
-                CURRENT_CTL.with(|cell| *cell.borrow_mut() = ctl);
-                for &k in ks {
+    for wave in waves {
+        std::thread::scope(|s| {
+            for &k in &wave {
+                let (ctl, oak, results) = (ctl.clone(), &oak, &results);
+                s.spawn(move || {
+                    CURRENT_CTL.with(|cell| *cell.borrow_mut() = ctl);
                     let c = &oak[k];
                     let r = match c.name.as_str() {
                         "READ" | "WRITE" | "EDIT" | "SEARCH" | "FETCH" | "EXECUTE" => {
@@ -1858,10 +1861,10 @@ fn run_oak_direct(args: &Value, folder: &std::path::Path) -> Result<String, Stri
                         )),
                     };
                     *results[k].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
-                }
-            });
-        }
-    });
+                });
+            }
+        });
+    }
     let results: Vec<Result<String, String>> = results
         .into_iter()
         .map(|m| {
@@ -3614,7 +3617,8 @@ mod tests {
     }
 
     /// With no conversation's agent reading the turn, a snippet's Oak calls
-    /// run here, at once, a file's in order, and Quick gets each result.
+    /// run here in order (the read-only ones together), and Quick gets each
+    /// result.
     #[test]
     fn a_snippet_runs_oaks_calls_here_when_no_agent_reads_the_turn() {
         let dir = crate::temp_dir().join(format!("oak-quick-snippet-{}", std::process::id()));

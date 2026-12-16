@@ -3,10 +3,11 @@
 //! here that tool takes Oak tool calls instead of Python: one or more calls
 //! written as Python calls, a line each, with literal arguments only
 //! (`READ(path="src/main.rs")`). They are read here (`snippet`), the
-//! conversation's own agent runs them as it runs any model's calls, all at
-//! once (`turn::run_oak_alive`), and Quick gets each one's result, in order
-//! (`answer`). Nothing else of Python runs: no names, expressions, imports or
-//! statements, so a snippet is exactly the calls it shows.
+//! conversation's own agent runs them as it runs any model's calls, in
+//! order, the read-only ones together (`turn::run_oak_alive`), and Quick
+//! gets each one's result, in order (`answer`). Nothing else of Python runs:
+//! no names, expressions, imports or statements, so a snippet is exactly the
+//! calls it shows.
 
 use sha2::{Digest, Sha256};
 use serde_json::{Map, Number, Value};
@@ -21,7 +22,7 @@ pub(crate) struct OakCall {
 }
 
 /// What a snippet that isn't Oak calls is told, after what was wrong.
-pub(crate) const HOW: &str = "On this device (Oak, the coding app on the user's computer, in place of Quick's desktop app) a snippet is either plain Python, which runs on the user's machine as usual, in the working folder, or only Oak's tool calls: one or more lines like READ(path=\"src/main.rs\") or EXECUTE(command=\"cargo test\", summary=\"Run the tests\"), with literal arguments (strings, numbers, True/False/None, lists and dicts), all run at the same time. The two don't mix in one snippet (Oak's tools aren't Python functions).";
+pub(crate) const HOW: &str = "On this device (Oak, the coding app on the user's computer, in place of Quick's desktop app) a snippet is either plain Python, which runs on the user's machine as usual, in the working folder, or only Oak's tool calls: one or more lines like READ(path=\"src/main.rs\") or EXECUTE(command=\"cargo test\", summary=\"Run the tests\"), with literal arguments (strings, numbers, True/False/None, lists and dicts), run in the order written (the read-only ones at the same time). The two don't mix in one snippet (Oak's tools aren't Python functions).";
 
 /// A snippet with no call of Oak's tools in it, as Oak runs it: plain
 /// Python, on the user's machine in the working folder, through Oak's

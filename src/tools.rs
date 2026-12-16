@@ -238,6 +238,30 @@ pub fn canonical_name<'a>(name: &'a str, input: &Value) -> &'a str {
     action.and_then(|action| actions.iter().find(|(a, _)| *a == action)).map_or(name, |(_, tool)| tool)
 }
 
+/// Whether a call only reads: it changes nothing on this machine or
+/// elsewhere, so a reply's read-only calls may run at the same time as each
+/// other. Every other call (a write, a command, the browser, window, MCP, a
+/// list that isn't here, an unknown or malformed name) runs on its own, in
+/// the order the calls were made: fail closed (`agent::tool_calls::waits_for`).
+pub fn read_only(name: &str, input: &Value) -> bool {
+    matches!(
+        canonical_name(name, input),
+        "READ"
+            | "SEARCH"
+            | "FETCH"
+            | "DISPLAY"
+            | "ACCOUNTS"
+            | "TASK_LIST"
+            | "AGENT_LIST"
+            | "NOTE_LIST"
+            | "SWARM_STATUS"
+            | "SWARM_MODELS"
+            | "SWARM_READ"
+            | "MONITOR_LIST"
+            | "BROWSER_HELP"
+    )
+}
+
 /// A call as OAK runs and shows it, without copying a call that isn't a
 /// family's (`canonical`; a family call whose action hasn't streamed in
 /// yet, or is wrong, stays as it is).
@@ -754,7 +778,7 @@ fn real_path(path: &Path) -> PathBuf {
 /// A lock per file, held by WRITE and EDIT from reading the file to
 /// writing it, so that two agents (or an agent and a subagent) changing
 /// one file at once can't interleave and lose one change. The calls of a
-/// single reply are already put in order by `waves`.
+/// single reply are already put in order by the tool batch (`agent::tool_calls`).
 fn file_lock(path: &Path) -> Arc<Mutex<()>> {
     static LOCKS: LazyLock<Mutex<HashMap<String, Weak<Mutex<()>>>>> = LazyLock::new(Default::default);
     let key = path_key(&real_path(path));

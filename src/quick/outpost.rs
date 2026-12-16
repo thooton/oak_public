@@ -642,7 +642,7 @@ fn describe(name: &str) -> &'static str {
             "Search file contents with ripgrep: every pattern a regex, rg's own options, in the paths given or the conversation's folder."
         }
         "run_python_outpost_local" | "run_python_outpost_local_with_write" => {
-            "Run Oak's tools in the conversation's folder: the code is one or more Oak tool calls written as Python calls, a line each, with literal arguments (READ(path=\"src/main.rs\"), EXECUTE(command=\"cargo test\", summary=\"Run the tests\")), all run at the same time, and the result has each call's. It isn't Python: nothing but the calls runs."
+            "Run Oak's tools in the conversation's folder: the code is one or more Oak tool calls written as Python calls, a line each, with literal arguments (READ(path=\"src/main.rs\"), EXECUTE(command=\"cargo test\", summary=\"Run the tests\")), run in the order written (the read-only ones at the same time), and the result has each call's. It isn't Python: nothing but the calls runs."
         }
         _ => "A tool this machine runs.",
     }

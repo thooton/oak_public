@@ -1651,12 +1651,11 @@ fn lost_calls_answered_as_read_from_the_file() {
     let _ = std::fs::remove_file(&file);
 }
 
-/// Calls run together unless they must not: ASK goes alone, and calls
-/// on one file that writes it keep their order.
+/// Read-only calls run together; every call that changes anything runs on
+/// its own, in the order the calls were made.
 #[test]
 fn tool_call_order() {
     let call = |name: &str, input: Value| json!({"type": "tool_call", "id": name, "name": name, "input": input});
-    let folder = Path::new(if cfg!(windows) { "C:\\work" } else { "/work" });
     let calls = [
         call("READ", json!({"path": "a.rs"})),
         call("READ", json!({"path": "b.rs"})),
@@ -1664,29 +1663,26 @@ fn tool_call_order() {
             "EXECUTE",
             json!({"command": "ls", "summary": "List", "timeout": 5}),
         ),
-        call(
-            "READ",
-            json!({"path": if cfg!(windows) { "C:/work/A.rs" } else { "/work/a.rs" }}),
-        ), // the same file, read again: fine
-        call("EDIT", json!({"path": "a.rs"})), // writes what was read
-        call("EDIT", json!({"path": "b.rs"})),
-        call("EDIT", json!({"path": "a.rs"})), // writes what was written
+        call("READ", json!({"path": "a.rs"})), // read again: after the command
+        call("EDIT", json!({"path": "a.rs"})), // writes what was read, on its own
+        call("EDIT", json!({"path": "b.rs"})), // another file, still its own turn
+        call("EDIT", json!({"path": "a.rs"})),
         call("ASK", json!({})),
-        call("SEARCH", json!({})),
+        call("SEARCH", json!({})), // reads: after the edits and ASK
     ];
     let none: Vec<usize> = vec![];
     assert_eq!(
-        waits_for(&calls, folder),
+        waits_for(&calls),
         vec![
             none.clone(),
-            none.clone(),
-            none.clone(),
             none,
-            vec![0, 3],
-            vec![1],
-            vec![0, 3, 4],
+            vec![0, 1],
+            vec![2],
+            vec![0, 1, 2, 3],
+            vec![0, 1, 2, 3, 4],
+            vec![0, 1, 2, 3, 4, 5],
             (0..7).collect(),
-            vec![7]
+            vec![2, 4, 5, 6, 7],
         ]
     );
     // CD goes alone too: what follows it means another folder.
@@ -1697,11 +1693,11 @@ fn tool_call_order() {
         call("SEARCH", json!({})),
     ];
     assert_eq!(
-        waits_for(&calls, folder),
+        waits_for(&calls),
         vec![vec![], vec![0], vec![1], vec![1]]
     );
-    // The browser's calls keep their order, also those made through LOAD
-    // (before BROWSER is in the tool list); loading a kit doesn't wait.
+    // The browser's calls and LOAD run on their own, also those made through
+    // LOAD (before BROWSER is in the tool list); loading a kit waits too.
     let calls = [
         call("BROWSER", json!({"action": "click", "ref": 1})),
         call(
@@ -1715,8 +1711,20 @@ fn tool_call_order() {
         ),
     ];
     assert_eq!(
-        waits_for(&calls, folder),
-        vec![vec![], vec![0], vec![], vec![0, 1]]
+        waits_for(&calls),
+        vec![vec![], vec![0], vec![0, 1], vec![0, 1, 2]]
+    );
+    // Commands, MCP tools and malformed calls run on their own; listing and
+    // reading tools may overlap.
+    let calls = [
+        call("TASK", json!({"action": "new", "command": "sleep 1", "summary": "Wait"})),
+        call("READ", json!({"path": "a.rs"})),
+        call("TASK", json!({"action": "list"})),
+        call("mcp__x__y", json!({})),
+    ];
+    assert_eq!(
+        waits_for(&calls),
+        vec![vec![], vec![0], vec![0], vec![0, 1, 2]]
     );
     // The cards Quick asks mid-turn during a goal run alongside its calls:
     // that ASK returns at once, and the turn's calls go on meanwhile.
@@ -1727,7 +1735,7 @@ fn tool_call_order() {
         ask_now.clone(),
         call("EXECUTE", json!({"command": "ls", "summary": "List", "timeout": 5})),
     ];
-    assert_eq!(waits_for(&calls, folder), vec![Vec::<usize>::new(); 3]);
+    assert_eq!(waits_for(&calls), vec![vec![], vec![], vec![0, 1]]);
     assert!(tool_calls::asks_alongside(&ask_now));
     assert!(!tool_calls::asks_alongside(&call("ASK", json!({}))));
 }
@@ -1842,13 +1850,15 @@ fn cd_switches_the_working_folder() {
 }
 
 /// A reply's tool calls start as they stream in, when the calls before
-/// them allow (a READ of a file waits for its WRITE; ASK waits for the
-/// reply's end); their results wait out of the transcript till the
-/// reply is in it, then come in the calls' order.
+/// them allow (a read-only call starts at once; a call that changes
+/// anything runs on its own, in order; ASK waits for the reply's end);
+/// their results wait out of the transcript till the reply is in it, then
+/// come in the calls' order.
 #[test]
 fn calls_start_while_the_reply_streams() {
     let dir = crate::temp_dir().join(format!("oak-early-calls-{}", api::now_ms()));
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
     let (w, s) = idle_worker(
         "early",
         Conversation {
@@ -1858,15 +1868,24 @@ fn calls_start_while_the_reply_streams() {
     );
     let call = |id: &str, name: &str, input: Value| json!({"type": "tool_call", "id": id, "name": name, "input": input});
     let calls = [
+        call("c1", "READ", json!({"path": "a.txt"})),
         call(
-            "c1",
+            "c2",
             "EXECUTE",
             json!({"command": "sleep 1; echo slow", "summary": "Wait", "timeout": 20}),
         ),
-        call("c2", "WRITE", json!({"path": "a.txt", "content": "hi"})),
-        call("c3", "READ", json!({"path": "a.txt"})),
-        call("c4", "ASK", json!({"questions": [{"question": "Ok?"}]})),
+        call("c3", "WRITE", json!({"path": "a.txt", "content": "hi"})),
+        call("c4", "READ", json!({"path": "a.txt"})),
+        call("c5", "ASK", json!({"questions": [{"question": "Ok?"}]})),
     ];
+    let early_has = |id: &str| {
+        w.live
+            .lock()
+            .unwrap()
+            .early
+            .as_ref()
+            .is_some_and(|e| e.iter().any(|r| r["call_id"] == id))
+    };
     s.conv
         .lock()
         .unwrap()
@@ -1874,26 +1893,38 @@ fn calls_start_while_the_reply_streams() {
         .push(json!({"role": "user", "content": [oak::text("go")]}));
     std::thread::scope(|scope| {
         let mut b = Batch::new(&w, scope);
+        let until = |b: &mut Batch<'_, '_>, what: &str, f: &dyn Fn(&Batch<'_, '_>) -> bool| {
+            let t = Instant::now();
+            loop {
+                b.pump(false, oak::stop::TOOL_CALLS);
+                if f(b) {
+                    break;
+                }
+                assert!(t.elapsed() < Duration::from_secs(15), "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
         b.add(calls[0].clone());
         b.pump(false, oak::stop::TOOL_CALLS);
+        assert!(b.started[0], "a read-only call starts as it streams in");
         b.add(calls[1].clone());
+        // The EXECUTE waits for the READ before it.
+        until(&mut b, "the EXECUTE to start", &|b| b.started[0] && b.started[1]);
+        assert!(early_has("c1"));
         b.add(calls[2].clone());
-        b.pump(false, oak::stop::TOOL_CALLS);
-        // The EXECUTE and the WRITE run; the READ waits for the WRITE only.
-        wait_until("the WRITE's result", || {
-            w.live
-                .lock()
-                .unwrap()
-                .early
-                .as_ref()
-                .is_some_and(|e| e.iter().any(|r| r["call_id"] == "c2"))
-        });
-        assert!(!b.started[2] && b.started[0]);
-        b.pump(false, oak::stop::TOOL_CALLS);
-        assert!(b.started[2], "the READ starts once the WRITE is done");
         b.add(calls[3].clone());
         b.pump(false, oak::stop::TOOL_CALLS);
-        assert!(!b.started[3], "ASK waits for the reply's end");
+        // The WRITE and the READ after it wait for the EXECUTE to finish.
+        assert!(b.started[1] && !b.started[2] && !b.started[3]);
+        until(&mut b, "the WRITE to start", &|b| b.started[2]);
+        assert!(b.started[2] && !b.started[3], "the WRITE starts once the EXECUTE is done; the READ waits for it");
+        assert!(early_has("c2"));
+        until(&mut b, "the READ to start", &|b| b.started[3]);
+        assert!(b.started[3], "the READ starts once the WRITE is done");
+        assert!(early_has("c3"));
+        b.add(calls[4].clone());
+        b.pump(false, oak::stop::TOOL_CALLS);
+        assert!(!b.started[4], "ASK waits for the reply's end");
         assert_eq!(
             s.conv.lock().unwrap().messages.len(),
             1,
@@ -1908,12 +1939,12 @@ fn calls_start_while_the_reply_streams() {
             kept.iter()
                 .map(|k| k["id"].as_str().unwrap_or("text"))
                 .collect::<Vec<_>>(),
-            ["text", "c1", "c2", "c3"]
+            ["text", "c1", "c2", "c3", "c4"]
         );
         // The reply as it came: its results, all of them, in order (the
         // ASK, answered by nobody, cut short).
         w.push("assistant", kept);
-        let stopped = b.finish(&calls[..3], CUT_SHORT);
+        let stopped = b.finish(&calls[..4], CUT_SHORT);
         assert!(!stopped);
     });
     let c = s.conv.lock().unwrap();
@@ -1923,12 +1954,13 @@ fn calls_start_while_the_reply_streams() {
             .iter()
             .map(|r| r["call_id"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["c1", "c2", "c3", "c4"]
+        ["c1", "c2", "c3", "c4", "c5"]
     );
-    assert!(results[0]["content"].as_str().unwrap().contains("slow"));
-    assert!(results[2]["content"].as_str().unwrap().contains("hi"));
+    assert!(results[0]["content"].as_str().unwrap().contains("one"));
+    assert!(results[1]["content"].as_str().unwrap().contains("slow"));
+    assert!(results[3]["content"].as_str().unwrap().contains("hi"));
     assert!(
-        results[3]["content"]
+        results[4]["content"]
             .as_str()
             .unwrap()
             .starts_with("Not run: the reply was cut short")

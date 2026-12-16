@@ -794,8 +794,12 @@ shown agent's Blender, independently of WINDOW's current app; subagent views wor
   scratchpad's `images` folder. The numbers count up through the conversation. The images come
   from Google (Serper, with `SERPER_API_KEY`) or else from Brave's image search page, fetched
   with `curl`; no browser is used.
-- A reply's tool calls run in parallel, each as soon as it has streamed in, waiting only for calls
-  on a file it touches, and for ASK and CD, which run on their own (`src/agent/tool_calls.rs`).
+- A reply's tool calls run in the order they were made: the read-only ones (`tools::read_only`:
+  READ, SEARCH, FETCH, DISPLAY, the list actions, ACCOUNTS and BROWSER help) run at the same time
+  as each other, each as soon as it has streamed in, while every other call (writes, EXECUTE,
+  TASK new, browser, window, MCP, unknown or malformed names) runs on its own, after the calls
+  before it and before those after it; a read-only call never crosses one
+  (`src/agent/tool_calls.rs`).
 - CD switches the conversation's working folder for the rest of the session (relative paths,
   EXECUTE and new tasks; running tasks keep theirs). The scratchpad stays where it was (its name
   becomes its full path), the result carries the new folder's project instructions, and the
@@ -1301,8 +1305,8 @@ as one EXECUTE of `python -X utf8 <file>` (`calls::as_python`; the code goes in 
 command is the same in Git Bash and in cmd): Quick's agent goes by its own description of the tool
 (real Python) and tries Python first, and a refusal made it take Oak's calls for a trick. Code that
 mixes the two is refused before any of it runs. Each call becomes a block of the
-reply (`Turn::oak_call`) that the conversation's agent runs as it runs any model's calls, all at
-once (those on a file one of them writes in order), so they show, stream and are tracked as Oak's
+reply (`Turn::oak_call`) that the conversation's agent runs as it runs any model's calls, in
+the order written (the read-only ones at the same time), so they show, stream and are tracked as Oak's
 own; the turn waits for their results (`turn::run_oak_alive`, handed each by the batch through
 `turn::ran`) and answers Quick with each one's, in order. What came in while they ran (messages
 from other sessions and board posts, task notifications; not ASK answers, which are steered) goes
