@@ -1486,9 +1486,45 @@ pub fn account_of_conv(conv: &str) -> Option<Account> {
 fn expected_login(conv: &str) -> Option<String> {
     let now = api::now_ms();
     let cands = candidates(now);
+    let pool = pick_pool(&cands, now);
+    crate::rotation::preview(api::Provider::Quick, conv, &pool, now).or_else(|| pool.first().map(|c| c.id.clone()))
+}
+
+/// The logins `expected_login` and `login_for` pick from: those that can
+/// run now, for rotation to weigh; when none can, every login ordered as a
+/// standby (`standby_key`, best first), so a new conversation starts on one
+/// with month units left rather than on the first login, even when every
+/// one is waiting out a limit. Rotation chooses only usable candidates, so
+/// for a standby pool it returns none and the first login is the pick.
+fn pick_pool(cands: &[crate::rotation::Candidate], now: i64) -> Vec<crate::rotation::Candidate> {
     let usable: Vec<_> = cands.iter().filter(|c| c.usable).cloned().collect();
-    let pool = if usable.is_empty() { &cands } else { &usable };
-    crate::rotation::preview(api::Provider::Quick, conv, pool, now).or_else(|| pool.first().map(|c| c.id.clone()))
+    if !usable.is_empty() {
+        return usable;
+    }
+    let mut pool = cands.to_vec();
+    pool.sort_by_cached_key(|c| std::cmp::Reverse(standby_key(c, now)));
+    pool
+}
+
+/// How good a login is to start on while none can run now: Quick allowing
+/// it with month units left (2), allowing it at all (1), or blocking it
+/// (0); more of the month left; then whichever lets requests in again
+/// soonest (its session window back, else its month's reset).
+fn standby_key(c: &crate::rotation::Candidate, now: i64) -> (u8, i64, std::cmp::Reverse<i64>) {
+    let (u, _, _) = usage::last_of(&c.id);
+    standby_of(u.as_ref(), now)
+}
+
+fn standby_of(u: Option<&usage::Usage>, now: i64) -> (u8, i64, std::cmp::Reverse<i64>) {
+    use std::cmp::Reverse;
+    let Some(u) = u else { return (0, 0, Reverse(i64::MAX)) };
+    // A month whose reset has passed is unused again.
+    let reset = u.month_resets_at.filter(|&r| r > now);
+    let month = if u.month_resets_at.is_some() && reset.is_none() { 0.0 } else { u.month_percent };
+    let month_left = (100.0 - month).clamp(0.0, 100.0);
+    let tier = if !u.allowed() { 0 } else if month_left > 0.0 { 2 } else { 1 };
+    let back = u.session_resumes_at.filter(|&r| r > now).or(reset).unwrap_or(i64::MAX);
+    (tier, (month_left * 100.0).round() as i64, Reverse(back))
 }
 
 /// How login `id` is named to the user: its email, else its label.
@@ -1580,12 +1616,11 @@ pub(crate) fn login_for(conv: &str) -> Option<(String, bool)> {
         // Its thread lives on its login: it moves only when that one can't run.
         Some(c) if c.usable || !cands.iter().any(|c| c.usable) => c.id.clone(),
         _ => {
-            let usable: Vec<_> = cands.iter().filter(|c| c.usable).cloned().collect();
-            let pool = if usable.is_empty() { &cands } else { &usable };
+            let pool = pick_pool(&cands, now);
             if conv.is_empty() {
                 pool[0].id.clone()
             } else {
-                crate::rotation::pick(api::Provider::Quick, conv, pool, now, false)
+                crate::rotation::pick(api::Provider::Quick, conv, &pool, now, false)
                     .unwrap_or_else(|| pool[0].id.clone())
             }
         }
@@ -3523,6 +3558,39 @@ impl Turn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With no Quick login able to run now, a new conversation still starts
+    /// on one with month units left rather than the first login (which may
+    /// be at its month's limit), and the one whose session comes back
+    /// soonest among equals; a login Quick blocks comes only after those.
+    #[test]
+    fn a_standby_login_prefers_month_units_left_and_earlier_reset() {
+        let now = 1_000_000;
+        let u = |month: f32, session_back: Option<i64>, entitlement: &str| usage::Usage {
+            month_percent: month,
+            session_resumes_at: session_back,
+            entitlement: entitlement.into(),
+            month_resets_at: Some(now + 9_000_000),
+            ..Default::default()
+        };
+        let blocked = u(100.0, None, "BLOCKED_MONTHLY");
+        let cooling = u(64.0, Some(now + 60_000), "ALLOWED");
+        let less_left = u(77.0, Some(now + 60_000), "ALLOWED");
+        let sooner = u(64.0, Some(now + 10_000), "ALLOWED");
+        assert!(standby_of(Some(&cooling), now) > standby_of(Some(&blocked), now));
+        assert!(standby_of(Some(&cooling), now) > standby_of(Some(&less_left), now));
+        assert!(standby_of(Some(&sooner), now) > standby_of(Some(&cooling), now));
+        // Unknown usage ranks below every known one.
+        assert!(standby_of(Some(&blocked), now) > standby_of(None, now));
+        // The month's reset has passed: unused again.
+        let reset = usage::Usage {
+            month_percent: 100.0,
+            month_resets_at: Some(now - 1),
+            entitlement: "ALLOWED".into(),
+            ..Default::default()
+        };
+        assert_eq!(standby_of(Some(&reset), now).0, 2);
+    }
 
     /// The conversation's files have each of Oak's calls once: not also the
     /// snippet it ran from, nor that snippet's result.

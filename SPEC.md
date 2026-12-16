@@ -1273,7 +1273,9 @@ reported during a turn gets a handoff instead (below). The turn's login is the t
 its tool threads take with them). Home lists every login, with its month; Quick's provider box
 averages them, and the account box shows the conversation's own; before a conversation has one
 (the new screen), the login its first request would take (`quick::expected_login`, rotation's pick
-without taking a seat).
+without taking a seat). With none able to run now, a new conversation starts on the standby first:
+a login Quick allows with the most of its month's units left (the one whose session window comes
+back soonest between equals); a login Quick blocks (its month used up) only comes after those.
 
 **On a vault.** Connected to one, a sign-in goes to the vault (kind `quick`) with what renews it:
 the client Oak registered and its secret, the Identity Center region or Gateway endpoint and
