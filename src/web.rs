@@ -81,7 +81,7 @@ fn window(text: &str, start: usize) -> String {
 /// items with -, links as "text (url)", table cells split by |; scripts,
 /// styles and the rest of the markup left out.
 pub fn page_text(html: &str, base: &str) -> String {
-    let mut r = Reader { base, out: String::new(), title: String::new(), skip: None, in_title: false, pre: 0, links: vec![] };
+    let mut r = Reader { base, out: String::new(), title: String::new(), skip: None, in_title: false, pre: 0, content: 0, links: vec![] };
     let mut rest = html;
     while !rest.is_empty() {
         let Some(lt) = rest.find('<') else {
@@ -109,11 +109,15 @@ struct Reader<'a> {
     base: &'a str,
     out: String,
     title: String,
-    /// Inside <script> and the like: its name.
-    skip: Option<String>,
+    /// Inside <script>, <nav> and the like: its name and how many of it
+    /// are open (so a <div> inside a skipped <div> ends only its own).
+    skip: Option<(String, u32)>,
     in_title: bool,
     /// How many <pre>s (or <textarea>s) it is inside.
     pre: u32,
+    /// How many <article>s or <main>s it is inside: a <header> there is the
+    /// article's own (its title), not the site's navigation.
+    content: u32,
     /// Open links: where to show, and where their text started.
     links: Vec<(Option<String>, usize)>,
 }
@@ -128,16 +132,41 @@ impl Reader<'_> {
     fn tag(&mut self, tag: &str) {
         let closing = tag.starts_with('/');
         let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
-        if let Some(s) = &self.skip {
-            if closing && name == *s {
-                self.skip = None;
+        if let Some((s, depth)) = &mut self.skip {
+            if name == *s && !tag.ends_with('/') && !is_void(&name) {
+                if closing {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        self.skip = None;
+                    }
+                } else {
+                    *depth += 1;
+                }
             }
             return;
         }
+        // Page chrome is left out: navigation, footers, sidebars, the site
+        // header (not an article's or main's own header), hidden elements
+        // and anything marked as navigation or decoration for screen
+        // readers. This is what keeps a model from reading a page's menus
+        // and buttons as if they were its content.
+        let void = is_void(&name) || tag.ends_with('/');
+        let role = attr(tag, "role").map(|r| r.to_ascii_lowercase());
+        let chrome = !closing
+            && !void
+            && (matches!(name.as_str(), "script" | "style" | "noscript" | "svg" | "template" | "iframe" | "canvas" | "object" | "nav" | "footer" | "aside")
+                || role.as_deref().is_some_and(|r| matches!(r, "navigation" | "banner" | "contentinfo" | "complementary" | "search" | "menu" | "menubar" | "toolbar"))
+                || has_attr(tag, "hidden")
+                || attr(tag, "aria-hidden").is_some_and(|v| v.eq_ignore_ascii_case("true"))
+                || (name == "header" && self.content == 0));
+        if chrome {
+            self.skip = Some((name, 1));
+            return;
+        }
+        if (name == "article" || name == "main") && !void {
+            self.content = if closing { self.content.saturating_sub(1) } else { self.content + 1 };
+        }
         match name.as_str() {
-            "script" | "style" | "noscript" | "svg" | "template" | "iframe" | "canvas" | "object" if !closing && !tag.ends_with('/') => {
-                self.skip = Some(name)
-            }
             "title" => self.in_title = !closing,
             "pre" | "textarea" => {
                 self.pre = if closing { self.pre.saturating_sub(1) } else { self.pre + 1 };
@@ -262,6 +291,28 @@ fn newline(out: &mut String, n: usize) {
     }
 }
 
+/// Tags that never have a closing tag.
+fn is_void(name: &str) -> bool {
+    matches!(name, "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "param" | "source" | "track" | "wbr")
+}
+
+/// Whether a tag has the bare attribute `name` (`hidden`).
+fn has_attr(tag: &str, name: &str) -> bool {
+    let lower = tag.to_ascii_lowercase();
+    let name = name.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find(&name) {
+        let at = from + i;
+        from = at + name.len();
+        let before = lower[..at].chars().last().is_some_and(char::is_whitespace);
+        let after = lower[from..].chars().next();
+        if before && after.is_none_or(|c| c.is_whitespace() || c == '=' || c == '>' || c == '/') {
+            return true;
+        }
+    }
+    false
+}
+
 fn attr(tag: &str, name: &str) -> Option<String> {
     let lower = tag.to_ascii_lowercase();
     let mut from = 0;
@@ -307,7 +358,7 @@ fn link(href: &str, base: &str) -> Option<String> {
 }
 
 /// Decodes HTML character references.
-fn decode(s: &str) -> String {
+pub(crate) fn decode(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
     }
@@ -497,18 +548,20 @@ mod tests {
     fn html_to_text() {
         let html = r##"<!DOCTYPE html><html><head><title>Oak &amp; Co</title><style>p{color:red}</style>
             <script>var x = "<p>not text</p>";</script></head><body>
-            <nav><a href="/">Home</a> <a href="docs/intro.html">Docs</a> <a href="#top">Top</a></nav>
-            <h1>Hello,   world</h1><p>Some <b>bold</b> text&nbsp;and a <a href='https://x.org/a?b=1'>link</a>.</p>
+            <header><h1>Site</h1><nav><a href="/">Home</a> <a href="docs/intro.html">Docs</a> <a href="#top">Top</a></nav></header>
+            <main><article><header><h1>Hello,   world</h1></header>
+            <p>Some <b>bold</b> text&nbsp;and a <a href='https://x.org/a?b=1'>link</a>.</p>
             <!-- a comment <p>hidden</p> -->
             <ul><li>one</li><li>two &#8212; &#x41;</li></ul>
             <table><tr><th>k</th><th>v</th></tr><tr><td>a</td><td>1</td></tr></table>
             <pre>  keep
     this</pre><img src=x.png alt="A tree"><svg><text>drawn</text></svg><noscript>Enable JS</noscript>
-            <p>5 &lt; 6 &unknown; AT&T</p></body></html>"##;
+            <aside>Side note</aside><div hidden>Hidden thing</div><div aria-hidden="true">Decorative</div>
+            <p>5 &lt; 6 &unknown; AT&T</p></article></main>
+            <footer>Page footer</footer></body></html>"##;
         let t = page_text(html, "https://oak.dev/guide/start.html?x=1");
         println!("{t}");
         assert!(t.starts_with("Title: Oak & Co\n\n"));
-        assert!(t.contains("Home (https://oak.dev/) Docs (https://oak.dev/guide/docs/intro.html) Top\n"));
         assert!(t.contains("\n# Hello, world\n"));
         assert!(t.contains("Some bold text and a link (https://x.org/a?b=1)."));
         assert!(t.contains("- one\n- two — A"));
@@ -516,8 +569,24 @@ mod tests {
         assert!(t.contains("  keep\n    this"));
         assert!(t.contains("[image: A tree]"));
         assert!(t.contains("5 < 6 &unknown; AT&T"));
-        for gone in ["color:red", "not text", "hidden", "drawn", "Enable JS", "<"] {
+        for gone in [
+            "color:red", "not text", "hidden", "drawn", "Enable JS", "<", "Site", "Home (https://oak.dev/)", "Docs (", "Top", "Side note", "Hidden thing",
+            "Decorative", "Page footer",
+        ] {
             assert!(!t.replace("5 < 6", "").contains(gone), "{gone:?} left in");
+        }
+    }
+
+    /// Real pages, for checking that their menus and buttons stay out:
+    /// `cargo test live_page_text -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_page_text() {
+        let client = crate::api::client_builder().timeout(Duration::from_secs(30)).user_agent(AGENT).build().unwrap();
+        for url in ["https://github.com/seanmonstar/reqwest", "https://doc.rust-lang.org/std/vec/struct.Vec.html"] {
+            let html = client.get(url).header("Accept-Language", "en-US,en;q=0.9").send().unwrap().text().unwrap();
+            let text = page_text(&html, url);
+            println!("===== {url} ===== {} chars\n{}\n", text.chars().count(), text.chars().take(4500).collect::<String>());
         }
     }
 }

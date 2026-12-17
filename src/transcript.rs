@@ -204,7 +204,13 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
             if input["images"] == true {
                 format!("images: {about}")
             } else {
-                about
+                let provider = input["provider"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_else(|| "meta-search".to_string());
+                format!("{provider}: {about}")
             }
         }
         "TASK_GET_NEW_OUTPUT" | "TASK_DELETE" => format!("task {}", input["id"]),

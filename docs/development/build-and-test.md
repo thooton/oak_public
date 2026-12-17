@@ -122,7 +122,8 @@ These use real services or the desktop and are ignored by default:
 - `live_rolling`, `live_images`, `live_agents`, `live_rewrite` and `live_cloud_list` (read only) run against signed-in Claude, OpenRouter and cloud accounts.
 - `live_openrouter` needs `OAK_DIR` pointing at a scratch folder with a copy of `openrouter.json`; `OAK_TEST_MODELS` selects models, `OAK_TEST_RUNS` sets runs per model (default 3), and `OAK_TEST_DUMP` writes request dumps.
 - `live_freebuff` uses `OAK_TEST_PROMPT` and `OAK_TEST_FOLDER`.
-- `live_search` exercises each configured search provider. `OAK_SEARCH_PROVIDER` (`google`, `serper` or another provider name) puts that provider first in the search order.
+- `live_search` exercises Bing, DuckDuckGo, Parallel, Brave and meta-search for real.
+- `live_page_text` fetches GitHub and docs.rs pages for real and prints their cleaned text.
 - `live_images_search` uses `OAK_TEST_QUERY`.
 - `live_hidden_desktop` (Windows, after `cargo build`) opens Oak on a hidden desktop.
 - `closes_tk_apps_and_cmd_wrappers` (Windows, after `cargo build`, Python with Tk required) checks literal argument passing, quoted `cmd.exe /c` assignments, normal close and the five-second forced-close fallback. `OAK_TEST_PYTHON` overrides the Python path; `OAK_WINDOW_TEST_DIR` sets fixture and log folders.
@@ -191,7 +192,6 @@ Runtime and test variables in the binary:
 | `OAK_BROWSER` | Browser executable used by the BROWSER kit and browser helpers. |
 | `OAK_BLENDER` | Blender executable used by the BLENDER kit. |
 | `OAK_NODE` | Node.js executable used by Code Mode. |
-| `OAK_SEARCH_PROVIDER` | Search provider placed first in the SEARCH provider order (`serper` maps to Google). |
 | `OAK_API_BASE` | Base URL for Claude API requests; used by benchmarks, capture tests and fakes. |
 | `OAK_BENCH_LOG` | File receiving benchmark timeline JSON lines. |
 | `OAK_SHARED_CLIENT` | `0` disables the shared HTTP client. |
