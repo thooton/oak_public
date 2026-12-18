@@ -1,7 +1,7 @@
 //! User-owned prompt presets and the tool picker shared by New and conversation info.
 
 use super::*;
-use crate::agent::prompt::CustomPrompt;
+use crate::agent::prompt::{self, CustomPrompt};
 
 pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
     let editor = ui.scope_id().with("custom-prompt-editor");
@@ -64,15 +64,38 @@ pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
         let modal = egui::Modal::new(editor)
             .frame(egui::Frame::new().fill(t.panel).stroke(egui::Stroke::new(1.0, t.line)).inner_margin(egui::Margin::same(18)))
             .show(ui.ctx(), |ui| {
-                let width = (ui.ctx().content_rect().width() - 80.0).clamp(200.0, 580.0);
+                let screen = ui.ctx().content_rect();
+                let width = (screen.width() - 80.0).clamp(320.0, 940.0);
+                let body_h = (screen.height() - 270.0).clamp(140.0, 560.0);
+                let gap = 14.0;
+                let side_w = 250.0;
+                let side_by_side = width >= 620.0;
+                let edit_w = if side_by_side { width - side_w - gap } else { width };
+                let text_id = editor.with("text");
                 ui.set_width(width);
                 ui.heading(if creating { "Add system prompt" } else { "Edit system prompt" });
                 ui.add_space(8.0);
                 crate::text_menu::add(ui, TextEdit::singleline(&mut draft.name).hint_text("Prompt name").desired_width(width).char_limit(64));
                 ui.add_space(6.0);
-                ScrollArea::vertical().max_height((ui.ctx().content_rect().height() * 0.46).clamp(80.0, 360.0)).show(ui, |ui| {
-                    crate::text_menu::add(ui, TextEdit::multiline(&mut draft.text).hint_text("System prompt text").desired_width(width).desired_rows(9));
-                });
+                if side_by_side {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let mut cursor = None;
+                        ui.allocate_ui_with_layout(vec2(edit_w, body_h), Layout::top_down(Align::Min), |ui| {
+                            ui.set_width(edit_w);
+                            cursor = prompt_editor(ui, t, &mut draft.text, edit_w, body_h, text_id);
+                        });
+                        ui.allocate_ui_with_layout(vec2(side_w, body_h), Layout::top_down(Align::Min), |ui| {
+                            ui.set_width(side_w);
+                            prompt_variables(ui, t, &mut draft.text, side_w, body_h, cursor, text_id);
+                        });
+                    });
+                } else {
+                    let cursor = prompt_editor(ui, t, &mut draft.text, edit_w, body_h, text_id);
+                    ui.add_space(8.0);
+                    prompt_variables(ui, t, &mut draft.text, edit_w, body_h.min(230.0), cursor, text_id);
+                }
+                ui.add_space(4.0);
                 ui.label(RichText::new("Oak adds its shared instructions. Editing a preset only affects new conversations.").small().color(t.ink3));
                 ui.add_space(8.0);
                 let valid = !draft.name.trim().is_empty() && !draft.text.trim().is_empty();
@@ -104,6 +127,293 @@ pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
     }
     if changed {
         store::save_settings(settings);
+    }
+}
+
+/// How a piece of the prompt editor's text is styled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PromptPart {
+    Plain,
+    Comment,
+    Variable,
+    Block,
+    Unknown,
+}
+
+/// Splits a prompt into plain text, `<!-- comments -->`, `{{variables}}`,
+/// `{{#blocks}}`/`{{/blocks}}` and unknown `{{...}}` tokens.
+fn scan_prompt(text: &str) -> Vec<(std::ops::Range<usize>, PromptPart)> {
+    let mut parts = vec![];
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        let next = [rest.find("{{").map(|i| (i, true)), rest.find("<!--").map(|i| (i, false))]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(i, _)| *i);
+        let Some((rel, token)) = next else {
+            parts.push((at..text.len(), PromptPart::Plain));
+            break;
+        };
+        if rel > 0 {
+            parts.push((at..at + rel, PromptPart::Plain));
+        }
+        let start = at + rel;
+        if token {
+            let (end, kind) = match text[start + 2..].find("}}") {
+                Some(j) => {
+                    let inner = &text[start + 2..start + 2 + j];
+                    let kind = if let Some(name) = inner.strip_prefix('#').or_else(|| inner.strip_prefix('/')) {
+                        if prompt::is_block(name) { PromptPart::Block } else { PromptPart::Unknown }
+                    } else if prompt::is_variable(inner) {
+                        PromptPart::Variable
+                    } else {
+                        PromptPart::Unknown
+                    };
+                    (start + 2 + j + 2, kind)
+                }
+                None => (start + 2, PromptPart::Unknown),
+            };
+            parts.push((start..end, kind));
+            at = end;
+        } else {
+            let end = text[start + 4..].find("-->").map_or(text.len(), |j| start + 4 + j + 3);
+            parts.push((start..end, PromptPart::Comment));
+            at = end;
+        }
+    }
+    parts
+}
+
+fn push_prompt_section(job: &mut egui::text::LayoutJob, text: &str, font: &FontId, color: Color32, background: Color32, line_height: f32) {
+    if text.is_empty() {
+        return;
+    }
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat { font_id: font.clone(), color, background, line_height: Some(line_height), ..Default::default() },
+    );
+}
+
+fn prompt_job(text: &str, font: FontId, color: Color32, t: &Theme, edge: Color32, line_height: f32, wrap_width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    job.keep_trailing_whitespace = true;
+    let pal = crate::highlight::Palette::for_theme(t);
+    for (range, kind) in scan_prompt(text) {
+        let slice = &text[range];
+        let (color, background) = match kind {
+            PromptPart::Plain => (color, Color32::TRANSPARENT),
+            PromptPart::Comment => (t.ink3, Color32::TRANSPARENT),
+            PromptPart::Variable => (t.accent, crate::theme::mix(edge, t.accent, 0.16)),
+            PromptPart::Block => (pal.typ, crate::theme::mix(edge, pal.typ, 0.16)),
+            PromptPart::Unknown => (t.error, crate::theme::mix(edge, t.error, 0.16)),
+        };
+        push_prompt_section(&mut job, slice, &font, color, background, line_height);
+    }
+    job
+}
+
+/// Draws a box around each variable, block and unknown token in the editor.
+fn paint_prompt_boxes(ui: &Ui, out: &egui::text_edit::TextEditOutput, t: &Theme) {
+    let text = out.galley.text();
+    let tokens: Vec<(usize, usize, PromptPart)> = scan_prompt(text)
+        .into_iter()
+        .filter(|(_, kind)| matches!(kind, PromptPart::Variable | PromptPart::Block | PromptPart::Unknown))
+        .map(|(range, kind)| (text[..range.start].chars().count(), text[..range.end].chars().count(), kind))
+        .collect();
+    if tokens.is_empty() {
+        return;
+    }
+    let pal = crate::highlight::Palette::for_theme(t);
+    let painter = ui.painter().with_clip_rect(out.text_clip_rect);
+    let mut rows = vec![];
+    let mut start = 0;
+    for placed in &out.galley.rows {
+        let n = placed.glyphs.len();
+        rows.push((placed, start, start + n));
+        start += n + usize::from(placed.ends_with_newline);
+    }
+    for (from, to, kind) in tokens {
+        let color = match kind {
+            PromptPart::Variable => t.accent,
+            PromptPart::Block => pal.typ,
+            _ => t.error,
+        };
+        for &(placed, row_start, row_end) in &rows {
+            let (a, b) = (from.max(row_start), to.min(row_end));
+            if a >= b {
+                continue;
+            }
+            let g0 = &placed.glyphs[a - row_start];
+            let g1 = &placed.glyphs[b - row_start - 1];
+            let row = placed.rect();
+            let x0 = out.galley_pos.x + placed.pos.x + g0.pos.x;
+            let x1 = out.galley_pos.x + placed.pos.x + g1.pos.x + g1.advance_width;
+            let y0 = out.galley_pos.y + row.top();
+            let y1 = out.galley_pos.y + row.bottom();
+            let rect = egui::Rect::from_min_max(egui::pos2(x0 - 2.0, y0 + 1.5), egui::pos2(x1 + 2.0, y1 - 1.5));
+            painter.rect_stroke(rect, crate::gravity::radius(t, 4.0), Stroke::new(1.0, color), egui::StrokeKind::Inside);
+        }
+    }
+}
+
+fn prompt_editor(ui: &mut Ui, t: &Theme, text: &mut String, width: f32, height: f32, id: Id) -> Option<egui::text::CCursorRange> {
+    let font_id = egui::TextStyle::Body.resolve(ui.style());
+    let color = ui.visuals().text_color();
+    let edge = ui.visuals().extreme_bg_color;
+    let line_height = ui.fonts_mut(|f| f.row_height(&font_id)) + ui.spacing().extra_text_line_spacing;
+    let rows = ((height - 12.0) / line_height).floor().max(4.0) as usize;
+    // Read the cursor before the click on a list item makes egui surrender
+    // the editor's focus this frame.
+    let cursor = if ui.memory(|m| m.has_focus(id)) {
+        TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range())
+    } else {
+        None
+    };
+    ScrollArea::vertical()
+        .id_salt("prompt-editor-scroll")
+        .max_height(height)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let mut cached: Option<(String, f32, Arc<egui::Galley>)> = None;
+            let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+                let source = buf.as_str();
+                if let Some((cached_text, cached_width, galley)) = &cached
+                    && cached_text == source
+                    && *cached_width == wrap_width
+                {
+                    return galley.clone();
+                }
+                let job = prompt_job(source, font_id.clone(), color, t, edge, line_height, wrap_width);
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                cached = Some((source.to_owned(), wrap_width, galley.clone()));
+                galley
+            };
+            let out = crate::text_menu::show(
+                ui,
+                TextEdit::multiline(text)
+                    .id(id)
+                    .hint_text("System prompt text")
+                    .desired_width(width)
+                    .desired_rows(rows)
+                    .min_size(vec2(width, height))
+                    .layouter(&mut layouter),
+                false,
+            );
+            paint_prompt_boxes(ui, &out, t);
+        });
+    cursor
+}
+
+fn insert_at_cursor(ui: &Ui, text: &mut String, id: Id, cursor: egui::text::CCursorRange, inserted: &str, caret_back: usize) {
+    let [a, b] = cursor.sorted_cursors();
+    let (mut pos, new_text) = crate::widgets::insert_text(text, Some((a.index.0, b.index.0)), inserted, false);
+    pos = pos.saturating_sub(caret_back);
+    *text = new_text;
+    let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(pos))));
+    state.store(ui.ctx(), id);
+    ui.memory_mut(|m| m.request_focus(id));
+}
+
+fn check_mark(ui: &mut Ui, present: bool, color: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+    if present {
+        let pts = vec![
+            egui::pos2(rect.left() + 2.0, rect.center().y),
+            egui::pos2(rect.left() + 5.5, rect.bottom() - 3.0),
+            egui::pos2(rect.right() - 1.5, rect.top() + 2.5),
+        ];
+        ui.painter().add(egui::Shape::line(pts, Stroke::new(1.8, color)));
+    }
+    resp
+}
+
+fn prompt_variable_row(ui: &mut Ui, t: &Theme, token: &str, about: &str, present: bool, color: Color32, can_insert: bool) -> bool {
+    let row = ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        check_mark(ui, present, color);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let ink = if present { color } else { t.ink3 };
+            ui.label(RichText::new(token).font(FontId::monospace(11.5)).color(ink));
+            ui.label(RichText::new(about).small().color(if present { t.ink3 } else { t.ink4 }));
+        });
+    });
+    let rect = row.response.rect;
+    let resp = ui.interact(rect, ui.make_persistent_id(("prompt-insert", token)), Sense::click());
+    let tip = if can_insert { "Click to insert at the cursor" } else { "Put the cursor in the prompt, then click to insert" };
+    let resp = if can_insert { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }.on_hover_text(tip);
+    let clicked = resp.clicked();
+    ui.add_space(5.0);
+    clicked && can_insert
+}
+
+fn prompt_variables(
+    ui: &mut Ui,
+    t: &Theme,
+    text: &mut String,
+    width: f32,
+    height: f32,
+    cursor: Option<egui::text::CCursorRange>,
+    editor_id: Id,
+) {
+    let parts = scan_prompt(text);
+    let on = |token: &str| {
+        parts.iter().any(|(range, kind)| matches!(kind, PromptPart::Variable | PromptPart::Block) && &text[range.clone()] == token)
+    };
+    let var_present: Vec<bool> = prompt::VARIABLES.iter().map(|(name, _)| on(&format!("{{{{{name}}}}}"))).collect();
+    let block_present: Vec<bool> = prompt::BLOCKS.iter().map(|(name, _)| on(&format!("{{{{#{name}}}}}"))).collect();
+    let pal = crate::highlight::Palette::for_theme(t);
+    let mut insert: Option<String> = None;
+    egui::Frame::new()
+        .fill(t.panel2)
+        .stroke(Stroke::new(1.0, t.line))
+        .corner_radius(crate::gravity::radius(t, 8.0))
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width((width - 20.0).max(100.0));
+            ScrollArea::vertical()
+                .id_salt("prompt-variables-scroll")
+                .max_height((height - 20.0).max(60.0))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.label(RichText::new("Click to insert at the cursor.").small().color(t.ink3));
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Variables").small().strong().color(t.ink2));
+                    ui.add_space(2.0);
+                    for (i, (name, about)) in prompt::VARIABLES.iter().enumerate() {
+                        let token = format!("{{{{{name}}}}}");
+                        if prompt_variable_row(ui, t, &token, about, var_present[i], t.accent, cursor.is_some()) {
+                            insert = Some(token);
+                        }
+                    }
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Blocks").small().strong().color(t.ink2));
+                    ui.add_space(2.0);
+                    for (i, (name, about)) in prompt::BLOCKS.iter().enumerate() {
+                        let open = format!("{{{{#{name}}}}}");
+                        let close = format!("{{{{/{name}}}}}");
+                        let shown = format!("{open} … {close}");
+                        if prompt_variable_row(ui, t, &shown, about, block_present[i], pal.typ, cursor.is_some()) {
+                            insert = Some(format!("{open}{close}"));
+                        }
+                    }
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("<!-- comments --> are dropped.").small().color(t.ink3));
+                });
+        });
+    if let (Some(inserted), Some(cursor)) = (insert, cursor) {
+        // For a block, put the cursor inside: after {{#name}} and before {{/name}}.
+        let caret_back = if inserted.starts_with("{{#") {
+            inserted.rfind("{{/").map_or(0, |i| inserted[i..].chars().count())
+        } else {
+            0
+        };
+        insert_at_cursor(ui, text, editor_id, cursor, &inserted, caret_back);
     }
 }
 
@@ -239,4 +549,60 @@ pub(crate) fn allowed_tools(
         false
     };
     ToolsResponse { changed, opened }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_hover_test::{click, painted, rect_of, run_frame, test_ctx};
+
+    /// A click inserted from the variable list goes at the editor's cursor.
+    #[test]
+    fn clicking_a_variable_inserts_it_at_the_cursor() {
+        let (ctx, t) = test_ctx(true, true);
+        let id = Id::unique("prompt-editor-test");
+        let mut text = String::from("Hello {{folder}}");
+        let mut time = 0.0;
+        let size = vec2(900.0, 600.0);
+        let mut frame = |text: &mut String, events: Vec<egui::Event>| {
+            let t = &t;
+            run_frame(&ctx, size, &mut time, 1.0 / 60.0, events, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    let mut cursor = None;
+                    ui.allocate_ui_with_layout(vec2(500.0, 500.0), Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(500.0);
+                        cursor = prompt_editor(ui, t, text, 500.0, 500.0, id);
+                    });
+                    ui.allocate_ui_with_layout(vec2(250.0, 500.0), Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(250.0);
+                        prompt_variables(ui, t, text, 250.0, 500.0, cursor, id);
+                    });
+                });
+            })
+        };
+        let out = frame(&mut text, vec![]);
+        let at = rect_of(&painted(&out), "Hello {{folder}}").center();
+        for e in click(at, egui::PointerButton::Primary) {
+            frame(&mut text, vec![e]);
+        }
+        let out = frame(&mut text, vec![]);
+        let scratch = rect_of(&painted(&out), "{{scratch}}").center();
+        for e in click(scratch, egui::PointerButton::Primary) {
+            frame(&mut text, vec![e]);
+        }
+        let out = frame(&mut text, vec![]);
+        assert!(text.contains("{{scratch}}"), "{text:?}");
+        assert!(painted(&out).iter().any(|(s, _)| s.contains("{{scratch}}")), "the inserted placeholder is drawn");
+        assert!(ctx.memory(|m| m.has_focus(id)), "the editor keeps the cursor after inserting");
+        let block = rect_of(&painted(&out), "{{#windows}} … {{/windows}}").center();
+        for e in click(block, egui::PointerButton::Primary) {
+            frame(&mut text, vec![e]);
+        }
+        frame(&mut text, vec![]);
+        assert!(text.contains("{{#windows}}{{/windows}}"), "{text:?}");
+        let at = TextEdit::load_state(&ctx, id).and_then(|s| s.cursor.char_range()).unwrap().primary.index.0;
+        let open = text.find("{{#windows}}").unwrap() + "{{#windows}}".len();
+        assert_eq!(at, text[..open].chars().count(), "the cursor is inside the block");
+    }
 }

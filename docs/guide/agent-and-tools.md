@@ -9,7 +9,7 @@ A conversation's system prompt has two parts: a role that says who the model is 
 - `Normal` and `Normal codex` are built-in, read-only presets offered under System prompt on New > Local folder and in Code Mode. They are defined in `prompts/normal.md` and `prompts/normal-codex.md`.
 - `Super agent` is the built-in role for the New screen's Super agent choice (`prompts/super.md`). It is not offered in the System prompt picker.
 - Plugins can add roles. A plugin role appears in the picker when its plugin offers it.
-- The `+` beside the picker adds a custom named prompt. Right-click a custom prompt to edit it.
+- The `+` beside the picker adds a custom named prompt. Right-click a custom prompt to edit it. The editor lists every variable and conditional block the prompt can use beside the text: those in the prompt have a check mark, the others are grey, a box is drawn around each placeholder in the editor, and clicking one inserts it at the cursor in the prompt.
 
 The New screen saves the chosen preset in Settings, and each new conversation keeps its own copy of the role. Oak fills `{{folder}}`, `{{scratch}}`, `{{date}}`, `{{os}}`, `{{model}}`, `{{agent}}` and `{{notes_limit}}` when it renders the prompt. Conditional blocks such as `{{#windows}}` and `{{#unix}}`, `{{#main}}` and `{{#agent}}`, `{{#full}}` and `{{#local}}`, and the kit blocks are kept only where they apply. HTML comments in prompts are dropped. Changing the prompt starts a new prompt cache, so the next request costs more.
 

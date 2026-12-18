@@ -33,6 +33,47 @@ pub struct CustomPrompt {
     pub text: String,
 }
 
+/// The placeholders (`{{name}}`) a prompt can use, with what Oak fills in,
+/// listed in the custom prompt editor.
+pub(crate) const VARIABLES: &[(&str, &str)] = &[
+    ("folder", "The conversation's working folder"),
+    ("scratch", "The session's scratchpad folder"),
+    ("date", "Today's date (UTC)"),
+    ("model", "The model's name"),
+    ("os", "The operating system: Windows, Linux, ..."),
+    ("agent", "The subagent's name (empty in the main session)"),
+    ("notes_limit", "The notes' limit, in tokens"),
+    ("tools", "Where Oak's shared tool instructions go"),
+];
+
+/// The conditional blocks (`{{#name}}...{{/name}}`) a prompt can use, with
+/// when Oak keeps them.
+pub(crate) const BLOCKS: &[(&str, &str)] = &[
+    ("windows", "Kept on Windows"),
+    ("unix", "Kept on Linux and other Unixes"),
+    ("main", "Kept in conversations the user started"),
+    ("agent", "Kept in subagents"),
+    ("full", "Kept for every model but one on the user's own server"),
+    ("local", "Kept for a model on the user's own server"),
+    ("goal", "Kept while the conversation has a goal"),
+    ("window", "Kept once the WINDOW kit is loaded"),
+    ("monitor", "Kept once the MONITOR kit is loaded"),
+    ("agents", "Kept once the AGENT kit is loaded"),
+    ("swarm", "Kept in swarms"),
+    ("member", "Kept for swarm members"),
+    ("solo", "Kept outside a swarm"),
+];
+
+/// Whether `name` is one of `VARIABLES`.
+pub(crate) fn is_variable(name: &str) -> bool {
+    VARIABLES.iter().any(|(n, _)| *n == name)
+}
+
+/// Whether `name` is one of `BLOCKS`.
+pub(crate) fn is_block(name: &str) -> bool {
+    BLOCKS.iter().any(|(n, _)| *n == name)
+}
+
 /// A super agent's role (prompts/super.md): a conversation in a folder
 /// that gives the work to subagents there (the New screen's Super agent,
 /// `new_screen::SUPER_KIND`). Not offered as a System prompt.
