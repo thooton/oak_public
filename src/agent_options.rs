@@ -196,7 +196,7 @@ fn push_prompt_section(job: &mut egui::text::LayoutJob, text: &str, font: &FontI
     );
 }
 
-fn prompt_job(text: &str, font: FontId, color: Color32, t: &Theme, edge: Color32, line_height: f32, wrap_width: f32) -> egui::text::LayoutJob {
+fn prompt_job(text: &str, font: FontId, color: Color32, t: &Theme, line_height: f32, wrap_width: f32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = wrap_width;
     job.keep_trailing_whitespace = true;
@@ -206,63 +206,18 @@ fn prompt_job(text: &str, font: FontId, color: Color32, t: &Theme, edge: Color32
         let (color, background) = match kind {
             PromptPart::Plain => (color, Color32::TRANSPARENT),
             PromptPart::Comment => (t.ink3, Color32::TRANSPARENT),
-            PromptPart::Variable => (t.accent, crate::theme::mix(edge, t.accent, 0.16)),
-            PromptPart::Block => (pal.typ, crate::theme::mix(edge, pal.typ, 0.16)),
-            PromptPart::Unknown => (t.error, crate::theme::mix(edge, t.error, 0.16)),
+            PromptPart::Variable => (Color32::BLACK, t.accent),
+            PromptPart::Block => (Color32::BLACK, pal.typ),
+            PromptPart::Unknown => (Color32::BLACK, t.error),
         };
         push_prompt_section(&mut job, slice, &font, color, background, line_height);
     }
     job
 }
 
-/// Draws a box around each variable, block and unknown token in the editor.
-fn paint_prompt_boxes(ui: &Ui, out: &egui::text_edit::TextEditOutput, t: &Theme) {
-    let text = out.galley.text();
-    let tokens: Vec<(usize, usize, PromptPart)> = scan_prompt(text)
-        .into_iter()
-        .filter(|(_, kind)| matches!(kind, PromptPart::Variable | PromptPart::Block | PromptPart::Unknown))
-        .map(|(range, kind)| (text[..range.start].chars().count(), text[..range.end].chars().count(), kind))
-        .collect();
-    if tokens.is_empty() {
-        return;
-    }
-    let pal = crate::highlight::Palette::for_theme(t);
-    let painter = ui.painter().with_clip_rect(out.text_clip_rect);
-    let mut rows = vec![];
-    let mut start = 0;
-    for placed in &out.galley.rows {
-        let n = placed.glyphs.len();
-        rows.push((placed, start, start + n));
-        start += n + usize::from(placed.ends_with_newline);
-    }
-    for (from, to, kind) in tokens {
-        let color = match kind {
-            PromptPart::Variable => t.accent,
-            PromptPart::Block => pal.typ,
-            _ => t.error,
-        };
-        for &(placed, row_start, row_end) in &rows {
-            let (a, b) = (from.max(row_start), to.min(row_end));
-            if a >= b {
-                continue;
-            }
-            let g0 = &placed.glyphs[a - row_start];
-            let g1 = &placed.glyphs[b - row_start - 1];
-            let row = placed.rect();
-            let x0 = out.galley_pos.x + placed.pos.x + g0.pos.x;
-            let x1 = out.galley_pos.x + placed.pos.x + g1.pos.x + g1.advance_width;
-            let y0 = out.galley_pos.y + row.top();
-            let y1 = out.galley_pos.y + row.bottom();
-            let rect = egui::Rect::from_min_max(egui::pos2(x0 - 2.0, y0 + 1.5), egui::pos2(x1 + 2.0, y1 - 1.5));
-            painter.rect_stroke(rect, crate::gravity::radius(t, 4.0), Stroke::new(1.0, color), egui::StrokeKind::Inside);
-        }
-    }
-}
-
 fn prompt_editor(ui: &mut Ui, t: &Theme, text: &mut String, width: f32, height: f32, id: Id) -> Option<egui::text::CCursorRange> {
     let font_id = egui::TextStyle::Body.resolve(ui.style());
     let color = ui.visuals().text_color();
-    let edge = ui.visuals().extreme_bg_color;
     let line_height = ui.fonts_mut(|f| f.row_height(&font_id)) + ui.spacing().extra_text_line_spacing;
     let rows = ((height - 12.0) / line_height).floor().max(4.0) as usize;
     // Read the cursor before the click on a list item makes egui surrender
@@ -286,12 +241,12 @@ fn prompt_editor(ui: &mut Ui, t: &Theme, text: &mut String, width: f32, height: 
                 {
                     return galley.clone();
                 }
-                let job = prompt_job(source, font_id.clone(), color, t, edge, line_height, wrap_width);
+                let job = prompt_job(source, font_id.clone(), color, t, line_height, wrap_width);
                 let galley = ui.fonts_mut(|f| f.layout_job(job));
                 cached = Some((source.to_owned(), wrap_width, galley.clone()));
                 galley
             };
-            let out = crate::text_menu::show(
+            crate::text_menu::add(
                 ui,
                 TextEdit::multiline(text)
                     .id(id)
@@ -300,9 +255,7 @@ fn prompt_editor(ui: &mut Ui, t: &Theme, text: &mut String, width: f32, height: 
                     .desired_rows(rows)
                     .min_size(vec2(width, height))
                     .layouter(&mut layouter),
-                false,
             );
-            paint_prompt_boxes(ui, &out, t);
         });
     cursor
 }
