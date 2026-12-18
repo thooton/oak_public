@@ -425,7 +425,7 @@ mod tests {
             notes: vec![store::Note { id: 7, text: "Keep this context".into(), rewrite: None }],
             next_note_id: 8,
             rolling: rolling::State { summary: Some(rolling::Summary { cut: 1, text: "Earlier context".into(), made_at: 123, clear: 1 }), ..Default::default() },
-            prefix: prefix::State { kits: vec!["AGENT".into()], ..Default::default() },
+            prefix: prefix::State { kits: vec!["AGENT".into()], ..Default::default() }.into(),
             heartbeats: vec![store::Heartbeat { id: 1, message: "Continue".into(), every_min: 1, next_at: 0 }],
             agents: vec![store::AgentRef { id: 1, conv: "source-agent".into(), name: "Worker".into() }],
             goal: "Keep working".into(),

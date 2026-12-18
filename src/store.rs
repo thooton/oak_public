@@ -6,6 +6,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// Oak's data folder (`%APPDATA%\oak` on Windows, `~/.config/oak` on Linux).
+/// Non-test builds resolve and create it once: it doesn't change while Oak
+/// runs, and `dir()` is called on every load and save.
+#[cfg(not(test))]
+pub fn dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = match std::env::var_os("OAK_DIR") {
+            Some(d) => PathBuf::from(d),
+            None => dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("oak"),
+        };
+        let _ = std::fs::create_dir_all(d.join("conversations"));
+        d
+    })
+    .clone()
+}
+
+/// Under test `OAK_DIR` can be set after the process starts (tests give
+/// themselves a folder), so it is read every time.
+#[cfg(test)]
 pub fn dir() -> PathBuf {
     let d = match std::env::var_os("OAK_DIR") {
         Some(d) => PathBuf::from(d),
@@ -148,7 +170,10 @@ pub fn conversations_dir() -> PathBuf {
         d
     }
     #[cfg(not(test))]
-    dir().join("conversations")
+    {
+        static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| dir().join("conversations")).clone()
+    }
 }
 
 /// A conversation shared by its tab and its worker: a mutex that tells
@@ -377,6 +402,410 @@ impl Default for Messages {
 
 fn lock_disk(d: &std::sync::Mutex<Disk>) -> std::sync::MutexGuard<'_, Disk> {
     d.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where a field not read yet is in the conversation's file.
+struct Deferred {
+    disk: Option<std::sync::Arc<std::sync::Mutex<Disk>>>,
+    /// Its byte range in the file; None when the field is not in the file.
+    range: Option<(u64, u64)>,
+    /// Its top-level key, to find it again if the range is stale.
+    field: &'static str,
+}
+
+/// A conversation field read from its file only when first looked at: the
+/// large parts of a conversation's metadata (`marks`, `earlier`, `prefix`)
+/// that the conversation list never shows and most sessions never open. The
+/// file is the source of truth, as it is for messages: the value is parsed
+/// on first access and kept from then on. `Default` is the empty value.
+pub struct Lazy<T> {
+    value: std::sync::OnceLock<Box<T>>,
+    deferred: std::sync::Mutex<Option<Deferred>>,
+    failed: std::sync::atomic::AtomicBool,
+}
+
+impl<T> Default for Lazy<T> {
+    fn default() -> Self {
+        Lazy {
+            value: Default::default(),
+            deferred: Default::default(),
+            failed: Default::default(),
+        }
+    }
+}
+
+impl<T> Lazy<T> {
+    /// A value already in memory.
+    pub fn loaded(v: T) -> Lazy<T> {
+        let l = Lazy::default();
+        let _ = l.value.set(Box::new(v));
+        l
+    }
+
+    fn with_deferred(range: (u64, u64)) -> Lazy<T> {
+        Lazy {
+            value: Default::default(),
+            deferred: std::sync::Mutex::new(Some(Deferred { disk: None, range: Some(range), field: "" })),
+            failed: Default::default(),
+        }
+    }
+
+    fn deferred_range(&self) -> Option<(u64, u64)> {
+        self.deferred.lock().unwrap().as_ref().and_then(|d| d.range)
+    }
+
+    /// Gives the field its file (and range, when not known yet).
+    fn bind(&self, disk: &std::sync::Arc<std::sync::Mutex<Disk>>, range: Option<(u64, u64)>, field: &'static str) {
+        if self.value.get().is_some() {
+            return;
+        }
+        let mut d = self.deferred.lock().unwrap();
+        match d.as_mut() {
+            Some(d) => {
+                if d.disk.is_none() {
+                    d.disk = Some(disk.clone());
+                }
+                if d.field.is_empty() {
+                    d.field = field;
+                }
+                if d.range.is_none() {
+                    d.range = range;
+                }
+            }
+            // (Not in the index's metadata: read it from the file by name.)
+            None => {
+                if let Some(range) = range {
+                    *d = Some(Deferred { disk: Some(disk.clone()), range: Some(range), field });
+                }
+            }
+        }
+    }
+
+    /// Whether the value is held in memory.
+    #[allow(dead_code)]
+    pub fn is_loaded(&self) -> bool {
+        self.value.get().is_some()
+    }
+}
+
+impl<T: serde::de::DeserializeOwned + Default> Lazy<T> {
+    /// The value from the file. Err only when it should be there and can't
+    /// be read or parsed (kept so that saving doesn't write an empty field).
+    fn load(&self) -> Result<T, String> {
+        let (disk, range, field) = {
+            let d = self.deferred.lock().unwrap();
+            match &*d {
+                None => return Ok(T::default()),
+                Some(d) => (d.disk.clone(), d.range, d.field),
+            }
+        };
+        let Some(disk) = disk else { return Ok(T::default()) };
+        let (path, lost) = {
+            let d = lock_disk(&disk);
+            (d.path.clone(), d.lost)
+        };
+        let Some(path) = path else { return Ok(T::default()) };
+        let range = if lost { None } else { range };
+        if let Some((a, b)) = range
+            && let Some(v) = read_field::<T>(&path, a, b)
+        {
+            return Ok(v);
+        }
+        if !field.is_empty()
+            && let Some(v) = find_field_range(&path, field).and_then(|(a, b)| read_field::<T>(&path, a, b))
+        {
+            return Ok(v);
+        }
+        match range {
+            None if field.is_empty() => Ok(T::default()),
+            _ => Err(format!("couldn't read {field:?} from {}", path.display())),
+        }
+    }
+
+    fn ensure(&self) -> &T {
+        if let Some(v) = self.value.get() {
+            return v;
+        }
+        let v = match self.load() {
+            Ok(v) => v,
+            Err(e) => {
+                self.failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                eprintln!("oak: {e}");
+                T::default()
+            }
+        };
+        let _ = self.value.set(Box::new(v));
+        self.value.get().unwrap()
+    }
+}
+
+/// Parses the JSON of `field` at `a..b` in `path`.
+fn read_field<T: serde::de::DeserializeOwned>(path: &std::path::Path, a: u64, b: u64) -> Option<T> {
+    use std::io::{Read, Seek};
+    if b <= a || b - a > (1 << 31) {
+        return None;
+    }
+    let mut f = std::fs::File::open(path).ok()?;
+    f.seek(std::io::SeekFrom::Start(a)).ok()?;
+    let mut buf = vec![0; (b - a) as usize];
+    f.read_exact(&mut buf).ok()?;
+    serde_json::from_slice(&buf).ok()
+}
+
+impl<T> std::ops::Deref for Lazy<T>
+where
+    T: serde::de::DeserializeOwned + Default,
+{
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.ensure()
+    }
+}
+
+impl<T> std::ops::DerefMut for Lazy<T>
+where
+    T: serde::de::DeserializeOwned + Default,
+{
+    fn deref_mut(&mut self) -> &mut T {
+        let _ = self.ensure();
+        self.value.get_mut().unwrap()
+    }
+}
+
+impl<T: serde::ser::Serialize + serde::de::DeserializeOwned + Default> Serialize for Lazy<T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let v = &**self;
+        if self.failed.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(serde::ser::Error::custom("a field of the conversation couldn't be read from its file"));
+        }
+        v.serialize(s)
+    }
+}
+
+impl<'de, T: serde::de::DeserializeOwned + Default> Deserialize<'de> for Lazy<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if LAZY_READ.with(|f| f.get()) {
+            // Taken from the file's bytes by position, without parsing the value.
+            let raw: &'de serde_json::value::RawValue = serde::Deserialize::deserialize(d)?;
+            let bytes = raw.get().as_bytes();
+            let (base, len) = READING
+                .with(|r| r.get())
+                .ok_or_else(|| serde::de::Error::custom("a conversation field read without its file"))?;
+            let start = (bytes.as_ptr() as usize)
+                .checked_sub(base)
+                .filter(|&s| s + bytes.len() <= len)
+                .ok_or_else(|| serde::de::Error::custom("a conversation field outside its file"))?;
+            Ok(Lazy::with_deferred((start as u64, (start + bytes.len()) as u64)))
+        } else {
+            T::deserialize(d).map(Lazy::loaded)
+        }
+    }
+}
+
+impl<T: Clone + serde::de::DeserializeOwned + Default> Clone for Lazy<T> {
+    fn clone(&self) -> Self {
+        Lazy::loaded((**self).clone())
+    }
+}
+
+impl<T: PartialEq + serde::de::DeserializeOwned + Default> PartialEq for Lazy<T> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl<T: std::fmt::Debug + serde::de::DeserializeOwned + Default> std::fmt::Debug for Lazy<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+impl<T> From<T> for Lazy<T> {
+    fn from(v: T) -> Lazy<T> {
+        Lazy::loaded(v)
+    }
+}
+
+/// The range of the value of top-level `field` in a JSON object.
+fn top_field_range(buf: &[u8], field: &str) -> Option<(usize, usize)> {
+    let ws = |mut i: usize| {
+        while i < buf.len() && buf[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        i
+    };
+    let string = |i: usize| -> Option<usize> {
+        let mut j = i + 1;
+        while j < buf.len() {
+            match buf[j] {
+                b'\\' => j += 2,
+                b'"' => return Some(j + 1),
+                _ => j += 1,
+            }
+        }
+        None
+    };
+    let value = |i: usize| -> Option<usize> {
+        match *buf.get(i)? {
+            b'"' => string(i),
+            b'{' | b'[' => {
+                let mut depth = 0i32;
+                let mut j = i;
+                while j < buf.len() {
+                    match buf[j] {
+                        b'"' => {
+                            j = string(j)?;
+                            continue;
+                        }
+                        b'{' | b'[' => depth += 1,
+                        b'}' | b']' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Some(j + 1);
+                            }
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                None
+            }
+            _ => {
+                let mut j = i;
+                while j < buf.len() && !matches!(buf[j], b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t') {
+                    j += 1;
+                }
+                Some(j)
+            }
+        }
+    };
+    let mut i = ws(0);
+    if buf.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    loop {
+        i = ws(i);
+        if buf.get(i) == Some(&b'}') {
+            return None;
+        }
+        if buf.get(i) != Some(&b'"') {
+            return None;
+        }
+        let ke = string(i)?;
+        let name = &buf[i + 1..ke - 1];
+        i = ws(ke);
+        if buf.get(i) != Some(&b':') {
+            return None;
+        }
+        let vs = ws(i + 1);
+        let ve = value(vs)?;
+        if name == field.as_bytes() {
+            return Some((vs, ve));
+        }
+        i = ws(ve);
+        if buf.get(i) == Some(&b',') {
+            i += 1;
+            continue;
+        }
+        if buf.get(i) == Some(&b'}') {
+            return None;
+        }
+        return None;
+    }
+}
+
+/// Finds `field`'s value range in the file at `path`.
+fn find_field_range(path: &std::path::Path, field: &str) -> Option<(u64, u64)> {
+    let buf = std::fs::read(path).ok()?;
+    let (a, b) = top_field_range(&buf, field)?;
+    Some((a as u64, b as u64))
+}
+
+/// The span to cut out for a top-level field whose value is `a..b`: its key
+/// and value, and the comma beside it.
+fn field_span(buf: &[u8], a: usize, b: usize) -> Option<(usize, usize)> {
+    let ws = |c: u8| c.is_ascii_whitespace();
+    let mut i = a;
+    while i > 0 && ws(buf[i - 1]) {
+        i -= 1;
+    }
+    if i == 0 || buf[i - 1] != b':' {
+        return None;
+    }
+    i -= 1;
+    while i > 0 && ws(buf[i - 1]) {
+        i -= 1;
+    }
+    if i == 0 || buf[i - 1] != b'"' {
+        return None;
+    }
+    // The key's opening quote.
+    let mut j = i - 1;
+    loop {
+        if j == 0 {
+            return None;
+        }
+        j -= 1;
+        if buf[j] == b'"' {
+            let mut k = j;
+            let mut slashes = 0;
+            while k > 0 && buf[k - 1] == b'\\' {
+                slashes += 1;
+                k -= 1;
+            }
+            if slashes % 2 == 0 {
+                break;
+            }
+        }
+    }
+    let mut start = j;
+    let mut end = b;
+    let mut k = end;
+    while k < buf.len() && ws(buf[k]) {
+        k += 1;
+    }
+    if k < buf.len() && buf[k] == b',' {
+        end = k + 1;
+    } else {
+        let mut m = start;
+        while m > 0 && ws(buf[m - 1]) {
+            m -= 1;
+        }
+        if m > 0 && buf[m - 1] == b',' {
+            start = m - 1;
+        }
+    }
+    Some((start, end))
+}
+
+/// `buf[k..]`'s fields at `remove` values taken out (ranges in `buf`).
+fn strip_fields(buf: &[u8], keep: &[(usize, usize)], remove: &[(u64, u64)]) -> Vec<u8> {
+    let mut spans: Vec<(usize, usize)> = remove.iter().filter_map(|&(a, b)| field_span(buf, a as usize, b as usize)).collect();
+    spans.sort();
+    let mut merged: Vec<(usize, usize)> = vec![];
+    for (a, b) in spans {
+        match merged.last_mut() {
+            Some((_, e)) if a <= *e => *e = (*e).max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    let mut out = Vec::with_capacity(keep.iter().map(|&(a, b)| b - a).sum());
+    for &(s, e) in keep {
+        let mut at = s;
+        for &(a, b) in &merged {
+            let (a, b) = (a.max(at).min(e), b.min(e));
+            if a >= b {
+                continue;
+            }
+            out.extend_from_slice(&buf[at..a]);
+            at = b;
+        }
+        if at < e {
+            out.extend_from_slice(&buf[at..e]);
+        }
+    }
+    out
 }
 
 impl Messages {
@@ -851,6 +1280,10 @@ thread_local! {
     /// A conversation file is being read (`read_conversation`): where its
     /// bytes are, so the messages are only located, not parsed.
     static READING: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+    /// A conversation file is being read into a `Conversation`: its `Lazy`
+    /// fields (marks, earlier, prefix) keep their byte ranges instead of
+    /// being parsed.
+    static LAZY_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Serialize for Messages {
@@ -963,7 +1396,7 @@ pub struct Conversation {
     /// mid-conversation system messages that tell what changed since
     /// (Claude: `crate::prefix`).
     #[serde(default, skip_serializing_if = "is_default")]
-    pub prefix: crate::prefix::State,
+    pub prefix: Lazy<crate::prefix::State>,
     /// The session's scratchpad folder under `.oak/tmp` in the working
     /// folder ("temp0", "temp1", ...); empty until it is made.
     #[serde(default)]
@@ -1022,15 +1455,15 @@ pub struct Conversation {
     pub next_meter_id: u64,
     /// Lines in the transcript that are for the user only, never sent.
     #[serde(default)]
-    pub marks: Vec<Mark>,
+    pub marks: Lazy<Vec<Mark>>,
     /// The goal, notes and heartbeats as last put in the system prompt.
     #[serde(default)]
     pub memory: Option<Memory>,
     /// What requests went with before each summary in force acted, the
     /// latest last (`agent::install_summary`): a revert to before a
     /// summary's cut puts back what was sent before it, exactly.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub earlier: Vec<Earlier>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub earlier: Lazy<Vec<Earlier>>,
     /// Stopped by a usage limit: when it resets (ms since 1970).
     #[serde(default)]
     pub limit_wait: Option<i64>,
@@ -1530,6 +1963,32 @@ pub struct Memory {
 }
 
 impl Conversation {
+    /// The lazy fields' names in the file, in the order their ranges are kept.
+    const LAZY_FIELDS: [&'static str; 3] = ["marks", "earlier", "prefix"];
+
+    /// Gives the lazy fields (marks, earlier, prefix) their file's `Disk`;
+    /// their ranges were found while the file was read.
+    fn bind_lazy(&mut self) {
+        let ranges = [
+            self.marks.deferred_range(),
+            self.earlier.deferred_range(),
+            self.prefix.deferred_range(),
+        ];
+        self.bind_lazy_with(ranges);
+    }
+
+    /// `bind_lazy`, with the fields' ranges from the index (None: the field
+    /// isn't in the file).
+    fn bind_lazy_with(&mut self, ranges: [Option<(u64, u64)>; 3]) {
+        let disk = self.messages.disk.clone();
+        if lock_disk(&disk).path.is_none() {
+            return;
+        }
+        self.marks.bind(&disk, ranges[0], Self::LAZY_FIELDS[0]);
+        self.earlier.bind(&disk, ranges[1], Self::LAZY_FIELDS[1]);
+        self.prefix.bind(&disk, ranges[2], Self::LAZY_FIELDS[2]);
+    }
+
     /// The transcript's file name: the working folder's name, the title (if
     /// there is one, shortened) and the id, which keeps names unique, e.g.
     /// `oak - Fix the parser - 1767000000000.json`.
@@ -1934,11 +2393,30 @@ pub(crate) fn read_conversation(path: &std::path::Path, look: &Look) -> Option<C
     read_file(path, look).map(|r| r.0)
 }
 
-/// `read_conversation`, and what the index keeps of it.
+// A test that wants `read_file` to keep the heavy fields in the file, as
+// the app does.
+#[cfg(test)]
+thread_local! {
+    static FORCE_LAZY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `read_file`, and what the index keeps of it.
 fn read_file(path: &std::path::Path, look: &Look) -> Option<(Conversation, Indexed)> {
     let buf = std::fs::read(path).ok()?;
     READING.set(Some((buf.as_ptr() as usize, buf.len())));
+    // (Tests share one conversations folder and remove files from under each
+    // other, so they read the fields eagerly unless a test asks for this.)
+    #[cfg(test)]
+    let lazy = FORCE_LAZY.with(|f| f.get());
+    #[cfg(not(test))]
+    let lazy = true;
+    if lazy {
+        LAZY_READ.set(true);
+    }
     let c = serde_json::from_slice::<Conversation>(&buf);
+    if lazy {
+        LAZY_READ.set(false);
+    }
     READING.set(None);
     let mut c = c.ok()?;
     let ranges = lock_disk(&c.messages.disk).ranges.clone();
@@ -1985,36 +2463,48 @@ fn read_file(path: &std::path::Path, look: &Look) -> Option<(Conversation, Index
         }
     }
     lock_disk(&c.messages.disk).path = Some(path.to_path_buf());
+    c.bind_lazy();
     look(&mut c, &raw);
-    // The file without its messages' JSON.
-    let meta = match (ranges.first(), ranges.last()) {
-        (Some(&(first, _)), Some(&(_, last))) => {
-            [&buf[..first as usize], &buf[last as usize..]].concat()
-        }
-        _ => buf.clone(),
+    // The heavy fields (marks, earlier, prefix) stay in the file; the index
+    // keeps only their ranges.
+    let field_ranges = [
+        c.marks.deferred_range(),
+        c.earlier.deferred_range(),
+        c.prefix.deferred_range(),
+    ];
+    // The file without its messages' JSON or its heavy fields.
+    let keep: Vec<(usize, usize)> = match (ranges.first(), ranges.last()) {
+        (Some(&(first, _)), Some(&(_, last))) => vec![(0, first as usize), (last as usize, buf.len())],
+        _ => vec![(0, buf.len())],
     };
+    let removed: Vec<(u64, u64)> = field_ranges.iter().flatten().copied().collect();
+    let meta = strip_fields(&buf, &keep, &removed);
     let indexed = Indexed {
         meta,
         ranges,
         lost_from: c.messages.lost_from,
         rewrites_from: c.messages.rewrites_from,
+        fields: field_ranges,
     };
     Some((c, indexed))
 }
 
 /// What the index (`INDEX`) keeps of a conversation file, to start without
-/// reading it again while it is unchanged: the file without its messages,
-/// where each message is in it, and what `look` found in them.
+/// reading it again while it is unchanged: the file without its messages or
+/// its lazy fields, where each message is in it, where its lazy fields are
+/// in it, and what `look` found in them.
 struct Indexed {
     meta: Vec<u8>,
     ranges: Vec<(u64, u64)>,
     lost_from: Option<usize>,
     rewrites_from: Option<usize>,
+    /// Ranges in the file of marks, earlier and prefix (`Conversation::LAZY_FIELDS`).
+    fields: [Option<(u64, u64)>; 3],
 }
 
 impl Indexed {
-    /// The conversation it was made from (at `path`), its messages left on
-    /// disk.
+    /// The conversation it was made from (at `path`), its messages and lazy
+    /// fields left on disk.
     fn conversation(&self, path: &std::path::Path) -> Option<Conversation> {
         READING.set(Some((self.meta.as_ptr() as usize, self.meta.len())));
         let c = serde_json::from_slice::<Conversation>(&self.meta);
@@ -2023,6 +2513,7 @@ impl Indexed {
         c.messages = Messages::stored(self.ranges.clone());
         lock_disk(&c.messages.disk).path = Some(path.to_path_buf());
         (c.messages.lost_from, c.messages.rewrites_from) = (self.lost_from, self.rewrites_from);
+        c.bind_lazy_with(self.fields);
         Some(c)
     }
 }
@@ -2034,7 +2525,7 @@ impl Indexed {
 /// `look` found depends on the rewriter (`rewrites::key`), which it is
 /// kept under: an index made under another is no index.
 const INDEX: &str = "index.bin";
-const INDEX_MAGIC: &[u8] = b"OAKINDEX2\n";
+const INDEX_MAGIC: &[u8] = b"OAKINDEX3\n";
 
 /// A file's size and time, as the index tells them apart.
 fn stamp(e: &std::fs::DirEntry) -> Option<(u64, u64)> {
@@ -2047,7 +2538,7 @@ fn stamp(e: &std::fs::DirEntry) -> Option<(u64, u64)> {
     Some((m.len(), t.as_nanos() as u64))
 }
 
-type Index = std::collections::HashMap<String, ((u64, u64), Indexed)>;
+type Index = std::collections::HashMap<String, ((u64, u64), std::sync::Arc<Indexed>)>;
 
 fn read_index() -> Index {
     std::fs::read(conversations_dir().join(INDEX))
@@ -2077,11 +2568,16 @@ fn parse_index(buf: &[u8], key: &str) -> Index {
     let u64_ = |r: &mut &[u8]| take(r, 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
     let u32_ = |r: &mut &[u8]| take(r, 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
     let opt = |v: u64| (v != u64::MAX).then_some(v as usize);
+    let pair = |r: &mut &[u8]| -> Option<Option<(u64, u64)>> {
+        let (a, b) = (u64_(r)?, u64_(r)?);
+        Some((a != u64::MAX && b > a).then_some((a, b)))
+    };
     let entry = |r: &mut &[u8]| -> Option<(String, (u64, u64), Indexed)> {
         let n = u32_(r)? as usize;
         let name = String::from_utf8(take(r, n)?.to_vec()).ok()?;
         let stamp = (u64_(r)?, u64_(r)?);
         let (lost_from, rewrites_from) = (opt(u64_(r)?), opt(u64_(r)?));
+        let fields = [pair(r)?, pair(r)?, pair(r)?];
         let n = u32_(r)? as usize;
         let meta = take(r, n)?.to_vec();
         let n = u32_(r)? as usize;
@@ -2100,6 +2596,7 @@ fn parse_index(buf: &[u8], key: &str) -> Index {
                 ranges,
                 lost_from,
                 rewrites_from,
+                fields,
             },
         ))
     };
@@ -2107,7 +2604,7 @@ fn parse_index(buf: &[u8], key: &str) -> Index {
         let Some((name, stamp, i)) = entry(&mut r) else {
             return Default::default();
         };
-        out.insert(name, (stamp, i));
+        out.insert(name, (stamp, std::sync::Arc::new(i)));
     }
     out
 }
@@ -2128,6 +2625,14 @@ fn index_bytes(entries: &[(String, (u64, u64), std::sync::Arc<Indexed>)], key: &
         out.extend(time.to_le_bytes());
         out.extend(opt(i.lost_from).to_le_bytes());
         out.extend(opt(i.rewrites_from).to_le_bytes());
+        for f in &i.fields {
+            let (a, b) = match f {
+                Some((a, b)) => (*a, *b),
+                None => (u64::MAX, u64::MAX),
+            };
+            out.extend(a.to_le_bytes());
+            out.extend(b.to_le_bytes());
+        }
         out.extend((i.meta.len() as u32).to_le_bytes());
         out.extend(&i.meta);
         out.extend((i.ranges.len() as u32).to_le_bytes());
@@ -2181,16 +2686,10 @@ fn read_all(files: &[std::fs::DirEntry], look: &Look) -> Vec<Option<Conversation
                         let known = index
                             .get(&names[i])
                             .filter(|(st, _)| Some(*st) == stamps[i])
-                            .and_then(|(_, x)| Some((x.conversation(&path)?, x)));
+                            .map(|(_, x)| x.clone())
+                            .and_then(|x| Some((x.conversation(&path)?, x)));
                         let got = match known {
-                            Some((c, x)) => Some((
-                                c,
-                                std::sync::Arc::new(Indexed {
-                                    meta: x.meta.clone(),
-                                    ranges: x.ranges.clone(),
-                                    ..*x
-                                }),
-                            )),
+                            Some((c, x)) => Some((c, x)),
                             None => {
                                 read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 read_file(&path, look).map(|(c, x)| (c, std::sync::Arc::new(x)))
@@ -2666,6 +3165,65 @@ mod tests {
         flush();
         assert_eq!(load().messages.len(), 3);
         remove_conversation(&c.id);
+    }
+
+    /// The large metadata fields (marks, earlier, prefix) are left in the
+    /// file until looked at, and survive an index and a save from there.
+    #[test]
+    fn heavy_fields_are_read_on_demand() {
+        use serde_json::json;
+        FORCE_LAZY.with(|f| f.set(true));
+        let c = Conversation {
+            id: format!("unit-test-lazy-{}", crate::api::now_ms()),
+            title: "lazy".into(),
+            messages: vec![json!({"role": "user", "content": [{"type": "text", "text": "one"}]})].into(),
+            marks: vec![Mark::new(0, MarkKind::Goal, "lazy mark text", 0)].into(),
+            earlier: vec![Earlier {
+                memory: Some(Memory { text: "earlier memory".into(), ..Default::default() }),
+                ..Default::default()
+            }]
+            .into(),
+            prefix: crate::prefix::State { kits: vec!["LAZY".into()], ..Default::default() }.into(),
+            ..Default::default()
+        };
+        c.save();
+        flush();
+        let path = conversations_dir().join(c.file_name());
+        let look = |_: &mut Conversation, _: &[&[u8]]| {};
+        let (read, x) = read_file(&path, &look).unwrap();
+        assert!(!read.marks.is_loaded());
+        assert!(!read.earlier.is_loaded());
+        assert!(!read.prefix.is_loaded());
+        assert_eq!(*read.marks, *c.marks);
+        assert_eq!(*read.earlier, *c.earlier);
+        assert_eq!(*read.prefix, *c.prefix);
+        // The index's copy has no heavy fields, only where they are.
+        let meta = String::from_utf8_lossy(&x.meta).into_owned();
+        assert!(!meta.contains("lazy mark text"), "marks are not in the index");
+        assert!(!meta.contains("earlier memory"), "earlier is not in the index");
+        assert!(!meta.contains("LAZY"), "prefix is not in the index");
+        let bytes = index_bytes(&[(c.file_name(), (7, 9), std::sync::Arc::new(x))], "_key");
+        let index = parse_index(&bytes, "_key");
+        let ((_, _), x) = &index[&c.file_name()];
+        let from_index = x.conversation(&path).unwrap();
+        assert!(!from_index.marks.is_loaded());
+        assert!(!from_index.earlier.is_loaded());
+        assert!(!from_index.prefix.is_loaded());
+        assert_eq!(
+            serde_json::to_string(&from_index).unwrap(),
+            serde_json::to_string(&c).unwrap()
+        );
+        // Saving from the index (and after a change) keeps the fields.
+        let mut changed = x.conversation(&path).unwrap();
+        changed.notes.push(Note { id: 1, text: "a note".into(), rewrite: None });
+        changed.save();
+        flush();
+        let on_disk: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(on_disk["marks"][0]["text"], json!("lazy mark text"));
+        assert_eq!(on_disk["prefix"]["kits"][0], json!("LAZY"));
+        assert_eq!(on_disk["earlier"][0]["memory"]["text"], json!("earlier memory"));
+        remove_conversation(&c.id);
+        FORCE_LAZY.with(|f| f.set(false));
     }
 
     /// An opened conversation holds its last messages; earlier ones are

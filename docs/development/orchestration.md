@@ -99,7 +99,7 @@ The notice names waiting non-coordinator members and any failed or gone members,
 
 - A fork copies the transcript and durable context but drops the swarm seat and removes `SWARM` from `prefix.kits` (`src/fork.rs`).
 - A side chat copies the snapshot but not the swarm seat or running work (`src/side_chat.rs`), so SWARM calls are refused there; the source swarm continues.
-- Board, roster, seats, killed flags and member conversations are saved on disk. Oak starts workers for all saved conversations at startup, so roster, board and member states return after a restart; watches and hidden processes are runtime-only. Deleting the coordinator deletes the swarm folder; deleting a member conversation leaves its roster entry showing as `Gone`.
+- Board, roster, seats, killed flags and member conversations are saved on disk. Oak loads a session for every saved conversation at startup, and a member's worker starts when a message (an inbox message or a board post) wakes it, so roster, board and member states return after a restart; watches and hidden processes are runtime-only. Deleting the coordinator deletes the swarm folder; deleting a member conversation leaves its roster entry showing as `Gone`.
 
 ## Super agents
 

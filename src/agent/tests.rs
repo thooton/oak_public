@@ -912,7 +912,8 @@ fn two_loads() -> Conversation {
         prefix: crate::prefix::State {
             kits: vec!["AGENT".into(), "BROWSER".into()],
             ..Default::default()
-        },
+        }
+        .into(),
         ..Default::default()
     }
 }
@@ -1104,7 +1105,8 @@ fn a_kit_loaded_in_view_is_called_through_load_where_tools_cant_be_added() {
     c.prefix = crate::prefix::State {
         kits: c.prefix.kits.clone(),
         ..Default::default()
-    };
+    }
+    .into();
     let (w, _s) = idle_worker("two-loads-generic-said", c);
     let (r, ..) = w.request_body();
     let flat = serde_json::to_string(&r.messages).unwrap();
@@ -2204,7 +2206,7 @@ fn revert_drops_the_message_and_what_follows() {
             user("three"),
             reply("done"),
         ].into(),
-        marks: vec![Mark::new(2, MarkKind::Effort, "low", 0), Mark::new(5, MarkKind::Effort, "max", 0)],
+        marks: vec![Mark::new(2, MarkKind::Effort, "low", 0), Mark::new(5, MarkKind::Effort, "max", 0)].into(),
         ..Default::default()
     };
     c.rolling.summary = Some(crate::rolling::Summary {
@@ -2249,7 +2251,7 @@ fn revert_into_a_reply_keeps_what_came_before() {
             json!({"role": "user", "content": [result("a"), result("b"), result("c"), oak::text("note")]}),
             json!({"role": "assistant", "content": [thinking.clone(), oak::text("done")]}),
         ].into(),
-        marks: vec![Mark { at: 3, kind: MarkKind::Effort, text: "low".into(), time: 0, done: 0, sent: String::new(), scope: String::new() }],
+        marks: vec![Mark { at: 3, kind: MarkKind::Effort, text: "low".into(), time: 0, done: 0, sent: String::new(), scope: String::new() }].into(),
         ..Default::default()
     };
     // Before call b: a and its result stay.
@@ -4308,7 +4310,7 @@ fn swarms_talk_on_their_board() {
                 parent: Some(coord.clone()),
                 agent_id: 1,
                 swarm: Some(crate::store::Seat { swarm: coord.clone(), name: name.into(), killed: false }),
-                prefix: crate::prefix::State { kits: vec!["SWARM".into()], ..Default::default() },
+                prefix: crate::prefix::State { kits: vec!["SWARM".into()], ..Default::default() }.into(),
                 ..Default::default()
             },
         );

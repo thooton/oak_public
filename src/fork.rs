@@ -289,7 +289,8 @@ mod tests {
                     ..Default::default()
                 }),
                 ..Default::default()
-            },
+            }
+            .into(),
             heartbeats: vec![store::Heartbeat {
                 id: 1,
                 message: "Continue".into(),

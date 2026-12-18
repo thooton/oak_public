@@ -1225,12 +1225,32 @@ fn sweep_output() {
     });
 }
 
+/// Where task records are kept.
+fn tasks_dir() -> PathBuf {
+    crate::store::dir().join("tasks")
+}
+
+/// A conversation id as its task record's file name (like `Tasks::open`).
+fn task_name(conv: &str) -> String {
+    conv.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
 /// `Tasks::open` for each conversation of `ids`, on every core (each
 /// task's output is read), in that order.
 pub fn open_all(ids: &[&str]) -> Vec<Arc<Tasks>> {
+    // The task records that exist: conversations without one needn't try
+    // to open a missing file each.
+    let existing: Option<std::collections::HashSet<String>> = if cfg!(test) {
+        None
+    } else {
+        std::fs::read_dir(tasks_dir())
+            .ok()
+            .map(|r| r.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
+    };
     let next = std::sync::atomic::AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(ids.len()).max(1);
     let mut out: Vec<(usize, Arc<Tasks>)> = std::thread::scope(|s| {
+        let existing = &existing;
         let workers: Vec<_> = (0..threads)
             .map(|_| {
                 s.spawn(|| {
@@ -1238,7 +1258,8 @@ pub fn open_all(ids: &[&str]) -> Vec<Arc<Tasks>> {
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(id) = ids.get(i) else { break };
-                        mine.push((i, Tasks::open(id)));
+                        let has = existing.as_ref().is_none_or(|e| e.contains(&format!("{}.json", task_name(id))));
+                        mine.push((i, if has { Tasks::open(id) } else { Tasks::empty(id) }));
                     }
                     mine
                 })
@@ -1284,10 +1305,22 @@ impl Tasks {
     /// Conversation `conv`'s tasks, as Oak last kept them: those left
     /// running when it closed and still running are watched again.
     pub fn open(conv: &str) -> Arc<Tasks> {
-        let name: String = conv.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-        let file = (!cfg!(test) && !name.is_empty()).then(|| crate::store::dir().join("tasks").join(format!("{name}.json")));
+        let name = task_name(conv);
+        let file = (!cfg!(test) && !name.is_empty()).then(|| tasks_dir().join(format!("{name}.json")));
         sweep_output();
         let mut t = Tasks::load(file);
+        t.conv = conv.to_string();
+        let t = Arc::new(t);
+        ALL.lock().unwrap().push(Arc::downgrade(&t));
+        t
+    }
+
+    /// A conversation with no task records on disk, which keeps the file
+    /// it would save new tasks to.
+    fn empty(conv: &str) -> Arc<Tasks> {
+        let name = task_name(conv);
+        let file = (!cfg!(test) && !name.is_empty()).then(|| tasks_dir().join(format!("{name}.json")));
+        let mut t = Tasks { file, ..Default::default() };
         t.conv = conv.to_string();
         let t = Arc::new(t);
         ALL.lock().unwrap().push(Arc::downgrade(&t));

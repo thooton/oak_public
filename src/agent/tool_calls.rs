@@ -27,10 +27,13 @@ impl Worker {
     /// The tasks left running when Oak last closed: the model is told when
     /// they end, as of its other tasks (at once of those that ended while
     /// Oak was closed).
-    pub(super) fn watch_revived(&self) {
-        for (id, p) in self.tasks.take_revived() {
+    pub(super) fn watch_revived(&self) -> bool {
+        let revived = self.tasks.take_revived();
+        let any = !revived.is_empty();
+        for (id, p) in revived {
             self.tell_exit(id, &p);
         }
+        any
     }
 
     /// The TASK waits Oak closed on (`open_waits`) run again, first thing,

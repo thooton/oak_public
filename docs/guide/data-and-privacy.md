@@ -28,7 +28,7 @@ All paths below are inside the data folder unless stated otherwise.
 ### Conversations and pictures
 
 - `conversations/`: one JSON file per conversation, named after its folder and title with the conversation id last. A conversation holds its messages and its provider, model, effort, role, Allowed tools, fallbacks, goal, notes, smart-context state and other fields.
-- `conversations/index.bin`: a cache of conversation metadata and message offsets for files unchanged since the last start, checked by file size and time. It is rewritten after a start that read any conversation file.
+- `conversations/index.bin`: a cache of conversation metadata, message offsets and the byte ranges of the large metadata fields (`marks`, `earlier`, `prefix`, read on demand) for files unchanged since the last start, checked by file size and time. It is rewritten after a start that read any conversation file.
 - `images/`: pictures from conversations as files named after the SHA-256 of their bytes (`src/blobs.rs`). An image block names its file and pixel size instead of holding base64 data; the data is put back only for a request. Each picture is stored once, however many conversations hold it, and files are never deleted automatically because a fork or revert may still name them.
 - `image-temp/`: a temporary copy of each picture the user sends in a message (`src/images.rs`). A text block after the picture gives the model its path and says it is deleted in 1 minute, so the model can copy it to the scratchpad to keep it. Each copy is deleted a minute after it was written, and older copies are swept at start.
 

@@ -383,13 +383,13 @@ impl App {
 
 /// A plugin's transcript as the conversation Oak's transcript code draws.
 fn as_conversation(key: &str, chat: Chat) -> (Conversation, Live) {
-    let marks = chat
+    let marks: Vec<store::Mark> = chat
         .marks
         .into_iter()
         // (A plain line is drawn as a stopped heartbeat's is: its text.)
         .map(|m| store::Mark::new(m.at, if m.failed { store::MarkKind::Failed } else { store::MarkKind::Heartbeat }, m.text, m.time))
         .collect();
-    let conv = Conversation { id: key.to_string(), messages: chat.messages.into(), marks, ..Default::default() };
+    let conv = Conversation { id: key.to_string(), messages: chat.messages.into(), marks: marks.into(), ..Default::default() };
     let mut live = Live::default();
     (live.busy, live.status) = (chat.busy, chat.status);
     (conv, live)

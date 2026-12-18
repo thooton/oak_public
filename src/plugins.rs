@@ -277,6 +277,12 @@ fn copies_dir() -> PathBuf {
 /// None: no copy could be made.
 fn copy_of(path: &Path, stamp: Option<Stamp>, taken: &[PathBuf]) -> Option<PathBuf> {
     let stamp = stamp?;
+    Some(copy_path(path, stamp, taken)?.0)
+}
+
+/// The path of the copy to load for `path`, and whether a copy is already
+/// there with its length (`whole`). None without a stamp.
+fn copy_path(path: &Path, stamp: Stamp, taken: &[PathBuf]) -> Option<(PathBuf, bool)> {
     let dir = copies_dir();
     std::fs::create_dir_all(&dir).ok()?;
     let mut key = Sha256::new();
@@ -296,15 +302,27 @@ fn copy_of(path: &Path, stamp: Option<Stamp>, taken: &[PathBuf]) -> Option<PathB
         if taken.contains(&copy) {
             continue;
         }
-        if whole(&copy) {
-            return Some(copy);
-        }
-        // Written beside it and renamed, so no Oak ever loads half a copy.
-        let part = dir.join(format!("{name}.{}.part", std::process::id()));
-        let made = std::fs::copy(path, &part).is_ok_and(|len| len == stamp.len) && std::fs::rename(&part, &copy).is_ok();
-        let _ = std::fs::remove_file(&part);
-        return (made || whole(&copy)).then_some(copy);
+        let whole = whole(&copy);
+        return Some((copy, whole));
     }
+}
+
+/// Makes the copy at `copy` of `path` if it isn't whole yet. True when it
+/// is (it can be loaded).
+fn make_copy(path: &Path, stamp: Stamp, copy: &Path) -> bool {
+    let whole = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.len() == stamp.len);
+    if whole(copy) {
+        return true;
+    }
+    // Written beside it and renamed, so no Oak ever loads half a copy.
+    let part = copy.with_file_name(format!(
+        "{}.{}.part",
+        copy.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
+    let made = std::fs::copy(path, &part).is_ok_and(|len| len == stamp.len) && std::fs::rename(&part, copy).is_ok();
+    let _ = std::fs::remove_file(&part);
+    made || whole(copy)
 }
 
 /// Deletes, on a thread, the copies no Oak has loaded (Windows refuses
@@ -342,17 +360,15 @@ fn library(path: &Path) -> Result<&'static libloading::Library, String> {
 /// plugin who it is. `copies`: those this process loaded, which gets the
 /// one used.
 fn open(path: &Path, stamp: Option<Stamp>, copies: &mut Vec<PathBuf>) -> Opened {
-    let lib = match copy_of(path, stamp, copies) {
-        Some(copy) => match library(&copy) {
-            Ok(lib) => {
-                copies.push(copy);
-                Ok(lib)
-            }
-            // (The original may find what it needs beside it.)
-            Err(_) => library(path),
-        },
-        None => library(path),
-    };
+    let copy = copy_of(path, stamp, copies);
+    if let (Some(copy), Some(st)) = (copy.as_ref(), stamp)
+        && make_copy(path, st, copy)
+        && let Ok(lib) = library(copy)
+    {
+        copies.push(copy.clone());
+        return Opened { path: path.to_path_buf(), stamp, plugin: describe(lib), used: false };
+    }
+    let lib = library(path);
     Opened { path: path.to_path_buf(), stamp, plugin: lib.and_then(describe), used: false }
 }
 
@@ -407,6 +423,33 @@ pub fn load() {
     apply(true);
 }
 
+/// The background `load` in progress (`load_in_background`).
+static LOADING: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+
+/// Starts loading the plugins on a thread, beside the window's graphics
+/// setup (they don't need each other); `wait_loaded` joins it before the
+/// window first uses what they registered.
+pub fn load_in_background() {
+    let handle = std::thread::Builder::new().name("plugins".into()).spawn(|| {
+        load();
+        crate::startup::step("plugins loaded");
+        // (The window's setup runs beside this; the conversations are
+        // needed once it is up.)
+        crate::preload();
+    });
+    *LOADING.lock().unwrap() = handle.ok();
+}
+
+/// Waits for `load_in_background` (nothing if it wasn't started).
+pub(crate) fn wait_loaded() {
+    let handle = LOADING.lock().unwrap().take();
+    if let Some(handle) = handle
+        && handle.join().is_err()
+    {
+        crate::log_crash("plugin loading panicked");
+    }
+}
+
 /// What a reload did, by the plugins' names.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Changes {
@@ -445,28 +488,100 @@ fn apply(first: bool) -> Changes {
     let mut guard = STATE.lock().unwrap();
     let st = &mut *guard;
 
-    // What is in the folders: opened when new or changed since.
+    // What is in the folders: opened when new or changed since. The
+    // libraries are loaded at once, on a thread each (mostly disk, virus
+    // scanner and loader time), in the order they are then registered.
+    let paths = if none_loaded() { vec![] } else { libraries() };
+    let stamps: Vec<Option<Stamp>> = paths.iter().map(|p| stamp(p)).collect();
+    let mut reused: Vec<Option<usize>> = vec![None; paths.len()];
+    let mut replace_at: Vec<Option<usize>> = vec![None; paths.len()];
+    struct Job {
+        k: usize,
+        path: PathBuf,
+        stamp: Option<Stamp>,
+        copy: Option<PathBuf>,
+    }
+    let mut jobs: Vec<Job> = vec![];
+    let mut planned: Vec<PathBuf> = st.copies.clone();
+    for (k, path) in paths.iter().enumerate() {
+        let stamp = stamps[k];
+        let at = st.opened.iter().position(|o| o.path == *path);
+        if let Some(i) = at
+            && stamp.is_some()
+            && st.opened[i].stamp == stamp
+        {
+            reused[k] = Some(i);
+            continue;
+        }
+        replace_at[k] = at;
+        let copy = stamp.and_then(|s| copy_path(path, s, &planned)).map(|(c, _)| c);
+        if let Some(c) = &copy {
+            planned.push(c.clone());
+        }
+        jobs.push(Job { k, path: path.clone(), stamp, copy });
+    }
+    struct Loaded {
+        k: usize,
+        opened: Opened,
+        used_copy: Option<PathBuf>,
+    }
+    let mut loaded: Vec<Loaded> = if jobs.is_empty() {
+        vec![]
+    } else {
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).max(2);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let jobs = &jobs;
+        std::thread::scope(|s| {
+            let workers: Vec<_> = (0..threads.min(jobs.len()))
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut out = vec![];
+                        while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            let mut used_copy = None;
+                            let lib = match (&job.copy, job.stamp) {
+                                (Some(copy), Some(st)) if make_copy(&job.path, st, copy) => match library(copy) {
+                                    Ok(lib) => {
+                                        used_copy = Some(copy.clone());
+                                        Ok(lib)
+                                    }
+                                    // (The original may find what it needs beside it.)
+                                    Err(_) => library(&job.path),
+                                },
+                                _ => library(&job.path),
+                            };
+                            let opened = Opened { path: job.path.clone(), stamp: job.stamp, plugin: lib.and_then(describe), used: false };
+                            if first {
+                                crate::startup::step(format!("plugin file {} opened", job.path.file_name().unwrap_or_default().to_string_lossy()));
+                            }
+                            out.push(Loaded { k: job.k, opened, used_copy });
+                        }
+                        out
+                    })
+                })
+                .collect();
+            workers.into_iter().flat_map(|w| w.join().unwrap()).collect::<Vec<_>>()
+        })
+    };
+    loaded.sort_by_key(|l| l.k);
+    let mut loaded = loaded.into_iter().peekable();
     let mut found: Vec<Found> = vec![];
     let mut wanted: Vec<usize> = vec![];
-    for path in if none_loaded() { vec![] } else { libraries() } {
-        let stamp = stamp(&path);
-        let at = st.opened.iter().position(|o| o.path == path);
-        let i = match at {
-            Some(i) if stamp.is_some() && st.opened[i].stamp == stamp => i,
-            _ => {
-                let o = open(&path, stamp, &mut st.copies);
-                if first {
-                    crate::startup::step(format!("plugin file {} opened", path.file_name().unwrap_or_default().to_string_lossy()));
+    for (k, path) in paths.iter().enumerate() {
+        let i = if let Some(i) = reused[k] {
+            i
+        } else {
+            let l = loaded.next().unwrap();
+            if let Some(copy) = l.used_copy {
+                st.copies.push(copy);
+            }
+            match replace_at[k] {
+                Some(i) => {
+                    st.opened[i] = l.opened;
+                    i
                 }
-                match at {
-                    Some(i) => {
-                        st.opened[i] = o;
-                        i
-                    }
-                    None => {
-                        st.opened.push(o);
-                        st.opened.len() - 1
-                    }
+                None => {
+                    st.opened.push(l.opened);
+                    st.opened.len() - 1
                 }
             }
         };
@@ -483,9 +598,9 @@ fn apply(first: bool) -> Changes {
                 if trouble.is_none() && !disabled {
                     wanted.push(found.len());
                 }
-                found.push(Found { path, info: Some(info.clone()), trouble, disabled, stamp });
+                found.push(Found { path: path.clone(), info: Some(info.clone()), trouble, disabled, stamp: stamps[k] });
             }
-            Err(why) => found.push(Found { path, info: None, trouble: Some(why.clone()), disabled: false, stamp }),
+            Err(why) => found.push(Found { path: path.clone(), info: None, trouble: Some(why.clone()), disabled: false, stamp: stamps[k] }),
         }
     }
     st.opened.retain(|o| found.iter().any(|f| f.path == o.path));

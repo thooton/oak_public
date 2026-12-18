@@ -23,11 +23,11 @@ Each conversation runs on its own worker thread. The worker turns the saved tran
 `Session::start_with` prepares a conversation before spawning its worker:
 
 - Answers tool calls left without results by a previous close, except `TASK wait` calls that can carry on (`answer_lost_calls_but`, `carry_waits`).
-- Turns a saved `pause_queued` into `paused`, retires the removed `REQUEST_ASK` with a message, and sets `resume` when a paused conversation ends in a user turn.
+- Turns a saved `pause_queued` into `paused`, retires the removed `REQUEST_ASK` with a message, and sets `resume` when the conversation is paused; the worker checks the last message for a user turn when it resumes.
 - Resets meter watchers, restores a pending ASK asked during a goal, starts unfinished plugin rewrites, starts progress watchers (`src/progress.rs`) and re-registers for notifications from tasks that survived the restart (`Worker::watch_revived`).
-- Registers the session in the global `SESSIONS` table by conversation id and spawns the worker thread.
+- Registers the session in the global `SESSIONS` table by conversation id and starts its worker thread only if it has something to do now: open task waits, revived tasks, inbox messages, heartbeats or a usage-limit wait. Otherwise the worker is stored as a closure and its thread starts on the first `wake` (a message, command, pause toggle, resume and so on).
 
-The app starts a worker for every saved conversation at Oak start (`src/lib.rs`), not only when a tab opens; idle workers block on their wake channel. `Session` methods are the mutation points used by the UI and other sessions: `send`, `unqueue`, `hold`, `release` for queued messages; `command` for a queued `Command::Goal`, `Command::Effort`, `Command::Model` or `Command::Swarm`; `set_paused`, `request_pause`, `ultrapause`, `ultrapause_keeping_tasks` for pause; `interrupt`, `rewind`/`revert`, `resume_next`; `deliver` for inbox messages; `answer_questions`; `set_fallbacks`, `set_goal_paused`, `stop_heartbeat`, `remove_meter`; and `delete`, which marks the conversation deleted, stops Blender and hidden-desktop resources, kills tasks, removes the file and records the deletion. `take_spawned` and `take_deleted` hand started and deleted conversations to the window thread.
+The app makes a `Session` for every saved conversation at Oak start (`src/lib.rs`), not only when a tab opens; an idle conversation has no worker thread until it is woken (`Session::ensure_worker`). `Session` methods are the mutation points used by the UI and other sessions: `send`, `unqueue`, `hold`, `release` for queued messages; `command` for a queued `Command::Goal`, `Command::Effort`, `Command::Model` or `Command::Swarm`; `set_paused`, `request_pause`, `ultrapause`, `ultrapause_keeping_tasks` for pause; `interrupt`, `rewind`/`revert`, `resume_next`; `deliver` for inbox messages; `answer_questions`; `set_fallbacks`, `set_goal_paused`, `stop_heartbeat`, `remove_meter`; and `delete`, which marks the conversation deleted, stops Blender and hidden-desktop resources, kills tasks, removes the file and records the deletion. `take_spawned` and `take_deleted` hand started and deleted conversations to the window thread.
 
 ## The turn loop
 
@@ -190,7 +190,7 @@ Revert (`rewind`/`revert`) sets `Live::revert` and interrupts the worker; `apply
 - `RevertTo::Block(msg, block, was)` requires the block at that position to still equal what the user saw. In a user message earlier blocks (tool results) stay; in a reply earlier blocks stay unless only thinking remains, and calls among them keep their results while results of removed calls go too. `RevertTo::End(n)` cuts back to the first `n` messages (before a streaming reply).
 - Quick state is adjusted (`quick_holds`, `quick_thread_reverted`, `quick_thread_edited`), pending ASK during a goal is cleared, marks and the cached last request are dropped, `Live::reverts` increments so summaries begun before the revert are discarded, and `resume` is cleared. Files on disk are never touched.
 
-`resume_next` sets the resume flag so a worker takes up a transcript ending in a user message. A conversation paused when Oak closed with a transcript ending in a user turn starts with the resume flag set and continues once resumed.
+`resume_next` sets the resume flag so a worker takes up a transcript ending in a user message. A conversation paused when Oak closed starts with the resume flag set; when it is unpaused the worker checks whether the transcript ends in a user turn and carries on if it does.
 
 ## Titles, rewrites, model switches and bookkeeping
 

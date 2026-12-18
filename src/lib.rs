@@ -490,6 +490,7 @@ struct App {
 impl App {
     fn new(cc: &eframe::CreationContext) -> App {
         startup::step("window and graphics up");
+        plugins::wait_loaded();
         gpu::watch(cc);
         instance::watch(&cc.egui_ctx);
         let settings = store::load_settings();
@@ -1199,20 +1200,24 @@ pub fn main() -> eframe::Result {
     }
     startup::begin();
     log_panics(store::dir().join("crash.log"));
-    // The plugins, before anything of Oak's runs (`plugins.rs`).
+    // The plugins, before anything of Oak's runs (`plugins.rs`), loaded
+    // beside the window's graphics setup unless `--plugins` just reports
+    // them.
     if args.iter().any(|a| a == "--no-plugins") {
         plugins::disable();
     }
-    plugins::load();
-    startup::step("plugins loaded");
+    // (Before any thread: it takes its variables out of the environment.)
+    gpu::init();
     if args.len() > 1 && args[1] == "--plugins" {
+        plugins::load();
+        startup::step("plugins loaded");
         std::process::exit(plugins::report());
     }
-    gpu::init();
     oom::prepare();
     let started = std::time::Instant::now();
     tasks::init();
     store::make_private();
+    plugins::load_in_background();
     #[cfg(target_os = "linux")]
     install_desktop_entry();
     let viewport = egui::ViewportBuilder::default()
@@ -1231,7 +1236,6 @@ pub fn main() -> eframe::Result {
         wgpu_options: gpu::wgpu_options(),
         ..Default::default()
     };
-    preload();
     images::sweep_copies();
     startup::step("ready for the window");
     let run = || eframe::run_native("OAK", options, Box::new(|cc| Ok(Box::new(App::new(cc)))));

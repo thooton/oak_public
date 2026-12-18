@@ -778,7 +778,15 @@ pub struct Session {
     /// The session's background tasks, shared with its worker (the UI
     /// lists them).
     pub tasks: Arc<Tasks>,
+    /// Starts the worker thread the first time the session has something
+    /// to do (`ensure_worker`). None once it was started (or when a test
+    /// runs the `Worker` itself).
+    start: Arc<Mutex<Option<Starter>>>,
 }
+
+/// How a session's worker thread starts: `Worker::run` captured in a
+/// closure until the session first wakes.
+type Starter = Box<dyn FnOnce() + Send>;
 
 /// A queued user message. A held one is being edited in the UI, so it
 /// stays in the queue (in its place) and is not sent until released.
@@ -868,7 +876,8 @@ impl Session {
         // (tool results or a message the model hasn't answered): the turn
         // carries on once the session is resumed, as it would have without
         // the restart.
-        let resume = conv.paused && last_is(&conv, "user") && waits.is_empty();
+        let has_waits = !waits.is_empty();
+        let resume = conv.paused;
         if changed {
             conv.save();
         }
@@ -887,9 +896,21 @@ impl Session {
         crate::rewrites::start(&s.conv, &w.ctx);
         crate::progress::watch(&s.conv, &w.ctx);
         // Tasks left running when OAK closed report their end again.
-        w.watch_revived();
+        let revived = w.watch_revived();
+        // Start its worker now only when it has something to do; an idle
+        // conversation's thread starts when it is first woken (`wake`).
+        // (Paused conversations wait to be unpaused, which wakes it.)
+        let (inbox, beats, limit) = {
+            let c = s.conv.lock().unwrap();
+            (!c.inbox.is_empty(), !c.heartbeats.is_empty(), c.limit_wait.is_some())
+        };
+        let start_now = has_waits || revived || inbox || beats || limit;
         let id = s.conv.lock().unwrap().id.clone();
-        std::thread::spawn(move || w.run());
+        if start_now {
+            std::thread::spawn(move || w.run());
+        } else {
+            *s.start.lock().unwrap() = Some(Box::new(move || w.run()));
+        }
         SESSIONS.lock().unwrap().insert(id, s.clone());
         s
     }
@@ -916,6 +937,7 @@ impl Session {
             resume: Arc::new(AtomicBool::new(resume)),
             wake: wake.clone(),
             tasks,
+            start: Arc::new(Mutex::new(None)),
         };
         let w = Worker {
             conv: s.conv.clone(),
@@ -938,8 +960,17 @@ impl Session {
         (s, w)
     }
 
-    /// Wakes the worker, to look at what changed.
+    /// Starts the worker thread if it hasn't been started yet.
+    fn ensure_worker(&self) {
+        let starter = self.start.lock().unwrap().take();
+        if let Some(start) = starter {
+            std::thread::spawn(start);
+        }
+    }
+
+    /// Wakes the worker, to look at what changed (starting it if needed).
     fn wake(&self) {
+        self.ensure_worker();
         let _ = self.wake.send(());
     }
 
@@ -2932,7 +2963,7 @@ pub(crate) fn install_summary(
         summary: c.rolling.summary.clone(),
         cold: c.rolling.cold,
         measured: c.rolling.measured.clone(),
-        prefix: c.prefix.clone(),
+        prefix: (*c.prefix).clone(),
         memory: c.memory.clone(),
     };
     c.earlier.push(earlier);
@@ -3005,7 +3036,7 @@ fn cut_messages(c: &mut Conversation, n: usize, changed: usize) {
                 c.rolling.summary = e.summary;
                 c.rolling.cold = e.cold;
                 c.rolling.measured = e.measured;
-                c.prefix = e.prefix;
+                *c.prefix = e.prefix;
                 c.memory = e.memory;
                 break;
             }
@@ -4173,10 +4204,8 @@ fn loaded_line(paths: &[String], skipped: &[PathBuf], folder: &Path) -> String {
 /// `memory_for_request` just put in at `from`, folded into this one); then
 /// the tool definitions.
 fn start_marks(c: &mut Conversation, from: usize, p: &api::Preamble, context: &str, at: usize) {
-    let files = c
-        .marks
-        .drain(from.min(c.marks.len())..)
-        .find(|m| m.kind == MarkKind::Instructions);
+    let end = c.marks.len();
+    let files = c.marks.drain(from.min(end)..).find(|m| m.kind == MarkKind::Instructions);
     let now = api::now_ms();
     let mark = |kind, text: String, sent: String| Mark {
         sent,
