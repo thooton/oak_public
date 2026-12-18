@@ -71,7 +71,9 @@ Only Windows x86_64 and Linux x86_64 have assets. `src/update.rs` defines no ass
 
 `oak --version` prints `oak <VERSION> (<COMMIT>)`. `update::VERSION`, `update::COMMIT` and `update::REPO` are statics initialized from the environment variables `build.rs` sets.
 
-`src/update.rs` compares versions by their numeric parts: a leading `v` is stripped, anything from `-` or `+` on is ignored, and each dot-separated part is parsed as a number. A build of the same commit as a release (`0.1.276-dev`) is not behind that release (`0.1.276`), and a version without parseable numbers is not offered over a numeric one. `update::is_release` is true when the version contains no `-`.
+The version and commit are `HEAD`'s at build time, so a build made with uncommitted changes reports the previous commit's version and hash. Committing and pushing that code makes CI release the next version from the same code; commit first, or rebuild after committing, so the installed Oak reports the pushed commit rather than the one before it.
+
+`src/update.rs` compares versions by their numeric parts: a leading `v` is stripped, anything from `-` or `+` on is ignored, and each dot-separated part is parsed as a number. A build of the same commit as a release (`0.1.276-dev`) is not behind that release (`0.1.276`), and a version without parseable numbers is not offered over a numeric one. `update::is_release` is true when the version contains no `-`. As a second guard, `release_from` refuses a release whose `target_commitish` is a hexadecimal commit (at least 7 characters) matching this build's `COMMIT`, in either direction and in any case, whatever its tag and version.
 
 ## Self-updater
 
@@ -89,7 +91,7 @@ Only Windows x86_64 and Linux x86_64 have assets. `src/update.rs` defines no ass
 
 ### Offering and installing
 
-A release is offered when its tag (minus a leading `v`) is newer than `VERSION` and its assets include the build for this machine. The offer also records the release notes (`body`), the release page URL and the asset ids for the binary and its `.sha256`.
+A release is offered when its tag (minus a leading `v`) is newer than `VERSION`, its assets include the build for this machine, and its `target_commitish` is not this build's commit (`COMMIT`, compared when it is a hex commit of at least 7 characters; releases made here carry the full SHA, though GitHub can report a branch name instead). The same-commit guard does not cover a build made before committing, which carries the previous commit's hash: that is why the build comes after the commit. The offer also records the release notes (`body`), the release page URL and the asset ids for the binary and its `.sha256`.
 
 - Home shows "Update available  <this> → <new>" at the right end of the tabs' row.
 - A click downloads the asset and its `.sha256` through `/repos/<repo>/releases/assets/<id>` with `Accept: application/octet-stream`. The asset download has a 15-minute timeout. Progress is reported while downloading.

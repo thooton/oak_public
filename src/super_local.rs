@@ -410,7 +410,7 @@ fn local_controls(ui: &mut Ui, t: &Theme, w: f32, bottom: f32, key: &str, info: 
                 crate::session_box::session_rows(ui, t, info, editing, act);
             });
     });
-    if !info.notes.is_empty() || !tasks.infos().is_empty() {
+    if !info.notes.is_empty() || tasks.summary().total > 0 {
         crate::session_box::side_boxes(ui, t, w, bottom, key, info, tasks);
     }
 }

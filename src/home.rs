@@ -329,19 +329,23 @@ impl App {
     fn local_list(&mut self, ui: &mut Ui, t: &Theme, mut area: Rect) {
         let mut rows = self.chat_rows();
         let sort = ChatSort::from_setting(&self.settings.chat_sort);
-        if sort == ChatSort::Scratchpad {
-            // The sizes come from the background scan (`crate::scratch`),
-            // scanned again when older than 15 seconds; until the first
-            // one is in, the list stays the latest first.
-            let scan = crate::scratch::scan(Duration::from_secs(15), ui.ctx());
-            if scan.at.is_some() {
-                let sizes: HashMap<&str, u64> = scan
-                    .pads
-                    .iter()
-                    .flat_map(|p| p.owners.iter().map(|o| (o.as_str(), p.bytes)))
-                    .collect();
-                sort_by_scratch(&mut rows, |id| sizes.get(id).copied());
+        match sort {
+            ChatSort::Scratchpad => {
+                // The sizes come from the background scan (`crate::scratch`),
+                // scanned again when older than 15 seconds; until the first
+                // one is in, the list stays the latest first.
+                let scan = crate::scratch::scan(Duration::from_secs(15), ui.ctx());
+                if scan.at.is_some() {
+                    let sizes: HashMap<&str, u64> = scan
+                        .pads
+                        .iter()
+                        .flat_map(|p| p.owners.iter().map(|o| (o.as_str(), p.bytes)))
+                        .collect();
+                    sort_by_scratch(&mut rows, |id| sizes.get(id).copied());
+                }
             }
+            ChatSort::Folder => sort_by_folder(&mut rows),
+            ChatSort::Recent => {}
         }
         let mut enter = false;
         if !rows.is_empty() || !self.chat_filter.is_empty() {
@@ -363,6 +367,19 @@ impl App {
                 store::save_settings(&self.settings);
             }
             area.min.y = field.bottom() + 4.0;
+        }
+        if let Some(st) = crate::scratch::clearing() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+            let font = FontId::proportional(11.5);
+            let text = clip_width(ui, &clear_caption(&st), &font, area.width() - 24.0);
+            ui.painter().text(
+                egui::pos2(area.left() + 12.0, area.top() + 9.0),
+                Align2::LEFT_CENTER,
+                text,
+                font,
+                t.ink3,
+            );
+            area.min.y += 20.0;
         }
         let rows = filter_rows(rows, &self.chat_filter);
         let pick = if rows.is_empty() && !self.chat_filter.trim().is_empty() {
@@ -398,6 +415,7 @@ impl App {
         }
         if let Some(id) = pick.clear_scratch {
             std::thread::spawn(move || crate::scratch::clear_conversation(&id));
+            ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         if let Some(id) = pick.open {
             self.open(id);
@@ -474,6 +492,7 @@ impl App {
                         .map(|f| f.to_string_lossy().into_owned())
                         .unwrap_or_default()
                 };
+                let model = c.model.clone();
                 Some(ChatRow {
                     id: id.clone(),
                     title: if c.title.is_empty() {
@@ -481,6 +500,13 @@ impl App {
                     } else {
                         c.title.clone()
                     },
+                    folder_path: if c.chat {
+                        "Chat".into()
+                    } else {
+                        c.folder.display().to_string()
+                    },
+                    model: self.model_name(&model),
+                    model_id: model,
                     // A subagent says so, and which session started it.
                     folder: match c.parent.as_deref().and_then(|p| self.sessions.get(p)) {
                         Some(p) => {
@@ -1712,6 +1738,11 @@ pub(crate) struct ChatRow {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) folder: String,
+    /// The working folder's full path ("Chat" for a chat), for sorting by folder.
+    pub(crate) folder_path: String,
+    /// The model's display name, and its id.
+    pub(crate) model: String,
+    pub(crate) model_id: String,
     pub(crate) at: i64,
     pub(crate) busy: bool,
     pub(crate) paused: bool,
@@ -1727,24 +1758,27 @@ pub(crate) struct ChatRow {
 pub(crate) enum ChatSort {
     /// The latest message first.
     Recent,
+    /// By working folder path (case-insensitive), latest first within one.
+    Folder,
     /// The biggest scratchpad first (then the latest).
     Scratchpad,
 }
 
 impl ChatSort {
-    const ALL: [ChatSort; 2] = [ChatSort::Recent, ChatSort::Scratchpad];
+    const ALL: [ChatSort; 3] = [ChatSort::Recent, ChatSort::Folder, ChatSort::Scratchpad];
 
     pub(crate) fn from_setting(s: &str) -> Self {
-        if s == "scratchpad" {
-            ChatSort::Scratchpad
-        } else {
-            ChatSort::Recent
+        match s {
+            "folder" => ChatSort::Folder,
+            "scratchpad" => ChatSort::Scratchpad,
+            _ => ChatSort::Recent,
         }
     }
 
     fn setting(self) -> &'static str {
         match self {
             ChatSort::Recent => "",
+            ChatSort::Folder => "folder",
             ChatSort::Scratchpad => "scratchpad",
         }
     }
@@ -1752,9 +1786,64 @@ impl ChatSort {
     fn label(self) -> &'static str {
         match self {
             ChatSort::Recent => "Most recent",
+            ChatSort::Folder => "Working folder",
             ChatSort::Scratchpad => "Scratchpad size",
         }
     }
+}
+
+/// Puts the rows in working-folder order, case-insensitive, the latest
+/// first within a folder.
+pub(crate) fn sort_by_folder(rows: &mut [ChatRow]) {
+    rows.sort_by_cached_key(|r| (r.folder_path.to_lowercase(), std::cmp::Reverse(r.at)));
+}
+
+/// How far a scratchpad clear (`crate::scratch::clearing`) has got, as a
+/// percentage.
+fn clear_percent(st: &crate::scratch::ClearStatus) -> Option<u64> {
+    st.percent()
+}
+
+/// One line of progress for the scratchpad clear running now.
+fn clear_caption(st: &crate::scratch::ClearStatus) -> String {
+    let single = st.conversation.is_some();
+    let mut s = if single {
+        "Clearing scratchpad…".to_string()
+    } else {
+        "Clearing scratchpads…".to_string()
+    };
+    if let Some(pct) = clear_percent(st) {
+        s.push_str(&format!(" {pct}%"));
+    }
+    if st.total_bytes > 0 {
+        let done = if st.done_bytes == 0 {
+            "0 B".to_string()
+        } else {
+            crate::scratch::fmt_bytes(st.done_bytes)
+        };
+        s.push_str(&format!(" ({done} of {}", crate::scratch::fmt_bytes(st.total_bytes)));
+        if !single && st.total_pads > 1 {
+            s.push_str(&format!(
+                ", {} of {} pads",
+                st.done_pads.min(st.total_pads),
+                st.total_pads
+            ));
+        }
+        s.push(')');
+    } else if st.total_pads > 1 {
+        s.push_str(&format!(
+            " ({} of {} pads)",
+            st.done_pads.min(st.total_pads),
+            st.total_pads
+        ));
+    } else if st.total_files > 1 {
+        s.push_str(&format!(
+            " ({} of {} files)",
+            st.done_files.min(st.total_files),
+            st.total_files
+        ));
+    }
+    s
 }
 
 /// Puts the rows (the latest first) in the order of the biggest
@@ -1885,11 +1974,17 @@ pub(crate) fn chat_list(
                 big,
                 row_title_color(t, resp.hovered()),
             );
+            let small = FontId::proportional(11.5);
+            let sub = if row.model.is_empty() {
+                row.folder.clone()
+            } else {
+                format!("{}, {}", row.folder, row.model)
+            };
             p.text(
                 egui::pos2(x, y + 11.0),
                 Align2::LEFT_CENTER,
-                &row.folder,
-                FontId::proportional(11.5),
+                clip_width(ui, &sub, &small, right - 74.0 - x),
+                small,
                 t.ink3,
             );
             p.text(
@@ -1926,13 +2021,33 @@ pub(crate) fn chat_list(
                     ui.close();
                 }
                 ui.separator();
+                let clearing = crate::scratch::clearing();
                 let size = crate::scratch::scan(Duration::from_secs(15), ui.ctx()).of(&row.id);
-                let label = match size {
-                    Some(n) if n > 0 => format!("Clear scratchpad ({})", crate::scratch::fmt_bytes(n)),
-                    _ => "Clear scratchpad".to_string(),
+                let mine = clearing
+                    .as_ref()
+                    .is_some_and(|s| s.conversation.as_deref() == Some(row.id.as_str()));
+                let label = match &clearing {
+                    Some(s) if mine => match clear_percent(s) {
+                        Some(p) => format!("Clearing scratchpad… {p}%"),
+                        None => "Clearing scratchpad…".to_string(),
+                    },
+                    Some(s) if s.conversation.is_none() => match clear_percent(s) {
+                        Some(p) => format!("Clearing scratchpads… {p}%"),
+                        None => "Clearing scratchpads…".to_string(),
+                    },
+                    _ => match size {
+                        Some(n) if n > 0 => format!("Clear scratchpad ({})", crate::scratch::fmt_bytes(n)),
+                        _ => "Clear scratchpad".to_string(),
+                    },
                 };
-                let clear = ui.add_enabled(size.is_some_and(|n| n > 0), Button::new(label));
-                if clear.on_hover_text("Deletes the files in the session's .oak/tmp folder.").on_disabled_hover_text("Its scratchpad is empty.").clicked() {
+                let clear = ui.add_enabled(clearing.is_none() && size.is_some_and(|n| n > 0), Button::new(label));
+                let clear = clear.on_hover_text("Deletes the files in the session's .oak/tmp folder.");
+                let clear = if clearing.is_some() {
+                    clear
+                } else {
+                    clear.on_disabled_hover_text("Its scratchpad is empty.")
+                };
+                if clear.clicked() {
                     action.clear_scratch = Some(row.id.clone());
                     ui.close();
                 }
@@ -2012,8 +2127,9 @@ fn search_field(ui: &mut Ui, t: &Theme, rect: Rect, query: &mut String) -> bool 
     crate::widgets::left_with(ui, &resp, Key::Enter)
 }
 
-/// The rows whose title or folder has every word of `query` in it, in
-/// any case; all of them for an empty query. The order is kept.
+/// The rows whose title, folder, model name or model id has every word of
+/// `query` in it, in any case; all of them for an empty query. The order
+/// is kept.
 pub(crate) fn filter_rows(rows: Vec<ChatRow>, query: &str) -> Vec<ChatRow> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
@@ -2021,10 +2137,15 @@ pub(crate) fn filter_rows(rows: Vec<ChatRow>, query: &str) -> Vec<ChatRow> {
     }
     rows.into_iter()
         .filter(|r| {
-            let (title, folder) = (r.title.to_lowercase(), r.folder.to_lowercase());
+            let hay = [
+                r.title.to_lowercase(),
+                r.folder.to_lowercase(),
+                r.model.to_lowercase(),
+                r.model_id.to_lowercase(),
+            ];
             words
                 .iter()
-                .all(|w| title.contains(w.as_str()) || folder.contains(w.as_str()))
+                .all(|w| hay.iter().any(|h| h.contains(w.as_str())))
         })
         .collect()
 }
@@ -2639,11 +2760,22 @@ mod search_tests {
             id: title.into(),
             title: title.into(),
             folder: folder.into(),
+            folder_path: folder.into(),
+            model: String::new(),
+            model_id: String::new(),
             at: 0,
             busy: false,
             paused: false,
             renamable: true,
             scratch: None,
+        }
+    }
+
+    fn model_row(title: &str, folder: &str, model: &str, id: &str) -> ChatRow {
+        ChatRow {
+            model: model.into(),
+            model_id: id.into(),
+            ..row(title, folder)
         }
     }
 
@@ -2670,6 +2802,30 @@ mod search_tests {
             assert_eq!(ChatSort::from_setting(s.setting()), s);
         }
         assert_eq!(ChatSort::from_setting("bogus"), ChatSort::Recent);
+        assert_eq!(ChatSort::from_setting("folder"), ChatSort::Folder);
+        assert_eq!(ChatSort::from_setting("scratchpad"), ChatSort::Scratchpad);
+    }
+
+    /// By working folder path, in any case, the latest first within one.
+    #[test]
+    fn sort_by_folder_groups_and_keeps_latest_first() {
+        let placed = |title: &str, path: &str, at: i64| {
+            let mut r = row(title, path.rsplit('/').next().unwrap_or(path));
+            r.folder_path = path.into();
+            r.at = at;
+            r
+        };
+        let mut rows = vec![
+            placed("newer oak", "/work/oak", 300),
+            placed("zeta", "/work/Zeta", 100),
+            placed("older oak", "/work/oak", 100),
+            placed("alpha", "/work/alpha", 50),
+        ];
+        sort_by_folder(&mut rows);
+        assert_eq!(
+            rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
+            ["alpha", "newer oak", "older oak", "zeta"]
+        );
     }
 
     /// The picker shows the current order; a click opens the menu of
@@ -2695,6 +2851,17 @@ mod search_tests {
         };
         let (_, shown) = run(vec![]);
         assert!(shown.iter().any(|(s, _)| s == "Most recent"), "{shown:?}");
+        run(vec![egui::Event::PointerMoved(rect.center())]);
+        run(click(rect.center(), Primary));
+        let (_, shown) = run(vec![]);
+        let item = shown
+            .iter()
+            .find(|(s, _)| s == "Working folder")
+            .map(|(_, r)| r.center())
+            .expect("no Working folder in the menu");
+        run(vec![egui::Event::PointerMoved(item)]);
+        let (pick, _) = run(click(item, Primary));
+        assert_eq!(pick, Some(ChatSort::Folder));
         run(vec![egui::Event::PointerMoved(rect.center())]);
         run(click(rect.center(), Primary));
         let (_, shown) = run(vec![]);
@@ -2745,6 +2912,27 @@ mod search_tests {
             ]
         );
         assert!(titles("sudoku backend").is_empty());
+    }
+
+    /// The model name and id are searched too, in any case.
+    #[test]
+    fn filter_rows_matches_model() {
+        let rows = || {
+            vec![
+                model_row("Tidy up the settings page code", "oak", "Claude Opus 4.6", "claude-opus-4-6"),
+                model_row("Write a sudoku solver", "scratch", "GPT-5.2 Codex", "gpt-5.2-codex"),
+            ]
+        };
+        let titles = |q: &str| {
+            filter_rows(rows(), q)
+                .into_iter()
+                .map(|r| r.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles("OPUS"), ["Tidy up the settings page code"]);
+        assert_eq!(titles("codex"), ["Write a sudoku solver"]);
+        assert_eq!(titles("gpt-5.2 scratch"), ["Write a sudoku solver"]);
+        assert!(titles("opus sudoku").is_empty());
     }
 
     /// Ctrl+F focuses the field, typing fills it, Esc clears it, and Enter

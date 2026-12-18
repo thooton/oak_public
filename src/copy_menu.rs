@@ -1,7 +1,7 @@
 //! The right-click menu on a chat's read-only text (a transcript's items,
 //! a plugin's messages): Copy (the selection), Copy message,
-//! Copy link address (the link under the pointer), then the place's own
-//! entries (Revert to before this).
+//! Copy link address (the link under the pointer), Copy path (the file
+//! under the pointer), then the place's own entries (Revert to before this).
 //!
 //! egui's label selection collapses on any press, the right button's
 //! too, so the selection would be gone by the time the menu could copy it.
@@ -54,6 +54,9 @@ struct MenuState {
     open_at: Option<Pos2>,
     /// The link under the pointer there (markdown notes it as it draws).
     link: Option<String>,
+    /// The file path under the pointer there (markdown and tool rows note
+    /// it as they draw).
+    path: Option<String>,
     /// The label selection as it was then, put back once a click on the
     /// menu has cleared it.
     snapshot: Option<egui::text_selection::LabelSelectionState>,
@@ -109,6 +112,7 @@ impl MenuState {
                     self.held = true;
                     self.selection = None;
                     self.link = None;
+                    self.path = None;
                     self.snapshot = ctx.plugin_opt::<egui::text_selection::LabelSelectionState>().map(|s| s.lock().clone());
                     self.probing = true;
                     events.push(Event::Copy);
@@ -162,9 +166,10 @@ impl MenuState {
                 *s.lock() = snap.clone();
             }
         }
-        // Markdown under it notes its link as it draws next pass.
+        // Markdown under it notes its link (and path) as it draws next pass.
         self.open_at = self.release.take();
         self.link = None;
+        self.path = None;
         if self.open_at.is_some() {
             ctx.request_repaint();
         }
@@ -202,17 +207,26 @@ pub(crate) fn note_link(ctx: &Context, link: String) {
     }
 }
 
+/// The file path under where the menu opens (`opening`): what Copy path
+/// copies.
+pub(crate) fn note_path(ctx: &Context, path: String) {
+    if let Some(m) = ctx.plugin_opt::<CopyMenu>() {
+        m.lock().view(ctx).path = Some(path);
+    }
+}
+
 /// What the menu for one place offers, taken when it opens.
 #[derive(Clone, Default)]
 struct Offer {
     selection: Option<String>,
     link: Option<String>,
+    path: Option<String>,
 }
 
 /// The menu on the read-only text in `rect` (in `ui`'s layer), opened by a
 /// right-click there: Copy when text is selected, Copy message (with
-/// `message`'s text), Copy link address over a link, then `extra`'s
-/// entries. `id` is the place's own.
+/// `message`'s text), Copy link address over a link, Copy path over a file
+/// name, then `extra`'s entries. `id` is the place's own.
 pub(crate) fn show(ui: &mut Ui, id: Id, rect: Rect, message: Option<&dyn Fn() -> String>, extra: Option<&dyn Fn(&mut Ui)>) {
     let ctx = ui.ctx().clone();
     let shown = rect.intersect(ui.clip_rect());
@@ -228,7 +242,7 @@ pub(crate) fn show(ui: &mut Ui, id: Id, rect: Rect, message: Option<&dyn Fn() ->
             match m.open_at {
                 Some(p) if shown.contains(p) => {
                     m.open_at = None;
-                    Some(Offer { selection: m.selection.clone(), link: m.link.take() })
+                    Some(Offer { selection: m.selection.clone(), link: m.link.take(), path: m.path.take() })
                 }
                 _ => None,
             }
@@ -238,7 +252,7 @@ pub(crate) fn show(ui: &mut Ui, id: Id, rect: Rect, message: Option<&dyn Fn() ->
     };
     let offer_id = id.with("copy-menu-offer");
     if let Some(o) = &open {
-        if o.selection.is_none() && o.link.is_none() && message.is_none() && extra.is_none() {
+        if o.selection.is_none() && o.link.is_none() && o.path.is_none() && message.is_none() && extra.is_none() {
             return;
         }
         ui.data_mut(|d| d.insert_temp(offer_id, o.clone()));
@@ -267,7 +281,12 @@ pub(crate) fn show(ui: &mut Ui, id: Id, rect: Rect, message: Option<&dyn Fn() ->
             {
                 ui.ctx().copy_text(l.clone());
             }
-            any |= o.selection.is_some() || message.is_some() || o.link.is_some();
+            if let Some(p) = &o.path
+                && ui.button("Copy path").clicked()
+            {
+                ui.ctx().copy_text(p.clone());
+            }
+            any |= o.selection.is_some() || message.is_some() || o.link.is_some() || o.path.is_some();
             if let Some(extra) = extra {
                 if any {
                     ui.separator();

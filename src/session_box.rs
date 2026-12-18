@@ -42,12 +42,12 @@ pub(crate) struct SessionInfo {
     pub(crate) goal_paused: bool,
     pub(crate) heartbeats: Vec<store::Heartbeat>,
     pub(crate) meters: Vec<store::Meter>,
-    pub(crate) notes: Vec<store::Note>,
+    pub(crate) notes: SessionNotes,
     /// The subagents it started: number, name, conversation, state.
     pub(crate) agents: Vec<(u64, String, String, AgentState)>,
     advisor_child: Option<u64>,
-    /// None where Advisor can't be enabled; otherwise (loaded, nudges).
-    advisor: Option<(bool, bool)>,
+    /// Some(nudges) once Advisor is loaded in the session.
+    advisor: Option<bool>,
     /// For a subagent: its number, and the session that started it
     /// (conversation and title).
     pub(crate) parent: Option<(u64, String, String)>,
@@ -64,6 +64,29 @@ pub(crate) struct SessionInfo {
     pub(crate) prompt_name: Option<String>,
     pub(crate) tool_mode: Option<crate::agent_options::ToolMode>,
     pub(crate) tool_policy: tools::Policy,
+}
+
+/// A conversation's notes as the session box knows them: the count and
+/// size (read under the conversation's lock, cheap) and the conversation
+/// to load the notes themselves from, only while the Notes box is open.
+#[derive(Default)]
+pub(crate) struct SessionNotes {
+    count: usize,
+    tokens: u64,
+    conv: Option<Arc<store::Shared>>,
+}
+
+impl SessionNotes {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    fn load(&self) -> Vec<store::Note> {
+        self.conv
+            .as_ref()
+            .map(|c| c.lock().unwrap().notes.clone())
+            .unwrap_or_default()
+    }
 }
 
 /// A swarm's row in the session box (`SessionInfo::swarm`): for the
@@ -143,7 +166,7 @@ impl SessionInfo {
             goal_paused: false,
             heartbeats: vec![],
             meters: vec![],
-            notes: vec![],
+            notes: SessionNotes::default(),
             agents: vec![],
             advisor_child: None,
             advisor: None,
@@ -224,15 +247,18 @@ impl SessionInfo {
             goal,
             heartbeats: c.heartbeats.clone(),
             meters: c.meters.clone(),
-            notes: c.notes.clone(),
+            notes: SessionNotes {
+                count: c.notes.len(),
+                tokens: agent::notes_tokens(&c.notes),
+                conv: Some(s.conv.clone()),
+            },
             agents: c
                 .agents
                 .iter()
                 .map(|a| (a.id, a.name.clone(), a.conv.clone(), AgentState::Idle))
                 .collect(),
             advisor_child: c.advisor.child,
-            advisor: (agent::advisor::eligible(&c) && agent::advisor::installed())
-                .then(|| (agent::advisor::loaded(&c), c.advisor.nudges)),
+            advisor: agent::advisor::loaded(&c).then_some(c.advisor.nudges),
             parent: c.parent.clone().map(|p| (c.agent_id, p, String::new())),
             swarm: c.swarm.as_ref().map(swarm_row),
             note_separate_system: crate::cloud::is_key(&c.id),
@@ -353,7 +379,6 @@ pub(crate) struct BoxActions {
     /// Open the fallbacks dialog (`fallback_dialog`).
     fallbacks: bool,
     tool_policy: Option<tools::Policy>,
-    advisor: Option<bool>,
     advisor_nudges: Option<bool>,
 }
 
@@ -396,7 +421,9 @@ impl App {
             Some(Ok(list)) => list.clone(),
             _ => vec![],
         };
-        if let Some(s) = self.sessions.get(&key) {
+        if let Some(s) = self.sessions.get(&key)
+            && rewrites::notes_on()
+        {
             // Rewrite notes (Unslop): new and changed notes go to be rewritten.
             rewrites::start_notes(&s.conv, ctx);
         }
@@ -453,13 +480,10 @@ impl App {
             c.cache.cold();
             c.save();
         }
-        if let Some(s) = self.sessions.get(key) {
-            if let Some(on) = act.advisor {
-                agent::advisor::set_enabled(&mut s.conv.lock().unwrap(), on);
-            }
-            if let Some(on) = act.advisor_nudges {
-                agent::advisor::set_nudges(&mut s.conv.lock().unwrap(), on);
-            }
+        if let Some(s) = self.sessions.get(key)
+            && let Some(on) = act.advisor_nudges
+        {
+            agent::advisor::set_nudges(&mut s.conv.lock().unwrap(), on);
         }
         if act.edit_start {
             self.goal_edit = Some(GoalEdit {
@@ -763,15 +787,15 @@ pub(crate) fn side_boxes(
     tasks: &tasks::Tasks,
 ) {
     let notes_open = side_open(ui, "notes") && !info.notes.is_empty();
-    let task_list = tasks.infos();
-    let tasks_open = side_open(ui, "tasks") && !task_list.is_empty();
+    let summary = tasks.summary();
+    let tasks_open = side_open(ui, "tasks") && summary.total > 0;
     let left = bottom - ui.min_rect().bottom() - 2.0 * (SIDE_HEAD + 8.0 + 16.0);
     let list_h = (left / (notes_open as u8 + tasks_open as u8).max(1) as f32).max(80.0);
     // A local model has no notes (`tools::LOCAL_TOOLS`).
     if info.provider != api::Provider::Local {
-        notes_box(ui, t, w, &info.notes, info.parent.is_none(), list_h);
+        notes_box(ui, t, w, info, list_h);
     }
-    tasks_box(ui, t, w, key, tasks, &task_list, list_h);
+    tasks_box(ui, t, w, key, tasks, summary, list_h);
 }
 
 /// Under the goal: pause or resume its auto-continue. Paused, the goal
@@ -1241,26 +1265,16 @@ fn link_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, font: &FontId, act: &mu
             act.open = Some(conv.clone());
         }
     }
-    if let Some((loaded, nudges)) = info.advisor {
-        let mut enabled = loaded;
-        let label = if loaded { "Advisor enabled" } else { "Enable Advisor" };
-        if ui.checkbox(&mut enabled, RichText::new(label).small().color(ADVISOR_PURPLE))
-            .on_hover_text("Load Advisor in this conversation. Its session starts on the first consultation.")
-            .changed()
-        {
-            act.advisor = Some(enabled);
-        }
-        if loaded {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Advisor Nudges").small());
-                if crate::widgets::switch(ui, t, nudges, vec2(26.0, 14.0))
-                    .on_hover_text("Remind this agent when it hasn't consulted Advisor. Set the interval in Plugins → Advisor.")
-                    .clicked()
-                {
-                    act.advisor_nudges = Some(!nudges);
-                }
-            });
-        }
+    if let Some(nudges) = info.advisor {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Advisor Nudges").small());
+            if crate::widgets::switch(ui, t, nudges, vec2(26.0, 14.0))
+                .on_hover_text("Remind this agent when it hasn't consulted Advisor. Set the interval in Plugins → Advisor.")
+                .clicked()
+            {
+                act.advisor_nudges = Some(!nudges);
+            }
+        });
     }
 
     for h in &info.heartbeats {
@@ -1569,28 +1583,71 @@ fn note_size(tokens: u64) -> String {
     format!("{} tokens", crate::rolling::fmt_tokens(tokens))
 }
 
+// Row heights of the Notes and Tasks boxes as last laid out, by row
+// content and width: their rows vary in height, and only the ones in view
+// are laid out.
+thread_local! {
+    static ROW_HEIGHTS: std::cell::RefCell<std::collections::HashMap<u64, f32>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn row_height(key: u64) -> Option<f32> {
+    ROW_HEIGHTS.with(|c| c.borrow().get(&key).copied())
+}
+
+fn set_row_height(key: u64, h: f32) {
+    ROW_HEIGHTS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= 20_000 {
+            c.clear();
+        }
+        c.insert(key, h);
+    });
+}
+
+/// The rows of `notes` as the notes box shows them: (number, text, color,
+/// rewrite error).
+fn note_rows<'a>(notes: &'a [store::Note], own: bool, t: &Theme) -> Vec<(u64, std::borrow::Cow<'a, str>, Color32, Option<&'a str>)> {
+    use std::borrow::Cow;
+    notes
+        .iter()
+        .map(|n| {
+            let state = rewrites::note_state(n, own);
+            match &state {
+                None => (n.id, Cow::Borrowed(n.text.trim()), t.ink2, None),
+                Some(rewrites::State::Done(s)) => {
+                    let s: &'a str = s;
+                    (n.id, Cow::Borrowed(s.trim()), t.ink2, None)
+                }
+                Some(rewrites::State::Streaming(s)) if !s.trim().is_empty() => {
+                    (n.id, Cow::Owned(s.trim().to_string()), t.ink2, None)
+                }
+                Some(rewrites::State::Failed(e)) => {
+                    let e: &'a str = e;
+                    (n.id, Cow::Borrowed(n.text.trim()), t.ink2, Some(e))
+                }
+                Some(_) => (n.id, Cow::Borrowed("Rewriting…"), t.ink3, None),
+            }
+        })
+        .collect()
+}
+
 /// The model's notes (NOTE action=new), in a drop-down box. Its size turns red
 /// once the model is told to tidy them up, or they are over their limit
 /// (it was lowered). With Rewrite notes, the notes of the user's `own`
 /// session show rewritten (the size stays the model's notes').
-pub(crate) fn notes_box(
-    ui: &mut Ui,
-    t: &Theme,
-    w: f32,
-    notes: &[store::Note],
-    own: bool,
-    max_h: f32,
-) {
-    let (tokens, limit) = (agent::notes_tokens(notes), agent::notes_limit());
+pub(crate) fn notes_box(ui: &mut Ui, t: &Theme, w: f32, info: &SessionInfo, max_h: f32) {
+    let (count, tokens) = (info.notes.count, info.notes.tokens);
+    let limit = agent::notes_limit();
     let over_limit = tokens > limit;
     let over = over_limit || (tokens > agent::notes_alert_tokens() && agent::notes_alert_on());
     panel_box(ui, t, w, 6, 3.0, |ui| {
-        let count = if notes.is_empty() {
+        let shown = if count == 0 {
             "none".to_string()
         } else {
-            notes.len().to_string()
+            count.to_string()
         };
-        let size = if notes.is_empty() {
+        let size = if count == 0 {
             String::new()
         } else {
             note_size(tokens)
@@ -1600,11 +1657,11 @@ pub(crate) fn notes_box(
             t,
             "notes",
             "Notes",
-            &count,
+            &shown,
             (&size, if over { t.error } else { t.ink3 }),
-            !notes.is_empty(),
+            count > 0,
         );
-        let tip = if notes.is_empty() {
+        let tip = if count == 0 {
             "No session notes".to_string()
         } else if over_limit {
             format!(
@@ -1629,41 +1686,108 @@ pub(crate) fn notes_box(
             return;
         }
         ui.add_space(2.0);
-        ScrollArea::vertical()
-            .id_salt("side-notes")
-            .max_height(max_h)
-            .min_scrolled_height(max_h)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                let font = egui::TextStyle::Small.resolve(ui.style());
-                for n in notes {
-                    let ink = |color| egui::TextFormat {
-                        font_id: font.clone(),
-                        color,
-                        ..Default::default()
-                    };
-                    let state = rewrites::note_state(n, own);
-                    let (text, color, failed) = match &state {
-                        None => (n.text.trim(), t.ink2, None),
-                        Some(rewrites::State::Done(s)) => (s.trim(), t.ink2, None),
-                        Some(rewrites::State::Streaming(s)) if !s.trim().is_empty() => {
-                            (s.trim(), t.ink2, None)
-                        }
-                        Some(rewrites::State::Failed(e)) => (n.text.trim(), t.ink2, Some(e)),
-                        Some(_) => ("Rewriting…", t.ink3, None),
-                    };
-                    let mut job = egui::text::LayoutJob::default();
-                    job.append(&format!("{}  ", n.id), 0.0, ink(t.accent));
-                    job.append(text, 0.0, ink(color));
-                    let r = ui.add(egui::Label::new(job).wrap());
-                    if let Some(e) = failed {
-                        r.on_hover_text(format!("Rewrite failed: {e}"));
-                    }
-                }
-            });
+        let notes = info.notes.load();
+        notes_list(ui, t, &notes, info.parent.is_none(), max_h);
         ui.add_space(2.0);
     });
+}
+
+/// The notes in a scrollable list; only the rows in view are laid out (their
+/// heights are kept as they are measured, with an estimate until then).
+fn notes_list(ui: &mut Ui, t: &Theme, notes: &[store::Note], own: bool, max_h: f32) {
+    const GAP: f32 = 6.0;
+    ScrollArea::vertical()
+        .id_salt("side-notes")
+        .max_height(max_h)
+        .min_scrolled_height(max_h)
+        .auto_shrink([false, true])
+        .show_viewport(ui, |ui, viewport| {
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            let line_h = ui.text_style_height(&egui::TextStyle::Small);
+            let width = ui.available_width().max(1.0);
+            let ppp = ui.ctx().pixels_per_point();
+            let rows = note_rows(notes, own, t);
+            let sample = ui.fonts_mut(|f| {
+                f.layout_no_wrap("abcdefghijklmnopqrstuvwxyz".into(), font.clone(), t.ink2)
+                    .size()
+                    .x
+            });
+            let avg = (sample / 26.0).max(1.0);
+            let keys: Vec<u64> = rows
+                .iter()
+                .map(|(id, text, _, failed)| {
+                    crate::hash_of(&(
+                        id,
+                        text.as_ref(),
+                        failed.is_some(),
+                        width.to_bits(),
+                        ppp.to_bits(),
+                    ))
+                })
+                .collect();
+            let heights: Vec<f32> = rows
+                .iter()
+                .zip(&keys)
+                .map(|((id, text, _, _), key)| {
+                    row_height(*key).unwrap_or_else(|| {
+                        let chars = text.chars().count() + id.to_string().len() + 2;
+                        let lines = (chars as f32 * avg / width).ceil().max(1.0);
+                        lines * line_h
+                    })
+                })
+                .collect();
+            let total: f32 = heights.iter().sum::<f32>() + GAP * rows.len().saturating_sub(1) as f32;
+            ui.set_height(total);
+            let top = ui.max_rect().top();
+            let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
+            let near = viewport.expand(80.0);
+            let mut y = 0.0;
+            let (mut first, mut end) = (None, 0);
+            for (i, h) in heights.iter().enumerate() {
+                if y + *h >= near.min.y && y <= near.max.y {
+                    if first.is_none() {
+                        first = Some(i);
+                    }
+                    end = i + 1;
+                }
+                y += *h + GAP;
+            }
+            let Some(first) = first else { return };
+            let mut y = heights[..first].iter().sum::<f32>() + GAP * first as f32;
+            let ink = |color| egui::TextFormat {
+                font_id: font.clone(),
+                color,
+                ..Default::default()
+            };
+            for i in first..end {
+                let (id, text, color, failed) = &rows[i];
+                let (id, text, color, failed) = (*id, text.as_ref(), *color, *failed);
+                let h = heights[i];
+                let rect = Rect::from_min_max(
+                    egui::pos2(left, top + y),
+                    egui::pos2(right, top + y + h.max(400.0)),
+                );
+                let mut row_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect)
+                        .id_salt(("side-note", id)),
+                );
+                row_ui.set_width(width);
+                let mut job = egui::text::LayoutJob::default();
+                job.append(&format!("{id}  "), 0.0, ink(t.accent));
+                job.append(text, 0.0, ink(color));
+                let r = row_ui.add(egui::Label::new(job).wrap());
+                let actual = r.rect.height();
+                if let Some(e) = failed {
+                    r.on_hover_text(format!("Rewrite failed: {e}"));
+                }
+                if (actual - h).abs() > 0.5 {
+                    set_row_height(keys[i], actual);
+                    ui.ctx().request_repaint();
+                }
+                y += actual + GAP;
+            }
+        });
 }
 
 /// The session's background tasks in a drop-down box: running ones first
@@ -1675,15 +1799,15 @@ fn tasks_box(
     w: f32,
     conv: &str,
     tasks: &tasks::Tasks,
-    list: &[tasks::TaskInfo],
+    summary: tasks::Summary,
     max_h: f32,
 ) {
-    let running = list.iter().filter(|i| i.ended.is_none()).count();
+    let (total, running) = (summary.total, summary.running);
     panel_box(ui, t, w, 6, 3.0, |ui| {
-        let count = if list.is_empty() {
+        let count = if total == 0 {
             "none".to_string()
         } else {
-            list.len().to_string()
+            total.to_string()
         };
         let right = if running > 0 {
             format!("{running} running")
@@ -1697,9 +1821,9 @@ fn tasks_box(
             "Tasks",
             &count,
             (&right, t.accent),
-            !list.is_empty(),
+            total > 0,
         );
-        resp.on_hover_text(if list.is_empty() {
+        resp.on_hover_text(if total == 0 {
             "No background tasks"
         } else {
             "Background tasks, commands and output"
@@ -1712,19 +1836,98 @@ fn tasks_box(
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
         ui.add_space(2.0);
-        ScrollArea::vertical()
-            .id_salt("side-tasks")
-            .max_height(max_h)
-            .min_scrolled_height(max_h)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for i in list {
-                    task_row(ui, t, conv, tasks, i);
-                }
-            });
+        let list = tasks.infos();
+        tasks_list(ui, t, conv, tasks, &list, max_h);
         ui.add_space(2.0);
     });
+}
+
+/// The tasks in a scrollable list; only the rows in view are laid out. Closed
+/// rows are 20 points tall, open ones vary with their command and output.
+fn tasks_list(
+    ui: &mut Ui,
+    t: &Theme,
+    conv: &str,
+    tasks: &tasks::Tasks,
+    list: &[tasks::TaskInfo],
+    max_h: f32,
+) {
+    const GAP: f32 = 2.0;
+    const ROW: f32 = 20.0;
+    ScrollArea::vertical()
+        .id_salt("side-tasks")
+        .max_height(max_h)
+        .min_scrolled_height(max_h)
+        .auto_shrink([false, true])
+        .show_viewport(ui, |ui, viewport| {
+            ui.spacing_mut().item_spacing.y = GAP;
+            let width = ui.available_width().max(1.0);
+            let ppp = ui.ctx().pixels_per_point();
+            let rows: Vec<(bool, u64)> = list
+                .iter()
+                .map(|i| {
+                    let open = is_open(ui, Id::unique(("side-task", conv, i.id)), false);
+                    let key = crate::hash_of(&(
+                        conv,
+                        i.id,
+                        width.to_bits(),
+                        ppp.to_bits(),
+                        &i.status,
+                        i.ended.is_some(),
+                        i.removed,
+                        i.exit,
+                        &i.command,
+                        &i.summary,
+                    ));
+                    (open, key)
+                })
+                .collect();
+            let heights: Vec<f32> = rows
+                .iter()
+                .map(|(open, key)| row_height(*key).unwrap_or(if *open { 320.0 } else { ROW }))
+                .collect();
+            let total: f32 = heights.iter().sum::<f32>() + GAP * list.len().saturating_sub(1) as f32;
+            ui.set_height(total);
+            let top = ui.max_rect().top();
+            let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
+            let near = viewport.expand(80.0);
+            let mut y = 0.0;
+            let (mut first, mut end) = (None, 0);
+            for (i, h) in heights.iter().enumerate() {
+                if y + *h >= near.min.y && y <= near.max.y {
+                    if first.is_none() {
+                        first = Some(i);
+                    }
+                    end = i + 1;
+                }
+                y += *h + GAP;
+            }
+            let Some(first) = first else { return };
+            let mut y = heights[..first].iter().sum::<f32>() + GAP * first as f32;
+            for i in first..end {
+                let item = &list[i];
+                let (open, key) = rows[i];
+                let h = heights[i];
+                let min_h = if open { 600.0 } else { ROW };
+                let rect = Rect::from_min_max(
+                    egui::pos2(left, top + y),
+                    egui::pos2(right, top + y + h.max(min_h)),
+                );
+                let mut row_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect)
+                        .id_salt(("side-task-row", conv, item.id)),
+                );
+                row_ui.set_width(width);
+                task_row(&mut row_ui, t, conv, tasks, item);
+                let actual = row_ui.min_rect().height();
+                if (actual - h).abs() > 0.5 {
+                    set_row_height(key, actual);
+                    ui.ctx().request_repaint();
+                }
+                y += actual.max(ROW) + GAP;
+            }
+        });
 }
 
 /// A task in the tasks box; open, its command and output under it.

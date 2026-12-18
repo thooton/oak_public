@@ -13,23 +13,36 @@ How to build, run and test Oak, including the build script, command-line modes, 
 ## Build commands
 
 ```sh
-cargo build
+cargo check
+cargo clippy --all-targets
+cargo test
 cargo run --release
 cargo build --release --locked
-cargo test
-cargo clippy --all-targets
 ```
 
 `src/main.rs` only calls `oak::main` in `src/lib.rs`. The app lives in the library so plugins build against the same crate graph. `plugins/hello` is the Rust example plugin; `plugins/hello-c/hello.c` is the C example, compiled by its test.
 
-The release workflow runs `cargo build --release --locked` on Windows and Linux and does not run the test suite or clippy; see [releases.md](releases.md). `AGENTS.md` asks for `cargo build && cargo clippy --all-targets` before a change is finished.
+`cargo check` (and `cargo clippy --all-targets` when lint coverage is wanted) is the quick check: it type-checks without linking or writing an executable. Run `cargo build` (debug) only when `target/debug/oak` itself is needed. Build and install once at the end with `../oak/scripts/install-app.sh`, after committing so the version and commit match the commit; see [`install-app.sh`](#install-appsh) below.
+
+There is one target folder, `target/` (gitignored): `target/debug` holds tests, clippy and dev runs, and `target/release` is shared by `cargo build --release`, `cargo run --release` and `install-app.sh`. Do not create another target folder (`CARGO_TARGET_DIR`, `--target-dir`, a second `target/install`): each duplicates all dependencies and incremental caches. `target/install` is obsolete and can be deleted. `target/` is disposable, but a cold build of all dependencies takes minutes, so prefer keeping it warm.
+
+The release workflow runs `cargo build --release --locked` on Windows and Linux and does not run the test suite or clippy; see [releases.md](releases.md). `AGENTS.md` asks for `cargo check` (or `cargo clippy --all-targets`) while working and one `install-app.sh` build after committing.
+
+### `install-app.sh`
+
+`../oak/scripts/install-app.sh [destination exe]` builds this checkout in release and installs `target/release/oak` (`oak.exe` on Windows) unless another destination is given. The build uses the shared target folder, `${CARGO_TARGET_DIR:-target}` inside this checkout, so release dependencies and the incremental cache are shared with plain `cargo build --release`.
+
+With the default destination the built exe is the installed one. An existing exe there (usually the running Oak, which Cargo cannot overwrite on Windows) is renamed aside to `oak-prev-<date-time>` before `cargo build --release`; older `oak-prev-*` files are removed first, but ones still running stay. If the build fails the old exe is moved back. After the build the script checks `--version`, and another destination gets a copy. The new exe takes over when Oak restarts.
+
+Commit before running it: `build.rs` stamps the version from `git rev-list --count HEAD` and the commit hash of `HEAD`, so a build of uncommitted changes reports the previous commit, and the release later published by CI for the new commit is then offered as an update to identical code.
 
 ### Profiles and dependencies
 
 `Cargo.toml` is set up for fast local rebuilds:
 
+- One shared target tree serves every build: `target/debug` for tests, clippy and debug runs, `target/release` for release builds and `install-app.sh`. Because the install script builds in the shared target folder, release dependencies and their incremental cache are built once rather than per target folder.
 - `[profile.dev]` keeps line tables only (`debug = "line-tables-only"`), and `[profile.dev.package."*"]` sets `debug = false` for dependencies. On Windows a full PDB reached 510 MB and was rewritten at every link.
-- `[profile.release]` sets `incremental = true`, so a change rebuilds in roughly 10 to 20 seconds instead of about 80 seconds, with frames as fast. CI sets `CARGO_INCREMENTAL=0` and builds published binaries as full builds.
+- `[profile.release]` sets `incremental = true`, so in a warm `target/release` a change rebuilds in roughly 10 to 20 seconds instead of about 80 seconds, with frames as fast. CI sets `CARGO_INCREMENTAL=0` and builds published binaries as full builds.
 - `[profile.dev.package.image]` sets `opt-level = 3` for image decoding and scaling, keeping debug builds and tests quick without optimizing the rest of the crate.
 - `reqwest` is built with `rustls-no-provider`, and `rustls` uses the `ring` provider. `api::tls_provider` installs it; every HTTP client must be made through `api::client_builder`. `clippy.toml` sets `disallowed-methods` for `reqwest::Client::builder`, `reqwest::Client::new`, `reqwest::blocking::Client::builder` and `reqwest::blocking::Client::new` so the plain constructors are rejected.
 
@@ -51,7 +64,7 @@ The release workflow runs `cargo build --release --locked` on Windows and Linux 
 - `OAK_RIPGREP=<path>` bundles that executable instead and labels its version `"custom"`. The path must be a file.
 - With neither a download nor `OAK_RIPGREP`, a release build (`OAK_RELEASE=1`) panics and fails; any other build emits a warning and bundles no ripgrep.
 
-`src/toolbin.rs` writes the bundled executable to `bin/rg` (`bin/rg.exe` on Windows) in the data folder and puts `bin` first on the `PATH` of every agent command. The file is written once, to a temporary file and renamed into place; an existing identical file is left alone, a different one is replaced, and a build without ripgrep leaves any existing file. `bin` is the folder `src/toolbin.rs` manages; see [storage.md](storage.md).
+`src/toolbin.rs` writes the bundled executable to `bin/rg` (`bin/rg.exe` on Windows) in the data folder and puts `bin` first on the `PATH` of every agent command. It also writes `oak-size` and `oakdu` shell wrappers there (0755 and LF endings) that exec the current Oak executable with `--size "$@"`; they point at the running executable's path, so a self-update that keeps the path leaves them working. Files are written once, to a temporary file and renamed into place; an existing identical file is left alone so its time is untouched, a different one is replaced, and a build without ripgrep leaves any existing rg. `bin` is the folder `src/toolbin.rs` manages; see [storage.md](storage.md).
 
 ### Version and update repository
 
@@ -61,7 +74,7 @@ The release workflow runs `cargo build --release --locked` on Windows and Linux 
 - `OAK_COMMIT`: the short (10 character) commit hash, or `unknown` when git fails.
 - `OAK_UPDATE_REPO`: `thooton/oak_public` by default; `OAK_UPDATE_REPO=owner/name` at build time names another repository; `OAK_UPDATE_REPO=none` builds with no update source.
 
-The script watches `.git/HEAD`, `packed-refs` and the branch HEAD points to (`cargo:rerun-if-changed`), so a new commit, checkout or fetch reruns it and updates the version. It reruns when `OAK_RELEASE`, `OAK_BUILD_VERSION`, `OAK_UPDATE_REPO` or `OAK_RIPGREP` changes. Versioning and the updater are described in [releases.md](releases.md).
+The script watches `.git/HEAD`, `packed-refs` and the branch HEAD points to (`cargo:rerun-if-changed`), so a new commit, checkout or fetch reruns it and updates the version. It reruns when `OAK_RELEASE`, `OAK_BUILD_VERSION`, `OAK_UPDATE_REPO` or `OAK_RIPGREP` changes. The version and commit are those of `HEAD` at build time: a build of uncommitted changes reports the previous commit's `-dev` version and hash, so commit before building and installing (or rebuild after committing). Versioning, the updater's same-commit guard and the release process are described in [releases.md](releases.md).
 
 ## CLI flags and modes
 
@@ -75,6 +88,7 @@ The script watches `.git/HEAD`, `packed-refs` and the branch HEAD points to (`ca
 | `oak --plugins` | Lists the plugins found and whether each runs, then exits. Does not take the data folder lock. |
 | `oak --mcp blender` | Serves Oak's Blender MCP server over stdio and exits when stdin closes. Other names print the supported list and exit with code 2. |
 | `oak --transcript ...` | Reads conversation files without writing them. With no target it lists the newest conversations; `--all` lists every one. With an id, file or unique file-name part it prints the stored transcript; `--sent` rebuilds what the latest request sent using the agent's own code; `--tools` prints whole tool definitions; `--json` prints JSON; `--from` and `--to` select a range; `--full` disables the 3000-character block cut. |
+| `oak --size [options] [path...]` | Measures each path (default `.`) with the parallel scanner in `src/disksize.rs`, never opening a window: each path's total and its largest entries, folders only by default. `-d`/`--depth N` levels of children listed (default 1; 0 totals only), `-n`/`--top N` entries per folder (default 20; 0 all), `-f`/`--files` include files, `-b`/`--bytes` raw byte counts, `-j`/`--json` JSON (an array of `{path, bytes, files, dirs, newest_ms, children}`), `-h`/`--help`, `-V`/`--version`. Links are counted, never followed. The `oak-size` and `oakdu` wrappers in `bin/` run it for agents. |
 | `oak git <args>` | Runs `git` with the given arguments in Oak's place, passing its exit code (127 if it cannot run). `src/cli.rs` replaces the process on Unix. |
 | `oak gh <args>` | Runs `gh` the same way. |
 | `oak -h`, `oak --help`, `oak help` | Prints usage and exits with code 0. |

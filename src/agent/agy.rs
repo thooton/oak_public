@@ -907,6 +907,10 @@ impl Worker {
     fn agy_send(&self, to: &str, msg: &str) -> Out {
         let to = to.trim();
         if to.eq_ignore_ascii_case("Advisor") && super::advisor::installed() {
+            let loaded = super::advisor::loaded(&self.conv.lock().unwrap());
+            if !loaded {
+                return err("Advisor isn't loaded in this session. Load it with LOAD name=ADVISOR when the user asks.");
+            }
             return match self.advisor_send(msg) {
                 Ok(text) => ok(text),
                 Err(why) => err(why),

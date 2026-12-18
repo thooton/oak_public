@@ -135,7 +135,7 @@ pub(crate) fn available_kits(agent: bool, policy: &Policy) -> Vec<&'static str> 
 
 /// The kits: what each is, as LOAD's description says (BROWSER's and
 /// WINDOW's from their protocol files).
-const KITS: &[(&str, &str)] = &[("AGENT", "subagents (only when the user asks for them)"), ("ADVISOR", "a persistent second-opinion agent (only when the user explicitly enables Advisor for this session)"), ("BROWSER", ""), ("WINDOW", ""), ("MONITOR", "watching a command's or task's output: each new line, or each matching a filter, comes to you as a notification as it appears, with no waiting or polling"), ("SWARM", "coordinating a swarm of agents on a shared board (only once the user starts one with /swarm)")];
+const KITS: &[(&str, &str)] = &[("AGENT", "subagents (only when the user asks for them)"), ("ADVISOR", "a persistent second-opinion agent (only when the user asks for Advisor)"), ("BROWSER", ""), ("WINDOW", ""), ("MONITOR", "watching a command's or task's output: each new line, or each matching a filter, comes to you as a notification as it appears, with no waiting or polling"), ("SWARM", "coordinating a swarm of agents on a shared board (only once the user starts one with /swarm)")];
 
 /// Oak's kits that are protocols as well.
 const NATIVE: [&str; 2] = ["BROWSER", "WINDOW"];

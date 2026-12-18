@@ -542,7 +542,7 @@ impl Worker {
     /// Why a call of tool `name` can't run yet: its kit isn't loaded.
     pub(crate) fn unloaded(&self, name: &str) -> Option<String> {
         if name == advisor::SEND_TOOL {
-            return (!advisor::loaded(&self.conv.lock().unwrap())).then(|| "Advisor isn't loaded in this session. The user must enable it first.".into());
+            return (!advisor::loaded(&self.conv.lock().unwrap())).then(|| "Advisor isn't loaded in this session. Load it with LOAD name=ADVISOR when the user asks.".into());
         }
         // A protocol's tool (BLENDER, BLENDER_SCENE_INFO, or an older Oak's
         // mcp__blender__get_scene_info).

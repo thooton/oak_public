@@ -92,7 +92,7 @@ Browser profiles are real Chromium profiles and can hold cookies, logins and his
 
 Each conversation also has a scratchpad in its working folder: `.oak/tmp/tempN` (`src/scratch.rs`). `.oak/.gitignore` keeps it out of git. Test scripts, downloads, screenshots, logs, browser image-search files and temporary working files live there.
 
-A scratchpad's age is the later of its conversation's last message and the newest file in it. A `tempN` folder that no conversation claims (its conversation was deleted) is judged by its files alone. Settings → `Scratchpads` shows the total size and the `Clear when idle for` choice: `Never` (default), `1 hour`, `12 hours`, `1 day`, `7 days` or `1 month`. Clearing empties the folder; a conversation makes it again with its next request. Conversations at work or with running tasks are skipped. On Home's conversation row menu, a conversation's scratchpad can be cleared by hand.
+A scratchpad's age is the later of its conversation's last message and the newest file in it. A `tempN` folder that no conversation claims (its conversation was deleted) is judged by its files alone. Sizes are measured by Oak's parallel scanner (`src/disksize.rs`), which counts links without following them. Settings → `Scratchpads` shows the total size and the `Clear when idle for` choice: `Never` (default), `1 hour`, `12 hours`, `1 day`, `7 days` or `1 month`. Clearing empties the folder; a conversation makes it again with its next request. Files are deleted in parallel and progress (percentage, bytes and files cleared, and the pad being emptied) shows in Settings and on Home while it runs. Conversations at work or with running tasks are skipped. On Home's conversation row menu, a conversation's scratchpad can be cleared by hand.
 
 ## What leaves the machine
 
@@ -150,7 +150,7 @@ The Browser, Window and Blender kits have their own trust warnings: the browser 
 
 ## Clearing data and starting clean
 
-- **Scratchpads:** clear an idle scratchpad from Home's conversation row menu, or set Settings → `Scratchpads` → `Clear when idle for` to empty them automatically. Clearing deletes the files in `.oak/tmp/tempN`.
+- **Scratchpads:** clear an idle scratchpad from Home's conversation row menu, or set Settings → `Scratchpads` → `Clear when idle for` to empty them automatically. Clearing deletes the files in `.oak/tmp/tempN` in parallel, keeps the folder itself, and shows its progress in Settings and on Home.
 - **Conversations:** deleting a conversation asks first. The conversation, its side chat, its agents and its transcript files are removed, and its background tasks are killed before the conversation file is removed.
 - **Accounts:** remove or sign out an account from its card on Home. Removing an account also removes its saved logins or keys from this machine (or from the vault, when shared).
 - **Plugins and protocols:** remove the library from `plugins/` or the protocol file from `protocols/` after switching them off, or start with `oak --no-plugins`. Disabled protocols are listed in `protocols.json`.

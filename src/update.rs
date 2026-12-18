@@ -4,8 +4,9 @@
 //! and, when it passes, published as release `v<version>` (marked latest),
 //! with the Windows and Linux binaries and their SHA-256 sums. Here Oak
 //! looks at the latest release now and then (`start`), and when it is newer
-//! than this build, Home shows "Update available  <this> → <new>" at the
-//! right end of its tabs' row. A click downloads the build for this machine, checks its sum and
+//! than this build and built from another commit, Home shows "Update
+//! available  <this> → <new>" at the right end of its tabs' row. A click
+//! downloads the build for this machine, checks its sum and
 //! puts it in place of Oak's executable (`install`); then the same place
 //! says "Restart to update", and a click closes Oak (through the close
 //! dialog when conversations are at work, so they pause and resume) and
@@ -298,12 +299,12 @@ fn quiet(cmd: &mut std::process::Command, input: Option<&str>) -> Option<String>
     Some(out)
 }
 
-/// The release GitHub describes as `v`, when it is newer than `current` and
-/// has this machine's asset.
+/// The release GitHub describes as `v`, when it is newer than `current`,
+/// built from another commit than this build and has this machine's asset.
 fn release_from(v: &serde_json::Value, current: &str) -> Option<Release> {
     let tag = v["tag_name"].as_str()?;
     let version = tag.trim_start_matches('v').to_string();
-    if !newer(&version, current) {
+    if !newer(&version, current) || same_commit(v) {
         return None;
     }
     let name = ASSET?;
@@ -316,6 +317,18 @@ fn release_from(v: &serde_json::Value, current: &str) -> Option<Release> {
         asset: id(name)?,
         sum: id(&format!("{name}.sha256")),
     })
+}
+
+/// The release's `target_commitish` is this build's commit: offering it
+/// would only swap identical code, whatever its tag and version say.
+/// GitHub gives the full SHA for releases made here, sometimes a branch name.
+fn same_commit(v: &serde_json::Value) -> bool {
+    let target = v["target_commitish"].as_str().unwrap_or_default().trim().to_ascii_lowercase();
+    let commit = COMMIT.to_ascii_lowercase();
+    if target.len() < 7 || commit == "unknown" || !target.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    target.starts_with(&commit) || commit.starts_with(&target)
 }
 
 /// A version's numbers, "-dev" and the like left off: "0.1.276-dev" is
@@ -675,6 +688,40 @@ mod tests {
         let mut other = v.clone();
         other["assets"] = serde_json::json!([{"id": 3, "name": "something-else"}]);
         assert_eq!(release_from(&other, "0.1.1"), None, "no build for this machine");
+    }
+
+    /// A newer tag for this build's own commit isn't an update, whatever
+    /// its version; another commit, a short prefix and a branch name are.
+    #[test]
+    fn a_release_of_this_commit_is_not_offered() {
+        let Some(name) = ASSET else { return };
+        if COMMIT == "unknown" {
+            return;
+        }
+        let release = |target: String| {
+            serde_json::json!({
+                "tag_name": "v99.0.0",
+                "target_commitish": target,
+                "body": "Notes",
+                "html_url": "https://example.invalid/v99.0.0",
+                "assets": [{"id": 1, "name": name}, {"id": 2, "name": format!("{name}.sha256")}],
+            })
+        };
+        let full = release(format!("{COMMIT}{}", "0".repeat(30)));
+        assert_eq!(release_from(&full, VERSION), None, "this build's commit");
+        let upper = release(format!("{}{}", COMMIT.to_uppercase(), "0".repeat(30)));
+        assert_eq!(release_from(&upper, VERSION), None, "hashes compare in any case");
+        let short = release(COMMIT.to_string());
+        assert_eq!(release_from(&short, VERSION), None, "a short hash prefix");
+        let flipped: String = COMMIT
+            .chars()
+            .enumerate()
+            .map(|(i, c)| if i == 0 { if c == '0' { '1' } else { '0' } } else { c })
+            .collect();
+        let other = release(format!("{flipped}{}", "0".repeat(30)));
+        assert!(release_from(&other, VERSION).is_some(), "another commit");
+        let branch = release("master".into());
+        assert!(release_from(&branch, VERSION).is_some(), "a branch name isn't a commit");
     }
 
     #[test]

@@ -63,7 +63,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `wallpapers/` | Images offered by Settings → Wallpaper, in addition to Oak's built-in forest (`src/wallpaper.rs`). |
 | `browser/`, `browser-profiles/` | Chromium profiles: one folder per conversation and named shared profiles (`src/browser/state.rs`). |
 | `browser-private/`, `browser-extension/` | Isolated profiles for plugin pages, discarded when the page closes (`src/browser.rs`), and the extension files written from Home's Protocols tab. |
-| `bin/` | The bundled ripgrep (`rg` or `rg.exe`), first on the `PATH` of agent commands (`src/toolbin.rs`). |
+| `bin/` | The bundled ripgrep (`rg` or `rg.exe`) and the `oak-size`/`oakdu` wrappers around `oak --size` (`src/toolbin.rs`), first on the `PATH` of agent commands. |
 | `tasks/` | Task records, the taskbar widget manifest and legacy holder file. |
 | `task-output/` | Logs and exit-code files of commands and background tasks. |
 | `tray/` | The widget's copy of the executable (`Oak tasks.exe`), feature font files and `promoted` marker. |
@@ -108,7 +108,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `or_models` | `[]` | Extra OpenRouter models added to the picker. |
 | `paused_on_close` | `[]` | Conversations paused because Oak closed while they worked; offered once for resume at the next start. |
 | `scratch_clear` | `0` | Idle scratchpad clearing age in seconds; `0` means never. |
-| `chat_sort` | `""` | Home conversation sort (`""` latest message, `"scratchpad"` largest scratchpad first). Kept as a string so an unknown value does not break the file. |
+| `chat_sort` | `""` | Home conversation sort (`""` latest message, `"folder"` by working folder path, `"scratchpad"` largest scratchpad first). Kept as a string so an unknown value does not break the file. |
 | `wallpaper` | `""` | Chosen wallpaper file name, or empty for the built-in forest. |
 | `mix_provider`, `mix_model`, `mix_effort`, `mix_max_help` | unset / `""` / `"medium"` / `3` | Defaults for a new Mix conversation: executor provider, model, effort and help limit (`0` unlimited). |
 
@@ -193,9 +193,9 @@ When a user sends images in a message, `images::with_copies` runs once as the me
 - A scratchpad is `.oak/tmp/tempN` in the conversation's working folder (`.oak\.gitignore` on Windows). `N` starts at 0 and is one past the highest `tempN` already present; a deleted pad is made again when needed. The conversation stores its pad name in `scratch`; after a `CD` the name can be the pad's full path in the previous folder.
 - `.oak/.gitignore` is written with `tmp/` when missing, keeping scratchpads out of git. If the working folder cannot hold the pad, a folder under the system temp folder (`oak/<conversation id>`) stands in.
 - Settings → Scratchpads offers clearing ages `Never` (0 seconds), `1 hour`, `12 hours`, `1 day`, `7 days` and `1 month` (`scratch::AGES`). A background thread runs once 30 seconds after start and then every ten minutes; it empties pads whose age exceeds `scratch_clear`.
-- A pad's age is the later of its owning conversation's last message and the newest file in the pad, so a pad a background task writes to stays young. A `tempN` folder no conversation claims goes by its files alone.
+- A pad's age is the later of its owning conversation's last message and the newest file in the pad, so a pad a background task writes to stays young. A `tempN` folder no conversation claims goes by its files alone. Sizes are measured by the parallel scanner in `src/disksize.rs` (`measure_many`, one pool for all pads); it reads each folder once and counts links without following them.
 - A pad is never cleared automatically while one of its conversations is at work or has a background task running. Side chats share their source conversation's pad. Links are counted, not followed.
-- `scratch::clear` empties the folder and keeps the folder itself; files in use may remain. A scan reports bytes and owners for Settings and the session box. Clearing one conversation is `clear_conversation`.
+- `scratch::clear` empties the folder and keeps the folder itself; files in use may remain. Deletion runs in parallel across entries and pads, removes emptied subfolders, and republishes progress in `ClearStatus` (bytes and files freed of the totals measured first, pads done, current folder, and the conversation for a single clear) through `clearing()`; Settings and Home show it while clearing. A scan reports bytes and owners for Settings and the session box, and a rescan after clearing repaints through the last UI context. Clearing one conversation is `clear_conversation`.
 
 Private Blender instances keep their runtime files in the conversation's scratchpad (`blender-runtime`, `blender-user`), not in the data folder.
 

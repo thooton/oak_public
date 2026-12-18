@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const KIT: &str = "ADVISOR";
 pub(crate) const SEND_TOOL: &str = "ADVISOR_SEND";
-pub(crate) const DESCRIPTION: &str = "Send a message to the session's one persistent Advisor. It remembers earlier consultations. It works in the background, receives messages on its next request, and sends its reply as a notification with your next request. Do not use this unless the user has opted in to Advisor for this session.";
+pub(crate) const DESCRIPTION: &str = "Send a message to the session's one persistent Advisor. It remembers earlier consultations. It works in the background, receives messages on its next request, and sends its reply as a notification with your next request. Only load or use Advisor when the user explicitly asks for it.";
 const DEFAULT_MODEL: &str = "antigravity/gemini-4-neon";
 const NUDGE: &str = "You haven't consulted Advisor in a while. Please send it a focused question if it can help with the current work.";
 const NATIVE_SEND: &str = "Use send_message with Recipient=Advisor and your question in Message.";
 const OAK_SEND: &str = "Use ADVISOR_SEND with a message. If it isn't in your tool list, use LOAD with name=ADVISOR and input={\"message\":\"your question\"}.";
-const OPT_IN: &str = "Advisor can only be loaded at the user's explicit request. Ask them to click Enable Advisor in this session's conversation box if they want it.";
+const NOT_LOADED: &str = "Advisor isn't loaded in this session. Load it with LOAD name=ADVISOR when the user asks.";
 
 #[derive(Deserialize)]
 struct Config {
@@ -33,40 +33,29 @@ pub(crate) fn eligible(c: &Conversation) -> bool {
     c.parent.is_none() && !c.chat && !crate::local::basic(&c.model) && c.tool_policy.allows(SEND_TOOL) && c.tool_policy.kit(KIT)
 }
 
+fn kit_loaded(c: &Conversation) -> bool {
+    c.prefix.kits.iter().any(|k| k == KIT)
+}
+
 pub(crate) fn loaded(c: &Conversation) -> bool {
-    c.advisor.enabled && eligible(c) && installed()
+    installed() && eligible(c) && kit_loaded(c)
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct State {
-    enabled: bool,
     pub(crate) child: Option<u64>,
     pub(crate) nudges: bool,
     last_activity: i64,
-    announce: bool,
 }
 
 impl State {
     pub(crate) fn is_empty(&self) -> bool {
-        !self.enabled && self.child.is_none() && !self.nudges
-    }
-
-    fn enable(&mut self, on: bool, now: i64) {
-        self.enabled = on;
-        self.announce = on;
-        self.last_activity = now;
+        self.child.is_none() && !self.nudges
     }
 
     fn nudge_due(&self, now: i64, minutes: u32) -> bool {
         self.nudges && now.saturating_sub(self.last_activity) >= i64::from(minutes) * 60_000
-    }
-}
-
-pub(crate) fn set_enabled(c: &mut Conversation, on: bool) {
-    if !on || (eligible(c) && installed()) {
-        c.advisor.enable(on, api::now_ms());
-        c.save();
     }
 }
 
@@ -81,25 +70,30 @@ pub(crate) fn set_nudges(c: &mut Conversation, on: bool) {
 /// Only joins an existing request. An idle session isn't woken (or billed)
 /// just to remind it, and missed intervals don't pile up.
 pub(super) fn notice(c: &mut Conversation, now: i64) -> Option<String> {
-    if !c.advisor.enabled || !eligible(c) { return None; }
+    if !loaded(c) { return None; }
     let config = config()?;
+    if !c.advisor.nudge_due(now, config.nudge_minutes.clamp(1, 30)) { return None; }
     let native = agy::on(c);
     let how = if native { NATIVE_SEND } else if c.code_mode {
         "Use await ADVISOR_SEND({message: ...}) inside REPL."
     } else { OAK_SEND };
-    let body = if std::mem::take(&mut c.advisor.announce) {
-        format!("The user enabled Advisor in this session. {DESCRIPTION} {how}")
-    } else if c.advisor.nudge_due(now, config.nudge_minutes.clamp(1, 30)) {
-        c.advisor.last_activity = now;
-        format!("{NUDGE} {how}")
-    } else { return None; };
+    c.advisor.last_activity = now;
     c.save();
+    let body = format!("{NUDGE} {how}");
     Some(if native { crate::antigravity::agy::system_message(&body) } else { agent_message("Oak", false, &body) })
 }
 
 pub(super) fn load_tool(w: &Worker, input: &Value) -> Result<String, String> {
     if !installed() { return Err("The Advisor plugin isn't running. Turn it on in Home → Plugins.".into()); }
-    if !loaded(&w.conv.lock().unwrap()) { return Err(OPT_IN.into()); }
+    {
+        let mut c = w.conv.lock().unwrap();
+        if !eligible(&c) { return Err("Advisor isn't available in this conversation.".into()); }
+        if !kit_loaded(&c) {
+            c.prefix.kits.push(KIT.into());
+            c.advisor.last_activity = api::now_ms();
+            c.save();
+        }
+    }
     if let Some(i) = input.get("input").filter(|v| !v.is_null()) {
         return w.advisor_send(i["message"].as_str().unwrap_or(""));
     }
@@ -108,9 +102,10 @@ pub(super) fn load_tool(w: &Worker, input: &Value) -> Result<String, String> {
 
 pub(super) fn unload(w: &Worker) -> Result<String, String> {
     let mut c = w.conv.lock().unwrap();
-    if !c.advisor.enabled { return Err("Advisor isn't loaded.".into()); }
-    set_enabled(&mut c, false);
-    Ok("Unloaded Advisor. Its session and history are kept. Only the user can enable it again.".into())
+    if !kit_loaded(&c) { return Err("Advisor isn't loaded.".into()); }
+    c.prefix.kits.retain(|k| k != KIT);
+    c.save();
+    Ok("Unloaded the Advisor kit. Its session and history are kept. Load it again with LOAD name=ADVISOR when the user asks for Advisor.".into())
 }
 
 /// The reply format is determined by the receiver, not the sender. This
@@ -160,7 +155,7 @@ impl Worker {
         static SEND: Mutex<()> = Mutex::new(());
         let _send = SEND.lock().unwrap();
         let mut c = self.conv.lock().unwrap();
-        if !c.advisor.enabled || !eligible(&c) { return Err(OPT_IN.into()); }
+        if !loaded(&c) { return Err(NOT_LOADED.into()); }
         let model = cfg.model;
         let provider = api::Provider::from_id(&cfg.provider_id).ok_or("Unknown Advisor model provider.")?;
         if matches!(provider, api::Provider::Local | api::Provider::Plugin) {
@@ -246,16 +241,28 @@ mod tests {
     #[test]
     fn advisor_nudge_timer_and_child_survive_reload() {
         let mut state = State::default();
-        assert!(!state.enabled && !state.nudge_due(600_000, 5));
-        state.enable(true, 10);
+        assert!(!state.nudge_due(600_000, 5));
         state.nudges = true;
+        state.last_activity = 10;
         state.child = Some(7);
         assert!(!state.nudge_due(300_009, 5));
         assert!(state.nudge_due(300_010, 5));
-        state.enable(false, 300_010);
+        state.last_activity = 300_010;
         let restored: State = serde_json::from_value(json!(state)).unwrap();
         assert_eq!(restored.child, Some(7));
-        assert!(!restored.enabled);
+        assert!(restored.nudges);
         assert!(!restored.nudge_due(300_011, 5));
+        assert!(restored.nudge_due(600_010, 5));
+    }
+
+    #[test]
+    fn advisor_load_state_follows_the_kit() {
+        let mut c = Conversation { model: "claude-opus-5-5".into(), ..Default::default() };
+        assert!(!kit_loaded(&c));
+        c.prefix.kits.push(KIT.into());
+        assert!(kit_loaded(&c));
+        c.prefix.kits.push("WINDOW".into());
+        c.prefix.kits.retain(|k| k != KIT);
+        assert!(!kit_loaded(&c));
     }
 }

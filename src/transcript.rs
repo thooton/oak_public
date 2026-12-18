@@ -541,11 +541,18 @@ fn copy_corner(ui: &mut Ui, t: &Theme, inner: Rect, text: &str) {
 /// A tool's input or output, set into the tool block in the page color.
 fn code_block(ui: &mut Ui, t: &Theme, text: &str, color: Color32) {
     crate::widgets::inset(ui, t, t.bg, 10, |ui| {
-        ui.label(
-            RichText::new(text.trim_end())
-                .font(markdown::code_font(12.5))
-                .color(color),
+        let mut job = egui::text::LayoutJob::single_section(
+            text.trim_end().to_string(),
+            egui::TextFormat {
+                font_id: markdown::code_font(12.5),
+                color,
+                ..Default::default()
+            },
         );
+        job.wrap.max_width = ui.available_width();
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let resp = ui.add(egui::Label::new(galley.clone()));
+        markdown::note_path_in(ui, &resp, &galley, false);
         copy_corner(ui, t, ui.min_rect(), text);
     });
 }
@@ -645,7 +652,9 @@ fn read_view(ui: &mut Ui, t: &Theme, path: &str, out: &str) -> bool {
             t.ink4,
         );
         job.wrap.max_width = ui.available_width();
-        ui.add(egui::Label::new(job).selectable(true));
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let resp = ui.add(egui::Label::new(galley.clone()).selectable(true));
+        markdown::note_path_in(ui, &resp, &galley, false);
         if let Some(note) = note {
             caption(ui, note, t.ink3);
         }
@@ -678,6 +687,7 @@ fn code_view(
         // The backgrounds go under the text, so their slot comes first.
         let bg = ui.painter().add(egui::Shape::Noop);
         let resp = ui.add(egui::Label::new(galley.clone()));
+        markdown::note_path_in(ui, &resp, &galley, false);
         let (red, green) = (
             mix(t.bg, hex(DIFF_RED), 0.16),
             mix(t.bg, hex(DIFF_GREEN), 0.16),
@@ -2213,6 +2223,12 @@ fn tool_row(ui: &mut Ui, t: &Theme, b: &Value, results: &Results, name_w: f32) {
         font,
         summary_color,
     );
+    if let Some(p) = crate::copy_menu::opening(ui.ctx())
+        && drawn.contains(p)
+        && let Some(path) = tool_path(name, input)
+    {
+        crate::copy_menu::note_path(ui.ctx(), markdown::resolve_for_copy(ui.ctx(), path));
+    }
     if let Some(g) = lines
         && drawn.right() + 8.0 + g.size().x <= end
     {
@@ -2254,6 +2270,17 @@ fn tool_row(ui: &mut Ui, t: &Theme, b: &Value, results: &Results, name_w: f32) {
             }
         }
     });
+}
+
+/// The file path a tool row shows, for Copy path.
+fn tool_path<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
+    match name {
+        "READ" | "WRITE" | "EDIT" | "CD" => input["path"].as_str(),
+        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
+            input["file_path"].as_str().or_else(|| input["notebook_path"].as_str())
+        }
+        _ => None,
+    }
 }
 
 /// An EDIT's lines added and removed (in green and red) and READ's lines,
@@ -3919,6 +3946,11 @@ fn file_link(ui: &mut Ui, t: &Theme, name: &str, path: &str, note: &str) {
         ui.label(RichText::new(FILE_ICON).font(icons).color(t.ink3));
         let resp = ui
             .add(egui::Label::new(RichText::new(name).small().color(t.ink2)).sense(Sense::click()));
+        if let Some(p) = crate::copy_menu::opening(ui.ctx())
+            && resp.rect.contains(p)
+        {
+            crate::copy_menu::note_path(ui.ctx(), markdown::resolve_for_copy(ui.ctx(), path));
+        }
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }

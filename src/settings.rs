@@ -729,24 +729,57 @@ impl App {
         ui.end_row();
     }
 
-    /// The Scratchpads row: their size, and how long idle before one is
-    /// cleared.
+    /// The Scratchpads row: their size, the clear's progress while one runs,
+    /// and how long idle before one is cleared.
     fn scratch_row(&mut self, ui: &mut Ui, t: &Theme) {
         let scan = crate::scratch::scan(Duration::from_secs(15), ui.ctx());
-        let size = match scan.at {
-            Some(_) => {
-                let n = scan.pads.len();
-                format!(
-                    "{} in {n} folder{}",
-                    crate::scratch::fmt_bytes(scan.bytes()),
-                    crate::plural(n)
-                )
+        if let Some(st) = crate::scratch::clearing() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+            let pct = st.percent().unwrap_or(100);
+            let size_of = |n: u64| if n == 0 { "0 B".to_string() } else { crate::scratch::fmt_bytes(n) };
+            let mut text = format!("Clearing… {pct}%");
+            if st.total_bytes > 0 {
+                text.push_str(&format!(" ({} of {}", size_of(st.done_bytes), size_of(st.total_bytes)));
+                if st.total_files > 0 {
+                    text.push_str(&format!(", {} of {} files", st.done_files, st.total_files));
+                }
+                text.push(')');
+            } else if st.total_files > 0 {
+                text.push_str(&format!(" ({} of {} files)", st.done_files, st.total_files));
+            } else if st.total_pads > 1 {
+                text.push_str(&format!(" ({} of {} folders)", st.done_pads, st.total_pads));
             }
-            None => "measuring…".to_string(),
-        };
-        ui.label(RichText::new(size).color(t.ink2)).on_hover_text(
-            "Every session's .oak/tmp/tempN folder, in the working folders of all conversations.",
-        );
+            let base = std::path::Path::new(&st.current)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            if !base.is_empty() {
+                text.push_str(&format!(" in {base}"));
+            }
+            let tip = if st.current.is_empty() {
+                "Clearing idle scratchpads in the background.".to_string()
+            } else {
+                format!("Clearing {} in the background.", st.current)
+            };
+            ui.add(egui::Label::new(RichText::new(text).color(t.ink2)).truncate()).on_hover_text(tip);
+            ui.add(egui::Spinner::new().size(12.0).color(t.ink3));
+        } else {
+            let size = match scan.at {
+                Some(_) => {
+                    let n = scan.pads.len();
+                    format!(
+                        "{} in {n} folder{}",
+                        crate::scratch::fmt_bytes(scan.bytes()),
+                        crate::plural(n)
+                    )
+                }
+                None => "measuring…".to_string(),
+            };
+            ui.label(RichText::new(size).color(t.ink2)).on_hover_text(
+                "Every session's .oak/tmp/tempN folder, in the working folders of all conversations.",
+            );
+        }
         ui.add_space(12.0);
         caption(ui, "Clear when idle for", t.ink3);
         let before = self.settings.scratch_clear;

@@ -431,9 +431,6 @@ impl Worker {
         let local = crate::local::basic(&c.model);
         let policy = c.tool_policy.clone();
         let mut kits: Vec<String> = c.prefix.kits.iter().filter(|k| policy.kit(k)).cloned().collect();
-        if advisor::loaded(&c) {
-            kits.push(advisor::KIT.into());
-        }
         if local && !c.goal.is_empty() {
             kits.push("GOAL".into());
         }

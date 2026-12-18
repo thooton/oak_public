@@ -41,6 +41,7 @@ fn usage() -> String {
      \x20      oak --plugins           list the plugins found and whether each runs\n\
      \x20      oak --mcp blender       serve Oak's Blender MCP server over stdio\n\
      \x20      oak --transcript [id]   print a conversation as text (debugging)\n\
+     \x20      oak --size [opts] [path]  folder sizes, parallel (oak-size, oakdu; never a window)\n\
      \x20      oak git <args>          run git (as the command center's `oak git`)\n\
      \x20      oak gh <args>           run gh (as the command center's `oak gh`)\n\
      Only one Oak window runs per data folder; OAK_DIR=<folder> picks another."

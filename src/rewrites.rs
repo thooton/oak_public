@@ -149,6 +149,11 @@ fn notes_switched_on() -> bool {
     bit(OAK_REWRITE_NOTES)
 }
 
+/// Whether notes are rewritten now (the replies' switch and the notes').
+pub(crate) fn notes_on() -> bool {
+    on() && notes_switched_on()
+}
+
 /// The notes epoch: a note's rewrite from another is stale.
 fn epoch() -> u32 {
     rewriter().map_or(0, |r| r.epoch())
@@ -374,9 +379,12 @@ pub fn note_state(n: &Note, own: bool) -> Option<State<'_>> {
 /// any left unfinished when Oak closed. Cheap with nothing to do, so it
 /// runs every frame.
 pub fn start_notes(conv: &Arc<crate::store::Shared>, ctx: &eframe::egui::Context) {
+    if !notes_on() {
+        return;
+    }
     let todo = {
         let mut c = conv.lock().unwrap();
-        if !(notes_switched_on() && applies(&c)) {
+        if !applies(&c) {
             return;
         }
         let (todo, marked) = notes_to_do(&mut c);

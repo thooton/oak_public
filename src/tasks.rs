@@ -810,6 +810,13 @@ pub fn streaming_len(id: &str) -> Option<usize> {
     STREAMING.lock().unwrap().get(id).map(|p| p.lines.lock().unwrap().len())
 }
 
+/// How many tasks a conversation has, and how many are still running.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub total: usize,
+    pub running: usize,
+}
+
 /// A task as the UI lists it.
 #[derive(Clone, Debug)]
 pub struct TaskInfo {
@@ -1491,6 +1498,16 @@ impl Tasks {
 
     pub fn remove(&self, id: u64) -> Option<Arc<Proc>> {
         self.map.lock().unwrap().remove(&id)
+    }
+
+    /// The number of tasks (running or not, removed ones included) and how
+    /// many still run, without building their `TaskInfo`s.
+    pub fn summary(&self) -> Summary {
+        let (total, running) = {
+            let map = self.map.lock().unwrap();
+            (map.len(), map.values().filter(|p| p.exit().is_none()).count())
+        };
+        Summary { total: total + self.retired.lock().unwrap().len(), running }
     }
 
     /// How many tasks are still running.

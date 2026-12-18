@@ -790,37 +790,45 @@ fn format(t: &Theme, style: Style, link: bool, size: f32, color: Color32, headin
 fn inline(ui: &mut Ui, t: &Theme, spans: &[Span], size: f32, color: Color32, heading: bool, width: f32) {
     let mut job = LayoutJob::default();
     let mut links: Vec<(usize, usize, &str)> = vec![];
+    let mut codes: Vec<(usize, usize)> = vec![];
     let mut chars = 0;
     for s in spans {
         let n = s.text.chars().count();
         if let Some(url) = &s.link {
             links.push((chars, chars + n, url));
         }
+        if s.style.code {
+            codes.push((chars, chars + n));
+        }
         job.append(&s.text, 0.0, format(t, s.style, s.link.is_some(), size, color, heading));
         chars += n;
     }
     job.wrap.max_width = width;
     let (resp, galley) = marked_label(ui, job);
-    if links.is_empty() {
-        return;
-    }
     let link_at = |pos: egui::Pos2| {
         let rel = pos - resp.rect.min;
-        // Only over the glyphs, not past the end of a short line.
-        let on_text = galley.rows.iter().any(|r| r.rect().contains(rel.to_pos2()));
-        // The glyph under the pointer: the cursor nearest it is after the
-        // glyph when the pointer is over its right half.
-        let at = galley.cursor_from_pos(rel);
-        let caret_x = galley.pos_from_cursor(at).min.x;
-        let at = if rel.x < caret_x { at.index.0.saturating_sub(1) } else { at.index.0 };
-        links.iter().find(|(a, b, _)| on_text && at >= *a && at < *b).map(|(_, _, url)| *url)
+        let at = char_at(&galley, rel)?;
+        links.iter().find(|(a, b, _)| at >= *a && at < *b).map(|(_, _, url)| *url)
     };
-    // A right-click's menu here offers to copy the link's address.
+    // A right-click's menu here offers to copy the link's address or a path
+    // in a code span.
     if let Some(p) = crate::copy_menu::opening(ui.ctx())
         && resp.rect.contains(p)
-        && let Some(url) = link_at(p)
     {
-        crate::copy_menu::note_link(ui.ctx(), link_target(url, link_base(ui.ctx()).as_deref()));
+        if let Some(url) = link_at(p) {
+            crate::copy_menu::note_link(ui.ctx(), link_target(url, link_base(ui.ctx()).as_deref()));
+        } else if !codes.is_empty() {
+            let rel = p - resp.rect.min;
+            if let Some(at) = char_at(&galley, rel)
+                && let Some(&(a, b)) = codes.iter().find(|(a, b)| at >= *a && at < *b)
+                && let Some(path) = path_at(&galley, rel, a..b, link_base(ui.ctx()).as_deref(), true)
+            {
+                crate::copy_menu::note_path(ui.ctx(), path);
+            }
+        }
+    }
+    if links.is_empty() {
+        return;
     }
     let Some(pos) = resp.hover_pos() else { return };
     if let Some(url) = link_at(pos) {
@@ -909,6 +917,116 @@ fn decode_percent(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The char index under `rel` (relative to `galley`), when it is over the
+/// galley's glyphs (not past the end of a short line). The glyph under the
+/// pointer: the cursor nearest it is after the glyph when the pointer is
+/// over its right half.
+fn char_at(galley: &egui::Galley, rel: egui::Vec2) -> Option<usize> {
+    let on_text = galley.rows.iter().any(|r| r.rect().contains(rel.to_pos2()));
+    if !on_text {
+        return None;
+    }
+    let at = galley.cursor_from_pos(rel);
+    let caret_x = galley.pos_from_cursor(at).min.x;
+    Some(if rel.x < caret_x { at.index.0.saturating_sub(1) } else { at.index.0 })
+}
+
+/// The characters a path token can hold.
+fn path_char(c: char) -> bool {
+    c.is_alphanumeric() || "_-./\\~@%+:".contains(c)
+}
+
+/// Whether `token` has a plausible file extension (or is a dotfile).
+fn plausible_name(token: &str) -> bool {
+    let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    if name.is_empty() || name == "." || name == ".." {
+        return false;
+    }
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+    !ext.is_empty()
+        && ext.len() <= 16
+        && ext.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && ext.chars().any(|c| c.is_ascii_alphabetic())
+        && (stem.is_empty() || ext.len() <= 8)
+}
+
+/// Whether `token` (resolved to `resolved`) is a file path worth offering
+/// Copy path for: it exists on disk, or has a path separator and a name, or
+/// (inline code or a whole line) a plausible file name.
+fn looks_like_path(token: &str, resolved: &str, inline: bool, whole_line: bool) -> bool {
+    if token.is_empty() || token.contains("://") || token.contains("::") {
+        return false;
+    }
+    if !token.chars().any(|c| c.is_alphabetic() || c == '_') {
+        return false;
+    }
+    let p = std::path::Path::new(resolved);
+    if p.is_file() || p.is_dir() {
+        return true;
+    }
+    if token.contains('/') || token.contains('\\') {
+        let name = token.rsplit(['/', '\\']).next().unwrap_or("");
+        return !name.is_empty()
+            && name != "."
+            && name != ".."
+            && name.chars().any(|c| c.is_alphanumeric() || c == '.' || c == '_' || c == '-');
+    }
+    plausible_name(token) && (inline || whole_line)
+}
+
+/// The path under `rel` (relative to `galley`'s top left) in `galley`'s
+/// text, within char range `range`: the path-like token there, resolved
+/// against `base`. `inline`: an inline code span or a tool summary, where a
+/// bare file name counts; false for a fenced code block (a bare name only
+/// when it is the whole line).
+pub(crate) fn path_at(
+    galley: &egui::Galley,
+    rel: egui::Vec2,
+    range: std::ops::Range<usize>,
+    base: Option<&std::path::Path>,
+    inline: bool,
+) -> Option<String> {
+    let chars: Vec<char> = galley.job.text.chars().collect();
+    let end = range.end.min(chars.len());
+    let at = char_at(galley, rel)?;
+    if at < range.start || at >= end || !path_char(chars[at]) {
+        return None;
+    }
+    let (mut a, mut b) = (at, at + 1);
+    while a > range.start && path_char(chars[a - 1]) {
+        a -= 1;
+    }
+    while b < end && path_char(chars[b]) {
+        b += 1;
+    }
+    while a < b && (chars[a].is_whitespace() || "\"'`([{<".contains(chars[a])) {
+        a += 1;
+    }
+    while b > a && (chars[b - 1].is_whitespace() || "\"'`)]}>,;:!?.".contains(chars[b - 1])) {
+        b -= 1;
+    }
+    let token: String = chars[a..b].iter().collect();
+    if token.is_empty() {
+        return None;
+    }
+    let line_start = chars[..a].iter().rposition(|&c| c == '\n').map_or(range.start.min(a), |i| i + 1);
+    let line_end = chars[b..].iter().position(|&c| c == '\n').map_or(chars.len(), |i| b + i);
+    let whole_line = chars[line_start..a]
+        .iter()
+        .all(|c| c.is_whitespace() || "\"'`([{<".contains(*c))
+        && chars[b..line_end.min(chars.len())]
+            .iter()
+            .all(|c| c.is_whitespace() || "\"'`)]}>,;.".contains(*c));
+    let resolved = link_target(&token, base);
+    looks_like_path(&token, &resolved, inline, whole_line).then_some(resolved)
+}
+
+/// A path resolved the way links are for the conversation shown on `ctx`
+/// (relative paths against its folder), for Copy path.
+pub(crate) fn resolve_for_copy(ctx: &egui::Context, path: &str) -> String {
+    link_target(path.trim(), link_base(ctx).as_deref())
+}
+
 /// Opens a link's target with the system: a web address in the default
 /// browser, a file in its default app. (Under test, only noted.)
 fn open_link(target: &str) {
@@ -950,14 +1068,18 @@ fn code(ui: &mut Ui, cx: &mut Ctx, lang: &str, text: &str) {
         ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).show(ui, |ui| {
             let syntax = cx.highlighted.then(|| highlight::for_fence(lang)).flatten();
             let Some(syntax) = syntax else {
-                if crate::find::active() {
-                    // Matches marked (Ctrl+F).
-                    let mut job = LayoutJob::single_section(body.to_string(), TextFormat { font_id: FontId::monospace(12.5), color: t.ink, ..Default::default() });
-                    job.wrap.max_width = f32::INFINITY;
-                    marked_label(ui, job);
-                } else {
-                    ui.add(Label::new(RichText::new(body).monospace().size(12.5).color(t.ink)).extend());
+                let mut job = LayoutJob::single_section(
+                    body.to_string(),
+                    TextFormat { font_id: FontId::monospace(12.5), color: t.ink, ..Default::default() },
+                );
+                job.wrap.max_width = f32::INFINITY;
+                let current = crate::find::mark(&mut job);
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                let resp = ui.add(Label::new(galley.clone()));
+                if let Some(at) = current {
+                    crate::find::found(&galley, resp.rect.min, at);
                 }
+                note_code_path(ui, &resp, &galley);
                 return;
             };
             let font = code_font(12.5);
@@ -970,13 +1092,35 @@ fn code(ui: &mut Ui, cx: &mut Ctx, lang: &str, text: &str) {
                 return;
             }
             job.wrap.max_width = f32::INFINITY;
-            if crate::find::active() {
-                marked_label(ui, job);
-            } else {
-                ui.add(Label::new(job).selectable(true));
+            let current = crate::find::mark(&mut job);
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            let resp = ui.add(Label::new(galley.clone()).selectable(true));
+            if let Some(at) = current {
+                crate::find::found(&galley, resp.rect.min, at);
             }
+            note_code_path(ui, &resp, &galley);
         });
     });
+}
+
+/// When the copy menu opens over a code label, notes the path under the
+/// pointer for Copy path.
+fn note_code_path(ui: &Ui, resp: &egui::Response, galley: &egui::Galley) {
+    note_path_in(ui, resp, galley, false);
+}
+
+/// Like `note_code_path`, for a galley drawn elsewhere (tool output, code
+/// spans): `inline` allows a bare file name with a plausible extension.
+pub(crate) fn note_path_in(ui: &Ui, resp: &egui::Response, galley: &egui::Galley, inline: bool) {
+    if let Some(p) = crate::copy_menu::opening(ui.ctx())
+        && resp.rect.contains(p)
+    {
+        let rel = p - resp.rect.min;
+        let range = 0..galley.job.text.chars().count();
+        if let Some(path) = path_at(galley, rel, range, link_base(ui.ctx()).as_deref(), inline) {
+            crate::copy_menu::note_path(ui.ctx(), path);
+        }
+    }
 }
 
 /// A label of `job` with the matches of find (Ctrl+F) marked, and its
@@ -1205,6 +1349,53 @@ mod tests {
         if cfg!(unix) {
             assert_eq!(t("file:///home/x"), "/home/x");
         }
+    }
+
+    /// The token under the pointer in a code block is a path when it exists,
+    /// has a separator, or is a bare file name alone on its line; ordinary
+    /// code tokens aren't.
+    #[test]
+    fn right_click_finds_the_path_under_the_pointer() {
+        let (ctx, t) = test_ctx(true, false);
+        let base = std::env::temp_dir().join(format!("oak-md-paths-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(base.join("src"));
+        let text = "let p = foo.bar();\nlet q = src/home.rs;\nsrc/other.rs\nhome.rs\n";
+        let mut time = 0.0;
+        let mut found = false;
+        run_frame(&ctx, vec2(600.0, 300.0), &mut time, 0.1, vec![], |ui| {
+            let g = ui.fonts_mut(|f| {
+                f.layout_no_wrap(text.into(), code_font(12.5), egui::Color32::WHITE)
+            });
+            let chars: Vec<char> = g.job.text.chars().collect();
+            let hit = |idx: usize, inline: bool| -> Option<String> {
+                let line = chars[..idx].iter().filter(|&&c| c == '\n').count();
+                let rel = egui::vec2(
+                    g.pos_from_cursor(egui::text::CCursor::new(idx)).min.x + 1.0,
+                    g.rows[line].rect().center().y,
+                );
+                path_at(&g, rel, 0..chars.len(), Some(&base), inline)
+            };
+            let idx = |needle: &str| {
+                let byte = text.find(needle).unwrap();
+                text[..byte].chars().count() + needle.chars().count() - 1
+            };
+            let bare = {
+                let byte = text.rfind("home.rs").unwrap();
+                text[..byte].chars().count() + "home.rs".chars().count() - 1
+            };
+            assert_eq!(hit(idx("foo.bar"), false), None, "ordinary code");
+            assert_eq!(hit(idx("src/home.rs"), false), Some(link_target("src/home.rs", Some(&base))));
+            assert_eq!(hit(idx("src/other.rs"), false), Some(link_target("src/other.rs", Some(&base))));
+            assert_eq!(hit(bare, false), Some(link_target("home.rs", Some(&base))));
+            // Inline code allows a bare file name anywhere.
+            assert_eq!(hit(bare, true), Some(link_target("home.rs", Some(&base))));
+            assert!(!looks_like_path("https://x.dev/a.rs", "https://x.dev/a.rs", true, true));
+            assert!(!looks_like_path("std::path::Path", "std::path::Path", true, true));
+            found = true;
+        });
+        assert!(found);
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = t;
     }
 
     /// A text that goes on from the last one parsed is parsed from its last

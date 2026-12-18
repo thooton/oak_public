@@ -2897,9 +2897,9 @@ pub struct Settings {
     /// 0: never.
     pub scratch_clear: u64,
     /// How Home lists this machine's conversations: "" for the latest
-    /// first, "scratchpad" for the biggest scratchpad first
-    /// (`crate::home::ChatSort`). A string so an unknown value doesn't
-    /// make the whole file unreadable.
+    /// first, "folder" by working folder path, "scratchpad" for the biggest
+    /// scratchpad first (`crate::home::ChatSort`). A string so an unknown
+    /// value doesn't make the whole file unreadable.
     pub chat_sort: String,
     /// Home's wallpaper: "" for Oak's forest, else a file's name in the
     /// `wallpapers` folder (`crate::wallpaper`).

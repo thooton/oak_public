@@ -31,6 +31,7 @@ mod cli;
 mod cloud;
 mod code_mode;
 mod codex;
+mod disksize;
 mod freebuff;
 mod freebuff_tools;
 mod gateway;
@@ -1185,6 +1186,10 @@ pub fn main() -> eframe::Result {
     if args.len() > 1 && args[1] == "--gateway" {
         log_panics(store::dir().join("crash.log"));
         std::process::exit(gateway::main(&args[2..]));
+    }
+    // A directory-size scan for agents (`toolbin`'s oak-size/oakdu), never a window.
+    if args.len() > 1 && args[1] == "--size" {
+        std::process::exit(disksize::main(&args[2..]));
     }
     // Not the app: `oak git`/`oak gh`, `--help`, or a word it doesn't know
     // (`cli.rs`), so an agent running this binary as a CLI never opens a
