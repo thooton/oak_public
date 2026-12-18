@@ -4,16 +4,18 @@
 //!
 //! One shared queue of directory nodes is worked through by a small thread
 //! pool (`measure_many` measures many roots in one pool; `scan`/`scan_many`
-//! keep the tree for listings). Each folder is read once with `read_dir`
-//! and each entry measured with `symlink_metadata`: links are counted,
-//! never followed. `bytes` is the length of non-folder entries (as `du`
-//! counts it), `files` counts those entries, `dirs` counts the folders
-//! including the root itself, and `newest_ms` is the newest modification
-//! time of the root and everything in it. Unreadable folders and entries
-//! are skipped.
+//! keep the tree for listings). Each folder is read once; on Windows a
+//! single batched `FindFirstFileExW`/`FindNextFileW` walk gives every
+//! entry's size, attributes and time without opening each file, while other
+//! systems use `read_dir` and `symlink_metadata`. Links are counted, never
+//! followed. `bytes` is the length of non-folder entries (as `du` counts
+//! it), `files` counts those entries, `dirs` counts the folders including
+//! the root itself, and `newest_ms` is the newest modification time of the
+//! root and everything in it. Unreadable folders and entries are skipped.
 
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
@@ -102,11 +104,106 @@ struct Shared {
     active: usize,
 }
 
+/// One entry found in a folder, as `read_dir` or the Windows finder sees it.
+struct Found {
+    name: OsString,
+    /// Already built by the non-Windows walker (which needed it to stat).
+    path: Option<PathBuf>,
+    is_dir: bool,
+    bytes: u64,
+    newest_ms: i64,
+}
+
 fn ms_of(m: &std::fs::Metadata) -> i64 {
     m.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Reads one folder into `found`, skipping `.` and `..` and unreadable
+/// entries. Windows uses the find data directly, with no handle per entry.
+#[cfg(windows)]
+fn read_folder(dir: &Path, found: &mut Vec<Found>) {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Foundation::{FILETIME, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic, FindExSearchNameMatch,
+        FindFirstFileExW, FindNextFileW, WIN32_FIND_DATAW,
+    };
+
+    // FindFirstFileExW wants a wildcard and backslashes; verbatim paths are
+    // needed only past the classic MAX_PATH.
+    let mut wide: Vec<u16> = dir.as_os_str().encode_wide().map(|c| if c == '/' as u16 { '\\' as u16 } else { c }).collect();
+    if dir.is_absolute() && wide.len() >= 240 {
+        let mut verbatim = Vec::with_capacity(wide.len() + 8);
+        let unc = wide.len() >= 2 && wide[0] == '\\' as u16 && wide[1] == '\\' as u16 && !(wide.len() >= 3 && wide[2] == '?' as u16);
+        if unc {
+            verbatim.extend("\\\\?\\UNC\\".encode_utf16());
+            verbatim.extend_from_slice(&wide[2..]);
+        } else {
+            verbatim.extend("\\\\?\\".encode_utf16());
+            verbatim.extend_from_slice(&wide);
+        }
+        wide = verbatim;
+    }
+    if !wide.last().is_some_and(|&c| c == '\\' as u16) {
+        wide.push('\\' as u16);
+    }
+    wide.push('*' as u16);
+    wide.push(0);
+
+    let filetime_ms = |ft: &FILETIME| -> i64 {
+        let ticks = ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64;
+        const EPOCH: u64 = 116_444_736_000_000_000;
+        if ticks < EPOCH { 0 } else { ((ticks - EPOCH) / 10_000) as i64 }
+    };
+
+    let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+    let handle = unsafe {
+        FindFirstFileExW(
+            wide.as_ptr(),
+            FindExInfoBasic,
+            &mut data as *mut WIN32_FIND_DATAW as *mut _,
+            FindExSearchNameMatch,
+            std::ptr::null(),
+            FIND_FIRST_EX_LARGE_FETCH,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return;
+    }
+    loop {
+        let n = data.cFileName.iter().position(|&c| c == 0).unwrap_or(data.cFileName.len());
+        let name = OsString::from_wide(&data.cFileName[..n]);
+        if name != "." && name != ".." {
+            let attr = data.dwFileAttributes;
+            let link = attr & FILE_ATTRIBUTE_REPARSE_POINT != 0 && data.dwReserved0 & 0x2000_0000 != 0;
+            let is_dir = attr & FILE_ATTRIBUTE_DIRECTORY != 0 && !link;
+            let bytes = if is_dir { 0 } else { ((data.nFileSizeHigh as u64) << 32) | data.nFileSizeLow as u64 };
+            found.push(Found { name, path: None, is_dir, bytes, newest_ms: filetime_ms(&data.ftLastWriteTime) });
+        }
+        if unsafe { FindNextFileW(handle, &mut data) } == 0 {
+            break;
+        }
+    }
+    unsafe {
+        FindClose(handle);
+    }
+}
+
+#[cfg(not(windows))]
+fn read_folder(dir: &Path, found: &mut Vec<Found>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        let Ok(m) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        found.push(Found { name: e.file_name(), path: Some(p), is_dir: m.file_type().is_dir(), bytes: m.len(), newest_ms: ms_of(&m) });
+    }
 }
 
 /// Measures `dirs` in one shared pool of workers, in the same order.
@@ -255,16 +352,8 @@ fn worker(shared: &Mutex<Shared>, cv: &Condvar, list_depth: usize) {
             let s = shared.lock().unwrap_or_else(|e| e.into_inner());
             s.nodes[idx].path.clone()
         };
-        let mut found: Vec<(PathBuf, bool, u64, i64)> = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(&path) {
-            for e in entries.flatten() {
-                let p = e.path();
-                let Ok(m) = std::fs::symlink_metadata(&p) else {
-                    continue;
-                };
-                found.push((p, m.file_type().is_dir(), m.len(), ms_of(&m)));
-            }
-        }
+        let mut found: Vec<Found> = Vec::new();
+        read_folder(&path, &mut found);
         let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
         let base = s.nodes.len();
         let record = depth < list_depth;
@@ -272,9 +361,10 @@ fn worker(shared: &Mutex<Shared>, cv: &Condvar, list_depth: usize) {
         let mut newest = s.nodes[idx].newest_ms;
         let mut children: Vec<Node> = Vec::new();
         let mut entries: Vec<RawEntry> = Vec::new();
-        for (p, is_dir, len, ms) in found {
-            newest = newest.max(ms);
-            if is_dir {
+        for f in found {
+            newest = newest.max(f.newest_ms);
+            if f.is_dir {
+                let p = f.path.unwrap_or_else(|| path.join(&f.name));
                 let cidx = base + children.len();
                 children.push(Node {
                     path: p.clone(),
@@ -283,7 +373,7 @@ fn worker(shared: &Mutex<Shared>, cv: &Condvar, list_depth: usize) {
                     bytes: 0,
                     files: 0,
                     dirs: 1,
-                    newest_ms: ms,
+                    newest_ms: f.newest_ms,
                     entries: Vec::new(),
                 });
                 if record {
@@ -292,19 +382,19 @@ fn worker(shared: &Mutex<Shared>, cv: &Condvar, list_depth: usize) {
                         is_dir: true,
                         node: Some(cidx),
                         bytes: 0,
-                        newest_ms: ms,
+                        newest_ms: f.newest_ms,
                     });
                 }
             } else {
-                add_bytes += len;
+                add_bytes += f.bytes;
                 add_files += 1;
                 if record {
                     entries.push(RawEntry {
-                        path: p,
+                        path: f.path.unwrap_or_else(|| path.join(&f.name)),
                         is_dir: false,
                         node: None,
-                        bytes: len,
-                        newest_ms: ms,
+                        bytes: f.bytes,
+                        newest_ms: f.newest_ms,
                     });
                 }
             }
