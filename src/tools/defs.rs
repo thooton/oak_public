@@ -36,7 +36,9 @@ pub fn run_definitions(agent: bool, spawner: bool, local: bool, goal: bool) -> V
     if local {
         all.retain(|d| {
             let n = d["name"].as_str().unwrap_or("");
-            LOCAL_TOOLS.contains(&n) || (goal && GOAL_TOOLS.contains(&n))
+            // A subagent keeps AGENT, to write to the main session and its
+            // siblings (a main session on a basic model starts no agents).
+            LOCAL_TOOLS.contains(&n) || (agent && n.starts_with("AGENT_")) || (goal && GOAL_TOOLS.contains(&n))
         });
         // It sees no images: SEARCH finds pages only.
         if let Some(d) = all.iter_mut().find(|d| d["name"] == "SEARCH") {
@@ -615,8 +617,8 @@ fn window_definitions() -> Value {
 fn agent_new_properties() -> Value {
     // The user's own llama.cpp server isn't offered: it serves one request
     // at a time, so an agent there would wait on the session that started it.
-    // Nor a plugin's models: they serve normal conversations only.
-    let models: Vec<crate::api::Model> = crate::api::known_models().into_iter().filter(|m| !matches!(m.provider, crate::api::Provider::Local | crate::api::Provider::Plugin)).collect();
+    // A plugin's models are offered like any other.
+    let models: Vec<crate::api::Model> = crate::api::known_models().into_iter().filter(|m| m.provider != crate::api::Provider::Local).collect();
     let mut effort = "How hard the agent thinks; leave it out for your own. Lower is faster and cheaper.".to_string();
     for m in models.iter().filter_map(|m| crate::openrouter::model(&m.id)) {
         effort += &fewer_efforts(m.name, m.efforts);
@@ -701,7 +703,7 @@ fn model_list(models: &[crate::api::Model]) -> String {
                 Provider::Refuseless => "Refuseless, abliterated (refusal-removed) open models, paid per token",
                 Provider::MuseCode => "Meta's Muse models (Muse Code's), paid per token",
                 Provider::Quick => "AWS Quick, which runs its own agent, with Oak's tools in the conversation's folder",
-                Provider::Plugin => "A plugin's",
+                Provider::Plugin => crate::provided::name(),
                 Provider::Claude => "Claude",
             };
             format!("{head}: {}.", items.join(", "))
@@ -714,7 +716,7 @@ fn model_list(models: &[crate::api::Model]) -> String {
 /// once, before its models).
 fn model_note(m: &crate::api::Model) -> &'static str {
     let id = m.id.to_lowercase();
-    if matches!(m.provider, crate::api::Provider::OpenRouter | crate::api::Provider::Freebuff | crate::api::Provider::Local | crate::api::Provider::NodeClub | crate::api::Provider::Refuseless) {
+    if matches!(m.provider, crate::api::Provider::OpenRouter | crate::api::Provider::Freebuff | crate::api::Provider::Local | crate::api::Provider::NodeClub | crate::api::Provider::Refuseless | crate::api::Provider::Plugin) {
         ""
     } else if m.provider == crate::api::Provider::MuseCode {
         match id.split('-').nth(1) {

@@ -12,10 +12,10 @@ tokens) are filled in;
 on Linux and other Unixes. {{#main}}...{{/main}} is kept only for sessions the
 user started, {{#agent}}...{{/agent}} only for subagents (AGENT action=new), where
 {{agent}} is the agent's name, e.g. agent 2 (Explore the parser).
-{{#full}}...{{/full}} is kept for every model but one on the user's own
-llama.cpp server, which gets {{#local}}...{{/local}} instead (it has only the
+{{#full}}...{{/full}} is kept for every model but a basic one (`local::basic`: the user's own
+llama.cpp server or a plugin's), which gets {{#local}}...{{/local}} instead (it has only the
 basic tools: tools::LOCAL_TOOLS); {{#goal}}...{{/goal}} is kept for all but a
-local session without a goal (one with a goal gets the goal tools).
+basic session without a goal (one with a goal gets the goal tools).
 Kits (the LOAD tool): {{#window}}...{{/window}} is kept once the WINDOW kit is
 loaded, {{#monitor}}...{{/monitor}} once MONITOR is, {{#agents}}...{{/agents}} once AGENT is and {{#swarm}}...{{/swarm}}
 once SWARM is; until then LOAD returns the block's text (keep these blocks

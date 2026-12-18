@@ -3260,9 +3260,9 @@ fn carry_waits(c: &mut Conversation, waits: &[Value], closed_ms: Option<i64>, no
 /// (for a goal) and the line for the transcript.
 /// Why a chat (`chat`) can't be served by `provider`: Freebuff's own
 /// agent works on a project (its prompt and tools, a snapshot of the
-/// folder), and a plugin's models (`crate::provided`) serve normal
-/// conversations only. None for every other provider, and for every
-/// conversation that isn't a chat.
+/// folder), and a plugin's models (`crate::provided`) don't serve chats.
+/// None for every other provider, and for every conversation that isn't a
+/// chat.
 /// The fallback `c` moves to when its model fails: the first of its
 /// fallbacks, in order, that is not its model now nor one `tried` this turn,
 /// that a chat or Code Mode can use, and that `ready` says can take a
@@ -3305,7 +3305,7 @@ pub(crate) fn chat_refuses_provider(chat: bool, provider: api::Provider) -> Opti
                 .to_string(),
         ),
         api::Provider::Plugin => Some(format!(
-            "{} serves normal conversations only, not chats. Switch to another model.",
+            "{} can't serve a chat. Switch to another model.",
             crate::provided::name()
         )),
         _ => None,
@@ -3313,8 +3313,8 @@ pub(crate) fn chat_refuses_provider(chat: bool, provider: api::Provider) -> Opti
 }
 
 /// Why a Code Mode conversation can't be served by `provider`: Freebuff
-/// sends its own agent's tools, not REPL, and a plugin's models serve
-/// normal conversations only.
+/// sends its own agent's tools, not REPL, and a plugin's models don't serve
+/// Code Mode.
 pub(crate) fn code_mode_refuses_provider(
     code_mode: bool,
     provider: api::Provider,
@@ -3326,7 +3326,7 @@ pub(crate) fn code_mode_refuses_provider(
                 .to_string(),
         ),
         api::Provider::Plugin => Some(format!(
-            "{} serves normal conversations only, not Code Mode. Switch to another model.",
+            "{} can't serve Code Mode. Switch to another model.",
             crate::provided::name()
         )),
         _ => None,
@@ -3335,7 +3335,7 @@ pub(crate) fn code_mode_refuses_provider(
 
 /// Why a Mix conversation (`crate::mix`) can't be served by `provider`:
 /// Freebuff sends its own agent's tools, without SWITCH, and a plugin's
-/// models serve normal conversations only.
+/// models don't serve a Mix.
 pub(crate) fn mix_refuses_provider(mix: bool, provider: api::Provider) -> Option<String> {
     match provider {
         _ if !mix => None,
@@ -3344,7 +3344,7 @@ pub(crate) fn mix_refuses_provider(mix: bool, provider: api::Provider) -> Option
                 .to_string(),
         ),
         api::Provider::Plugin => Some(format!(
-            "{} serves normal conversations only, not a Mix. Switch to another model.",
+            "{} can't serve a Mix. Switch to another model.",
             crate::provided::name()
         )),
         _ => None,

@@ -4,8 +4,8 @@
 //! and their requests go to the plugin whole, as JSON (the system prompt,
 //! the messages in Oak's format, the tools). The plugin's events come back
 //! here and become Oak's (`oak::Event`); Oak runs the tool calls in them
-//! as for any provider. Only normal conversations use them: not chats,
-//! Code Mode or subagents, and they get the basic tools (a local model's).
+//! as for any provider. Chats, Code Mode, Mix and swarms don't use them,
+//! and they get the basic tools (a local model's; a subagent keeps AGENT).
 
 use crate::api::Sse;
 use crate::oak::{self, Event, Request};

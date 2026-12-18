@@ -322,9 +322,11 @@ pub fn definitions(agent: bool) -> Value {
 
 /// What a model on the user's own llama.cpp server gets (`local`): the
 /// basics for simple jobs, as it is small, slow and has a small context.
-/// No notes, heartbeats, progress meters, subagents (it serves one request
-/// at a time), SCREENSHOT or SEARCH's images (it sees no images); GOAL only while a goal
-/// is set, so that one can be finished.
+/// No notes, heartbeats, progress meters or subagents (it serves one request
+/// at a time; a subagent on a basic model, a plugin's, keeps AGENT to write
+/// to the main session and its siblings), no SCREENSHOT or SEARCH's images
+/// (it sees no images); GOAL only while a goal is set, so that one can be
+/// finished.
 pub const LOCAL_TOOLS: [&str; 13] = [
     "READ", "WRITE", "EDIT", "EXECUTE", "TASK_NEW", "TASK_GET_NEW_OUTPUT", "TASK_WAIT", "TASK_LIST", "TASK_DELETE", "SEARCH", "FETCH", "ASK", "DISPLAY",
 ];

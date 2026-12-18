@@ -28,9 +28,6 @@ impl Worker {
         }
         let (model, effort) = model_and_effort(input)?;
         let model = model.unwrap_or_else(|| self.conv.lock().unwrap().model.clone());
-        if crate::provided::serves(&model) {
-            return Err("A plugin's model can't run an agent: it serves normal conversations only. Pick another model.".into());
-        }
         {
             let c = self.conv.lock().unwrap();
             let provider = if model == c.model { c.provider() } else { api::Provider::of(&model) };

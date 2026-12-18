@@ -106,7 +106,7 @@ The model is small and slow next to hosted models, so it gets the basic tools an
 
 Plugins can serve models through one provider, `Kind::Plugin` (`src/provided.rs`). It is named after the plugins' providers, shown with the plugin's logo, and its model ids are `plugin:<provider>/<model>`. A request goes to the plugin whole (system prompt, Oak messages and tools), and its events come back as Oak events, so its tool calls show and run like any model's.
 
-Plugin models are free and have no accounts. They get the same reduced treatment as a local model: the basic tools, the `{{#local}}` prompt, short summaries and no MCP servers. They work only in normal conversations: chats and Code Mode refuse them, and subagents cannot use them. A model whose plugin is not running fails its request with a message saying so. A failure starting `prompt is too long` summarizes the conversation and asks again, as for any provider. Author details are in [../PLUGINS.md](../PLUGINS.md).
+Plugin models are free and have no accounts. They get the same reduced treatment as a local model: the basic tools, the `{{#local}}` prompt, short summaries and no MCP servers. They work in normal conversations and as subagents' models (a subagent on one gets the basic tools, with AGENT to message the main session and its siblings): chats, Code Mode, Mix and swarms refuse them. A model whose plugin is not running fails its request with a message saying so. A failure starting `prompt is too long` summarizes the conversation and asks again, as for any provider. Author details are in [../PLUGINS.md](../PLUGINS.md).
 
 ## Adding accounts and signing in
 
