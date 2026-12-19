@@ -1546,14 +1546,15 @@ mod tests {
         assert_eq!(attached[0], json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}));
         let read = to_oak("r", "read_files", r#"{"paths": ["a.png"]}"#);
         let messages = vec![
-            json!({"role": "assistant", "content": [{"type": "tool_call", "id": "r", "name": "READ", "input": read[0].2}]}),
+            json!({"role": "assistant", "content": [{"type": "reasoning", "text": "hmm", "by": "freebuff"}, {"type": "tool_call", "id": "r", "name": "READ", "input": read[0].2}]}),
             json!({"role": "user", "content": [{"type": "tool_result", "call_id": "r", "content": [{"type": "image", "media_type": "image/png", "data": "AAAA"}]}, {"type": "text", "text": "next"}]}),
         ];
         let msgs = crate::freebuff::chat_messages(&messages);
         let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["assistant", "tool", "user", "user"]);
+        assert_eq!(msgs[0]["reasoning_content"], "hmm");
         assert_eq!(msgs[2]["content"][0]["type"], "image_url");
-        assert_eq!(msgs[3]["content"], "next");
+        assert_eq!(msgs[3]["content"], json!([{"type": "text", "text": "next"}]));
     }
 
     /// The shapes the CLI repairs run as it runs them: a top-level edit,

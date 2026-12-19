@@ -1286,9 +1286,14 @@ const WINDOWS_NOTES: &str = r#"Note: terminal commands run in Git Bash on Window
 - Write a script longer than a few lines (Python, SQL, PowerShell) to a file and run the file, not through a heredoc or a `-c` one-liner."#;
 
 fn fill_prompt(base: &str, label: &str) -> String {
+    fill_prompt_in(base, label, None)
+}
+
+fn fill_prompt_in(base: &str, label: &str, folder: Option<&str>) -> String {
     let date = current_date();
     let info = system_info();
-    let mut out = String::with_capacity(base.len() + info.len() + 128);
+    let knowledge = knowledge_files(folder);
+    let mut out = String::with_capacity(base.len() + info.len() + knowledge.len() + 128);
     for (i, line) in base.lines().enumerate() {
         if i > 0 {
             out.push('\n');
@@ -1300,15 +1305,69 @@ fn fill_prompt(base: &str, label: &str) -> String {
         } else {
             let line = line
                 .replace("{CODEBUFF_CURRENT_DATE}", &date)
-                .replace("{CODEBUFF_KNOWLEDGE_FILES_CONTENTS}", "")
+                .replace("{CODEBUFF_KNOWLEDGE_FILES_CONTENTS}", &knowledge)
                 .replace("{CODEBUFF_SYSTEM_INFO_PROMPT}", &info);
             out.push_str(&line);
         }
     }
-    if base.ends_with('\n') {
-        out.push('\n');
+    out.trim_end().to_string()
+}
+
+/// The CLI's `{CODEBUFF_KNOWLEDGE_FILES_CONTENTS}`: a project's root
+/// `AGENTS.md` (or `CLAUDE.md` when there is none) and the user's home
+/// `.AGENTS.md`/`.CLAUDE.md`, in the CLI's fenced-block format.
+fn knowledge_files(folder: Option<&str>) -> String {
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    if let Some(dir) = folder.filter(|d| !d.is_empty()) {
+        let dir = std::path::Path::new(dir);
+        for want in ["agents.md", "claude.md"] {
+            let mut found = None;
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for e in entries.flatten() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if name.to_lowercase() == want && e.path().is_file() {
+                        found = std::fs::read_to_string(e.path()).ok().map(|c| (name, c));
+                        break;
+                    }
+                }
+            }
+            if found.is_some() {
+                blocks.extend(found);
+                break;
+            }
+        }
     }
-    out
+    let home = crate::instructions::home();
+    for want in ["agents.md", "claude.md"] {
+        let mut found = None;
+        if let Ok(entries) = std::fs::read_dir(&home) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if let Some(rest) = name.strip_prefix('.')
+                    && rest.to_lowercase() == want
+                    && e.path().is_file()
+                {
+                    found = std::fs::read_to_string(e.path()).ok().map(|c| (format!("~/{name}"), c));
+                    break;
+                }
+            }
+        }
+        if found.is_some() {
+            blocks.extend(found);
+            break;
+        }
+    }
+    if blocks.is_empty() {
+        return String::new();
+    }
+    let fenced: Vec<String> = blocks
+        .into_iter()
+        .map(|(name, content)| format!("```{name}\n{}\n```", content.trim()))
+        .collect();
+    format!(
+        "Project instructions:\nEach fenced block below is one instructions file, labeled with its path. Follow them for the rest of the session.\n\n{}",
+        fenced.join("\n\n")
+    )
 }
 
 /// What the CLI's `# System Info` block says on this machine (`ce` in the
@@ -1403,6 +1462,7 @@ pub(crate) fn chat_messages(msgs: &[Value]) -> Vec<Value> {
     for m in msgs {
         let role = m["role"].as_str().unwrap_or("user");
         let mut text = String::new();
+        let mut thinking = String::new();
         let mut calls: Vec<Value> = Vec::new();
         let mut answers: Vec<Value> = Vec::new();
         // Images read_files attaches: user messages after all the answers,
@@ -1411,6 +1471,11 @@ pub(crate) fn chat_messages(msgs: &[Value]) -> Vec<Value> {
         for b in blocks(m) {
             match b["type"].as_str().unwrap_or("") {
                 "text" => text.push_str(b["text"].as_str().unwrap_or("")),
+                "reasoning" if role == "assistant" => {
+                    if b["by"].as_str().is_none_or(|by| by == "freebuff") {
+                        thinking.push_str(b["text"].as_str().unwrap_or(""));
+                    }
+                }
                 "tool_call" => {
                     let id = b["id"].as_str().unwrap_or("");
                     if let Some(Origin::Call(c)) = origins.get(id)
@@ -1449,8 +1514,15 @@ pub(crate) fn chat_messages(msgs: &[Value]) -> Vec<Value> {
         }
         out.extend(answers);
         out.extend(media);
-        if !text.is_empty() || !calls.is_empty() {
-            let mut msg = json!({"role": role, "content": text});
+        if !text.is_empty() || !thinking.is_empty() || !calls.is_empty() {
+            let mut msg = if role == "user" {
+                json!({"role": "user", "content": [{"type": "text", "text": text}]})
+            } else {
+                json!({"role": role, "content": text})
+            };
+            if !thinking.is_empty() {
+                msg["reasoning_content"] = json!(thinking);
+            }
             if !calls.is_empty() {
                 msg["tool_calls"] = Value::Array(calls);
             }
@@ -2033,21 +2105,21 @@ fn build_request(
     // as the CLI sends them); without a file, they open it themselves.
     if let Some(b) = oak_briefing(body)
         && let Some(first) = convo.iter_mut().find(|m| m["role"] == "user")
-        && let Some(text) = first["content"].as_str()
+        && let Some(text) = first["content"][0]["text"].as_str().map(str::to_string)
     {
-        first["content"] = json!(match &b.file {
+        first["content"][0]["text"] = json!(match &b.file {
             Some(f) => format!("{}{text}", f.ask),
             None => format!("{}\n\n{text}", b.text),
         });
     }
     // The CLI sends its instructions reminder after the latest user prompt,
     // and its step reminder as the last message before each model call.
-    if let Some(i) = convo.iter().rposition(|m| m["role"] == "user" && m["content"].is_string()) {
-        convo.insert(i + 1, json!({"role": "user", "content": INSTRUCTIONS_PROMPT}));
+    if let Some(i) = convo.iter().rposition(|m| m["role"] == "user" && m["content"][0]["type"] == "text") {
+        convo.insert(i + 1, json!({"role": "user", "content": [{"type": "text", "text": INSTRUCTIONS_PROMPT}]}));
     }
-    convo.push(json!({"role": "user", "content": STEP_PROMPT}));
+    convo.push(json!({"role": "user", "content": [{"type": "text", "text": STEP_PROMPT}]}));
     let mut msgs = vec![
-        json!({"role": "system", "content": fill_prompt(include_str!("../assets/freebuff-system.txt"), label)}),
+        json!({"role": "system", "content": fill_prompt_in(include_str!("../assets/freebuff-system.txt"), label, body.folder.as_deref())}),
     ];
     msgs.extend(convo);
     let mut meta = json!({
@@ -2896,16 +2968,16 @@ mod tests {
         b.system = "You are Oak.".into();
         b.tools = vec![json!({"name": "TASK", "description": "Background commands.", "input_schema": {"type": "object"}})];
         let req = |b: &Request| build_request(b, "m", "m", None, &turn());
-        let first = |b: &Request| req(b)["messages"][1]["content"].as_str().unwrap().to_string();
+        let first = |b: &Request| req(b)["messages"][1]["content"][0]["text"].as_str().unwrap().to_string();
         let sent = first(&b);
         assert!(sent.starts_with("<instructions_loaded>\nYou are Oak.\n</instructions_loaded>\n\n<tools_loaded>\n### TASK\nBackground commands.\n"), "{sent}");
         assert!(sent.ends_with("[End of Oak's notes.]\n\n\n<environment>context</environment>fix it"), "{sent}");
         let r = req(&b);
         assert!(r["messages"][0]["content"].as_str().unwrap().starts_with("You are Buffy"));
         assert_eq!(r["tools"], json!(cli_tools()));
-        assert_eq!(r["messages"][2]["content"], INSTRUCTIONS_PROMPT);
+        assert_eq!(r["messages"][2]["content"], json!([{"type": "text", "text": INSTRUCTIONS_PROMPT}]));
         assert_eq!(r["messages"][3]["content"], "ok");
-        assert_eq!(r["messages"][4]["content"], STEP_PROMPT);
+        assert_eq!(r["messages"][4]["content"], json!([{"type": "text", "text": STEP_PROMPT}]));
         b.system = "You are Oak, with a note.".into();
         assert_eq!(first(&b), sent, "a changed prompt doesn't change what was sent");
         b.messages[0]["content"][1]["text"] = json!("a summary");
@@ -2934,7 +3006,7 @@ mod tests {
         let text = std::fs::read_to_string(&f.path).unwrap();
         assert!(text.starts_with("<instructions_loaded>\nYou are Oak.\n"));
         let req = build_request(&b, "m", "m", None, &turn());
-        let first = req["messages"][1]["content"].as_str().unwrap();
+        let first = req["messages"][1]["content"][0]["text"].as_str().unwrap();
         assert!(first.starts_with(&f.ask) && f.ask.contains(&f.shown) && first.ends_with("fix it"), "{first}");
         assert!(!first.contains("instructions_loaded"));
         // Unread: a call is refused, its block opened only once it is in.
@@ -3003,6 +3075,16 @@ mod tests {
         assert!(!p.contains("{CODEBUFF_"));
         assert!(p.contains("# System Info") && p.contains("Operating System:") && p.contains("Shell: bash"));
         assert!(!p.contains("November 3, 2026"));
+        let dir = crate::temp_dir().join(format!("oak-knowledge-{}", crate::api::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "Rule one.\n").unwrap();
+        let with = fill_prompt_in(
+            include_str!("../assets/freebuff-system.txt"),
+            "DeepSeek V4.1 Flash Fast",
+            Some(dir.to_string_lossy().as_ref()),
+        );
+        assert!(with.contains("Project instructions:\nEach fenced block below is one instructions file, labeled with its path. Follow them for the rest of the session.\n\n```AGENTS.md\nRule one.\n```"), "{with}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
