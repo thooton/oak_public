@@ -2,21 +2,19 @@
 //! pages, each with its title, link and a summary, and no page text: the
 //! model FETCHes the pages worth reading, as a person clicks results.
 //!
-//! Every engine is keyless: Bing (its HTML results page), DuckDuckGo (its
-//! HTML endpoint, posted to), Parallel (its MCP search) and Brave (its
-//! results page, read with `curl`, which Brave answers where it turns
-//! Oak's own client away). `provider=meta-search` (the default) asks all
-//! four at once and merges their rankings (reciprocal rank fusion); a
-//! provider name asks just that one. `recency` narrows results to the
-//! past day, week, month or year. `page` reads on: each engine is asked
-//! for everything up to the page's end (as far as it goes; some have one
-//! page or two) and the earlier pages are left out.
+//! By default, try Google via Serper when SERPER_API_KEY is set. Use
+//! `meta-search` when Google is unconfigured or can't fill the requested
+//! page. Meta-search asks four keyless engines (Bing, DuckDuckGo, Parallel
+//! and Brave) at once and merges their rankings. A provider name asks just
+//! that provider. `recency` narrows results to the past day, week, month or
+//! year. `page` reads on: each engine is asked for everything up to the
+//! page's end (as far as it goes) and the earlier pages are left out.
 
 use crate::tools::Head;
 use base64::Engine as _;
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::one_line;
 
 /// Results returned when the call doesn't say.
@@ -53,7 +51,10 @@ type EngineRuns = Result<Vec<Vec<Hit>>, String>;
 /// The `provider` a SEARCH call picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
-    /// All four engines at once, merged.
+    /// Google first when configured, otherwise the four keyless engines.
+    Auto,
+    Google,
+    /// All four keyless engines at once, merged.
     MetaSearch,
     Bing,
     Ddg,
@@ -65,7 +66,9 @@ impl Provider {
     /// The provider named by `s`; none when it isn't one.
     pub fn parse(s: &str) -> Option<Provider> {
         match s.trim().to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
-            "" | "meta" | "meta-search" | "metasearch" | "all" => Some(Provider::MetaSearch),
+            "" | "auto" => Some(Provider::Auto),
+            "google" => Some(Provider::Google),
+            "meta" | "meta-search" | "metasearch" | "all" => Some(Provider::MetaSearch),
             "bing" => Some(Provider::Bing),
             "ddg" | "duckduckgo" | "duck-duck-go" => Some(Provider::Ddg),
             "parallel" => Some(Provider::Parallel),
@@ -77,6 +80,8 @@ impl Provider {
     /// Its name at the head of the result list.
     fn label(self) -> &'static str {
         match self {
+            Provider::Auto => "auto",
+            Provider::Google => "Google",
             Provider::MetaSearch => "meta-search",
             Provider::Bing => "Bing",
             Provider::Ddg => "DuckDuckGo",
@@ -88,7 +93,8 @@ impl Provider {
     /// The engines this provider asks.
     fn engines(self) -> &'static [Engine] {
         match self {
-            Provider::MetaSearch => &[Engine::Bing, Engine::Ddg, Engine::Parallel, Engine::Brave],
+            Provider::Auto | Provider::MetaSearch => &[Engine::Bing, Engine::Ddg, Engine::Parallel, Engine::Brave],
+            Provider::Google => &[],
             Provider::Bing => &[Engine::Bing],
             Provider::Ddg => &[Engine::Ddg],
             Provider::Parallel => &[Engine::Parallel],
@@ -217,9 +223,9 @@ pub fn search(input: &Value) -> Result<String, String> {
         queries.push(objective.clone());
     }
     let objective = if objective.is_empty() { queries.join(", ") } else { objective };
-    let provider = match input["provider"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(s) => Provider::parse(s).ok_or_else(|| format!("Unknown provider \"{s}\": use meta-search (the default), bing, ddg, parallel or brave."))?,
-        None => Provider::MetaSearch,
+    let provider = match input["provider"].as_str() {
+        Some(s) => Provider::parse(s).ok_or_else(|| format!("Unknown provider \"{s}\": use auto (the default), google, meta-search, bing, ddg, parallel or brave."))?,
+        None => Provider::Auto,
     };
     let recency = match input["recency"].as_str().or_else(|| input["filter"].as_str()).map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("any")) {
         Some(s) => Some(Recency::parse(s).ok_or_else(|| format!("Unknown recency \"{s}\": use day, week, month or year."))?),
@@ -231,8 +237,63 @@ pub fn search(input: &Value) -> Result<String, String> {
     let (skip, want) = ((page - 1) * limit, page * limit);
     let sites = sites(&queries);
     let per_query = want.min(PER_ENGINE);
-    let engines = provider.engines();
+    let key = if matches!(provider, Provider::Auto | Provider::Google) { serper_key() } else { None };
+    let (ranked, via, maybe_more) = search_ranked(
+        provider, want, key.as_deref(),
+        |key| google_search(key, &queries, per_query, recency, &sites),
+        || rank_engines(provider.engines(), &objective, &queries, per_query, recency, &sites, page == 1),
+    )?;
+    let total = ranked.len();
+    let hits: Vec<Hit> = ranked.into_iter().skip(skip).take(limit).collect();
+    if !hits.is_empty() {
+        let more = (page < MAX_PAGE && (skip + hits.len() < total || maybe_more)).then_some(page + 1);
+        return Ok(format_results(&objective, via, &hits, skip, more));
+    }
+    if page > 1 {
+        return Ok(format!("No more results: page {page} is past the last. Try different queries."));
+    }
+    Ok("No search results found. Try different queries.".into())
+}
 
+/// Auto only goes out to the other providers when Google cannot fill the
+/// requested page. Keep the Google prefix intact, then add distinct pages.
+fn search_ranked(
+    provider: Provider,
+    want: usize,
+    key: Option<&str>,
+    google: impl FnOnce(&str) -> Result<(Vec<Hit>, bool), String>,
+    other: impl FnOnce() -> Result<Vec<Hit>, String>,
+) -> Result<(Vec<Hit>, &'static str, bool), String> {
+    if !matches!(provider, Provider::Auto | Provider::Google) {
+        return other().map(|hits| (hits, provider.label(), false));
+    }
+    let Some(key) = key else {
+        return if provider == Provider::Google {
+            Err("Google search requires SERPER_API_KEY. Omit provider or use meta-search for keyless search.".into())
+        } else {
+            other().map(|hits| (hits, Provider::MetaSearch.label(), false))
+        };
+    };
+    let (mut first, more, google_error) = match google(key) {
+        Ok((hits, more)) if provider == Provider::Google || hits.len() >= want => return Ok((hits, Provider::Google.label(), more)),
+        Ok((hits, more)) => (hits, more, None),
+        Err(e) if provider == Provider::Google => return Err(format!("Google search failed: {e}")),
+        Err(e) => (vec![], false, Some(e)),
+    };
+    match other() {
+        Ok(hits) if first.is_empty() => Ok((hits, Provider::MetaSearch.label(), false)),
+        Ok(hits) => {
+            let mut seen: HashSet<_> = first.iter().map(|h| page_key(&h.url)).collect();
+            let original = first.len();
+            first.extend(hits.into_iter().filter(|h| seen.insert(page_key(&h.url))));
+            Ok((first, if seen.len() > original { "Google + meta-search" } else { Provider::Google.label() }, more))
+        }
+        Err(_) if !first.is_empty() => Ok((first, Provider::Google.label(), more)),
+        Err(e) => Err(match google_error { Some(g) => format!("Google search failed: {g}; {e}"), None => e }),
+    }
+}
+
+fn rank_engines(engines: &[Engine], objective: &str, queries: &[String], per_query: usize, recency: Option<Recency>, sites: &[String], first_page: bool) -> Result<Vec<Hit>, String> {
     let runs: Vec<(Engine, EngineRuns)> = std::thread::scope(|s| {
         let (objective, queries) = (&objective, &queries);
         let handles: Vec<_> = engines
@@ -264,19 +325,10 @@ pub fn search(input: &Value) -> Result<String, String> {
         return Err(format!("Search failed ({})", failures.join("; ")));
     }
     let merged = merge_ranked(lists);
-    let total = merged.len();
-    let hits: Vec<Hit> = merged.into_iter().skip(skip).take(limit).collect();
-    if !hits.is_empty() {
-        let more = (skip + hits.len() < total && page < MAX_PAGE).then_some(page + 1);
-        return Ok(format_results(&objective, provider.label(), &hits, skip, more));
-    }
-    if page > 1 {
-        return Ok(format!("No more results: page {page} is past the last. Try different queries."));
-    }
-    if !failures.is_empty() {
+    if first_page && merged.is_empty() && !failures.is_empty() {
         return Err(format!("Search failed ({})", failures.join("; ")));
     }
-    Ok("No search results found. Try different queries.".into())
+    Ok(merged)
 }
 
 /// One engine's results: a list per query (Parallel ranks all the queries
@@ -286,18 +338,18 @@ fn engine_search(engine: Engine, objective: &str, queries: &[String], want: usiz
     if engine == Engine::Parallel {
         return parallel(objective, queries, recency).map(|hits| vec![hits]);
     }
-    let runs: Vec<Result<Vec<Hit>, String>> = std::thread::scope(|s| {
-        let jobs: Vec<_> = queries
-            .iter()
-            .map(|q| {
-                s.spawn(move || match engine {
-                    Engine::Bing => bing(q, want, recency),
-                    Engine::Ddg => ddg(q, want, recency),
-                    Engine::Brave => brave(q, want, recency),
-                    Engine::Parallel => unreachable!(),
-                })
-            })
-            .collect();
+    query_runs(queries, |q| match engine {
+        Engine::Bing => bing(q, want, recency),
+        Engine::Ddg => ddg(q, want, recency),
+        Engine::Brave => brave(q, want, recency),
+        Engine::Parallel => unreachable!(),
+    })
+}
+
+fn query_runs<T: Send>(queries: &[String], run: impl Fn(&str) -> Result<T, String> + Sync) -> Result<Vec<T>, String> {
+    let runs: Vec<_> = std::thread::scope(|s| {
+        let run = &run;
+        let jobs: Vec<_> = queries.iter().map(|q| s.spawn(move || run(q))).collect();
         jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("search thread panicked".into()))).collect()
     });
     if runs.iter().all(Result::is_err) {
@@ -521,10 +573,9 @@ fn cut(s: &str, max: usize) -> String {
 
 /// "2024-05-01" from the dates providers give.
 fn day(s: &str) -> Option<String> {
-    let s = s.trim();
-    let b = s.as_bytes();
-    let iso = b.len() >= 10 && b[4] == b'-' && b[7] == b'-' && s[..4].chars().chain(s[5..7].chars()).chain(s[8..10].chars()).all(|c| c.is_ascii_digit());
-    iso.then(|| s[..10].to_string())
+    let date = s.trim().get(..10)?;
+    let iso = date.bytes().enumerate().all(|(i, b)| if matches!(i, 4 | 7) { b == b'-' } else { b.is_ascii_digit() });
+    iso.then(|| date.to_string())
 }
 
 fn hit(url: &str, title: Option<&str>, text: &str, published: Option<&str>) -> Option<Hit> {
@@ -537,6 +588,69 @@ fn hit(url: &str, title: Option<&str>, text: &str, published: Option<&str>) -> O
 }
 
 // ------------------------------------------------------------- engines
+
+pub(super) fn serper_key() -> Option<String> {
+    std::env::var("SERPER_API_KEY").ok().filter(|k| !k.trim().is_empty())
+}
+
+/// Shared by Google's web and image searches. Don't follow redirects with
+/// the account's API key in a custom header.
+pub(super) fn serper_call(kind: &str, body: Value, key: &str, timeout: Duration) -> Result<Value, String> {
+    static CLIENT: std::sync::LazyLock<Result<reqwest::blocking::Client, reqwest::Error>> =
+        std::sync::LazyLock::new(|| crate::api::client_builder().redirect(reqwest::redirect::Policy::none()).user_agent("oak/0.1").build());
+    let resp = CLIENT.as_ref().map_err(|_| "couldn't start HTTP client")?
+        .post(format!("https://google.serper.dev/{kind}"))
+        .header("X-API-KEY", key.trim())
+        .timeout(timeout)
+        .json(&body)
+        .send()
+        .map_err(|e| if e.is_timeout() { "timed out".into() } else { e.to_string() })?;
+    if !resp.status().is_success() {
+        return Err(http_error(resp.status()));
+    }
+    resp.json().map_err(|e| if e.is_timeout() { "timed out".into() } else { "invalid JSON response".into() })
+}
+
+fn google_search(key: &str, queries: &[String], want: usize, recency: Option<Recency>, sites: &[String]) -> Result<(Vec<Hit>, bool), String> {
+    // One request per query for the usual first page. Bound the wait
+    // before falling back, even when a second Google page is requested.
+    let start = Instant::now();
+    let budget = Duration::from_secs(5);
+    let runs = query_runs(queries, |query| {
+        let request = |page| {
+            let left = budget.checked_sub(start.elapsed()).filter(|d| !d.is_zero()).ok_or("timed out")?;
+            let mut body = json!({"q": query, "page": page});
+            if let Some(r) = recency {
+                body["tbs"] = json!(format!("qdr:{}", r.ddg()));
+            }
+            serper_call("search", body, key, left).and_then(|v| parse_google(&v))
+        };
+        let mut hits = request(1)?;
+        let more = hits.len() >= 10 && want <= 10;
+        if want > 10 && !hits.is_empty() {
+            hits.extend(request(2).unwrap_or_default());
+        }
+        let mut seen = HashSet::new();
+        hits.retain(|h| (sites.is_empty() || on_site(&h.url, sites)) && seen.insert(page_key(&h.url)));
+        hits.truncate(PER_ENGINE);
+        Ok((hits, more))
+    })?;
+    let more = runs.iter().any(|(hits, more)| *more && !hits.is_empty());
+    Ok((merge_ranked(runs.into_iter().map(|(hits, _)| hits).collect()), more))
+}
+
+fn parse_google(v: &Value) -> Result<Vec<Hit>, String> {
+    let Some(rows) = v["organic"].as_array() else {
+        return if v["searchParameters"].is_object() && v["organic"].is_null() { Ok(vec![]) } else { Err("unexpected search response".into()) };
+    };
+    Ok(rows.iter().filter_map(|r| {
+        let url = r["link"].as_str()?.trim();
+        if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(char::is_whitespace) {
+            return None;
+        }
+        hit(url, r["title"].as_str(), r["snippet"].as_str().unwrap_or(""), r["date"].as_str())
+    }).collect())
+}
 
 /// One client for every request Oak makes from search and images: a
 /// clone shares its connection pool, so a search soon after another to
@@ -1158,16 +1272,48 @@ mod tests {
 
     #[test]
     fn provider_names_parse() {
-        assert_eq!(Provider::parse(""), Some(Provider::MetaSearch));
+        assert_eq!(Provider::parse(""), Some(Provider::Auto));
+        assert_eq!(Provider::parse("auto"), Some(Provider::Auto));
         assert_eq!(Provider::parse("meta-search"), Some(Provider::MetaSearch));
         assert_eq!(Provider::parse("DDG"), Some(Provider::Ddg));
         assert_eq!(Provider::parse("duckduckgo"), Some(Provider::Ddg));
         assert_eq!(Provider::parse("bing"), Some(Provider::Bing));
         assert_eq!(Provider::parse("parallel"), Some(Provider::Parallel));
         assert_eq!(Provider::parse("brave"), Some(Provider::Brave));
-        assert_eq!(Provider::parse("google"), None);
-        assert!(search(&json!({"objective": "x", "queries": ["x"], "provider": "google"})).unwrap_err().contains("Unknown provider"));
+        assert_eq!(Provider::parse("google"), Some(Provider::Google));
+        assert!(search(&json!({"objective": "x", "queries": ["x"], "provider": "unknown"})).unwrap_err().contains("Unknown provider"));
         assert!(search(&json!({"objective": "x", "queries": ["x"], "recency": "fortnight"})).unwrap_err().contains("Unknown recency"));
+    }
+
+    #[test]
+    fn google_organic_and_auto_fallback() {
+        let google = parse_google(&json!({
+            "organic": [
+                {"link": "https://z.example/", "title": "First", "snippet": "A useful description.", "date": "2026-12-01"},
+                {"link": "https://a.example/", "title": "Second"},
+                {"link": "javascript:alert(1)", "title": "Invalid"}
+            ],
+            "ads": [{"link": "https://ad.example/"}]
+        })).unwrap();
+        assert_eq!(google.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["First", "Second"]);
+        assert_eq!(google[0].summary, "A useful description.");
+        assert_eq!(google[0].published.as_deref(), Some("2026-12-01"));
+        assert!(parse_google(&json!({"message": "error"})).is_err());
+        assert!(parse_google(&json!({"searchParameters": {"q": "x"}})).unwrap().is_empty());
+
+        let meta = vec![hit("https://z.example?utm_medium=test", None, "", None).unwrap(), hit("https://b.example/", None, "", None).unwrap()];
+        let (ranked, via, _) = search_ranked(Provider::Auto, 3, Some("key"), |_| Ok((google.clone(), false)), || Ok(meta.clone())).unwrap();
+        assert_eq!(via, "Google + meta-search");
+        assert_eq!(&ranked[..2], google.as_slice());
+        assert_eq!(ranked[2].url, "https://b.example/");
+        let (ranked, via, more) = search_ranked(Provider::Auto, 2, Some("key"), |_| Ok((google.clone(), true)), || panic!("Google filled the page")).unwrap();
+        assert_eq!((ranked, via, more), (google.clone(), "Google", true));
+        let (_, via, _) = search_ranked(Provider::Auto, 2, Some("key"), |_| Err("HTTP 429".into()), || Ok(meta.clone())).unwrap();
+        assert_eq!(via, "meta-search");
+        let (_, via, _) = search_ranked(Provider::Auto, 2, None, |_| panic!("no API key"), || Ok(meta)).unwrap();
+        assert_eq!(via, "meta-search");
+        assert!(search_ranked(Provider::Google, 2, None, |_| panic!("no API key"), || panic!("no fallback")).unwrap_err().contains("SERPER_API_KEY"));
+        assert!(search_ranked(Provider::Google, 2, Some("key"), |_| Err("timed out".into()), || panic!("no fallback")).unwrap_err().contains("timed out"));
     }
 
     #[test]
@@ -1180,7 +1326,15 @@ mod tests {
         assert!(Recency::parse("Week") == Some(Recency::Week) && Recency::parse("24h") == Some(Recency::Day) && Recency::parse("all").is_none());
     }
 
-    /// Each engine, for real: `cargo test live_search -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "requires a Serper account and uses a search credit"]
+    fn live_google_search() {
+        assert!(serper_key().is_some(), "set SERPER_API_KEY in the environment");
+        let result = search(&json!({"queries": ["Rust programming language official book"], "provider": "google"})).unwrap();
+        assert!(result.contains("(via Google)") && result.contains("doc.rust-lang.org/book"), "{result}");
+    }
+
+    /// Each keyless engine, for real: `cargo test live_search -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn live_search() {

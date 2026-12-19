@@ -19,7 +19,7 @@
 //! (through Serper, only with SERPER_API_KEY), then Brave's image search,
 //! whose results are read from its page (fetched with curl, see `brave`).
 
-use super::search::{client, http_error};
+use super::search::{client, http_error, serper_call, serper_key};
 use super::{Head, one_line};
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use image::{DynamicImage, Rgba, RgbaImage, imageops::FilterType};
@@ -199,7 +199,7 @@ fn merge(lists: Vec<Vec<Found>>) -> Vec<Found> {
 fn find(query: &str, want: usize) -> Result<(Vec<Found>, &'static str), String> {
     let mut failures = vec![];
     if let Some(key) = serper_key() {
-        match serper_call("images", json!({"q": query, "num": want.min(100)}), &key).map(|v| parse_serper(&v)) {
+        match serper_call("images", json!({"q": query, "num": want.min(100)}), &key, Duration::from_secs(20)).map(|v| parse_serper(&v)) {
             Ok(found) if !found.is_empty() => return Ok((found, "Google")),
             Ok(_) => failures.push("Google: no results".to_string()),
             Err(e) => failures.push(format!("Google: {e}")),
@@ -214,24 +214,6 @@ fn find(query: &str, want: usize) -> Result<(Vec<Found>, &'static str), String> 
         return Ok((vec![], "Brave"));
     }
     Err(format!("Image search failed ({})", failures.join("; ")))
-}
-
-/// Google's image results through Serper, only when SERPER_API_KEY is set.
-fn serper_key() -> Option<String> {
-    std::env::var("SERPER_API_KEY").ok().filter(|k| !k.trim().is_empty())
-}
-
-fn serper_call(kind: &str, body: Value, key: &str) -> Result<Value, String> {
-    let resp = client()
-        .post(format!("https://google.serper.dev/{kind}"))
-        .header("X-API-KEY", key.trim())
-        .json(&body)
-        .send()
-        .map_err(|e| if e.is_timeout() { "timed out".into() } else { e.to_string() })?;
-    if !resp.status().is_success() {
-        return Err(http_error(resp.status()));
-    }
-    resp.json().map_err(|e| e.to_string())
 }
 
 fn parse_serper(v: &Value) -> Vec<Found> {

@@ -204,6 +204,7 @@ Runtime and test variables in the binary:
 | `OAK_PLUGIN_WAIT_MS`, `OAK_PLUGIN_SHOW`, `OAK_PLUGIN_TABS`, `OAK_PLUGIN_SEED` | Test knobs for the plugin drawing tests. |
 | `OAK_TEST_CC`, `CC` | C compiler used by the C example plugin test. |
 | `OAK_BROWSER` | Browser executable used by the BROWSER kit and browser helpers. |
+| `SERPER_API_KEY` | Enables Google-first web and image `SEARCH` through Serper. Without it those searches are keyless. |
 | `OAK_BLENDER` | Blender executable used by the BLENDER kit. |
 | `OAK_NODE` | Node.js executable used by Code Mode. |
 | `OAK_API_BASE` | Base URL for Claude API requests; used by benchmarks, capture tests and fakes. |

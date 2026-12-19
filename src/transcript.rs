@@ -209,7 +209,7 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
                     .map(str::trim)
                     .filter(|p| !p.is_empty())
                     .map(str::to_ascii_lowercase)
-                    .unwrap_or_else(|| "meta-search".to_string());
+                    .unwrap_or_else(|| "auto".to_string());
                 format!("{provider}: {about}")
             }
         }
