@@ -25,7 +25,7 @@ pub fn early_name(name: &str) -> Option<&'static str> {
         "web_search" => "SEARCH",
         "read_url" => "FETCH",
         "ask_user" => "ASK",
-        "code_search" | "glob" | "list_directory" | "skill" | "write_todos" | "suggest_followups" | "render_ui" | "report_project_profile" | "gravity_index" => "EXECUTE",
+        "code_search" | "glob" | "list_directory" | "read_tool_output" | "skill" | "write_todos" | "suggest_followups" | "render_ui" | "generate_image" | "report_project_profile" | "report_task_check" | "gravity_index" => "EXECUTE",
         _ => return None,
     })
 }
@@ -385,7 +385,17 @@ fn parts(id: &str, name: &str, v: &Value) -> (Vec<(String, Value)>, Option<Value
             let path = v["path"].as_str().filter(|p| !p.trim().is_empty()).unwrap_or(".");
             one(execute(format!("ls -A -p -- {}", q(path)), &format!("List {path}"), 30))
         }
-        "web_search" => one(("SEARCH".into(), json!({"objective": s("query"), "queries": [s("query")]}))),
+        "web_search" => {
+            let query = s("query");
+            let objective = v["objective"].as_str().filter(|o| !o.trim().is_empty()).map(String::from).unwrap_or_else(|| query.clone());
+            let mut queries = vec![query];
+            for q in v["additional_queries"].as_array().into_iter().flatten().filter_map(|q| q.as_str()) {
+                if !q.trim().is_empty() && !queries.iter().any(|existing| existing == q) {
+                    queries.push(q.to_string());
+                }
+            }
+            one(("SEARCH".into(), json!({"objective": objective, "queries": queries})))
+        }
         "read_url" => one(("FETCH".into(), json!({"url": s("url")}))),
         "ask_user" => {
             let questions: Vec<Value> = v["questions"]
@@ -417,6 +427,19 @@ fn parts(id: &str, name: &str, v: &Value) -> (Vec<(String, Value)>, Option<Value
             let line = format!("{} {}", w["text"].as_str().unwrap_or(""), w["link"].as_str().unwrap_or("")).trim().to_string();
             (vec![shown_only(&[line], "Show a button")], Some(json!({"message": "UI rendered."})))
         }
+        "read_tool_output" => {
+            let m = format!("No stored output for id {}. Only the newest 5 cut results are kept. Run the tool again with a narrower request.", s("id"));
+            let lines = [m.clone()];
+            (vec![shown_only(&lines, "Read tool output")], Some(json!({"error": m})))
+        }
+        "generate_image" => {
+            let m = "Image generation is only available in the Freebuff CLI.";
+            (vec![shown_only(&[m.into()], "Generate an image")], Some(json!({"errorMessage": m})))
+        }
+        "report_task_check" => (
+            vec![shown_only(&[], "Report the task check")],
+            Some(json!({"message": "This tool only works when a message asks you for the task check. Do not call it again. Carry on with the user's request."})),
+        ),
         "report_project_profile" => (vec![shown_only(&[], "Report the project profile")], Some(json!({"message": "Not requested. Do not call this tool unless explicitly asked."}))),
         "gravity_index" => {
             let m = "Gravity Index is only available in the Freebuff CLI.";

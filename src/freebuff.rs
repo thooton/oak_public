@@ -20,12 +20,12 @@ pub const API: &str = "https://www.codebuff.com";
 pub const WEB: &str = "https://www.codebuff.com";
 
 /// The client environment descriptor the CLI reports.
-const CLIENT_ENV: &str = "v1;in=1;out=1;tp=none;term=1;ct=0;sz=120x40;ci=0;ssh=0;l=0;p=na;g=na;osc=na;tzo=0;px=none;tls=1;ca=0;cde=none";
+const CLIENT_ENV: &str = "v1;in=1;out=1;tp=none;term=1;ct=0;sz=120x40;ci=0;ssh=0;l=0;p=na;g=na;osc=na;tzo=0;px=none;tls=1;ca=0;cde=none;ctr=unk;vm=unk;wsl=0";
 
 /// The build this copy of the protocol reports itself as. The CLI sends its
 /// own `CODEBUFF_CLI_VERSION` on every session call and completion
 /// (`cliVersionHeaders`), as an observe-only marker.
-const CLIENT_VERSION: &str = "0.2.35";
+const CLIENT_VERSION: &str = "0.2.39";
 /// Bun's `fetch` user agent, which the CLI's requests carry wherever the
 /// caller set none.
 const BUN_UA: &str = "Bun/1.3.14";
@@ -188,10 +188,10 @@ pub struct Model {
 
 pub const MODELS: &[Model] = &[Model {
     id: "deepseek/deepseek-v4-flash",
-    name: "DeepSeek V4.1 Flash 1017",
+    name: "DeepSeek V4.1 Flash Fast",
     agent: "base3-free-deepseek-flash",
     context: 1_048_576,
-    efforts: &["low", "high", "max"],
+    efforts: &["minimal", "low", "high", "max"],
 }];
 
 pub fn model(id: &str) -> Option<&'static Model> {
@@ -1262,8 +1262,9 @@ use std::io::BufRead;
 use std::sync::mpsc::Sender;
 
 /// The Freebuff system prompt: the CLI's own text, which the service checks.
-/// It is the compiled base3 prompt with its two per-run values filled in:
-/// the date, and the model name the prompt tells the model it is.
+/// It is the base3 prompt template with its per-run values filled in: the
+/// date, the model name the prompt tells the model it is, and the System
+/// Info block (platform, shell, Chrome and recently read files).
 pub fn system_prompt(model: &str) -> String {
     fill_prompt(
         include_str!("../assets/freebuff-system.txt"),
@@ -1271,29 +1272,64 @@ pub fn system_prompt(model: &str) -> String {
     )
 }
 
+/// The CLI's reminder sent right after the user's prompt and before each
+/// model call. They are part of the CLI's prompt protocol, not the system
+/// prompt, and the service expects them as user messages.
+const INSTRUCTIONS_PROMPT: &str = include_str!("../assets/freebuff-instructions.txt");
+const STEP_PROMPT: &str = include_str!("../assets/freebuff-step.txt");
+
+/// The Git Bash notes the CLI puts in its System Info block on Windows.
+const WINDOWS_NOTES: &str = r#"Note: terminal commands run in Git Bash on Windows, not cmd.exe or PowerShell.
+- Use POSIX syntax — `ls`, `mv`, `rm`, `cp`, `grep` — never `dir`, `move`, `del`, `copy` or `findstr`. Write paths with forward slashes: bash treats `\` as an escape, so `C:\Users\me` becomes `C:Usersme`.
+- When a Windows-only task needs PowerShell, write the script to a `.ps1` file and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File script.ps1`. A short command with no quotes inside it can go in single quotes: `powershell.exe -NoProfile -Command 'Get-Process node'`. Never put PowerShell in bash double quotes: bash replaces `$_`, `$env:NAME` and backticks before PowerShell sees them.
+- Git Bash turns an argument that starts with `/` into a Windows path, so native switches such as `/nologo` break. Run such a command as `MSYS2_ARG_CONV_EXCL='*' tool /switch`, or from a `.cmd` or `.ps1` file.
+- Write a script longer than a few lines (Python, SQL, PowerShell) to a file and run the file, not through a heredoc or a `-c` one-liner."#;
+
 fn fill_prompt(base: &str, label: &str) -> String {
     let date = current_date();
-    let mut out = String::with_capacity(base.len() + 16);
+    let info = system_info();
+    let mut out = String::with_capacity(base.len() + info.len() + 128);
     for (i, line) in base.lines().enumerate() {
         if i > 0 {
             out.push('\n');
         }
-        if line.starts_with("Current date: ") {
-            out.push_str("Current date: ");
-            out.push_str(&date);
-            out.push('.');
-        } else if line.starts_with("You are running on the ") && line.ends_with(" model.") {
-            out.push_str("You are running on the ");
+        if line.starts_with("Model: ") && line.ends_with(". Freebuff is a free AI coding tool (freebuff.com).") {
+            out.push_str("Model: ");
             out.push_str(label);
-            out.push_str(" model.");
+            out.push_str(". Freebuff is a free AI coding tool (freebuff.com).");
         } else {
-            out.push_str(line);
+            let line = line
+                .replace("{CODEBUFF_CURRENT_DATE}", &date)
+                .replace("{CODEBUFF_KNOWLEDGE_FILES_CONTENTS}", "")
+                .replace("{CODEBUFF_SYSTEM_INFO_PROMPT}", &info);
+            out.push_str(&line);
         }
     }
     if base.ends_with('\n') {
         out.push('\n');
     }
     out
+}
+
+/// What the CLI's `# System Info` block says on this machine (`ce` in the
+/// CLI). Oak has no project file tree to draw recently read files from, so
+/// that list is empty; the rest follows the platform Oak runs on.
+fn system_info() -> String {
+    static CHROME: LazyLock<bool> = LazyLock::new(|| crate::web::browser().is_some());
+    let platform = match std::env::consts::OS {
+        "windows" => "win32",
+        "macos" => "darwin",
+        other => other,
+    };
+    let note = if cfg!(windows) {
+        format!("{}\n", WINDOWS_NOTES.trim())
+    } else {
+        String::new()
+    };
+    let chrome = if *CHROME { "installed" } else { "not found" };
+    format!(
+        "# System Info\n\nOperating System: {platform}\n{note}\nShell: bash\nChrome: {chrome}\n\nFiles read most recently (OS atime, at the start of this conversation):\n<recently_read_file_paths_most_recent_first>\n\n</recently_read_file_paths_most_recent_first>"
+    )
 }
 
 /// `Intl.DateTimeFormat('en-US', {year, month:'long', day}).format(now)`.
@@ -1991,15 +2027,12 @@ fn build_request(
     effort: Option<String>,
     turn: &Turn,
 ) -> Value {
-    let mut msgs = vec![
-        json!({"role": "system", "content": fill_prompt(include_str!("../assets/freebuff-system.txt"), label)}),
-    ];
-    msgs.extend(chat_messages(&body.messages_with_instruction()));
+    let mut convo = chat_messages(&body.messages_with_instruction());
     // The conversation's first message asks for the file with Oak's prompt
     // and tools to be read (the service checks the system prompt and tools
     // as the CLI sends them); without a file, they open it themselves.
     if let Some(b) = oak_briefing(body)
-        && let Some(first) = msgs.iter_mut().find(|m| m["role"] == "user")
+        && let Some(first) = convo.iter_mut().find(|m| m["role"] == "user")
         && let Some(text) = first["content"].as_str()
     {
         first["content"] = json!(match &b.file {
@@ -2007,6 +2040,16 @@ fn build_request(
             None => format!("{}\n\n{text}", b.text),
         });
     }
+    // The CLI sends its instructions reminder after the latest user prompt,
+    // and its step reminder as the last message before each model call.
+    if let Some(i) = convo.iter().rposition(|m| m["role"] == "user" && m["content"].is_string()) {
+        convo.insert(i + 1, json!({"role": "user", "content": INSTRUCTIONS_PROMPT}));
+    }
+    convo.push(json!({"role": "user", "content": STEP_PROMPT}));
+    let mut msgs = vec![
+        json!({"role": "system", "content": fill_prompt(include_str!("../assets/freebuff-system.txt"), label)}),
+    ];
+    msgs.extend(convo);
     let mut meta = json!({
         "freebuff_instance_id": instance(),
         "freebuff_multi_session": "1",
@@ -2789,7 +2832,7 @@ mod tests {
         let req = build_request(
             &body(),
             "fbm1.handle",
-            "DeepSeek V4.1 Flash 10/17",
+            "DeepSeek V4.1 Flash Fast",
             Some("high".into()),
             &turn(),
         );
@@ -2860,7 +2903,9 @@ mod tests {
         let r = req(&b);
         assert!(r["messages"][0]["content"].as_str().unwrap().starts_with("You are Buffy"));
         assert_eq!(r["tools"], json!(cli_tools()));
-        assert_eq!(r["messages"][2]["content"], "ok");
+        assert_eq!(r["messages"][2]["content"], INSTRUCTIONS_PROMPT);
+        assert_eq!(r["messages"][3]["content"], "ok");
+        assert_eq!(r["messages"][4]["content"], STEP_PROMPT);
         b.system = "You are Oak, with a note.".into();
         assert_eq!(first(&b), sent, "a changed prompt doesn't change what was sent");
         b.messages[0]["content"][1]["text"] = json!("a summary");
@@ -2951,17 +2996,19 @@ mod tests {
     fn the_prompt_has_todays_date_and_the_row_name() {
         let p = fill_prompt(
             include_str!("../assets/freebuff-system.txt"),
-            "DeepSeek V4.1 Flash 10/17",
+            "DeepSeek V4.1 Flash Fast",
         );
         assert!(p.contains(&format!("Current date: {}.", current_date())));
-        assert!(p.contains("You are running on the DeepSeek V4.1 Flash 10/17 model."));
+        assert!(p.contains("Model: DeepSeek V4.1 Flash Fast. Freebuff is a free AI coding tool (freebuff.com)."));
+        assert!(!p.contains("{CODEBUFF_"));
+        assert!(p.contains("# System Info") && p.contains("Operating System:") && p.contains("Shell: bash"));
         assert!(!p.contains("November 3, 2026"));
     }
 
     #[test]
     fn bun_writes_the_headers_in_its_order() {
         let head = Wire::post("https://www.codebuff.com/api/v1/chat/completions")
-            .header("x-freebuff-client-version", "0.2.35")
+            .header("x-freebuff-client-version", CLIENT_VERSION)
             .header("content-type", "application/json")
             .bearer("tok")
             .json(&json!({"a": 1}))

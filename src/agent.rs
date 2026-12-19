@@ -310,11 +310,12 @@ pub enum Command {
     Swarm(String),
 }
 
-/// Every effort level a model may have, lowest first. Ultra is the Codex
+/// Every effort level a model may have, lowest first. Minimal is the
+/// lightest (Freebuff's DeepSeek Flash Fast takes it); ultra is the Codex
 /// models' only (some of them).
-pub const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+pub const EFFORTS: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
-/// The levels most models have: all of them but ultra.
+/// The levels most models have: all of them but minimal and ultra.
 pub const STANDARD_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// The effort levels `model` tells apart, lowest first: a Claude model's as
@@ -375,7 +376,7 @@ pub fn effort_for(model: &str, effort: &str) -> String {
         return effort.to_string();
     }
     let rank = |e: &str| EFFORTS.iter().position(|x| *x == e);
-    let want = rank(effort).unwrap_or(2);
+    let want = rank(effort).unwrap_or_else(|| rank("medium").unwrap_or(0));
     let up = levels.iter().find(|l| rank(l).is_some_and(|r| r >= want));
     up.or(levels.last())
         .map_or(String::new(), |l| l.to_string())
