@@ -1645,6 +1645,12 @@ struct Turn {
 static TURNS: LazyLock<Mutex<std::collections::HashMap<String, Turn>>> =
     LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
+/// Turns still open on the server (a test helper for live runs).
+#[cfg(test)]
+pub(crate) fn active_turns() -> usize {
+    TURNS.lock().unwrap().len()
+}
+
 fn hash_hex(s: &str) -> String {
     crate::api::hex(&Sha256::digest(s.as_bytes()))
 }
@@ -1659,7 +1665,11 @@ fn typed_text(m: &Value) -> Option<String> {
         .rev()
         .filter(|b| b["type"].as_str() == Some("text"))
         .filter_map(|b| b["text"].as_str())
-        .find(|t| !t.trim().is_empty() && !crate::rolling::is_housekeeping(t))
+        .find(|t| {
+            !t.trim().is_empty()
+                && !crate::rolling::is_housekeeping(t)
+                && !crate::rolling::is_summary(t)
+        })
         .map(str::to_string)
 }
 
@@ -1711,16 +1721,47 @@ fn seeded_uuid(seed: &str) -> String {
     )
 }
 
+/// The trace seed: stable per conversation, so summaries and later turns
+/// stay in the conversation's trace even after a summary replaces the
+/// first message.
+fn trace_seed(body: &Request) -> String {
+    let base = body.conv.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| {
+        let (_, first, _) = prompts(body);
+        first.unwrap_or_default()
+    });
+    hash_hex(&format!("chat\n{base}"))
+}
+
+fn new_turn(
+    key: String,
+    trace_seed: &str,
+    profile: Option<String>,
+    snapshot: Option<String>,
+    m: &Model,
+) -> Result<Turn, String> {
+    let run = start_run_why(run_agent(m))
+        .map_err(|e| format!("Freebuff didn't register this run ({e}). Try again."))?;
+    Ok(Turn {
+        key,
+        run,
+        step: 1,
+        trace: seeded_uuid(&format!("freebuff-trace\n{trace_seed}")),
+        client_id: random_base36(13),
+        profile,
+        snapshot,
+        steps: Vec::new(),
+    })
+}
+
 /// Starts the turn's run (or continues it) and gives the request its metadata.
 fn begin_turn(body: &Request, m: &Model) -> Result<Turn, String> {
-    let (count, first, last) = prompts(body);
-    let hash = hash_hex(&format!("chat\n{}", first.unwrap_or_default()));
-    // The same key `end_turn` and `add_step` use (chat_key): under the bare
-    // hash a turn was never found again, so its run was FINISHed only when
-    // the conversation's next turn began, and a deleted agent's last run
-    // stayed open on the server, holding one of the account's 5 tabs.
+    let (_, _, last) = prompts(body);
+    // The key is only the latest typed prompt, not the prompt count or the
+    // first prompt: a rolling summary replaces the first message and drops
+    // older prompts while this turn is still running, but the latest prompt
+    // stays until the user sends another.
     let chat = chat_key(body);
-    let key = hash_hex(&format!("{count}\n{}", last.clone().unwrap_or_default()));
+    let key = hash_hex(&format!("turn\n{}", last.clone().unwrap_or_default()));
     let previous = {
         let mut turns = TURNS.lock().unwrap();
         if let Some(t) = turns.get_mut(&chat)
@@ -1736,31 +1777,53 @@ fn begin_turn(body: &Request, m: &Model) -> Result<Turn, String> {
     }
     let profile = last.as_deref().and_then(take_input_profile);
     let snapshot = repo_snapshot(body.folder.as_deref());
-    let run = start_run_why(run_agent(m))
-        .map_err(|e| format!("Freebuff didn't register this run ({e}). Try again."))?;
-    let turn = Turn {
-        key,
-        run,
-        step: 1,
-        trace: seeded_uuid(&format!("freebuff-trace\n{hash}")),
-        client_id: random_base36(13),
-        profile,
-        snapshot,
-        steps: Vec::new(),
-    };
+    let turn = new_turn(key, &trace_seed(body), profile, snapshot, m)?;
     TURNS.lock().unwrap().insert(chat, turn.clone());
     Ok(turn)
 }
 
-/// The conversation key a turn belongs to: its account's (a conversation
-/// moved to another account starts its runs anew there).
+/// The map key of a summary request's own run, when no turn is active.
+fn summary_turns_key(chat: &str) -> String {
+    format!("{chat}\n\u{1f}summary")
+}
+
+fn continue_turn(chat: &str) -> Option<Turn> {
+    let mut turns = TURNS.lock().unwrap();
+    let t = turns.get_mut(chat)?;
+    t.step += 1;
+    Some(t.clone())
+}
+
+/// A summary is a step of the current turn when one is active; after a
+/// finished turn it gets a run of its own under `summary_turns_key`, so it
+/// never replaces, ends or leaks the conversation's main turn.
+fn begin_summary_turn(body: &Request, m: &Model, chat: &str) -> Result<(Turn, bool), String> {
+    if let Some(t) = continue_turn(chat) {
+        return Ok((t, false));
+    }
+    let map_key = summary_turns_key(chat);
+    let previous = TURNS.lock().unwrap().remove(&map_key);
+    if let Some(t) = previous {
+        finish_run(&t.run, t.steps);
+    }
+    let key = hash_hex(&format!("summary\n{}", body.conv.as_deref().unwrap_or("")));
+    let turn = new_turn(key, &trace_seed(body), None, None, m)?;
+    TURNS.lock().unwrap().insert(map_key, turn.clone());
+    Ok((turn, true))
+}
+
+/// The conversation key a turn belongs to: its account's and its
+/// conversation id (a conversation moved to another account starts its runs
+/// anew there). A conversation id does not change when a summary replaces
+/// the first message; older requests without one fall back to the first
+/// prompt.
 fn chat_key(body: &Request) -> String {
-    let (_, first, _) = prompts(body);
     let account = cred().map(|c| c.id).unwrap_or_default();
-    format!(
-        "{account}\n{}",
+    let conv = body.conv.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| {
+        let (_, first, _) = prompts(body);
         hash_hex(&format!("chat\n{}", first.unwrap_or_default()))
-    )
+    });
+    format!("{account}\n{conv}")
 }
 
 fn add_step(chat: &str, run: &str, step: Value) {
@@ -2099,25 +2162,38 @@ fn build_request(
     effort: Option<String>,
     turn: &Turn,
 ) -> Value {
-    let mut convo = chat_messages(&body.messages_with_instruction());
-    // The conversation's first message asks for the file with Oak's prompt
-    // and tools to be read (the service checks the system prompt and tools
-    // as the CLI sends them); without a file, they open it themselves.
-    if let Some(b) = oak_briefing(body)
-        && let Some(first) = convo.iter_mut().find(|m| m["role"] == "user")
-        && let Some(text) = first["content"][0]["text"].as_str().map(str::to_string)
-    {
-        first["content"][0]["text"] = json!(match &b.file {
-            Some(f) => format!("{}{text}", f.ask),
-            None => format!("{}\n\n{text}", b.text),
-        });
+    let summary = body.purpose == oak::Purpose::Summary;
+    // The CLI's compaction request sends the summary instruction as its own
+    // last user message; other requests join it to the last user turn.
+    let mut convo = if summary {
+        let mut c = chat_messages(&body.messages);
+        if let Some(i) = &body.instruction {
+            c.push(json!({"role": "user", "content": [{"type": "text", "text": i}]}));
+        }
+        c
+    } else {
+        chat_messages(&body.messages_with_instruction())
+    };
+    if !summary {
+        // The conversation's first message asks for the file with Oak's prompt
+        // and tools to be read (the service checks the system prompt and tools
+        // as the CLI sends them); without a file, they open it themselves.
+        if let Some(b) = oak_briefing(body)
+            && let Some(first) = convo.iter_mut().find(|m| m["role"] == "user")
+            && let Some(text) = first["content"][0]["text"].as_str().map(str::to_string)
+        {
+            first["content"][0]["text"] = json!(match &b.file {
+                Some(f) => format!("{}{text}", f.ask),
+                None => format!("{}\n\n{text}", b.text),
+            });
+        }
+        // The CLI sends its instructions reminder after the latest user prompt,
+        // and its step reminder as the last message before each model call.
+        if let Some(i) = convo.iter().rposition(|m| m["role"] == "user" && m["content"][0]["type"] == "text") {
+            convo.insert(i + 1, json!({"role": "user", "content": [{"type": "text", "text": INSTRUCTIONS_PROMPT}]}));
+        }
+        convo.push(json!({"role": "user", "content": [{"type": "text", "text": STEP_PROMPT}]}));
     }
-    // The CLI sends its instructions reminder after the latest user prompt,
-    // and its step reminder as the last message before each model call.
-    if let Some(i) = convo.iter().rposition(|m| m["role"] == "user" && m["content"][0]["type"] == "text") {
-        convo.insert(i + 1, json!({"role": "user", "content": [{"type": "text", "text": INSTRUCTIONS_PROMPT}]}));
-    }
-    convo.push(json!({"role": "user", "content": [{"type": "text", "text": STEP_PROMPT}]}));
     let mut msgs = vec![
         json!({"role": "system", "content": fill_prompt_in(include_str!("../assets/freebuff-system.txt"), label, body.folder.as_deref())}),
     ];
@@ -2149,7 +2225,7 @@ fn build_request(
         "messages": msgs,
         "stream": true,
     });
-    let tools = cli_tools();
+    let tools = if body.tools_off { Vec::new() } else { cli_tools() };
     if !tools.is_empty() {
         req["tools"] = Value::Array(tools);
     }
@@ -2184,9 +2260,12 @@ static BRIEFINGS: LazyLock<Mutex<std::collections::HashMap<String, (String, Brie
 /// as first sent until that message changes (a summary replaced what it
 /// began), so the notes, kits and day the prompt holds don't change it, as
 /// on other providers; after a restart, the file as it was written. None for
-/// a request without Oak's prompt (a title). With READ off, it goes inline.
+/// a request without Oak's prompt (a title), nor for a smart-context summary
+/// (the CLI's compaction request carries no briefing). With READ off, it goes inline.
 fn oak_briefing(body: &Request) -> Option<Briefing> {
-    if body.system.trim().is_empty() || body.purpose == oak::Purpose::Title {
+    if body.system.trim().is_empty()
+        || matches!(body.purpose, oak::Purpose::Title | oak::Purpose::Summary)
+    {
         return None;
     }
     let first = hash_hex(&body.messages.first()?.to_string());
@@ -2624,20 +2703,33 @@ fn stream_once(body: Request, tx: Sender<Sse>, attempt: u8) {
         return drop(tx.send(Sse::Err(e)));
     }
     let chat = chat_key(&body);
-    // The smart-context summary is a step of the current turn.
+    // The smart-context summary is a step of the current turn when one is
+    // active, else a run of its own; it never removes or ends the main turn.
     let summary = body.purpose == oak::Purpose::Summary;
-    let mut turn = match begin_turn(&body, m) {
-        Ok(t) => t,
-        Err(e) => return drop(tx.send(Sse::Err(e))),
+    let (mut turn, own_summary) = if summary {
+        match begin_summary_turn(&body, m, &chat) {
+            Ok(t) => t,
+            Err(e) => return drop(tx.send(Sse::Err(e))),
+        }
+    } else {
+        match begin_turn(&body, m) {
+            Ok(t) => (t, false),
+            Err(e) => return drop(tx.send(Sse::Err(e))),
+        }
+    };
+    let turn_key = if summary && own_summary {
+        summary_turns_key(&chat)
+    } else {
+        chat.clone()
     };
     // A request that fails, or is dropped (a stopped or deleted agent), ends
     // its turn's run: an unfinished run holds one of the account's tabs.
     let mut guard = TurnGuard {
-        chat: chat.clone(),
-        keep: false,
+        chat: turn_key.clone(),
+        keep: summary && !own_summary,
     };
     let step_started = iso_now();
-    let Some(resp) = open_turn(&body, m, &chat, &mut turn, &tx, attempt) else {
+    let Some(resp) = open_turn(&body, m, &turn_key, &mut turn, &tx, attempt) else {
         return;
     };
     let mut b = Blocks {
@@ -2676,6 +2768,11 @@ fn stream_once(body: Request, tx: Sender<Sse>, attempt: u8) {
             let empty = b.text.is_none() && b.think.is_none() && b.tools.is_empty();
             if empty && attempt < 2 && msg.contains("freebuff_catalog_stale") {
                 fetch_catalog();
+                if summary && own_summary {
+                    // Close this summary's own run before the retry, so the
+                    // old guard does not remove the retry's turn when it drops.
+                    end_turn(&turn_key, &turn.run);
+                }
                 guard.keep = true;
                 return stream_once(body.clone(), tx, attempt + 1);
             }
@@ -2684,6 +2781,9 @@ fn stream_once(body: Request, tx: Sender<Sse>, attempt: u8) {
                 && empty
                 && restart_session(m.id).is_ok()
             {
+                if summary && own_summary {
+                    end_turn(&turn_key, &turn.run);
+                }
                 guard.keep = true;
                 return stream_once(body.clone(), tx, attempt + 1);
             }
@@ -2720,15 +2820,28 @@ fn stream_once(body: Request, tx: Sender<Sse>, attempt: u8) {
             "status": "completed",
             "startTime": step_started,
         });
-        add_step(&chat, &turn.run, step);
+        add_step(&turn_key, &turn.run, step);
     }
     let _ = tx.send(Sse::Done);
-    guard.keep = true;
-    // A reply that asks for tools keeps the turn (and its run) going; the
-    // final answer closes it. A rolling-summary request is a step of the same
-    // turn, so it never closes it.
-    if b.finished && !b.tool_calls && !summary {
-        end_turn(&chat, &turn.run);
+    if summary {
+        if own_summary {
+            // A summary with no active turn has its own run, closed as soon
+            // as the summary finishes; a broken stream leaves it to the guard.
+            if b.finished {
+                end_turn(&turn_key, &turn.run);
+                guard.keep = true;
+            }
+        } else {
+            // A step of the main turn: never remove or close that turn.
+            guard.keep = true;
+        }
+    } else {
+        guard.keep = true;
+        // A reply that asks for tools keeps the turn (and its run) going; the
+        // final answer closes it.
+        if b.finished && !b.tool_calls {
+            end_turn(&turn_key, &turn.run);
+        }
     }
 }
 
@@ -2957,6 +3070,46 @@ mod tests {
         assert!(!meta.contains_key("agent_id"));
         assert!(!meta.contains_key("model"));
         assert!(!meta.keys().any(|k| k.starts_with("compaction_")));
+    }
+
+    #[test]
+    fn summary_requests_skip_oaks_briefing_and_cli_reminders() {
+        let mut b = body();
+        b.conv = Some("summary-test".into());
+        b.system = "You are Oak.".into();
+        b.purpose = crate::oak::Purpose::Summary;
+        b.instruction = Some("SUMMARIZE".into());
+        assert!(oak_briefing(&b).is_none());
+        let r = build_request(&b, "m", "m", None, &turn());
+        let msgs = r["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 4);
+        assert_eq!(msgs[1]["content"], json!([{"type": "text", "text": "<environment>context</environment>fix it"}]));
+        assert_eq!(msgs[2]["content"], "ok");
+        assert_eq!(msgs[3]["content"], json!([{"type": "text", "text": "SUMMARIZE"}]));
+        let all = r["messages"].to_string();
+        assert!(!all.contains(INSTRUCTIONS_PROMPT) && !all.contains(STEP_PROMPT), "{all}");
+        assert_eq!(r["tools"], json!(cli_tools()), "the CLI's summary request carries its tools");
+        b.tools_off = true;
+        let r = build_request(&b, "m", "m", None, &turn());
+        assert!(r.get("tools").is_none(), "the fallback with tools off omits them");
+    }
+
+    #[test]
+    fn summaries_keep_the_conversation_key_and_prompt_count() {
+        let mut a = body();
+        a.conv = Some("conv-123".into());
+        let mut b = a.clone();
+        b.messages.insert(
+            0,
+            json!({"role": "user", "content": [{"type": "text", "text": "[Summary of the earlier part of this conversation]\nold\n[End of summary]\n\nThe earlier messages of this conversation were condensed into the summary above."}]}),
+        );
+        assert_eq!(prompts(&a), prompts(&b));
+        assert_eq!(chat_key(&a), chat_key(&b));
+        assert_eq!(trace_seed(&a), trace_seed(&b));
+        a.conv = None;
+        b.conv = None;
+        assert_eq!(prompts(&a), prompts(&b));
+        assert_eq!(chat_key(&a), chat_key(&b));
     }
 
     /// Oak's prompt and tools open the first message (the system prompt and

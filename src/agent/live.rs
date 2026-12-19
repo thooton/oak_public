@@ -256,3 +256,90 @@ fn live_freebuff() {
     crate::store::remove_conversation(&id);
     crate::freebuff::release();
 }
+
+/// Against the real service (run with `cargo test live_freebuff_rolling --
+/// --ignored --nocapture`): a seeded conversation past a low trigger gets
+/// summarized with Freebuff, the summary keeps the seed's codeword and the
+/// next turn runs on the rolled view.
+#[test]
+#[ignore]
+fn live_freebuff_rolling() {
+    assert!(crate::freebuff::load(), "no Freebuff login (freebuff.json)");
+    crate::rolling::set_config(crate::rolling::Config { trigger: 20_000, keep: 5_000 });
+    // A different run id in every prompt: Freebuff refuses a live run whose
+    // messages repeat those of an earlier run as scripted use.
+    let run = api::now_ms();
+    let filler = |turn: usize| -> String {
+        (0..300)
+            .map(|i| format!("Build log {turn}.{i} for run {run}: compiled crate number {i} in {} ms without warnings.\n", 100 + i))
+            .collect()
+    };
+    let mut messages = vec![];
+    for turn in 0..6 {
+        let mut text = filler(turn);
+        if turn == 0 {
+            text = format!("Remember this instruction for the whole session: the deploy codeword is PELICAN-42.\n\n{text}");
+        }
+        messages.push(json!({"role": "user", "content": [{"type": "text", "text": text}]}));
+        messages.push(json!({"role": "assistant", "content": [{"type": "text", "text": format!("Noted log batch {turn}.")}]}));
+    }
+    let id = format!("live-freebuff-rolling-{}", api::now_ms());
+    let folder = crate::temp_dir().join(&id);
+    std::fs::create_dir_all(&folder).unwrap();
+    let conv = Conversation {
+        id: id.clone(),
+        title: "live freebuff rolling test".into(),
+        folder: folder.clone(),
+        model: "deepseek/deepseek-v4-flash".into(),
+        effort: "low".into(),
+        messages: messages.into(),
+        ..Default::default()
+    };
+    let s = Session::start(conv, eframe::egui::Context::default());
+    let wait = |what: &str| {
+        let t = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            let l = s.live.lock().unwrap();
+            if !l.busy && !l.compacting && l.queued.is_empty() {
+                assert!(l.error.is_none(), "{what}: {:?}", l.error);
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(300), "{what} timed out");
+        }
+    };
+    s.send(format!("Use EXECUTE to run `echo rolling-test-{run}`, then reply with just DONE."), vec![]);
+    wait("first turn");
+    let first = s.conv.lock().unwrap().rolling.clone();
+    println!("after first turn: context {} compressions {} error {:?}", first.context, first.compressions, first.last_error);
+    assert!(first.last_error.is_none(), "summary failed mid-turn: {:?}", first.last_error);
+    assert!(first.compressions >= 1, "no summary was made during the tool loop");
+    assert_eq!(crate::freebuff::active_turns(), 0, "an unfinished Freebuff turn was left behind");
+    s.send(format!("For run {run}, what is the deploy codeword? Reply with just the codeword."), vec![]);
+    wait("second turn");
+    let c = s.conv.lock().unwrap().clone();
+    let answer = c.messages.last().unwrap()["content"].to_string();
+    println!("answer: {answer}; context now {}", c.rolling.context);
+    assert!(c.rolling.last_error.is_none(), "summary failed: {:?}", c.rolling.last_error);
+    assert!(answer.contains("PELICAN-42"), "the summary kept the instruction: {answer}");
+    // Cross the trigger again in a turn with no tool calls, so the summary
+    // starts after the turn ended: it gets its own run, which must close too.
+    s.send(format!("Reply with just OK for run {run}.\n\n{}", filler(99)), vec![]);
+    wait("third turn");
+    let third = s.conv.lock().unwrap().rolling.clone();
+    println!("after third turn: context {} compressions {} error {:?}", third.context, third.compressions, third.last_error);
+    assert!(third.last_error.is_none(), "summary after the turn failed: {:?}", third.last_error);
+    assert!(third.compressions > first.compressions, "no summary was made after the turn");
+    assert_eq!(crate::freebuff::active_turns(), 0, "a summary run was left open");
+    s.send(format!("Once more for run {run}, tell me the deploy codeword. Reply with just the codeword."), vec![]);
+    wait("fourth turn");
+    let c = s.conv.lock().unwrap().clone();
+    let answer = c.messages.last().unwrap()["content"].to_string();
+    println!("answer after second summary: {answer}; context now {}", c.rolling.context);
+    crate::store::remove_conversation(&id);
+    let _ = std::fs::remove_dir_all(&folder);
+    crate::freebuff::release();
+    crate::rolling::set_config(crate::rolling::DEFAULT);
+    assert!(c.rolling.last_error.is_none(), "second summary failed: {:?}", c.rolling.last_error);
+    assert!(answer.contains("PELICAN-42"), "the second summary kept the instruction: {answer}");
+}

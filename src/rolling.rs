@@ -992,6 +992,13 @@ pub fn is_housekeeping(text: &str) -> bool {
     text.starts_with("This is a housekeeping request from me, not part of the work:")
 }
 
+/// Whether `text` is the opening of a smart-context summary message
+/// (`summary_message`), which stands in for older messages and is not a
+/// prompt the user typed.
+pub fn is_summary(text: &str) -> bool {
+    text.starts_with(SUMMARY_OPEN)
+}
+
 pub fn prompt_for(model: &str) -> String {
     let local = crate::local::basic(model);
     format!(
