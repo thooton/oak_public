@@ -1090,17 +1090,30 @@ fn admit_locked(model: &str) -> Result<Value, String> {
         let _ = delete_attempt(&cred);
     }
     let url = format!("{API}/api/v1/freebuff/session/admission");
-    let resp = admission(&cred, &url, &wire, None)
-        .send()
-        .map_err(|_| "Couldn't reach Freebuff.".to_string())?;
-    let mut status = resp.status();
-    let mut v: Value = resp.json().unwrap_or(Value::Null);
+    let mut status;
+    let mut v: Value;
+    let mut rotated = false;
+    loop {
+        let resp = admission(&cred, &url, &wire, None)
+            .send()
+            .map_err(|_| "Couldn't reach Freebuff.".to_string())?;
+        status = resp.status();
+        v = resp.json().unwrap_or(Value::Null);
+        // A released claim (Oak's previous run gave its session back, or the
+        // server retired the attempt): persist a new instance id and admit
+        // again at once, as the CLI rotates its instance after a release.
+        if status.as_u16() == 409
+            && v["status"].as_str() == Some("purchase_claim_released")
+            && !rotated
+        {
+            reset_instance();
+            rotated = true;
+            continue;
+        }
+        break;
+    }
     // A session held by another instance (an Oak that died mid-hour, another
     // tab): take it over, naming the holder the refusal named.
-    // A retired claim: persist a new instance id and try again.
-    if status.as_u16() == 409 && v["status"].as_str() == Some("purchase_claim_released") {
-        reset_instance();
-    }
     let holder = v["currentInstanceId"].as_str().map(String::from);
     let closed = status.as_u16() == 409 && v["error"].as_str() == Some("admission_attempt_closed");
     if closed {
