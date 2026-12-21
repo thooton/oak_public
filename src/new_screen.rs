@@ -287,11 +287,13 @@ impl App {
                 }
             }
         });
-        if provider == api::Provider::Claude
+        let cached_claude = list.iter().any(|m| m.provider == api::Provider::Claude);
+        if (provider == api::Provider::Claude || !cached_claude)
             && let Some(e) = api::claude_models_error()
         {
             ui.horizontal_wrapped(|ui| {
-                caption(ui, &format!("Couldn't load the Claude models: {e}"), t.error);
+                let note = if cached_claude { "Showing the last Claude model list. Couldn't refresh it" } else { "Couldn't load the Claude models" };
+                caption(ui, &format!("{note}: {e}"), t.error);
                 if ui.small_button("Retry").clicked() {
                     self.fetch_models(ui.ctx());
                 }

@@ -14,8 +14,8 @@ pub struct Model {
 /// Who serves a model (`providers::Kind`).
 pub use crate::providers::Kind as Provider;
 
-/// Why the Claude models couldn't be listed, when the OpenRouter ones
-/// could (the list then has those only).
+/// Why the live Claude catalog could not be refreshed when a cached list or
+/// another provider's models can still be shown.
 static CLAUDE_MODELS_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn claude_models_error() -> Option<String> {
@@ -192,32 +192,61 @@ pub fn max_output(model: &str) -> u64 {
     own.unwrap_or_else(|| KNOWN.lock().unwrap().max_output.get(model).copied().unwrap_or(DEFAULT_MAX_OUTPUT))
 }
 
-/// The models to pick from: the newest Opus, Sonnet, Haiku and Fable the
-/// Claude account can use, then those of every other provider signed in. With
-/// those and no Claude account (or the Claude list failing), those only.
+/// The models to pick from: Claude's catalog, then every other provider
+/// signed in. A failed live Claude refresh can use its last good catalog,
+/// but signing out removes Claude from the picker.
 pub fn latest_models() -> Result<Vec<Model>, String> {
     let extra: Vec<Model> = Provider::ALL.into_iter().flat_map(provider_models).collect();
-    let claude = if current_id().is_err() && !extra.is_empty() { Ok(vec![]) } else { claude_models() };
-    let (list, error) = match claude {
-        Ok(mut list) => {
-            if !list.is_empty() {
+    let ids = {
+        let a = ACCOUNTS.lock().unwrap();
+        catalog_accounts(&a)
+    };
+    let (list, error) = if ids.is_empty() {
+        (if extra.is_empty() { Err(NO_ACCOUNT.into()) } else { Ok(extra) }, None)
+    } else {
+        match first_claude_catalog(ids, claude_models) {
+            Ok(mut list) => {
                 let mut k = KNOWN.lock().unwrap();
                 k.models = list.clone();
                 save_known(&k);
+                list.extend(extra);
+                (Ok(list), None)
             }
-            list.extend(extra);
-            (Ok(list), None)
+            Err(e) => {
+                let mut list = KNOWN.lock().unwrap().models.clone();
+                list.extend(extra);
+                if list.is_empty() { (Err(e), None) } else { (Ok(list), Some(e)) }
+            }
         }
-        Err(e) if !extra.is_empty() => (Ok(extra), Some(e)),
-        Err(e) => (Err(e), None),
     };
     *CLAUDE_MODELS_ERROR.lock().unwrap() = error;
     list
 }
 
-/// The newest Opus, Sonnet, Haiku and Fable the account can use.
-fn claude_models() -> Result<Vec<Model>, String> {
-    let v = json_of(send_as(current_id()?, reqwest::Method::GET, "/v1/models?limit=1000", &[], false, None)?)?;
+/// Try the current account first, then the other signed-in accounts. A
+/// catalog read does not rotate the current account or spend model quota.
+fn catalog_accounts(a: &Accounts) -> Vec<u64> {
+    a.get(a.current).map(|s| s.id).into_iter()
+        .chain(a.list.iter().filter(|s| s.id != a.current).map(|s| s.id))
+        .collect()
+}
+
+fn first_claude_catalog(ids: Vec<u64>, mut fetch: impl FnMut(u64) -> Result<Vec<Model>, String>) -> Result<Vec<Model>, String> {
+    let mut first_error = None;
+    for id in ids {
+        let e = match fetch(id) {
+            Ok(list) if !list.is_empty() => return Ok(list),
+            Ok(_) => "Claude did not list any supported models.".into(),
+            Err(e) => e,
+        };
+        first_error.get_or_insert(e);
+    }
+    Err(first_error.unwrap_or_else(|| NO_ACCOUNT.into()))
+}
+
+/// The newest Opus, Sonnet, Haiku and Fable this Claude account can use.
+fn claude_models(id: u64) -> Result<Vec<Model>, String> {
+    let v = json_of(send_as(id, reqwest::Method::GET, "/v1/models?limit=1000", &[], false, None)?)?;
     let empty = vec![];
     let all = v["data"].as_array().unwrap_or(&empty);
     {
@@ -332,6 +361,28 @@ mod tests {
 
     fn acct(email: &str, plan: &str) -> Account {
         Account { email: email.into(), plan: plan.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn claude_catalog_tries_other_accounts_without_rotating() {
+        let mut a = Accounts::default();
+        let working = a.push(Auth::ApiKey { key: "working".into() });
+        let expired = a.push(Auth::ApiKey { key: "expired".into() });
+        let empty = a.push(Auth::ApiKey { key: "empty".into() });
+        a.list.swap(0, 2);
+        a.current = expired;
+        let mut tried = vec![];
+        let list = first_claude_catalog(catalog_accounts(&a), |id| {
+            tried.push(id);
+            match id {
+                id if id == expired => Err("expired login".into()),
+                id if id == empty => Ok(vec![]),
+                _ => Ok(vec![Model { id: "claude-sonnet".into(), name: "Sonnet".into(), provider: Provider::Claude }]),
+            }
+        }).unwrap();
+        assert_eq!(tried, [expired, empty, working]);
+        assert_eq!(list[0].id, "claude-sonnet");
+        assert_eq!(a.current, expired);
     }
 
     /// Fable's terms follow each plan: Pro and Team Standard only until the

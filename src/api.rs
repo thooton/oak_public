@@ -413,12 +413,6 @@ fn any_login() -> bool {
 /// Why there is no account to send a request through.
 pub const NO_ACCOUNT: &str = "No Claude account: add one with + Add account on Home.";
 
-/// The account requests go through.
-fn current_id() -> Result<u64, String> {
-    let a = ACCOUNTS.lock().unwrap();
-    a.get(a.current).map(|s| s.id).ok_or_else(|| NO_ACCOUNT.to_string())
-}
-
 /// The accounts as rotation weighs them (`crate::rotation`): logins on
 /// this machine are only a fallback once a vault has accounts.
 #[cfg(test)]

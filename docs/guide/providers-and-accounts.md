@@ -22,7 +22,7 @@ Clicking a provider box opens its account cards. Each card shows how many conver
 
 ### Claude
 
-Claude is the default provider. Models are the newest Opus, Sonnet, Haiku and Fable that the Models API lists (`src/api/models.rs`), each with its own effort levels and maximum output. Fable's entry says how the accounts' plans pay for it, including any time-limited launch offer and usage credits after it.
+Claude is the default provider. Models are the newest Opus, Sonnet, Haiku and Fable that the Models API lists (`src/api/models.rs`), each with its own effort levels and maximum output. If the current Claude account can't refresh the list, Oak tries the other Claude accounts, then shows the last good list if it has one. Fable's entry says how the accounts' plans pay for it, including any time-limited launch offer and usage credits after it.
 
 An account is either a subscription login or an API key. Subscription accounts have a plan read from the profile: Pro, Max, Ultra, Team Standard or Team Premium. Oak shows Max and Ultra for the Max 5x and Max 20x tiers; stored data, the usage log and vaults keep the names `Max 5x` and `Max 20x`. Claude plan limits are shared `5h` and `Week` windows that apply to every Claude model, plus model-scoped quotas such as Fable's week. API keys are pay as you go and have no plan limits.
 
