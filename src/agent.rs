@@ -1839,49 +1839,6 @@ impl Worker {
         bench(&self.conv, ev, extra);
     }
 
-    /// Freebuff bills the hour as it runs: a line when the hour limit is
-    /// reached and one when the grace period ends, plus a message asking the
-    /// model to carry on.
-    fn freebuff_alerts(&self) {
-        if !crate::freebuff::serves(&self.conv.lock().unwrap().model) {
-            return;
-        }
-        crate::freebuff::poll_alerts();
-        let alerts = crate::freebuff::take_alerts();
-        if alerts.is_empty() {
-            return;
-        }
-        let now = api::now_ms();
-        for a in alerts {
-            let mut c = self.conv.lock().unwrap();
-            let at = c.messages.len();
-            match a {
-                crate::freebuff::Alert::Grace { left_ms } => {
-                    let text = format!(
-                        "Freebuff hour limit was reached, grace period activated for {}m",
-                        (left_ms / 60_000).max(1)
-                    );
-                    c.marks
-                        .push(Mark::new(at, MarkKind::FreebuffHour, text, now));
-                }
-                crate::freebuff::Alert::GraceOver => {
-                    c.marks
-                        .push(Mark::new(at, MarkKind::FreebuffGrace, String::new(), now));
-                    drop(c);
-                    let mut l = self.live.lock().unwrap();
-                    let id = l.next_queued_id();
-                    l.queued.push(Queued {
-                        id,
-                        text: "Continue where you left off.".into(),
-                        images: vec![],
-                        held: false,
-                        steered: false,
-                    });
-                }
-            }
-        }
-    }
-
     /// Appends a message, merging into the last one when it has the same
     /// role (after an abandoned reply, the transcript still ends in a user turn).
     /// Each block gets `_oak_at`, when it went in (ms since 1970; dropped

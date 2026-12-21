@@ -1866,9 +1866,9 @@ pub enum MarkKind {
     /// id. An older Oak's line: a switch adds none now (the session box's
     /// model row shows it), and one saved back then still shows.
     Model,
-    /// A Freebuff session hour ran out mid-turn; the grace period began.
+    /// A historical mark from Oak's old Freebuff hour timer.
     FreebuffHour,
-    /// The Freebuff grace period ran out; the model asks to carry on.
+    /// A historical mark from Oak's old Freebuff grace timer.
     FreebuffGrace,
     /// A turn failed or was stopped, where it happened (an Oak agent's tab);
     /// `text` says why.

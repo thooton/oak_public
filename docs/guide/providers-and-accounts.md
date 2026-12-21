@@ -72,7 +72,7 @@ NodeClub serves Qwen through an OpenAI-compatible chat completions API (`src/nod
 
 ### Freebuff
 
-Freebuff is a separate agent service Oak talks to as a pipe (`src/freebuff.rs`), with its own login, agent definitions and system prompt. Sign in with a `Freebuff account` in the browser. It is free and serves DeepSeek V4.1 Flash Fast with effort levels minimal, low, high and max.
+Freebuff is a separate agent service Oak talks to as a pipe (`src/freebuff.rs`), with its own login, agent definitions and system prompt. Sign in with a `Freebuff account` in the browser. It is free and serves DeepSeek V4.1 Flash Fast with effort levels minimal, low, high and max. Freebuff controls session expiry and usage limits. Oak can renew an expired session within the same turn, without a grace countdown or an extra user message.
 
 Freebuff runs its own system prompt and tools. By default Oak adds its prompt and extra tools in a setup briefing that Freebuff reads before doing other work. When starting a conversation with Freebuff, turn on `Use only Freebuff’s tools` to skip that briefing (including the selected Oak prompt preset) and disable calls to Oak-only tools. Freebuff’s own file, shell and other tools still run locally through Oak and respect `Allowed tools`. Oak goals are unavailable without the extra tools. Freebuff’s system prompt date is always today’s and a new day renews its cache; its messages still only grow. Device identifiers are synthetic and generated per Oak data folder, not taken from the real machine.
 

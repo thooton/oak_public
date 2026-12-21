@@ -872,6 +872,7 @@ impl Worker {
             return Reply::Failed(why);
         }
         let (rx, thread) = self.send_request();
+        let freebuff = self.conv.lock().unwrap().provider() == api::Provider::Freebuff;
         let quick = self.quick_thread();
         // The Oak calls of Quick's snippets come in this reply, for its batch
         // to run (`quick::turn::run_oak_alive`).
@@ -971,7 +972,9 @@ impl Worker {
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    self.freebuff_alerts();
+                    if freebuff {
+                        crate::freebuff::heartbeat();
+                    }
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) if quick_stop.is_some() => break,

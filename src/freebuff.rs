@@ -169,9 +169,8 @@ impl Wire {
 
 const B64: base64::engine::general_purpose::GeneralPurpose =
     base64::engine::general_purpose::URL_SAFE_NO_PAD;
-/// A session hour, and the grace that follows it while the model still works.
+/// Fallback for admissions that did not include an expiry.
 const HOUR_MS: i64 = 3_600_000;
-const GRACE_MS: i64 = 30 * 60_000;
 const CATALOG_TTL: i64 = 30 * 60_000;
 const SESSION_TTL: i64 = 8_000;
 
@@ -229,7 +228,6 @@ struct Acct {
     session: Option<Value>,
     session_at: i64,
     hour_started: Option<i64>,
-    grace_until: Option<i64>,
     error: Option<String>,
 }
 
@@ -243,7 +241,6 @@ impl Acct {
             session: None,
             session_at: 0,
             hour_started: None,
-            grace_until: None,
             error: None,
         }
     }
@@ -900,20 +897,12 @@ pub fn wire_model(id: &str) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
-/// The stored session payload (`GET /api/v1/freebuff/session`), refreshed at
-/// most every 8 seconds.
-pub fn session() -> Option<Value> {
-    if let Some(v) = with_acct(|s| {
-        s.session
-            .clone()
-            .filter(|_| crate::api::now_ms() - s.session_at < SESSION_TTL)
-    })
-    .flatten()
-    {
-        return Some(v);
+/// Keep the provider session alive during a stream without a GET on every tick.
+pub fn heartbeat() {
+    let now = crate::api::now_ms();
+    if with_acct(|s| s.session.is_some() && now - s.session_at < SESSION_TTL) != Some(true) {
+        refresh_session();
     }
-    refresh_session();
-    with_acct(|s| s.session.clone()).flatten()
 }
 
 pub fn refresh_session() {
@@ -1129,7 +1118,6 @@ fn admit_locked(model: &str) -> Result<Value, String> {
     if status.is_success() {
         with_acct(|s| {
             s.hour_started = Some(crate::api::now_ms());
-            s.grace_until = None;
             s.session = Some(v.clone());
             s.session_at = crate::api::now_ms();
         });
@@ -1158,25 +1146,13 @@ pub fn release() {
     let _ = delete_attempt(&cred);
     with_acct(|s| {
         s.hour_started = None;
-        s.grace_until = None;
         s.session = None;
     });
-    reset_alerts();
 }
 
 // ---------------------------------------------------------------------------
 // The catalog and the session hour
 // ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Hour {
-    /// A session hour is running.
-    Active { left_ms: i64 },
-    /// The hour ran out while the model was still working.
-    Grace { left_ms: i64 },
-    /// Nothing running.
-    None,
-}
 
 /// Whether a model is in the account's current catalog (free or paid).
 /// Legacy ids the free catalog dropped are refused with "Included with a
@@ -1217,11 +1193,21 @@ pub fn premium(id: &str) -> bool {
     catalog_row(id).is_some_and(|r| r["premium"].as_bool().unwrap_or(false))
 }
 
-/// The state of the session hour: the server's expiry when the session is
-/// active, else the local hour started by `admit`.
-pub fn hour() -> Hour {
-    let now = crate::api::now_ms();
-    let server = session().unwrap_or(Value::Null);
+/// Whether to reuse the session for the next model request. The server decides
+/// whether to accept it; a local end time never interrupts a turn or queues work.
+fn session_usable(server: &Value, started: Option<i64>, now: i64) -> bool {
+    let status = server["status"].as_str();
+    if status == Some("ended") {
+        // Some rows get time to finish. Respect a real allowance without
+        // guessing one from the hour's expiry or showing a countdown.
+        return server["gracePeriodEndsAt"]
+            .as_str()
+            .and_then(crate::time::parse_time)
+            .is_some_and(|end| end > now);
+    }
+    if status != Some("active") && started.is_none() {
+        return false;
+    }
     let expires = server["expiresAt"]
         .as_str()
         .and_then(crate::time::parse_time)
@@ -1230,35 +1216,17 @@ pub fn hour() -> Hour {
                 .as_str()
                 .and_then(crate::time::parse_time)
         });
-    // A desktop purchase carries the real end of the hour: it is what the
-    // server counts down, so the timer cannot outlive the session.
+    // A Desktop purchase can supply the end when there is no top-level expiry.
     let purchase = server["desktopPurchases"].as_array().and_then(|a| {
         a.iter()
             .filter_map(|p| p["expiresAt"].as_str().and_then(crate::time::parse_time))
             .filter(|t| *t > now)
             .max()
     });
-    let started = with_acct(|s| s.hour_started).flatten();
-    let active = server["status"].as_str() == Some("active");
-    if active || started.is_some() {
-        let end = expires
-            .or(purchase)
-            .or_else(|| started.map(|s| s + HOUR_MS));
-        if let Some(end) = end {
-            if end > now {
-                return Hour::Active { left_ms: end - now };
-            }
-            let grace = with_acct(|s| s.grace_until)
-                .flatten()
-                .unwrap_or(end + GRACE_MS);
-            if grace > now {
-                return Hour::Grace {
-                    left_ms: grace - now,
-                };
-            }
-        }
-    }
-    Hour::None
+    expires
+        .or(purchase)
+        .or_else(|| started.map(|s| s + HOUR_MS))
+        .is_some_and(|end| end > now)
 }
 
 // ---------------------------------------------------------------------------
@@ -2723,8 +2691,15 @@ fn stream_once(body: Request, tx: Sender<Sse>, attempt: u8) {
     let Some(m) = model(&id) else {
         return drop(tx.send(Sse::Err("Freebuff: unknown model.".into())));
     };
-    // A session hour covers this request (starting one when none runs).
-    if hour() == Hour::None
+    // Reuse a live session, or ask the server to admit before sending.
+    heartbeat();
+    if with_acct(|s| {
+        session_usable(
+            s.session.as_ref().unwrap_or(&Value::Null),
+            s.hour_started,
+            crate::api::now_ms(),
+        )
+    }) != Some(true)
         && let Err(e) = admit(m.id)
     {
         return drop(tx.send(Sse::Err(e)));
@@ -2957,60 +2932,24 @@ impl Drop for TurnGuard {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Hour and grace alerts
-// ---------------------------------------------------------------------------
-
-/// A line for the transcript: the hour ran out (grace began), or the grace
-/// ran out (the model must be asked to carry on).
-#[derive(Clone, PartialEq)]
-pub enum Alert {
-    Grace { left_ms: i64 },
-    GraceOver,
-}
-
-/// What the monitor has seen so far, so each change is reported once.
-/// 0 = no hour seen, 1 = running, 2 = in grace.
-static ALERT_STATE: LazyLock<Mutex<(u8, Vec<Alert>)>> =
-    LazyLock::new(|| Mutex::new((0, Vec::new())));
-
-/// Checks the hour and queues the lines it crossed. Called while a Freebuff
-/// turn is running; the agent loop drains it with `take_alerts`.
-pub fn poll_alerts() {
-    let mut s = ALERT_STATE.lock().unwrap();
-    match hour() {
-        Hour::Active { .. } => s.0 = 1,
-        Hour::Grace { left_ms } => {
-            if s.0 != 2 && !s.1.iter().any(|a| matches!(a, Alert::Grace { .. })) {
-                s.1.push(Alert::Grace { left_ms });
-            }
-            s.0 = 2;
-        }
-        Hour::None => {
-            // Only a grace that ran out ends a session; an hour that was never
-            // seen ending (a fresh session, or one released) says nothing.
-            if s.0 == 2 && !s.1.iter().any(|a| matches!(a, Alert::GraceOver)) {
-                s.1.push(Alert::GraceOver);
-            }
-            s.0 = 0;
-        }
-    }
-}
-
-/// Forgets the hour state: a new session starts, or one was released.
-pub fn reset_alerts() {
-    let mut s = ALERT_STATE.lock().unwrap();
-    s.0 = 0;
-    s.1.clear();
-}
-
-pub fn take_alerts() -> Vec<Alert> {
-    std::mem::take(&mut ALERT_STATE.lock().unwrap().1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_reuse_only_allows_server_reported_grace() {
+        let expiry = "2026-12-21T10:00:00Z";
+        let now = crate::time::parse_time(expiry).unwrap() + 1_000;
+        let active = json!({"status": "active", "expiresAt": expiry});
+        assert!(session_usable(&active, None, now - 2_000));
+        assert!(!session_usable(&active, None, now));
+
+        let mut ended = json!({"status": "ended", "expiresAt": expiry});
+        assert!(!session_usable(&ended, Some(now), now));
+        ended["gracePeriodEndsAt"] = json!("2026-12-21T10:05:00Z");
+        assert!(session_usable(&ended, None, now));
+        assert!(!session_usable(&ended, None, now + 5 * 60_000));
+    }
 
     fn turn() -> Turn {
         Turn {
