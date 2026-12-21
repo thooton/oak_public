@@ -55,6 +55,8 @@ impl Worker {
         let (tasks, proc): (Weak<Tasks>, Weak<Proc>) =
             (Arc::downgrade(&self.tasks), Arc::downgrade(p));
         let (live, wake, ctx) = (self.live.clone(), self.wake.clone(), self.ctx.clone());
+        let external = self.conv.lock().unwrap().external.is_some();
+        let lease = live.lock().unwrap().external.as_ref().map(Arc::downgrade);
         p.on_exit(Box::new(move || {
             let (Some(tasks), Some(p)) = (tasks.upgrade(), proc.upgrade()) else { return };
             if tasks.get(id).is_none() {
@@ -69,7 +71,10 @@ impl Worker {
                 p.unread()
             );
             let mut l = live.lock().unwrap();
-            if l.reported.contains(&id) {
+            let current = !external || lease.as_ref().and_then(Weak::upgrade).is_some_and(|lease| {
+                l.external.as_ref().is_some_and(|r| Arc::ptr_eq(r, &lease)) && !lease.cancelled()
+            });
+            if !current || l.reported.contains(&id) {
                 return; // the model already saw it exit
             }
             l.notes.push((id, note));
@@ -452,7 +457,7 @@ impl Worker {
         } else if let Some(e) = self.chat_refuses(name) {
             // First: a chat runs nothing else, whatever the call is.
             (e, true, false)
-        } else if let Some(e) = self.tool_blocked(name) {
+        } else if let Some(e) = self.external_refuses(name).or_else(|| self.tool_blocked(name)) {
             if name == "BROWSER_ACT" {
                 crate::browser::fast::cancel(call["id"].as_str().unwrap_or(""));
             } else if name == "WINDOW_ACT" {
@@ -1466,7 +1471,7 @@ impl Worker {
             }
             Ran::Killed { out, took } => {
                 let msg = format!(
-                    "Output so far:\n{}\n\nThe user stopped everything (ultrapause), so the command was killed after {}.",
+                    "Output so far:\n{}\n\nThe turn was stopped, so the command was killed after {}.",
                     if out.trim().is_empty() {
                         "(none)"
                     } else {
@@ -1531,8 +1536,9 @@ impl Worker {
                 let (out, _) = p.take_new(usize::MAX);
                 return Ran::Exited { out, code };
             }
-            if self.ultra() {
-                // Ultrapause: killed, not moved to the background.
+            let interrupted = self.interrupted();
+            if self.ultra() || self.external_cancelled() {
+                // Ultrapause or a lost CLI lease: kill it instead of adopting.
                 p.kill();
                 let (out, _) = p.take_new(MAX_OUTPUT);
                 return Ran::Killed {
@@ -1540,7 +1546,6 @@ impl Worker {
                     took: t.elapsed(),
                 };
             }
-            let interrupted = self.interrupted();
             if interrupted || t.elapsed() > timeout {
                 let (out, more) = p.take_new(MAX_OUTPUT);
                 let id = self.adopt(p, summary);

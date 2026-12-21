@@ -2429,6 +2429,7 @@ dependencies = [
  "rand",
  "reqwest",
  "rfd",
+ "ring",
  "rustls",
  "rustls-pki-types",
  "serde",

@@ -51,6 +51,12 @@ The app makes a `Session` for every saved conversation at Oak start (`src/lib.rs
 
 Usage-limit waits set `limit_wait` and a transcript mark. `wait_for_limit_if` sleeps until the reset plus `LIMIT_SLACK_MS` (15 seconds), ending early when another account is signed in or frees up (`api::accounts_freed`), when the user picks another model, or when a fallback is ready. `fall_back_if` picks the first fallback that can take the request now, applies `Command::Model`, clears the wait and adds a `FellBack` mark. Queued model and effort switches take effect in `take_commands` through `apply_command`.
 
+### External worker turns
+
+`src/external_worker.rs` accepts one authenticated, bounded request per connection. `App::logic` resolves a request against the real sessions (including with the window hidden), and `Session::start_external_turn` atomically reserves an idle session. `src/agent/external.rs` runs that turn through the usual streaming/tool loop, capturing the latest nonempty assistant reply even if a tool-only follow-up came after it. A distinct lease prevents an old connection from cancelling a later turn on the same session.
+
+The socket thread watches EOF and the worker checks a sticky cancellation flag for the CLI deadline, UI interrupt or deletion. The worker finishes its scoped tool calls and kills its managed background commands before publishing the result. Task-exit notices are kept within their originating lease. An abandoned running lease becomes cancelled on app restart; it does not resume tool waits or model work. External conversations use a fixed provider/model and a headless tool policy separate from the ordinary interactive harness. Freebuff backs off again on transient network/HTTP failures after the provider’s normal retries, without resending the user turn.
+
 ## Request construction and the system prompt
 
 `Worker::request_body` in `src/agent/reply.rs` builds the next request and its `Pin`:

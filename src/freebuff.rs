@@ -1096,7 +1096,7 @@ fn admit_locked(model: &str) -> Result<Value, String> {
     loop {
         let resp = admission(&cred, &url, &wire, None)
             .send()
-            .map_err(|_| "Couldn't reach Freebuff.".to_string())?;
+            .map_err(crate::api::network_error)?;
         status = resp.status();
         v = resp.json().unwrap_or(Value::Null);
         // A released claim (Oak's previous run gave its session back, or the
@@ -1147,11 +1147,7 @@ fn admit_locked(model: &str) -> Result<Value, String> {
             .as_str()
             .or(v["message"].as_str())
             .unwrap_or("Freebuff refused the session.");
-        return Err(format!(
-            "{msg} ({} {})",
-            status.as_u16(),
-            v.to_string().head(200)
-        ));
+        return Err(freebuff_http_error(status.as_u16(), &format!("{msg} ({status} {})", v.to_string().head(200))));
     }
     Ok(v)
 }
@@ -2366,6 +2362,14 @@ impl Gate {
     }
 }
 
+fn freebuff_http_error(status: u16, reason: &str) -> String {
+    if matches!(status, 408 | 429 | 500..=599) {
+        format!("Freebuff transient HTTP {status}: {reason}")
+    } else {
+        format!("Freebuff: {reason}")
+    }
+}
+
 /// Says a retry is coming (the client's own event), and how long it waits.
 fn retry_event(tx: &Sender<Sse>, tries: u32) -> u64 {
     let wait = crate::api::retry_wait(tries);
@@ -2446,7 +2450,7 @@ fn open(req: &Value, tx: &Sender<Sse>) -> Result<reqwest::blocking::Response, Op
         } else {
             msg.to_string()
         };
-        return Err(Some(Sse::Err(format!("Freebuff: {reason}"))));
+        return Err(Some(Sse::Err(freebuff_http_error(status, &reason))));
     }
 }
 

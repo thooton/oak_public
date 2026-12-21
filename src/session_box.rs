@@ -57,6 +57,7 @@ pub(crate) struct SessionInfo {
     /// Draws the separate agent and system prompt note (cloud sessions).
     pub(crate) note_separate_system: bool,
     pub(crate) freebuff_native: bool,
+    pub(crate) external: bool,
     /// A chat (`Conversation::chat`): no folder, no goal, no Freebuff.
     pub(crate) chat: bool,
     /// In Code Mode (`Conversation::code_mode`): no Freebuff.
@@ -176,6 +177,7 @@ impl SessionInfo {
             swarm: None,
             note_separate_system: false,
             freebuff_native: provider == api::Provider::Freebuff && settings.freebuff_native_tools,
+            external: false,
             chat: false,
             code_mode: false,
             mini_swe: false,
@@ -232,6 +234,7 @@ impl SessionInfo {
         let freebuff_native = provider == api::Provider::Freebuff && c.freebuff_native_tools;
         let mut info = SessionInfo {
             freebuff_native,
+            external: c.external.is_some(),
             prompt_name: (c.mini_swe || (!c.chat && !freebuff_native && !agent::agy::on(&c) && c.provider() != api::Provider::Quick))
                 .then(|| agent::prompt::name(&c).to_owned()),
             tool_mode: Some(crate::agent_options::ToolMode {
@@ -486,7 +489,7 @@ impl App {
             && let Some(s) = self.sessions.get(key)
         {
             let mut c = s.conv.lock().unwrap();
-            c.tool_policy = policy;
+            c.tool_policy = if c.external.is_some() { agent::external_policy(policy) } else { policy };
             c.cache.cold();
             c.save();
         }
@@ -1061,7 +1064,7 @@ pub(crate) fn session_rows(
     }
     ui.add_space(4.0);
     // (A chat has no goals: `tools::CHAT_TOOLS`.)
-    if !info.chat && !info.mini_swe && (!info.freebuff_native || !info.goal.is_empty()) {
+    if !info.external && !info.chat && !info.mini_swe && (!info.freebuff_native || !info.goal.is_empty()) {
         goal_rows(ui, t, info, &font, editing, act);
     }
     if !info.meters.is_empty() {
@@ -1113,6 +1116,15 @@ fn title_row(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
 
 /// The session box's provider, model and effort, each a drop-down.
 fn model_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
+    if info.external {
+        caption(ui, &format!("{} · {}", info.provider.name(), info.model), t.ink2);
+    } else {
+        model_picker(ui, t, info, act);
+    }
+    effort_and_fallbacks(ui, t, info, act);
+}
+
+fn model_picker(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
     // The provider: a click opens the providers, each with its models to
     // the right (a provider is chosen with one of its models).
     let (resp, open) = provider_row(ui, t, info.provider);
@@ -1193,6 +1205,9 @@ fn model_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) 
         }
     });
 
+}
+
+fn effort_and_fallbacks(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
     // The effort: a click opens the levels.
     let shown = if info.efforts.is_empty() {
         "none"
@@ -1217,7 +1232,7 @@ fn model_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) 
     });
 
     // The fallbacks: a click opens their dialog (`fallback_dialog`).
-    if !info.new {
+    if !info.new && !info.external {
         let shown = match info.fallbacks.as_slice() {
             [] => "none".to_string(),
             [(_, name)] => name.clone(),

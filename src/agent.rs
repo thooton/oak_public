@@ -51,6 +51,8 @@ pub(crate) mod advisor;
 mod subagents;
 pub(crate) mod swarm;
 pub(crate) mod title;
+mod external;
+pub(crate) use external::external_policy;
 mod tool_calls;
 use memory::memory_tool;
 pub use memory::{
@@ -398,6 +400,8 @@ pub enum RevertTo {
 #[derive(Default)]
 pub struct Live {
     pub busy: bool,
+    pub(crate) external: Option<Arc<crate::external_worker::Run>>,
+    external_prompt: Option<String>,
     /// The pass (`cumulative_pass_nr`) the transcript was last drawn in: a
     /// delta streaming in while it isn't shown asks for no frame.
     pub drawn: u64,
@@ -869,8 +873,20 @@ impl Session {
         // refuses, so it gets one saying so. But a TASK wait on a task Oak
         // still knows carries on (`Worker::carry_on_waits`): its result
         // comes when it ends, as it would have without the restart.
+        let mut recovered_external = false;
+        if let Some(meta) = &mut conv.external
+            && meta.last == crate::external_worker::Status::Running
+        {
+            meta.last = crate::external_worker::Status::Cancelled;
+            conv.limit_wait = None;
+            conv.inbox.clear();
+            conv.paused = false;
+            conv.pause_queued = false;
+            tasks.kill_all();
+            recovered_external = true;
+        }
         let (mut changed, waits) =
-            answer_lost_calls_but(&mut conv, |call| waits_on_known_task(call, &tasks));
+            answer_lost_calls_but(&mut conv, |call| !recovered_external && waits_on_known_task(call, &tasks));
         changed |= carry_waits(&mut conv, &waits, tasks.closed_ms(), api::now_ms());
         changed |= hold_queued_pause(&mut conv);
         changed |= retire_request_ask(&mut conv);
@@ -879,8 +895,8 @@ impl Session {
         // carries on once the session is resumed, as it would have without
         // the restart.
         let has_waits = !waits.is_empty();
-        let resume = conv.paused;
-        if changed {
+        let resume = conv.paused && !recovered_external;
+        if changed || recovered_external {
             conv.save();
         }
         // (A copy of a running session's conversation gets watchers of its own.)
@@ -1008,6 +1024,7 @@ impl Session {
     /// tasks are killed, its worker ends, and its conversation file is
     /// removed. The app drops it (`take_deleted`).
     pub(crate) fn delete(&self) {
+        self.interrupt_external();
         let id = {
             let mut c = self.conv.lock().unwrap();
             c.deleted = true;
@@ -1064,6 +1081,7 @@ impl Session {
     /// stops first, then everything from that point on is removed. Only
     /// the conversation goes back; files stay as they are.
     pub fn rewind(&self, to: RevertTo) {
+        self.interrupt_external();
         self.live.lock().unwrap().revert = Some(to);
         self.interrupt.store(true, Ordering::SeqCst);
         self.wake();
@@ -1132,8 +1150,10 @@ impl Session {
     }
 
     pub fn interrupt(&self) {
-        self.interrupt.store(true, Ordering::SeqCst);
-        self.wake();
+        if !self.interrupt_external() {
+            self.interrupt.store(true, Ordering::SeqCst);
+            self.wake();
+        }
     }
 
     /// Pauses or resumes the session. Paused, nothing is sent: a reply
@@ -1186,6 +1206,7 @@ impl Session {
     /// model learns what was killed from those tools' results once the
     /// session is resumed.
     pub fn ultrapause(&self) {
+        self.interrupt_external();
         self.live.lock().unwrap().ultra = true;
         self.tasks.kill_all();
         self.set_paused(true);
@@ -1195,6 +1216,9 @@ impl Session {
     /// all else stops at once, but a TASK wait, which carries on at the
     /// next start (its task keeps running meanwhile).
     pub fn ultrapause_keeping_tasks(&self) {
+        if self.interrupt_external() {
+            self.tasks.kill_all();
+        }
         {
             let mut l = self.live.lock().unwrap();
             l.ultra = true;
@@ -1277,16 +1301,21 @@ impl Session {
     /// at once. The next failure reads them; nothing is sent.
     pub fn set_fallbacks(&self, list: Vec<store::Fallback>) {
         let mut c = self.conv.lock().unwrap();
-        if c.fallbacks != list {
+        if c.external.is_none() && c.fallbacks != list {
             c.fallbacks = list;
             c.save();
         }
     }
 
     pub fn command(&self, cmd: Command) {
+        if !matches!(cmd, Command::Effort(_)) && self.conv.lock().unwrap().external.is_some() {
+            return;
+        }
         let mut l = self.live.lock().unwrap();
         l.commands.push(cmd);
-        l.error = None;
+        if l.external.is_none() {
+            l.error = None;
+        }
         drop(l);
         self.wake();
     }
@@ -1501,6 +1530,7 @@ impl Worker {
             // Deleted: the turn under way has stopped. Commands it left
             // running as tasks are killed too.
             if self.deleted.load(Ordering::SeqCst) {
+                self.run_external(); // publish cancellation even if its prompt had not started
                 self.tasks.kill_all();
                 self.idle();
                 return;
@@ -1509,6 +1539,9 @@ impl Worker {
             let revert = self.live.lock().unwrap().revert.take();
             if let Some(to) = revert {
                 self.apply_revert(&to);
+            }
+            if self.run_external() {
+                continue;
             }
             if self.retry_limited() {
                 continue;
@@ -1522,8 +1555,15 @@ impl Worker {
             }
             let (users, notes, goal_resume) = {
                 let mut l = self.live.lock().unwrap();
+                if l.external.is_some() {
+                    continue;
+                }
+                let users = l.take_queued();
+                if !users.is_empty() {
+                    l.busy = true;
+                }
                 (
-                    l.take_queued(),
+                    users,
                     std::mem::take(&mut l.notes),
                     std::mem::take(&mut l.goal_resume),
                 )
@@ -1779,7 +1819,9 @@ impl Worker {
     /// Nothing under way: not busy, no status.
     fn idle(&self) {
         self.set(|l| {
-            l.busy = false;
+            if l.external.is_none() {
+                l.busy = false;
+            }
             l.status.clear();
         });
     }
@@ -1893,7 +1935,7 @@ impl Worker {
     fn absorb_queued(&self) -> bool {
         let users = {
             let mut l = self.live.lock().unwrap();
-            if l.revert.is_some() {
+            if l.revert.is_some() || l.external.as_ref().is_some_and(|r| r.cancelled()) {
                 return false;
             }
             l.take_queued()
@@ -2087,7 +2129,7 @@ impl Worker {
                     .is_some(),
                 Command::Effort(_) => false,
             };
-            if refused {
+            if refused || (c.external.is_some() && !matches!(cmd, Command::Effort(_))) {
                 continue;
             }
             let (block, mark) = apply_command(&mut c, cmd);
@@ -2138,6 +2180,7 @@ impl Worker {
     /// and tool sees, for good).
     fn interrupted(&self) -> bool {
         self.deleted.load(Ordering::SeqCst) || self.interrupt.swap(false, Ordering::SeqCst)
+            || self.external_cancelled()
     }
 
     /// Whether a running tool should stop: the user interrupted, or
@@ -2230,7 +2273,7 @@ impl Worker {
             return false;
         }
         let mut c = self.conv.lock().unwrap();
-        if c.fallbacks.is_empty() {
+        if c.external.is_some() || c.fallbacks.is_empty() {
             return false;
         }
         let current = (c.provider(), c.model.clone());
@@ -2552,7 +2595,7 @@ impl Worker {
     ) {
         use crate::quick::recovery;
         self.interrupt.store(false, Ordering::SeqCst);
-        let mut failures = 0;
+        let mut failures = 0u32;
         let mut quick_failures = 0;
         let mut missing_device = 0;
         let mut exhausted = std::collections::HashSet::new();
@@ -2642,12 +2685,19 @@ impl Worker {
                         }
                     }
                 }
+                Reply::Failed(e) if self.retry_external_freebuff(&e) => {
+                    failures = failures.saturating_add(1);
+                    let wait = api::retry_wait(failures);
+                    self.set(|l| l.status = format!("Retry {failures} in {wait}s after: {e}"));
+                    if !self.retry_sleep(Duration::from_secs(wait)) { return; }
+                    continue;
+                }
                 Reply::Failed(e) => {
                     // Overloaded and dropped streams are worth another go.
                     failures += 1;
                     if failures < 4 && (e.contains("verloaded") || e.starts_with("Stream")) {
                         self.set(|l| l.status = format!("Retrying after: {e}"));
-                        std::thread::sleep(Duration::from_secs(3 * failures));
+                        if !self.retry_sleep(Duration::from_secs(3 * u64::from(failures))) { return; }
                         continue;
                     }
                     if self.fall_back(&e, &mut tried) {
@@ -2871,6 +2921,9 @@ impl Worker {
     /// Unslop: the transcript shows the text rewritten; the model's own
     /// text stays as it is, and is what gets sent.
     fn keep_reply(&self, mut blocks: Vec<Value>) -> Vec<Value> {
+        if let Some(run) = &self.live.lock().unwrap().external {
+            run.reply(&blocks);
+        }
         let calls: Vec<Value> = blocks.iter().filter(|b| oak::is_call(b)).cloned().collect();
         for b in &mut blocks {
             b.as_object_mut().unwrap().remove("_oak_raw");

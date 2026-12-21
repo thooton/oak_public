@@ -633,15 +633,20 @@ fn composer_notices(ui: &mut Ui, t: &Theme, session: Option<&Session>, hint: Opt
             });
             ui.add_space(6.0);
         }
-        let l = s.live.lock().unwrap();
-        let n = l.ready_count();
-        let asking = l.waits_for_answers();
-        if l.busy && n > 0 {
+        let (busy, leased, n, asking, error) = {
+            let l = s.live.lock().unwrap();
+            (l.busy, l.external.is_some(), l.ready_count(), l.waits_for_answers(), l.error.clone())
+        };
+        if busy && (leased || n > 0) {
             egui::Frame::new().fill(t.panel2).stroke(Stroke::new(1.0, t.accent)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let next = if asking { "awaiting answers" } else { "next request" };
-                    ui.label(format!("{n} message{} queued, {next}", crate::plural(n)));
+                    if leased && n == 0 {
+                        ui.label("External worker running");
+                    } else {
+                        ui.label(format!("{n} message{} queued, {next}", crate::plural(n)));
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(Button::new(RichText::new("Interrupt").color(t.accent))).clicked() {
                             s.interrupt();
@@ -651,7 +656,7 @@ fn composer_notices(ui: &mut Ui, t: &Theme, session: Option<&Session>, hint: Opt
             });
             ui.add_space(6.0);
         }
-        if let Some(e) = &l.error {
+        if let Some(e) = error {
             ui.label(RichText::new(e).color(t.error));
         }
     }

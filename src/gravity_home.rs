@@ -370,12 +370,13 @@ impl App {
             New,
             Settings,
         }
-        let items: [(&str, &str, Act); 6] = [
+        let items: [(&str, &str, Act); 7] = [
             (
                 "\u{f086}",
                 "Conversations (Ctrl+F)",
                 Act::List(home::LOCAL_TAB),
             ),
+            ("\u{f120}", "External", Act::List(home::EXTERNAL_TAB)),
             ("\u{f0c2}", "Cloud", Act::List(home::CLOUD_TAB)),
             ("\u{f1e6}", "Protocols", Act::List(crate::mcp_view::TAB)),
             ("\u{f12e}", "Plugins", Act::List(crate::plugins_view::TAB)),

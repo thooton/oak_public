@@ -284,6 +284,10 @@ impl App {
     /// The left cell, in `chats`: the list its tab picks.
     fn chats_cell(&mut self, ui: &mut Ui, t: &Theme, chats: Rect) {
         let key = match self.home_list.as_str() {
+            EXTERNAL_TAB => {
+                self.local_list(ui, t, chats, true);
+                None
+            }
             CLOUD_TAB => {
                 ui.scope_builder(UiBuilder::new().max_rect(chats), |ui| {
                     cloud_list_view(ui, t, cloud::Provider::OWN)
@@ -314,7 +318,7 @@ impl App {
                 }
                 // (Also a tab whose plugin is gone: the conversations.)
                 None => {
-                    self.local_list(ui, t, chats);
+                    self.local_list(ui, t, chats, false);
                     None
                 }
             },
@@ -326,8 +330,12 @@ impl App {
 
     /// This machine's conversations, in `area`: the search field over the
     /// list once there is something to search, and the list.
-    fn local_list(&mut self, ui: &mut Ui, t: &Theme, mut area: Rect) {
-        let mut rows = self.chat_rows();
+    fn local_list(&mut self, ui: &mut Ui, t: &Theme, mut area: Rect, external: bool) {
+        let mut rows = self.chat_rows_in(external);
+        if external && rows.is_empty() {
+            crate::widgets::center_note(ui, t, area, "No External conversations yet. Start one with oak-worker run.");
+            return;
+        }
         let sort = ChatSort::from_setting(&self.settings.chat_sort);
         match sort {
             ChatSort::Scratchpad => {
@@ -474,13 +482,15 @@ impl App {
     }
 
     /// The conversations, the latest first.
-    pub(crate) fn chat_rows(&self) -> Vec<ChatRow> {
+    pub(crate) fn chat_rows(&self) -> Vec<ChatRow> { self.chat_rows_in(false) }
+
+    fn chat_rows_in(&self, external: bool) -> Vec<ChatRow> {
         let mut rows: Vec<ChatRow> = self
             .sessions
             .iter()
             .filter_map(|(id, s)| {
                 let c = s.conv.lock().unwrap();
-                if c.side_chat_of.is_some() {
+                if c.side_chat_of.is_some() || c.external.is_some() != external {
                     return None;
                 }
                 // (A chat has no folder: it says it is one.)
@@ -2204,6 +2214,7 @@ pub(crate) const DUMMY_CHATS: [(&str, &str, i64); 17] = [
 /// Home's tab of this machine's conversations (`App::home_list`; also
 /// what an empty or unknown one shows).
 pub(crate) const LOCAL_TAB: &str = "local";
+pub(crate) const EXTERNAL_TAB: &str = "external";
 /// Home's tab of Oak's own cloud sessions.
 pub(crate) const CLOUD_TAB: &str = "cloud";
 
@@ -2246,6 +2257,13 @@ fn home_tab_looks() -> Vec<HomeTabLook> {
             0,
         ),
         own(
+            EXTERNAL_TAB,
+            "",
+            "External",
+            "Worker conversations from oak-worker",
+            1,
+        ),
+        own(
             CLOUD_TAB,
             crate::cloud_view::CLOUD_ICON,
             "Cloud",
@@ -2286,6 +2304,11 @@ fn home_tab_looks() -> Vec<HomeTabLook> {
     }
     // (Stable: ties keep the order plugins registered in.)
     tabs.sort_by_key(|tab| tab.order);
+    // Keep the two built-in conversation lists adjacent even with plugin orders.
+    let external = tabs.iter().position(|t| t.id == EXTERNAL_TAB).unwrap();
+    let external = tabs.remove(external);
+    let local = tabs.iter().position(|t| t.id == LOCAL_TAB).unwrap();
+    tabs.insert(local + 1, external);
     tabs
 }
 

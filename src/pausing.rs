@@ -280,7 +280,9 @@ impl App {
                 // kept running.)
                 let active: Vec<String> = active.into_iter().filter(|id| self.sessions[id].active()).collect();
                 for id in &active {
-                    self.sessions[id].request_pause();
+                    let s = &self.sessions[id];
+                    if s.live.lock().unwrap().external.is_some() { s.ultrapause(); }
+                    else { s.request_pause(); }
                 }
                 self.closing = Some(Closing::Pausing(active));
             }
@@ -321,7 +323,10 @@ impl App {
         store::save_settings(&self.settings);
         self.resume_offer = ids
             .into_iter()
-            .filter(|id| self.sessions.get(id).is_some_and(|s| s.conv.lock().unwrap().paused))
+            .filter(|id| self.sessions.get(id).is_some_and(|s| {
+                let c = s.conv.lock().unwrap();
+                c.paused && c.external.is_none()
+            }))
             .collect();
     }
 

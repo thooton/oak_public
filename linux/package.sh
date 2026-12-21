@@ -23,6 +23,7 @@ cargo build --release
 rm -rf "$out"
 mkdir -p "$out"
 strip -o "$out/oak" "$target_dir/release/oak"
+strip -o "$out/oak-worker" "$target_dir/release/oak-worker"
 cp linux/install.sh linux/oak.desktop "$out/"
 cp assets/oak-icon.png "$out/oak.png"
 chmod +x "$out/oak" "$out/install.sh"

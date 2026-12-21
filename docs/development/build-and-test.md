@@ -32,7 +32,7 @@ The release workflow runs `cargo build --release --locked` on Windows and Linux 
 
 `../oak/scripts/install-app.sh [destination exe]` builds this checkout in release and installs `target/release/oak` (`oak.exe` on Windows) unless another destination is given. The build uses the shared target folder, `${CARGO_TARGET_DIR:-target}` inside this checkout, so release dependencies and the incremental cache are shared with plain `cargo build --release`.
 
-With the default destination the built exe is the installed one. An existing exe there (usually the running Oak, which Cargo cannot overwrite on Windows) is renamed aside to `oak-prev-<date-time>` before `cargo build --release`; older `oak-prev-*` files are removed first, but ones still running stay. If the build fails the old exe is moved back. After the build the script checks `--version`, and another destination gets a copy. The new exe takes over when Oak restarts.
+With the default destination the built exe is the installed one. An existing exe there (usually the running Oak, which Cargo cannot overwrite on Windows) is renamed aside to `oak-prev-<date-time>` before `cargo build --release`; older `oak-prev-*` files are removed first, but ones still running stay. If the build fails the old exe is moved back. After the build the script checks `--version`, and another destination gets a copy. The same build also produces the `oak-worker` console binary (`oak-worker.exe` on Windows) in `target/release/`. The new exe takes over when Oak restarts.
 
 Commit before running it: `build.rs` stamps the version from `git rev-list --count HEAD` and the commit hash of `HEAD`, so a build of uncommitted changes reports the previous commit, and the release later published by CI for the new commit is then offered as an update to identical code.
 
@@ -103,6 +103,8 @@ The script watches `.git/HEAD`, `packed-refs` and the branch HEAD points to (`ca
 Window modes and the `--plugins` report do not take the data folder lock (`oak.lock`). The main app takes it before plugins load; `OAK_INSTANCE` is set on the Oak that holds it and inherited by everything Oak starts. See [storage.md](storage.md) for the lock behavior.
 
 `--transcript` accepts `--all`, `--sent`, `--tools`, `--json`, `--from <n>`, `--to <n>`, `--full` and `-h`/`--help`. Its output shows the stored transcript separately from `--sent`, because the request omits cleared tool output, other providers' reasoning, transcript lines and the summarized prefix. On Windows, output appears when piped or redirected, since the app has no console of its own.
+
+The separate `oak-worker` console binary (`src/bin/oak-worker.rs`) never opens a window or takes `oak.lock`. It locates the app using the canonical path of the profile selected by `OAK_DIR`; the app binds an ephemeral loopback port and publishes a per-launch authentication credential in the default user config folder. The connection itself owns the turn. See [the External worker CLI](../guide/conversations.md#external-workers) and [agent runtime](agent-runtime.md#external-worker-turns).
 
 ## Tests
 

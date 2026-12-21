@@ -32,6 +32,8 @@ mod cloud;
 mod code_mode;
 mod codex;
 mod disksize;
+#[doc(hidden)]
+pub mod external_worker;
 mod freebuff;
 mod freebuff_tools;
 mod gateway;
@@ -358,6 +360,7 @@ struct App {
     antigravity_paste: String,
     antigravity_error: Option<String>,
     sessions: HashMap<String, Session>,
+    external_bridge: Option<external_worker::Bridge>,
     /// When the sessions' messages were last swept (`agent::forget_messages`).
     messages_swept: Option<std::time::Instant>,
     /// The retained side conversation open in the right-hand pane.
@@ -570,6 +573,10 @@ impl App {
         };
         // (Not under test: the tests share the real settings.)
         if !cfg!(test) {
+            match external_worker::Bridge::start(&cc.egui_ctx) {
+                Ok(bridge) => app.external_bridge = Some(bridge),
+                Err(e) => log_crash(&format!("Could not start the External worker bridge: {e}")),
+            }
             app.take_resume_offer();
         }
         update::start(&cc.egui_ctx);
@@ -708,6 +715,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.external_requests(ctx);
+    }
+
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         // On `oak --window`'s hidden desktop Windows says the pointer left
         // right after every move (the real cursor is never over the

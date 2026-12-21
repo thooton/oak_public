@@ -359,6 +359,7 @@ impl Worker {
             .as_ref()
             .map(|(req, dead)| (req.messages.len(), *dead))?;
         let c = self.conv.lock().unwrap();
+        if c.external.is_some() { return None; }
         let last = c.cache.last?;
         let now = api::now_ms();
         let due = c.cache.expires_at()? - 30_000;

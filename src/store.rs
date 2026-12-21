@@ -1357,6 +1357,9 @@ pub struct Conversation {
     /// Freebuff uses only its own tools, without Oak’s briefing or tool snippets.
     #[serde(default, skip_serializing_if = "is_default")]
     pub freebuff_native_tools: bool,
+    /// External CLI ownership and last-run metadata; absent for ordinary conversations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external: Option<crate::external_worker::External>,
     /// A chat: conversation only, no project. It has no working folder,
     /// its own system prompt (`agent::prompt::CHAT`) and only the tools
     /// in `tools::CHAT_TOOLS` (web search and fetch, ASK, notes): no file,

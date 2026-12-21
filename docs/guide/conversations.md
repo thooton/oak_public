@@ -33,6 +33,27 @@ Starting requires a model, and a valid folder except for `Chat` and `Cloud`. Sen
 
 A local folder conversation works in the chosen working folder with the full tool set allowed by its model and `Allowed tools`. Relative paths, commands and new tasks resolve from that folder. `CD` can move the working folder for the rest of the session. Each session gets a scratchpad at `.oak/tmp/tempN` in its working folder for scripts, downloads, screenshots and logs; Settings → Scratchpads can clear idle ones.
 
+### External workers
+
+`oak-worker` sends a turn to an External conversation in the running Oak desktop app. Use the same Windows or Linux user and `OAK_DIR` as Oak. Open **Home → External**, next to **Conversations**, to watch the live transcript or step in. A worker does not open a new window or switch away from the selected conversation.
+
+PowerShell example (use the installed executable's full path if it isn't on `PATH`):
+
+```powershell
+oak-worker run `
+  --name '[AGY] j71_ch2_census' `
+  --task-file 'C:\tasks\census.md' `
+  --report-file 'C:\tasks\census-report.md' `
+  --cwd 'C:\projects\census' `
+  --model freebuff
+```
+
+- `--task-file` is UTF-8. `--cwd` is an absolute working folder, not a sandbox: commands still run with your OS user permissions. Use trusted prompts and a separate worktree for workers that must not share edits. File and shell tools respect Oak’s **Allowed tools**. Interactive questions, desktop attachments and tools that spawn agents or recurring work are unavailable.
+- Freebuff is the default for a new worker and always uses **Use only Freebuff’s tools**. `--model codex` and `--model claude` require the signed-in provider and a custom system prompt named `GOOD PROMPT SWARMNOTE` (add it under **System prompt** on New if missing). A provider alias uses the selected model if it belongs to that provider, or the first available model; exact provider model IDs also work.
+- Pass `--session ID` to append a turn to an idle External conversation in the same working folder. Its model and original prompt stay fixed; omit `--model` or repeat the original provider/model. The name updates. Ordinary conversations cannot be used through the CLI.
+- No time limit applies unless you pass `--timeout SECONDS`. Use **Interrupt** in the app, `oak-worker stop --session ID`, or stop the CLI process. Oak stops the turn and kills its managed background commands when the turn ends. A killed CLI cannot print a footer; find its ID with `oak-worker list`. `oak-worker status --session ID` reports the state, number of CLI turns, elapsed seconds and last tool name.
+- For `run`, stdout is a UTF-8 footer: `OAK_STATUS`, `OAK_SESSION`, `OAK_TURNS`, `OAK_ELAPSED_SEC`, `OAK_REPORT`, then a bounded summary between `OAK_SUMMARY_BEGIN` and `OAK_SUMMARY_END`. The report contains the full response text available from that turn, without tool logs. Exit codes: `0` ok, `1` error, `2` timeout, `3` cancelled. A timed-out or cancelled session can be resumed with `--session` after it stops.
+
 ### Chat
 
 A chat is a conversation without a project. It has no working folder, role, goal or scratchpad. Its system prompt is `prompts/chat.md` whole, and its only tools are SEARCH, FETCH, ASK and NOTE. Every other tool, including file tools, EXECUTE, tasks, DISPLAY, SCREENSHOT, CD, goals, heartbeats, progress, LOAD, UNLOAD and kits such as subagents and the browser, is refused at run time, whatever the model calls. Goal commands are dropped. Chat does not accept Freebuff or plugin-provided models, and its tab has a speech-bubble icon. A side chat of a chat is also a chat. Home says `Chat` for it instead of a folder.

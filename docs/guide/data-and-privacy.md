@@ -61,6 +61,8 @@ Freebuff uses synthetic device identifiers generated per Oak folder from a rando
 
 `OAK_DIR` should be treated like the normal data folder: it holds the same kinds of files, including login files.
 
+`oak-worker` connects only on loopback and authenticates to the Oak app for the chosen profile. Its per-launch credential is kept in `external-worker/` under the user’s default Oak config directory, even when `OAK_DIR` is elsewhere. Do not share it: someone who can read it can submit tasks that run commands as your OS user. External transcripts are saved like other Oak conversations, and CLI reports are written to the caller’s chosen path.
+
 ### Plugins, protocols and their caches
 
 - `plugins/`: dynamic libraries to load. Plugins keep their own data beside this folder under names of their own.

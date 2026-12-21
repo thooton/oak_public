@@ -198,6 +198,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/release/oak.exe dist/oak-windows-x86_64.exe
+          cp target/release/oak-worker.exe dist/oak-worker-windows-x86_64.exe
 
       - name: Checksums
         run: |

@@ -9,13 +9,14 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 bin="$HOME/.local/bin/oak"
+worker="$HOME/.local/bin/oak-worker"
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 desktop="$apps/oak.desktop"
 icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
 icon="$icons/256x256/apps/oak.png"
 
 if [ "${1:-}" = "--uninstall" ]; then
-    rm -f "$bin" "$desktop" "$icon" "$icons/scalable/apps/oak.svg"
+    rm -f "$bin" "$worker" "$desktop" "$icon" "$icons/scalable/apps/oak.svg"
     command -v update-desktop-database >/dev/null && update-desktop-database "$apps" 2>/dev/null || true
     echo "Removed $bin, $desktop and the icon."
     exit 0
@@ -23,6 +24,7 @@ fi
 
 mkdir -p "$(dirname "$bin")" "$apps" "$(dirname "$icon")"
 ln -sf "$here/oak" "$bin"
+if [ -x "$here/oak-worker" ]; then ln -sf "$here/oak-worker" "$worker"; fi
 [ -f "$here/oak.png" ] && cp "$here/oak.png" "$icon"
 sed "s|^Exec=.*|Exec=\"$here/oak\"|" "$here/oak.desktop" > "$desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$apps" 2>/dev/null || true

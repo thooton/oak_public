@@ -2,6 +2,7 @@
 name = "oak"
 version = "0.2.0"
 edition = "2024"
+default-run = "oak"
 
 [workspace]
 members = ["sdk", "plugins/hello"]
@@ -27,6 +28,7 @@ rfd = "0.17"
 # Quick's chat is a WebSocket of its own (src/quick.rs): its TLS is rustls, as reqwest's is.
 # Both use ring (`api::tls_provider`); reqwest's `rustls-no-provider` keeps out
 # aws-lc, its default, a second large C library to build.
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = "1"
 webpki-roots = "1"
