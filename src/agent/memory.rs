@@ -39,7 +39,7 @@ pub(crate) fn memory_tool(c: &mut Conversation, name: &str, input: &Value, now: 
                 return Err("Call GOAL action=justify first, with how you have completed the user's goal.".into());
             }
             c.goal_finished = true;
-            Ok("The goal is finished. Control goes back to the user when you end your turn.".into())
+            Ok("The goal is finished. Oak will stop sending automatic goal continuations.".into())
         }
         "NOTE_NEW" => {
             let text = input["text"].as_str().unwrap_or("").trim().to_string();

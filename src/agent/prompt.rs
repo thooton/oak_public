@@ -14,7 +14,7 @@ pub(crate) struct Role {
     /// spaces.
     pub(crate) name: &'static str,
     /// prompts/<id>.md: `{{tools}}` marks where the tool instructions go.
-    text: &'static str,
+    pub(crate) text: &'static str,
     /// A Nerd Font symbol for the tabs of its conversations (a plugin's).
     pub(crate) icon: &'static str,
     /// The New screen offers it (a plugin's may be for its own
@@ -43,7 +43,7 @@ pub(crate) const VARIABLES: &[(&str, &str)] = &[
     ("os", "The operating system: Windows, Linux, ..."),
     ("agent", "The subagent's name (empty in the main session)"),
     ("notes_limit", "The notes' limit, in tokens"),
-    ("tools", "Where Oak's shared tool instructions go"),
+    ("tools", "Insert Oak's shared tool instructions (optional)"),
 ];
 
 /// The conditional blocks (`{{#name}}...{{/name}}`) a prompt can use, with
@@ -114,13 +114,24 @@ pub(crate) fn text(c: &Conversation) -> &str {
     c.custom_prompt.as_ref().map_or_else(|| role(&c.role).text, |p| p.text.as_str())
 }
 
+/// The preset name shown in conversation info and the initial transcript mark.
+pub(crate) fn name(c: &Conversation) -> &str {
+    if c.mini_swe {
+        "Mini SWE"
+    } else if c.chat {
+        "Chat"
+    } else {
+        c.custom_prompt.as_ref().map_or_else(|| role(&c.role).name, |p| p.name.as_str())
+    }
+}
+
 /// The built-in or plugin role with this id (Normal for an unknown or empty one).
 pub(crate) fn role(id: &str) -> &'static Role {
     all().find(|r| r.id == id).unwrap_or(&ROLES[0])
 }
 
 /// The tool instructions every role's prompt has.
-const TOOLS: &str = include_str!("../../prompts/tools.md");
+pub(crate) const TOOLS: &str = include_str!("../../prompts/tools.md");
 
 /// A chat's whole system prompt (`Conversation::chat`): no role, none of
 /// the tool instructions, no folder or scratchpad.
@@ -148,7 +159,7 @@ pub(crate) fn system_prompt(folder: &Path, scratch: &Path, model: &str, agent: O
     if goal {
         kits.push("GOAL".into());
     }
-    system_prompt_on(&crate::time::today_utc(), folder, scratch, model, agent, &kits, self::role(role).text, crate::agent::notes_limit())
+    system_prompt_on(&crate::time::today_utc(), folder, scratch, model, agent, &kits, self::role(role).text, false, crate::agent::notes_limit())
 }
 
 /// `system_prompt` dated `day`, with `kits` loaded (LOAD; a local model's
@@ -164,12 +175,25 @@ pub(crate) fn system_prompt_on(
     agent: Option<&str>,
     kits: &[String],
     role_text: &str,
+    custom: bool,
     notes_limit: u64,
 ) -> String {
     let has = |k: &str| kits.iter().any(|x| x == k);
     let local = crate::local::basic(model);
-    let text = with_tools(role_text, TOOLS);
     let swarm = has("SWARM");
+    let text = with_tools(role_text, TOOLS, !custom).unwrap_or_else(|| {
+        // A custom preset owns the base prompt. Only guidance for loaded kits
+        // still joins the prefix, as it does for loaded MCP servers below.
+        let mut text = strip_comments(role_text);
+        let tools = strip_comments(TOOLS);
+        for (block, active) in [("window", !local && has("WINDOW")), ("monitor", !local && has("MONITOR")), ("agents", !local && agent.is_none() && has("AGENT")), ("swarm", swarm)] {
+            if let Some(body) = active.then(|| block_body(&tools, block)).flatten() {
+                text.push_str("\n\n");
+                text.push_str(body.trim());
+            }
+        }
+        text
+    });
     let text = keep_blocks(&text, &[("full", !local), ("local", local), ("goal", !local || has("GOAL")), ("window", has("WINDOW")), ("monitor", has("MONITOR")), ("agents", has("AGENT")), ("swarm", swarm), ("member", swarm), ("solo", !swarm)]);
     let out = with_notes_limit(fill_prompt(&text, folder, scratch, day, &crate::api::model_name(model), agent), notes_limit);
     // Loaded MCP servers' instructions, as Claude Code adds them.
@@ -189,22 +213,27 @@ pub(crate) fn kit_prompt(kit: &str, agent: Option<&str>) -> String {
         _ => return String::new(),
     };
     let text = strip_comments(TOOLS);
-    let (open, close) = (format!("{{{{#{block}}}}}"), format!("{{{{/{block}}}}}"));
-    let Some(inner) = text.split_once(&open).and_then(|(_, rest)| rest.split_once(&close)).map(|(inner, _)| inner) else { return String::new() };
+    let Some(inner) = block_body(&text, block) else { return String::new() };
     fill_prompt(inner, Path::new(""), Path::new(""), "", "", agent)
 }
 
-/// A role's prompt with the tool instructions where it has `{{tools}}`, or
-/// after it. The role's comments go first, so a `{{tools}}` mentioned in
-/// one isn't taken for the placeholder.
-fn with_tools(role: &str, tools: &str) -> String {
+fn block_body<'a>(text: &'a str, block: &str) -> Option<&'a str> {
+    let (open, close) = (format!("{{{{#{block}}}}}"), format!("{{{{/{block}}}}}"));
+    Some(text.split_once(&open)?.1.split_once(&close)?.0)
+}
+
+/// Insert the shared instructions at `{{tools}}`. Built-in and plugin roles
+/// still get them at the end if they omit the placeholder; custom presets don't.
+fn with_tools(role: &str, tools: &str, append: bool) -> Option<String> {
     let role = strip_comments(role);
     let tools = strip_comments(tools);
     let tools = tools.trim();
     if role.contains("{{tools}}") {
-        role.replacen("{{tools}}", tools, 1)
+        Some(role.replacen("{{tools}}", tools, 1))
+    } else if append {
+        Some(format!("{}\n\n{tools}", role.trim_end()))
     } else {
-        format!("{}\n\n{tools}", role.trim_end())
+        None
     }
 }
 
@@ -381,7 +410,7 @@ mod tests {
     /// it until then.
     #[test]
     fn kits_add_their_blocks() {
-        let p = |kits: &[&str]| system_prompt_on("2026-11-06", Path::new("F"), Path::new("S"), "claude-opus-5-5", None, &kits.iter().map(|k| k.to_string()).collect::<Vec<_>>(), role("normal").text, 2_000);
+        let p = |kits: &[&str]| system_prompt_on("2026-11-06", Path::new("F"), Path::new("S"), "claude-opus-5-5", None, &kits.iter().map(|k| k.to_string()).collect::<Vec<_>>(), role("normal").text, false, 2_000);
         let (none, all) = (p(&[]), p(&["WINDOW", "AGENT"]));
         assert!(!none.contains("GUI app") && !none.contains("Subagents (AGENT) suit") && none.contains("Goals: the user"));
         assert!(all.contains("GUI app") && all.contains("Subagents (AGENT) suit"));
@@ -391,12 +420,25 @@ mod tests {
         assert!(kit_prompt("AGENT", None).starts_with("Subagents (AGENT) suit"));
     }
 
+    #[test]
+    fn custom_preset_replaces_the_base_prompt() {
+        let render = |text: &str, kits: &[String]| system_prompt_on("2026-11-06", Path::new("F"), Path::new("S"), "claude-opus-5-5", None, kits, text, true, 2_000);
+        let own = "<!-- {{tools}} is optional -->\nWorking folder: {{folder}}\n{{#main}}My instructions.{{/main}}";
+        assert_eq!(render(own, &[]), "Working folder: F\nMy instructions.");
+        let explicit = render("Before.\n\n{{tools}}\n\nAfter.", &[]);
+        assert!(explicit.starts_with("Before.\n\nOak is the harness") && explicit.ends_with("After."));
+        assert_eq!(explicit.matches("Working folder: F").count(), 1);
+        let loaded = render(own, &["AGENT".into(), "SWARM".into()]);
+        assert!(loaded.contains("Subagents (AGENT) suit") && loaded.contains("# You are the swarm coordinator"));
+        assert!(!loaded.contains("Oak is the harness") && !loaded.contains("{{"));
+    }
+
     /// A role without `{{tools}}` gets them after its text.
     #[test]
     fn tools_go_after_a_role_without_the_placeholder() {
-        assert_eq!(with_tools("Be brief.\n", "<!-- c -->\nTOOLS\n"), "Be brief.\n\nTOOLS");
-        assert_eq!(with_tools("A\n{{tools}}\nB", "TOOLS"), "A\nTOOLS\nB");
+        assert_eq!(with_tools("Be brief.\n", "<!-- c -->\nTOOLS\n", true).as_deref(), Some("Be brief.\n\nTOOLS"));
+        assert_eq!(with_tools("A\n{{tools}}\nB", "TOOLS", false).as_deref(), Some("A\nTOOLS\nB"));
         // A `{{tools}}` named in a comment isn't the placeholder.
-        assert_eq!(with_tools("<!-- goes where {{tools}} is -->\nA\n{{tools}}", "TOOLS"), "\nA\nTOOLS");
+        assert_eq!(with_tools("<!-- goes where {{tools}} is -->\nA\n{{tools}}", "TOOLS", true).as_deref(), Some("\nA\nTOOLS"));
     }
 }

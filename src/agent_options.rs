@@ -5,6 +5,7 @@ use crate::agent::prompt::{self, CustomPrompt};
 
 pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
     let editor = ui.scope_id().with("custom-prompt-editor");
+    let viewer = ui.scope_id().with("built-in-prompt-viewer");
     let mut changed = false;
     let custom = settings
         .custom_prompts
@@ -52,7 +53,21 @@ pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
                 )
             });
         }
+        ui.menu_button("View presets…", |ui| {
+            for r in prompt::offered() {
+                if ui.button(r.name).clicked() {
+                    ui.data_mut(|d| {
+                        d.insert_temp(viewer, r.id);
+                        d.remove::<bool>(viewer.with("shared"));
+                    });
+                    ui.close();
+                }
+            }
+        });
     });
+    if let Some(id) = ui.data(|d| d.get_temp::<&'static str>(viewer)) {
+        view_preset(ui, t, viewer, prompt::role(id));
+    }
     if let Some(pick) = pick.filter(|p| p != &settings.role) {
         settings.role = pick;
         changed = true;
@@ -96,7 +111,7 @@ pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
                     prompt_variables(ui, t, &mut draft.text, edit_w, body_h.min(230.0), cursor, text_id);
                 }
                 ui.add_space(4.0);
-                ui.label(RichText::new("Oak adds its shared instructions. Editing a preset only affects new conversations.").small().color(t.ink3));
+                ui.label(RichText::new("This replaces Oak’s base prompt. Add {{tools}} to include the shared instructions. Oak still adds session and mode context. Editing a preset only affects new conversations.").small().color(t.ink3));
                 ui.add_space(8.0);
                 let valid = !draft.name.trim().is_empty() && !draft.text.trim().is_empty();
                 ui.horizontal(|ui| {
@@ -128,6 +143,49 @@ pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
     if changed {
         store::save_settings(settings);
     }
+}
+
+/// Read-only template text, before session variables and conditionals are resolved.
+fn view_preset(ui: &Ui, t: &Theme, id: Id, role: &prompt::Role) {
+    let tab = id.with("shared");
+    let mut shared = ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
+    let modal = egui::Modal::new(id)
+        .frame(egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.0, t.line)).inner_margin(Margin::same(18)))
+        .show(ui.ctx(), |ui| {
+            let screen = ui.ctx().content_rect();
+            let width = (screen.width() - 80.0).clamp(280.0, 780.0);
+            let height = (screen.height() - 220.0).clamp(100.0, 540.0);
+            ui.set_width(width);
+            ui.heading(format!("{} system prompt", role.name));
+            ui.horizontal(|ui| {
+                if ui.selectable_label(!shared, "Preset template").clicked() {
+                    shared = false;
+                }
+                if ui.selectable_label(shared, "Shared instructions").clicked() {
+                    shared = true;
+                }
+            });
+            ui.label(RichText::new("Read-only templates. Oak fills in variables and keeps only the blocks that apply to the session.").small().color(t.ink3));
+            let mut source = if shared { prompt::TOOLS } else { role.text };
+            ScrollArea::vertical().id_salt(("preset-text", role.id, shared)).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+                ui.add(TextEdit::multiline(&mut source).id(id.with((role.id, shared))).font(egui::TextStyle::Monospace).desired_width(width));
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Copy template").clicked() {
+                    ui.ctx().copy_text(source.to_owned());
+                }
+                ui.button("Close").clicked()
+            }).inner
+        });
+    let close = modal.inner || modal.should_close();
+    ui.data_mut(|d| {
+        if close {
+            d.remove::<&'static str>(id);
+            d.remove::<bool>(tab);
+        } else {
+            d.insert_temp(tab, shared);
+        }
+    });
 }
 
 /// How a piece of the prompt editor's text is styled.

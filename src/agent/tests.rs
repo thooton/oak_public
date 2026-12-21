@@ -737,7 +737,7 @@ fn goal_runs_until_finished() {
     );
     assert_eq!(
         tool(&mut c, "GOAL_FINISH", json!({})),
-        Ok("The goal is finished. Control goes back to the user when you end your turn.".into())
+        Ok("The goal is finished. Oak will stop sending automatic goal continuations.".into())
     );
     assert_eq!(after_turn(&mut c, false, 7), None);
     let m = c.marks.last().unwrap();
@@ -2112,6 +2112,12 @@ fn start_marks_show_what_the_model_is_given() {
         "{}",
         c.marks[3].text
     );
+    c.role = "custom:example".into();
+    c.custom_prompt = Some(prompt::CustomPrompt { id: c.role.clone(), name: "My preset".into(), text: "SYS".into() });
+    c.marks.clear();
+    start_marks(&mut c, 0, &p, "", 0);
+    assert!(c.marks[1].text.starts_with("instructions loaded: My preset system prompt ("));
+
     // Freebuff: no identity, its own prompt and the CLI's tools.
     let mut c = Conversation {
         model: "deepseek/deepseek-v4-flash".into(),

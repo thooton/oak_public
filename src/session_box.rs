@@ -228,11 +228,8 @@ impl SessionInfo {
             c.folder.display().to_string()
         };
         let mut info = SessionInfo {
-            prompt_name: if c.mini_swe { Some("Mini SWE".into()) } else {
-                (!c.chat && !agent::agy::on(&c) && c.provider() != api::Provider::Quick).then(|| {
-                    c.custom_prompt.as_ref().map_or_else(|| agent::prompt::role(&c.role).name.into(), |p| p.name.clone())
-                })
-            },
+            prompt_name: (c.mini_swe || (!c.chat && !agent::agy::on(&c) && c.provider() != api::Provider::Quick))
+                .then(|| agent::prompt::name(&c).to_owned()),
             tool_mode: Some(crate::agent_options::ToolMode {
                 chat: c.chat,
                 code: c.code_mode,

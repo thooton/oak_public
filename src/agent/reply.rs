@@ -532,6 +532,7 @@ impl Worker {
         // (`crate::prefix`).
         let mode = crate::prefix::mode(provider, &c.model);
         let (chat, role, model_now) = (c.chat, super::prompt::text(&c).to_string(), c.model.clone());
+        let custom = c.custom_prompt.is_some();
         let render = |pin: &crate::prefix::Pin| {
             // (The folder and model the prompt was first sent with: a CD's
             // result and a message say the new ones.)
@@ -554,6 +555,7 @@ impl Worker {
                     agent.as_deref(),
                     &pin.kits,
                     &role,
+                    custom,
                     pin.notes_limit,
                 );
                 format!(
@@ -570,6 +572,7 @@ impl Worker {
                     agent.as_deref(),
                     &pin.kits,
                     &role,
+                    custom,
                     pin.notes_limit,
                 );
                 if mix && policy.allows(crate::mix::TOOL) {

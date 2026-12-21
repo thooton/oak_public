@@ -386,7 +386,7 @@ fn definitions_with(agent: bool) -> Value {
         tool("PROGRESS_REMOVE", "remove meter `id`", json!({"id": {"type": "integer"}}), &["id"]),
         tool("GOAL_JUSTIFICATION", "once you have completed all of it, record `justification`: how you did, in its entirety (calling it again replaces it)",
             json!({"justification": {"type": "string"}}), &["justification"]),
-        tool("GOAL_FINISH", "finish the goal, once the justification accurately reflects how you fulfilled it in its entirety. Until then, Oak asks you to continue whenever you end your turn; after this, control goes back to the user when you end your turn",
+        tool("GOAL_FINISH", "finish the goal, once the justification accurately reflects how you fulfilled it in its entirety. This stops automatic goal continuations",
             json!({}), &[]),
         tool("FETCH", "Fetch a web page as readable text (headings start with #, links show as `text (url)`). Long pages come in parts of 30000 characters.",
             json!({"url": {"type": "string"},

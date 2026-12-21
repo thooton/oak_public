@@ -4267,11 +4267,7 @@ fn start_marks(c: &mut Conversation, from: usize, p: &api::Preamble, context: &s
     let label = if crate::freebuff::serves(&c.model) {
         format!("instructions loaded: Freebuff system prompt{listed} ({instructions})")
     } else {
-        let name = if c.chat {
-            "Chat"
-        } else {
-            prompt::role(&c.role).name
-        };
+        let name = prompt::name(c);
         let code = if c.code_mode && !c.chat {
             " with Code Mode"
         } else if c.mix.is_some() && !c.chat {
