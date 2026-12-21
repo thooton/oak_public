@@ -73,21 +73,13 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ("AGENT", &[("new", "AGENT_NEW"), ("send", "AGENT_SEND"), ("wait", "AGENT_WAIT"), ("list", "AGENT_LIST"), ("set", "AGENT_SET"), ("pause", "AGENT_PAUSE"), ("resume", "AGENT_RESUME"), ("stop", "AGENT_STOP"), ("delete", "AGENT_DELETE")]),
     ("BROWSER", &[
         ("open", "BROWSER_OPEN"), ("close", "BROWSER_CLOSE"), ("attach", "BROWSER_ATTACH"),
-        ("goto", "BROWSER_GOTO"), ("back", "BROWSER_BACK"), ("forward", "BROWSER_FORWARD"), ("reload", "BROWSER_RELOAD"),
-        ("tabs", "BROWSER_TABS"), ("new_tab", "BROWSER_NEW_TAB"), ("switch_tab", "BROWSER_SWITCH_TAB"), ("close_tab", "BROWSER_CLOSE_TAB"),
-        ("read", "BROWSER_READ"), ("click", "BROWSER_CLICK"), ("hover", "BROWSER_HOVER"), ("drag", "BROWSER_DRAG"),
-        ("type", "BROWSER_TYPE"), ("key", "BROWSER_KEY"), ("scroll", "BROWSER_SCROLL"), ("wait", "BROWSER_WAIT"),
-        ("screenshot", "BROWSER_SCREENSHOT"), ("eval", "BROWSER_EVAL"), ("resize", "BROWSER_RESIZE"),
-        ("dialog", "BROWSER_DIALOG"), ("upload", "BROWSER_UPLOAD"),
-        ("cookies", "BROWSER_COOKIES"), ("set_cookies", "BROWSER_SET_COOKIES"), ("delete_cookies", "BROWSER_DELETE_COOKIES"),
-        ("clear_data", "BROWSER_CLEAR_DATA"), ("emulate", "BROWSER_EMULATE"), ("console", "BROWSER_CONSOLE"), ("network", "BROWSER_NETWORK"),
-        ("profiles", "BROWSER_PROFILES"), ("act", "BROWSER_ACT"), ("help", "BROWSER_HELP"),
+        ("screenshot", "BROWSER_SCREENSHOT"), ("act", "BROWSER_ACT"), ("help", "BROWSER_HELP"),
     ]),
     ("MONITOR", &[("start", "MONITOR_START"), ("stop", "MONITOR_STOP"), ("list", "MONITOR_LIST")]),
     ("WINDOW", &[
-        ("launch", "WINDOW_LAUNCH"), ("list", "WINDOW_LIST"), ("shot", "WINDOW_SHOT"), ("click", "WINDOW_CLICK"), ("move", "WINDOW_MOVE"),
-        ("drag", "WINDOW_DRAG"), ("scroll", "WINDOW_SCROLL"), ("type", "WINDOW_TYPE"), ("key", "WINDOW_KEY"), ("resize", "WINDOW_RESIZE"),
+        ("launch", "WINDOW_LAUNCH"), ("list", "WINDOW_LIST"), ("shot", "WINDOW_SHOT"),
         ("close", "WINDOW_CLOSE"), ("attach", "WINDOW_ATTACH"), ("detach", "WINDOW_DETACH"),
+        ("start", "WINDOW_START"), ("act", "WINDOW_ACT"), ("help", "WINDOW_HELP"),
     ]),
 ];
 
@@ -111,7 +103,7 @@ impl Policy {
 
     pub(crate) fn kit(&self, kit: &str) -> bool {
         self.allows(kit) && FAMILIES.iter().find(|(f, _)| *f == kit).is_none_or(|(_, actions)| {
-            actions.iter().any(|(_, name)| crate::browser::fast::offered(name) && self.allows(name))
+            actions.iter().any(|(_, name)| self.allows(name))
         })
     }
 }
@@ -1071,15 +1063,15 @@ mod tests {
     /// mid-conversation) is shown and kept as the tool it runs.
     #[test]
     fn calls_through_load_are_their_tool() {
-        let call = json!({"name": "BROWSER", "input": {"action": "click", "ref": 3}});
+        let call = json!({"name": "BROWSER", "input": {"action": "act", "commands": "look"}});
         let (name, input) = canonical_cow("LOAD", &call);
-        assert_eq!((name.as_ref(), input.as_ref()), ("BROWSER_CLICK", &json!({"ref": 3})));
-        assert_eq!(shown_name(&name), "BROWSER click");
+        assert_eq!((name.as_ref(), input.as_ref()), ("BROWSER_ACT", &json!({"commands": "look"})));
+        assert_eq!(shown_name(&name), "BROWSER act");
         assert_eq!(canonical_name("LOAD", &json!({"name": "AGENT", "input": {"action": "wait"}})), "AGENT_WAIT");
         // Loading a kit, or a name that isn't a kit's, stays LOAD.
         assert_eq!(canonical_name("LOAD", &json!({"name": "BROWSER"})), "LOAD");
         assert_eq!(canonical_name("LOAD", &json!({"name": "TASK", "input": {"action": "wait"}})), "LOAD");
-        assert_eq!(canonical_name("LOAD", &json!({"name": "WINDOW", "input": {"action": "click", "x": 1, "y": 2}})), "WINDOW_CLICK");
+        assert_eq!(canonical_name("LOAD", &json!({"name": "WINDOW", "input": {"action": "act", "commands": "click 1,2"}})), "WINDOW_ACT");
     }
 
     /// A kit's tool called through LOAD is repaired as that tool would be
@@ -1094,8 +1086,8 @@ mod tests {
         assert!(validate(&name, &input).is_ok());
         let text = repair("LOAD", json!({"name": "AGENT", "input": "{\"action\": \"send\", \"id\": 3, \"message\": \"hi\"}"}));
         assert_eq!(text, send);
-        let upload = repair("LOAD", json!({"name": "browser", "input": {"action": "upload", "ref": "2", "paths": "a.png"}}));
-        assert_eq!(upload["input"], json!({"action": "upload", "ref": 2, "paths": ["a.png"]}));
+        let open = repair("LOAD", json!({"name": "browser", "input": {"action": "open", "width": "1280"}}));
+        assert_eq!(open["input"], json!({"action": "open", "width": 1280}));
         assert_eq!(repair("LOAD", json!({"name": "AGENT"})), json!({"name": "AGENT"}));
         assert_eq!(repair("LOAD", json!({"name": "TASK", "input": {"action": "wait", "id": "1"}}))["input"]["id"], "1");
     }
@@ -1136,7 +1128,7 @@ mod tests {
         // A local model: no LOAD; GOAL with a goal.
         assert!(!names(definitions_with_kits(false, false, true, &[])).iter().any(|n| n == "LOAD" || n == "GOAL"));
         assert!(names(definitions_with_kits(false, false, true, &kits(&["GOAL"]))).contains(&"GOAL".into()));
-        assert_eq!((kit_of("BROWSER_GOTO", false), kit_of("AGENT_NEW", false), kit_of("AGENT_SEND", true), kit_of("READ", false)), (Some("BROWSER"), Some("AGENT"), None, None));
+        assert_eq!((kit_of("BROWSER_ACT", false), kit_of("AGENT_NEW", false), kit_of("AGENT_SEND", true), kit_of("READ", false)), (Some("BROWSER"), Some("AGENT"), None, None));
         assert!(kit_help_for("AGENT", false, &Policy::default()).contains("- action: new|send"));
     }
 

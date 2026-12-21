@@ -356,6 +356,12 @@ impl Host {
         serde_json::from_str(&json).unwrap_or_default()
     }
 
+    /// Exchanges JSON voice status/utterances with Oak's Skydive overlay (Oak 21).
+    pub fn skydive_voice_poll(&self, state_json: &str) -> String {
+        if api().api < 21 { return String::new(); }
+        text_from(|out, user| unsafe { (api().skydive_voice_poll)(s(state_json), out, user) }).1
+    }
+
     /// Oak's version ("0.2.214").
     pub fn version(&self) -> String {
         text_from(|out, user| unsafe { (api().version)(out, user) }).1

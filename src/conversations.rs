@@ -41,6 +41,8 @@ impl App {
     /// desktop).
     pub(crate) fn delete_transcript(&mut self, id: &str) {
         browser::forget(id);
+        approval::end(id);
+        skydive::deactivate(id);
         #[cfg(windows)]
         crate::window_tool::end(id);
         crate::mcp::blender_run::end(id);

@@ -15,6 +15,9 @@ pub(crate) const SUPER_KIND: &str = "super";
 /// What the Code Mode choice is.
 const CODE_TIP: &str = "Experimental. The model works in a folder by running JavaScript in a persistent Node.js REPL, with Oak's tools as functions; its variables last across restarts";
 
+/// What the Skydive choice is.
+const SKYDIVE_TIP: &str = "Desktop control mode: attaches monitor 0, opens a floating top-of-screen pill with voice dictation, and shows on-screen text bubbles and highlights";
+
 /// What the New screen starts on this machine (`App::new_here`).
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub(crate) enum Here {
@@ -31,6 +34,8 @@ pub(crate) enum Here {
     Code,
     /// A mini-SWE-agent-style coding conversation using native bash calls.
     MiniSwe,
+    /// A Skydive live desktop control conversation (`Conversation::skydive`, Windows).
+    Skydive,
 }
 
 impl App {
@@ -107,6 +112,20 @@ impl App {
                 ui.add_space(16.0);
                 return;
             }
+            if self.new_here == Here::Skydive {
+                self.model_rows(ui, t);
+                ui.add_space(16.0);
+                self.effort_row(ui, t);
+                ui.add_space(16.0);
+                self.folder_row(ui, t);
+                ui.add_space(16.0);
+                if ui.button("Start Skydive").on_hover_text("Opens the floating top-of-screen pill on monitor 0, or send your first message below").clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.start_conversation(String::new(), vec![], None, &ctx);
+                }
+                ui.add_space(16.0);
+                return;
+            }
             self.local_rows(ui, t);
             self.freebuff_tools_row(ui, t);
             ui.add_space(16.0);
@@ -157,12 +176,17 @@ impl App {
                 (Here::Super, format!("{} Super agent", agent::prompt::role(agent::prompt::SUPER_ROLE).icon), "Runs subagents in a folder on this machine"),
                 (Here::Code, "Code Mode".to_string(), CODE_TIP),
                 (Here::MiniSwe, "Mini SWE".to_string(), "Uses a mini-SWE-agent-style prompt and a single native Bash tool"),
+                (Here::Skydive, "Skydive".to_string(), SKYDIVE_TIP),
             ];
             let node = crate::code_mode::available(ui.ctx());
             for (h, label, tip) in choices {
                 if h == Here::Code && !node {
                     let missing = format!("Experimental. Needs Node.js {} or later, and none was found on this computer", crate::code_mode::NODE_MIN);
                     ui.add_enabled(false, egui::Button::selectable(false, label)).on_disabled_hover_text(missing);
+                    continue;
+                }
+                if h == Here::Skydive && !cfg!(windows) {
+                    ui.add_enabled(false, egui::Button::selectable(false, label)).on_disabled_hover_text("Skydive desktop control is currently Windows-only");
                     continue;
                 }
                 if ui.selectable_label(here && self.new_here == h, label).on_hover_text(tip).clicked() {
@@ -389,21 +413,32 @@ impl App {
         let chat = self.new_here == Here::Chat && named.is_none();
         let code_mode = self.new_here == Here::Code && named.is_none();
         let mini_swe = self.new_here == Here::MiniSwe && named.is_none();
+        let skydive = self.new_here == Here::Skydive && named.is_none();
         let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
         let folder = if chat {
             std::path::PathBuf::new()
         } else {
             let typed = self.settings.folder.trim();
             if typed.is_empty() {
-                self.hint = Some("Folder required".into());
-                return None;
+                if skydive {
+                    instructions::user_home()
+                } else {
+                    self.hint = Some("Folder required".into());
+                    return None;
+                }
+            } else {
+                let folder = instructions::expand_home(typed, &instructions::user_home());
+                if !folder.is_dir() {
+                    if skydive {
+                        instructions::user_home()
+                    } else {
+                        self.hint = Some(format!("Folder not found: {}", folder.display()));
+                        return None;
+                    }
+                } else {
+                    folder
+                }
             }
-            let folder = instructions::expand_home(typed, &instructions::user_home());
-            if !folder.is_dir() {
-                self.hint = Some(format!("Folder not found: {}", folder.display()));
-                return None;
-            }
-            folder
         };
         if !matches!(&*self.models.lock().unwrap(), Some(Ok(_))) || self.settings.model.is_empty() {
             self.hint = Some("Model required".into());
@@ -453,6 +488,7 @@ impl App {
             chat,
             code_mode,
             mini_swe,
+            skydive,
             messages: Default::default(),
             last_message_at: now,
             next_task_id: 0,
@@ -460,6 +496,13 @@ impl App {
             ..Default::default()
         };
         let id = conv.id.clone();
+        if skydive {
+            conv.prefix.kits.push("WINDOW".into());
+            if conv.title.is_empty() && text.is_empty() {
+                conv.title = "Skydive".into();
+            }
+            crate::skydive::activate(&id, 0);
+        }
         if let Some(Command::Goal(g, _) | Command::Swarm(g)) = &cmd {
             conv.title = g.lines().next().unwrap_or("").head(60);
         }

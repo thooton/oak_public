@@ -1,26 +1,24 @@
-//! Fast browsing (Settings › Fast browsing, experimental): BROWSER drives the
-//! page with one action, act, whose `commands` are a plan in a small command
-//! language, one command per line (`click 12`, `type "Email" "a@b.c"`,
-//! `click "Save"`, `look`). Each line runs as soon as the model has written
-//! it, while the rest of the call is still streaming in (`feed`, from the
-//! reply, as the call's input grows; `run` when the call is complete). Every
-//! action waits for the page to go quiet (no DOM changes for a moment and no
-//! fetch or XHR in flight), and the first command that fails ends the plan.
-//! The result says what each line did, then lists the page: its controls with
-//! ids that stay with their elements across listings and re-renders
-//! (`fast.js`), and its text.
+//! Fast browsing: BROWSER drives the page with one action, act, whose
+//! `commands` are a plan in a small command language, one command per line
+//! (or `;`-separated on one line): `click 12`, `click 12 15 18`,
+//! `type "Email" "a@b.c"`, `click "Save"`, `look`. Each command runs as soon
+//! as the model has written it, while the rest of the call is still streaming
+//! in (`feed`, from the reply, as the call's input grows; `run` when the call
+//! is complete). Every action waits for the page to go quiet (no DOM changes
+//! for a moment and no fetch or XHR in flight), and the first command that
+//! fails ends the plan. The result says what each line did, then lists the
+//! page: its controls with ids that stay with their elements across listings
+//! and re-renders (`fast.js`), and its text.
 
 use super::*;
-
-switch!(FAST, on, set_on, false);
 
 /// The page helper (`window.__oakFast`), installed once per document.
 const PAGE_JS: &str = include_str!("fast.js");
 /// Settle: this long without DOM changes and with no request in flight.
-const QUIET_MS: u64 = 40;
+const QUIET_MS: u64 = 20;
 /// Settle: at most this long, or BUSY_CAP_MS while requests are in flight.
-const CAP_MS: u64 = 700;
-const BUSY_CAP_MS: u64 = 2500;
+const CAP_MS: u64 = 400;
+const BUSY_CAP_MS: u64 = 2000;
 /// A target that isn't there yet (quoted text, or an id after a re-render) is
 /// looked for again until this long has passed.
 const APPEAR: Duration = Duration::from_millis(1000);
@@ -33,17 +31,6 @@ const WAIT_CAP_S: f64 = 10.0;
 /// What one line may return (eval, peek, network...), in characters.
 const RESULT_MAX: usize = 6000;
 
-/// BROWSER's actions with Fast browsing on: these and act. Off: all but act.
-const OFFERED: [&str; 6] = ["BROWSER_OPEN", "BROWSER_CLOSE", "BROWSER_ATTACH", "BROWSER_SCREENSHOT", "BROWSER_ACT", "BROWSER_HELP"];
-
-/// Whether the model is offered BROWSER tool `tool` now.
-pub(crate) fn offered(tool: &str) -> bool {
-    if !tool.starts_with("BROWSER_") {
-        return true;
-    }
-    if on() { OFFERED.contains(&tool) } else { tool != "BROWSER_ACT" }
-}
-
 // ------------------------------------------------------------------ language
 
 /// Whether quote `c` opens a quoted argument after `before` (at its start,
@@ -52,9 +39,21 @@ fn opens(c: char, before: &str) -> bool {
     (c == '"' || c == '\'') && (before.is_empty() || before.ends_with(char::is_whitespace) || before.ends_with('='))
 }
 
-/// Streamed text cut into commands: the complete lines (a newline outside
-/// quotes ends one; a newline inside them is part of the argument), what
-/// follows the last, and whether a quote or escape is still open there.
+/// Whether the current line holds raw code or a comment where `;` must not
+/// split commands.
+fn keeps_semicolons(cur: &str) -> bool {
+    let t = cur.trim_start();
+    if t.starts_with('#') {
+        return true;
+    }
+    let word = t.split_whitespace().next().unwrap_or("");
+    matches!(word.to_ascii_lowercase().as_str(), "eval" | "js" | "script")
+}
+
+/// Streamed text cut into commands: the complete commands (a newline or `;`
+/// outside quotes ends one — except `;` inside `eval`/`js`/`script` or `#`
+/// lines; a newline inside quotes is part of the argument), what follows the
+/// last, and whether a quote or escape is still open there.
 pub(crate) fn frame(text: &str) -> (Vec<String>, String, bool) {
     let (mut lines, mut cur) = (vec![], String::new());
     let (mut quote, mut escaped) = (None::<char>, false);
@@ -69,7 +68,7 @@ pub(crate) fn frame(text: &str) -> (Vec<String>, String, bool) {
             }
         } else if opens(c, &cur) {
             quote = Some(c);
-        } else if c == '\n' {
+        } else if c == '\n' || (c == ';' && !keeps_semicolons(&cur)) {
             if !cur.trim().is_empty() {
                 lines.push(std::mem::take(&mut cur));
             }
@@ -83,7 +82,7 @@ pub(crate) fn frame(text: &str) -> (Vec<String>, String, bool) {
 }
 
 /// Every command of a complete plan (its last line too).
-fn all_lines(text: &str) -> Vec<String> {
+pub(crate) fn all_lines(text: &str) -> Vec<String> {
     let (mut lines, rest, _) = frame(text);
     if !rest.trim().is_empty() {
         lines.push(rest);
@@ -169,7 +168,7 @@ fn tokens(line: &str) -> Option<Vec<String>> {
 }
 
 /// Typed text: \n is a new line and \t a tab.
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     s.replace("\\n", "\n").replace("\\t", "\t")
 }
 
@@ -383,7 +382,6 @@ impl Run {
     /// After an action: a dialog answered as `dialog` said beforehand, a
     /// navigation waited for, then the page quiet.
     fn settle(&mut self, page: &Cdp, navs: u64) {
-        std::thread::sleep(Duration::from_millis(30));
         for _ in 0..2 {
             self.answer_dialog(page);
             let moving = {
@@ -514,7 +512,7 @@ impl Run {
     fn drag_between(&self, page: &Cdp, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) -> Result<(), String> {
         self.inst.agent_move(page, x0, y0, 0, GLIDE)?;
         self.call(page, "Input.dispatchMouseEvent", json!({"type": "mousePressed", "x": x0, "y": y0, "button": "left", "buttons": 1, "clickCount": 1}))?;
-        std::thread::sleep(Duration::from_millis(60));
+        std::thread::sleep(Duration::from_millis(10));
         for i in 1..=DRAG_MOVES {
             let k = f64::from(i) / f64::from(DRAG_MOVES);
             self.inst.agent_move(page, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, 1, Duration::ZERO)?;
@@ -560,16 +558,31 @@ impl Run {
                     "mclick" => ("middle", 1),
                     _ => ("left", 1),
                 };
-                let (id, used) = self.target(page, args, 0)?;
-                let reps = args.get(used).and_then(|a| a.strip_prefix(['x', '*'])).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1).clamp(1, MAX_REPEAT);
-                for _ in 0..reps {
+                if args.is_empty() {
+                    return Err("a target is missing: an id from the listing, or quoted text".into());
+                }
+                let mut i = 0;
+                while i < args.len() {
+                    let (id, used) = self.target(page, args, i)?;
+                    i += used;
+                    let reps = if let Some(r) = args.get(i).and_then(|a| a.strip_prefix(['x', '*'])).and_then(|n| n.parse::<usize>().ok()) {
+                        i += 1;
+                        r.clamp(1, MAX_REPEAT)
+                    } else {
+                        1
+                    };
+                    for _ in 0..reps {
+                        if self.cancelled() {
+                            break;
+                        }
+                        let navs = self.inst.navs();
+                        let (x, y, _) = self.point(page, &id)?;
+                        self.inst.click_at(page, x, y, button, clicks)?;
+                        self.settle(page, navs);
+                    }
                     if self.cancelled() {
                         break;
                     }
-                    let navs = self.inst.navs();
-                    let (x, y, _) = self.point(page, &id)?;
-                    self.inst.click_at(page, x, y, button, clicks)?;
-                    self.settle(page, navs);
                 }
                 ok("ok")
             }
@@ -602,7 +615,7 @@ impl Run {
                 } else {
                     // A label or a wrapper: clicking it should focus its field.
                     self.inst.click_at(page, x, y, "left", 1)?;
-                    std::thread::sleep(Duration::from_millis(80));
+                    std::thread::sleep(Duration::from_millis(25));
                     let focused = self.inst.eval(page, "(() => { const a = document.activeElement; return !!a && (a.isContentEditable || /^(INPUT|TEXTAREA)$/.test(a.tagName)); })()", CALL_TIMEOUT)?;
                     if focused != true {
                         return Err(format!("element {id} is not a text field, and clicking it focused none"));
@@ -670,10 +683,21 @@ impl Run {
                 Ok(Done::Ok(format!("chose {}", r["chosen"])))
             }
             "hover" => {
-                let (id, _) = self.target(page, args, 0)?;
-                let (x, y, _) = self.point(page, &id)?;
-                self.inst.agent_move(page, x, y, 0, GLIDE)?;
-                self.settle(page, navs);
+                if args.is_empty() {
+                    return Err("a target is missing: an id from the listing, or quoted text".into());
+                }
+                let mut i = 0;
+                while i < args.len() {
+                    let (id, used) = self.target(page, args, i)?;
+                    i += used;
+                    let navs = self.inst.navs();
+                    let (x, y, _) = self.point(page, &id)?;
+                    self.inst.agent_move(page, x, y, 0, GLIDE)?;
+                    self.settle(page, navs);
+                    if self.cancelled() {
+                        break;
+                    }
+                }
                 ok("ok")
             }
             "scroll" => {
@@ -689,7 +713,6 @@ impl Run {
                         let (x, y) = (w as f64 / 2.0, h as f64 / 2.0);
                         self.inst.agent_move(page, x, y, 0, GLIDE)?;
                         self.call(page, "Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": dx, "deltaY": dy}))?;
-                        std::thread::sleep(Duration::from_millis(250));
                         self.settle(page, navs);
                         let s = self.inst.eval(page, SCROLL_JS, CALL_TIMEOUT)?;
                         Ok(Done::Ok(format!("the page is at {} of {} px", s[0], s[1])))
@@ -804,14 +827,21 @@ impl Run {
                 ok(if accept { "the next dialog will be accepted" } else { "the next dialog will be dismissed" })
             }
             "clickxy" => {
-                let nums: Vec<f64> = rest.split(|c: char| c == ',' || c.is_whitespace()).map(|s| s.trim_matches(['(', ')'])).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
-                let [x, y] = nums[..] else { return Err("clickxy X Y".into()) };
+                let pts = parse_xy_points(args)?;
                 let (w, h) = self.inst.viewport_size();
-                if x < 0.0 || y < 0.0 || x >= w as f64 || y >= h as f64 {
-                    return Err(format!("({x}, {y}) is outside the viewport ({w}x{h})"));
+                for &(x, y) in &pts {
+                    if x < 0.0 || y < 0.0 || x >= w as f64 || y >= h as f64 {
+                        return Err(format!("({x}, {y}) is outside the viewport ({w}x{h})"));
+                    }
                 }
-                self.inst.click_at(page, x, y, "left", 1)?;
-                self.settle(page, navs);
+                for (x, y) in pts {
+                    if self.cancelled() {
+                        break;
+                    }
+                    let navs = self.inst.navs();
+                    self.inst.click_at(page, x, y, "left", 1)?;
+                    self.settle(page, navs);
+                }
                 ok("ok")
             }
             "stroke" => {
@@ -1010,9 +1040,9 @@ fn start(inst: Arc<Instance>, folder: PathBuf) -> Stream {
     Stream { lines: Some(tx), sent: 0, done: Some(drx), cancel, at: Instant::now() }
 }
 
-/// The `commands` written so far in a BROWSER call's partial input (JSON
+/// The `commands` written so far in a tool call's partial input (JSON
 /// still being written), once its action is act; decoded as far as it goes.
-fn partial_commands(partial: &str) -> Option<String> {
+pub(crate) fn partial_commands(partial: &str) -> Option<String> {
     let value_of = |key: &str| -> Option<&str> {
         let at = partial.find(key)? + key.len();
         let r = partial[at..].trim_start().strip_prefix(':')?.trim_start();
@@ -1059,13 +1089,33 @@ fn partial_commands(partial: &str) -> Option<String> {
     Some(out)
 }
 
-/// The BROWSER call a reply is writing at block `index`, as (id, partial
-/// input), when its commands may run as they come: only BROWSER's own call
+/// Parses one or more `(x, y)` coordinate pairs from command arguments:
+/// supports `X Y`, `X,Y`, or multiple batched pairs `X1,Y1 X2,Y2 ...` / `X1 Y1 X2 Y2 ...`.
+pub(crate) fn parse_xy_points(args: &[String]) -> Result<Vec<(f64, f64)>, String> {
+    let mut nums = Vec::new();
+    for a in args {
+        for part in a.split(',') {
+            let p = part.trim().trim_matches(['(', ')']);
+            if p.is_empty() {
+                continue;
+            }
+            let v: f64 = p.parse().map_err(|_| format!("expected coordinates X,Y (got {a:?})"))?;
+            nums.push(v);
+        }
+    }
+    if nums.len() < 2 || nums.len() % 2 != 0 {
+        return Err("expected coordinate pair(s): X,Y [X2,Y2 ...]".into());
+    }
+    Ok(nums.chunks_exact(2).map(|c| (c[0], c[1])).collect())
+}
+
+/// The `tool` call a reply is writing at block `index`, as (id, partial
+/// input), when its commands may run as they come: only the tool's own call
 /// (one made through LOAD runs once it is complete), and only when no call
 /// before it in the reply but NOTE could change what it acts on.
-pub(crate) fn streamable(blocks: &[Value], index: usize) -> Option<(String, String)> {
+pub(crate) fn streamable_for(blocks: &[Value], index: usize, tool: &str) -> Option<(String, String)> {
     let b = blocks.get(index)?;
-    if b["type"] != "tool_call" || b["name"] != "BROWSER" {
+    if b["type"] != "tool_call" || b["name"] != tool {
         return None;
     }
     if blocks[..index].iter().any(|e| e["type"] == "tool_call" && e["name"] != "NOTE") {
@@ -1075,11 +1125,9 @@ pub(crate) fn streamable(blocks: &[Value], index: usize) -> Option<(String, Stri
 }
 
 /// A BROWSER act call's input so far (`partial`, from the reply): its
-/// complete lines start running in the conversation's browser, in order.
+/// complete commands start running in the conversation's browser, in order.
 pub(crate) fn feed(conv: &str, call: &str, partial: &str, folder: &Path) {
-    if on() {
-        feed_now(conv, call, partial, folder);
-    }
+    feed_now(conv, call, partial, folder);
 }
 
 fn feed_now(conv: &str, call: &str, partial: &str, folder: &Path) {
@@ -1169,6 +1217,13 @@ mod tests {
         let (lines, _, open) = frame("type 3 \"don't\"\nclick it's\n");
         assert_eq!(lines, ["type 3 \"don't\"", "click it's"]);
         assert!(!open);
+        // Semicolon chaining splits outside quotes, but preserves JS eval and comments.
+        let (lines, rest, open) = frame("click 1; type \"A\" \"x;y\"; click 2\neval \"a(); b();\"\n# note; keep");
+        assert_eq!(lines, ["click 1", " type \"A\" \"x;y\"", " click 2", "eval \"a(); b();\""]);
+        assert_eq!(rest, "# note; keep");
+        assert!(!open);
+        assert_eq!(parse_xy_points(&["100,200".into(), "300,400".into()]).unwrap(), vec![(100.0, 200.0), (300.0, 400.0)]);
+        assert_eq!(parse_xy_points(&["10".into(), "20".into()]).unwrap(), vec![(10.0, 20.0)]);
     }
 
     #[test]
@@ -1285,8 +1340,8 @@ function save() { out.textContent = [form.dataset.who, phone.value, notes.value,
     fn streaming_needs_its_own_call_first() {
         let call = |name: &str, partial: &str| json!({"type": "tool_call", "id": name, "name": name, "_oak_partial": partial});
         let blocks = vec![json!({"type": "text", "text": "x"}), call("NOTE", ""), call("BROWSER", "{\"action\":\"act\"")];
-        assert!(streamable(&blocks, 2).is_some());
+        assert!(streamable_for(&blocks, 2, "BROWSER").is_some());
         let blocks = vec![call("WRITE", ""), call("BROWSER", "{")];
-        assert!(streamable(&blocks, 1).is_none());
+        assert!(streamable_for(&blocks, 1, "BROWSER").is_none());
     }
 }

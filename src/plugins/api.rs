@@ -449,6 +449,11 @@ impl HostApi for Oak {
         give_text(out, user, &json!(models).to_string());
     }
 
+    unsafe extern "C" fn skydive_voice_poll(state: OakStr, out: OakSink, user: *mut c_void) {
+        let resp = crate::skydive::voice_poll_json(str_of(state));
+        give_text(out, user, &resp);
+    }
+
     unsafe extern "C" fn add_claude_usage_cutoff(five_hour: f32, weekly: f32) -> bool {
         let Some(cutoff) = crate::api::UsageCutoff::new(five_hour, weekly) else { return false };
         let mut added = false;

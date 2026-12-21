@@ -1,6 +1,6 @@
 {
   "title": "Window",
-  "description": "trying a GUI app on a hidden desktop, without touching the user's screen",
+  "description": "driving GUI apps on a hidden desktop, attached user windows, or full desktop monitors via fast streaming commands + UIA",
   "builtin": "window",
   "window": true
 }

@@ -75,13 +75,22 @@ pub fn encode_jpeg(img: &DynamicImage) -> Result<Image, String> {
     encode(img, true)
 }
 
-fn shrink(img: DynamicImage) -> DynamicImage {
-    let (w, h) = (img.width(), img.height());
+/// Dimensions `from_bytes` / `shrink` scales an image of `(w, h)` to (longest edge ≤ `MAX_EDGE`).
+pub(crate) fn scaled_size(w: u32, h: u32) -> (u32, u32) {
     if w.max(h) <= MAX_EDGE {
-        return img;
+        return (w, h);
     }
     let scale = MAX_EDGE as f64 / w.max(h) as f64;
-    img.resize(((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1), FilterType::Lanczos3)
+    (((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1))
+}
+
+fn shrink(img: DynamicImage) -> DynamicImage {
+    let (w, h) = (img.width(), img.height());
+    let (nw, nh) = scaled_size(w, h);
+    if (nw, nh) == (w, h) {
+        return img;
+    }
+    img.resize(nw, nh, FilterType::Lanczos3)
 }
 
 /// An image file's bytes, ready to send. Kept as they are when the API

@@ -1373,6 +1373,11 @@ pub struct Conversation {
     /// Mini SWE: the mini-SWE-agent-style prompt and native bash tool.
     #[serde(default, skip_serializing_if = "is_default")]
     pub mini_swe: bool,
+    /// Skydive mode (`crate::skydive`): live desktop control with monitor 0
+    /// pre-attached, floating top-of-screen status pill, voice dictation, and
+    /// on-screen bubbles/highlights.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub skydive: bool,
     /// Mix (`crate::mix`): a coding conversation on two models, a planner
     /// and an executor, that hand it to each other with SWITCH; `model` is
     /// the one it is on now. Unset, one model.
@@ -2873,9 +2878,9 @@ pub struct Settings {
     /// Cache diagnostics: the API says why a request missed the cache, in
     /// the usage log.
     pub cache_diagnostics: bool,
-    /// Fast browsing (experimental): BROWSER's act, a plan in a command
-    /// language that runs as it streams in, instead of its separate actions.
-    pub fast_browsing: bool,
+    /// Automatically approve WINDOW (windows and desktop monitors) and BROWSER
+    /// tab attachment requests without asking each time.
+    pub auto_approve_attachments: bool,
     /// Account rotation: a used-up account's requests go to another.
     pub rotation: bool,
     /// The whole interface's zoom (egui's zoom factor, 1 = 100%), changed
@@ -2950,7 +2955,7 @@ impl Default for Settings {
             threads: false,
             keep_alive: true,
             cache_diagnostics: true,
-            fast_browsing: false,
+            auto_approve_attachments: false,
             rotation: true,
             zoom: 1.0,
             click_zoom: false,

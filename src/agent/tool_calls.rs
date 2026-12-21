@@ -455,6 +455,9 @@ impl Worker {
         } else if let Some(e) = self.tool_blocked(name) {
             if name == "BROWSER_ACT" {
                 crate::browser::fast::cancel(call["id"].as_str().unwrap_or(""));
+            } else if name == "WINDOW_ACT" {
+                #[cfg(windows)]
+                crate::window_tool::cancel(call["id"].as_str().unwrap_or(""));
             } else if name == "TASK_WAIT" {
                 self.end_wait(call["id"].as_str().unwrap_or(""));
             }
@@ -480,9 +483,8 @@ impl Worker {
             return self.browser_call(call, canon.as_ref().ok().map(|(n, i)| (n.as_str(), i)));
         } else if cfg!(windows)
             && (call["name"] == "WINDOW" || name.starts_with("WINDOW_"))
-            && canon.is_ok()
         {
-            return self.window_call(call, name, input);
+            return self.window_call(call, canon.as_ref().ok().map(|(n, i)| (n.as_str(), i)));
         } else if name == "REQUEST_ASK" {
             (REQUEST_ASK_GONE.to_string(), true, false)
         } else if name == crate::mix::TOOL {
@@ -574,7 +576,7 @@ impl Worker {
         let c = self.conv.lock().unwrap();
         let agent = c.parent.is_some();
         let kit = tools::kit_of(name, agent).filter(|k| tools::kits_for(agent).contains(k))?;
-        (!c.prefix.kits.iter().any(|k| k == kit)).then(|| {
+        (!c.prefix.kits.iter().any(|k| k == kit) && !(c.skydive && kit == "WINDOW")).then(|| {
             format!(
                 "{} needs the {kit} kit: call LOAD with name={kit} first.",
                 tools::call_name(name)
@@ -910,26 +912,51 @@ impl Worker {
         (result_block(call, content, is_error), interrupted)
     }
 
-    /// A WINDOW call (`name`: its action's tool, WINDOW_CLICK…): runs on
-    /// the hidden desktop (`window_tool.rs`); a shot's picture comes back.
-    fn window_call(&self, call: &Value, name: &str, input: &Value) -> (Value, bool) {
+    /// A WINDOW call (`canon`: its action's tool and input). `act` streams
+    /// commands as the model writes them; `shot` returns an image + UIA tree.
+    fn window_call(&self, call: &Value, canon: Option<(&str, &Value)>) -> (Value, bool) {
         #[cfg(windows)]
         {
+            let (conv, folder, scratch, agent, policy) = {
+                let mut c = self.conv.lock().unwrap();
+                let scratch = scratchpad(&mut c);
+                (c.id.clone(), c.folder.clone(), scratch, c.parent.is_some(), c.tool_policy.clone())
+            };
+            let Some((name, input)) = canon.filter(|(n, _)| *n != "WINDOW_HELP") else {
+                let help = tools::kit_help_for("WINDOW", agent, &policy);
+                return match canon {
+                    Some(_) => (result_block(call, json!(help), false), false),
+                    None => (result_block(call, json!(format!("Give `action`, one of these.\n{help}")), true), false),
+                };
+            };
             if let Err(e) = tools::validate(name, input) {
+                crate::window_tool::cancel(call["id"].as_str().unwrap_or(""));
                 return (
                     result_block(call, json!(format!("Invalid input: {e}")), true),
                     false,
                 );
             }
-            let (conv, folder, scratch) = {
-                let mut c = self.conv.lock().unwrap();
-                let scratch = scratchpad(&mut c);
-                (c.id.clone(), c.folder.clone(), scratch)
-            };
+            if name == "WINDOW_ACT" {
+                let id = call["id"].as_str().unwrap_or("").to_string();
+                let (input, run_id) = (input.clone(), id.clone());
+                let (r, interrupted) = self.abandonable("The window plan", move || {
+                    crate::window_tool::run_act(&conv, &run_id, &input)
+                });
+                if interrupted {
+                    crate::window_tool::cancel(&id);
+                }
+                return match r {
+                    Ok(blocks) if blocks.len() == 1 && blocks[0]["type"] == "text" => {
+                        (result_block(call, blocks[0]["text"].clone(), false), interrupted)
+                    }
+                    Ok(blocks) => (result_block(call, json!(blocks), false), interrupted),
+                    Err(e) => (result_block(call, json!(e), true), interrupted),
+                };
+            }
             let (name, input) = (name.to_string(), input.clone());
             let label = tools::shown_name(&name);
             let conv2 = conv.clone();
-            if name == "WINDOW_ATTACH" {
+            if name == "WINDOW_ATTACH" && !crate::approval::is_auto_approved(&conv) {
                 self.set(|l| l.status = "Waiting for your permission".into());
             }
             let (r, interrupted) = self.abandonable(&label, move || {
@@ -955,7 +982,7 @@ impl Worker {
         }
         #[cfg(not(windows))]
         {
-            let _ = (name, input);
+            let _ = canon;
             (
                 result_block(call, json!("WINDOW's tool is Windows only."), true),
                 false,
@@ -1001,7 +1028,9 @@ impl Worker {
             }
             "BROWSER_ATTACH" => {
                 let (ctx, input, conv2) = (self.ctx.clone(), input.clone(), conv.clone());
-                self.set(|l| l.status = "Waiting for your permission".into());
+                if !crate::approval::is_auto_approved(&conv) {
+                    self.set(|l| l.status = "Waiting for your permission".into());
+                }
                 let (r, interrupted) = self.abandonable("Waiting for your permission", move || {
                     crate::browser::model_attach(&conv, &ctx, &input)
                 });
@@ -1844,9 +1873,15 @@ impl<'scope, 'env> Batch<'scope, 'env> {
                 } else {
                     "Not run: the reply was cut short before this call started."
                 };
-                // A Fast browsing plan may have started as it streamed in.
-                let why = if crate::browser::fast::cancel(self.calls[i]["id"].as_str().unwrap_or("")) {
-                    format!("{why} (Its first commands had already run as they streamed in: look at the page to see where it got to.)")
+                // A Fast BROWSER or WINDOW plan may have started as it streamed in.
+                let call_id = self.calls[i]["id"].as_str().unwrap_or("");
+                let browser_started = crate::browser::fast::cancel(call_id);
+                #[cfg(windows)]
+                let window_started = crate::window_tool::cancel(call_id);
+                #[cfg(not(windows))]
+                let window_started = false;
+                let why = if browser_started || window_started {
+                    format!("{why} (Its first commands had already run as they streamed in: look to see where it got to.)")
                 } else {
                     why.to_string()
                 };

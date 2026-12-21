@@ -609,6 +609,30 @@ pub(crate) const BTN: f32 = 30.0;
 /// session's error, and why the last message couldn't go.
 fn composer_notices(ui: &mut Ui, t: &Theme, session: Option<&Session>, hint: Option<&str>) {
     if let Some(s) = session {
+        let (skydive_id, is_skydive) = {
+            let c = s.conv.lock().unwrap();
+            (c.id.clone(), c.skydive)
+        };
+        if is_skydive {
+            let active = crate::skydive::is_visible_for(&skydive_id);
+            egui::Frame::new().fill(t.panel2).stroke(Stroke::new(1.0, if active { t.accent } else { t.line })).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(if active { "Skydive active on monitor 0 (double-tap Esc to stop)" } else { "Skydive stopped" }).color(if active { t.ink } else { t.ink2 }));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if active {
+                            if ui.add(Button::new(RichText::new("Stop Skydive").color(t.error))).clicked() {
+                                s.interrupt();
+                                crate::skydive::deactivate(&skydive_id);
+                            }
+                        } else if ui.add(Button::new(RichText::new("Start Skydive").color(t.accent))).clicked() {
+                            crate::skydive::activate(&skydive_id, 0);
+                        }
+                    });
+                });
+            });
+            ui.add_space(6.0);
+        }
         let l = s.live.lock().unwrap();
         let n = l.ready_count();
         let asking = l.waits_for_answers();

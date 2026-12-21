@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 20
+#define OAK_API_VERSION 21
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -2247,6 +2247,11 @@ struct OakApi {
      * where provider is the display name and efforts are effort ids. Any thread.
      */
     void (*agent_models)(OakSink out, void *user);
+
+    /* Syncs voice dictation status/utterances with Oak's Skydive overlay and
+     * returns a JSON command object (`{active, conv, hands_free, cmd}`).
+     */
+    void (*skydive_voice_poll)(OakStr state, OakSink out, void *user);
 };
 
 /* Text from a C string, and from a literal. */

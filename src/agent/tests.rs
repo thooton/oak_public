@@ -2618,7 +2618,7 @@ fn a_chat_runs_no_file_command_or_agent_tool() {
             json!({"label": "x", "command": "ls", "every_min": 1}),
         ),
         ("GOAL_FINISH", json!({})),
-        ("BROWSER_EVAL", json!({"script": "1"})),
+        ("BROWSER_ACT", json!({"commands": "look"})),
     ];
     for (name, input) in &refused {
         let e = w.tool(name, input).0.unwrap_err();
@@ -2628,7 +2628,7 @@ fn a_chat_runs_no_file_command_or_agent_tool() {
     let calls = vec![
         json!({"type": "tool_call", "id": "a", "name": "TASK", "input": {"action": "new", "command": "true"}}),
         json!({"type": "tool_call", "id": "b", "name": "LOAD", "input": {"name": "AGENT", "input": {"action": "new", "name": "x", "task": "y"}}}),
-        json!({"type": "tool_call", "id": "c", "name": "BROWSER", "input": {"action": "eval", "script": "1"}}),
+        json!({"type": "tool_call", "id": "c", "name": "BROWSER", "input": {"action": "act", "commands": "look"}}),
         json!({"type": "tool_call", "id": "d", "name": "EXECUTE", "input": {"command": "true"}}),
         json!({"type": "tool_call", "id": "e", "name": "NOPE", "input": {}}),
         json!({"type": "tool_call", "id": "f", "name": "NOTE", "input": {"action": "new", "text": "likes tea"}}),

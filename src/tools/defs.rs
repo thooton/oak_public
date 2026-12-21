@@ -28,8 +28,6 @@ pub fn run_definitions(agent: bool, spawner: bool, local: bool, goal: bool) -> V
             "eager_input_streaming": true,
         }));
     }
-    // Fast browsing (Settings) changes BROWSER's actions.
-    all.retain(|d| crate::browser::fast::offered(d["name"].as_str().unwrap_or("")));
     if agent {
         all.retain(|d| allowed(d["name"].as_str().unwrap_or(""), agent, spawner));
     }
@@ -218,9 +216,8 @@ fn family_intro(family: &str, agent: bool) -> String {
         "HEARTBEAT" => "Reminders while you are idle.".into(),
         "PROGRESS" => "Only when the user asks for one.".into(),
         "GOAL" => "Only while a goal is set. A goal is separate from the user's ordinary requests: the user sets it explicitly, it arrives in a <goal> message and stays listed under \"Goal\" in your system prompt until finished. With no goal listed there, there is none: don't use this tool, even for a big task.".into(),
-        "BROWSER" if crate::browser::fast::on() => FAST_INTRO.into(),
-        "BROWSER" => BROWSER_INTRO.into(),
-        "WINDOW" => "GUI apps on Oak's hidden desktop, driven without touching the user's screen, mouse, keyboard or focus; and, with their permission (attach), the user's own windows, driven the same way (they stay where they are). The user sees your current window live beside the transcript. Coordinates are pixels of the window's client area, as in its screenshots.".into(),
+        "BROWSER" => FAST_INTRO.into(),
+        "WINDOW" => "GUI apps on Oak's hidden desktop, attached user windows (user:0x…), and full desktop monitors (desktop:0, …). You drive the current target with action=act: a fast plan in a compact command language, run immediately as you write it, with Windows UI Automation (UIA) control IDs/labels and pixel coordinates. On desktop:N, mouse actions use cursor-free UIA/background messages by default so the user's real mouse is not hijacked (`realclick`/`realdrag` available if an app ignores background clicks). Use action=start (or `apps`/`open` in action=act) to list and launch installed Windows Start Menu apps. Coordinates are pixels in the window's client area (or monitor pixels for desktop:N), as in screenshots.".into(),
         "MONITOR" => "Watches in the background, for you: a command's output or a task's, each new line (or matching line) sent to you as a <task-notification> as it appears, while your turns go on or you are idle. Nothing to wait or poll for.".into(),
         "SWARM" => "Your swarm (/swarm): its members, each an Oak agent in its own conversation in this folder, and the board they share. There are no private messages: everything goes on the board, and a post reaches at once (waking them) only the members it names: @name, @group for numbered members (fix for fix-1, fix-2...), @all".into(),
         "AGENT" if agent => "The main session (id 0) and its other subagents.".into(),
@@ -270,29 +267,45 @@ fn families(tools: Vec<Value>, agent: bool) -> Vec<Value> {
 }
 
 /// What BROWSER is, before its actions.
-const BROWSER_INTRO: &str = "Oak's browser: a real Chromium, which exists from action=open to action=close. The user sees it as a preview beside the transcript and can expand it to use it at the same time. Supports multiple tabs (tabs, new_tab, switch_tab, close_tab); actions go to the active tab. Coordinates are viewport CSS pixels, as in its screenshots. Only use it when the user explicitly asks you to use the browser tool.";
+const FAST_INTRO: &str = "Oak's browser: a real Chromium, which exists from action=open to action=close. The user sees it as a preview beside the transcript and can expand it to use it at the same time. You drive its active tab with action=act: a plan in a short command language, run line by line (or `;`-separated) while you write it. Coordinates are viewport CSS pixels, as in its screenshots. Only use it when the user explicitly asks you to use the browser tool.";
 
-/// What BROWSER is with Fast browsing on (Settings), before its actions.
-const FAST_INTRO: &str = "Oak's browser (Fast browsing): a real Chromium, which exists from action=open to action=close. The user sees it as a preview beside the transcript and can expand it to use it at the same time. You drive its active tab with action=act: a plan in a short command language, run line by line while you write it. Coordinates are viewport CSS pixels, as in its screenshots. Only use it when the user explicitly asks you to use the browser tool.";
-
-/// BROWSER act (Fast browsing): the command language and how to plan in it.
-const FAST_ACT: &str = r#"run `commands`, a plan of one command per line, in the active tab. Each line runs as soon as you have written it (while you write the rest), every action waits for the page to go quiet, and the first command that fails ends the plan: the later lines are reported as not run. The result says what each line did, then lists the page: controls as [id] kind "label" (with value=, options=, checked, disabled, focused, offscreen, (col: header), (in: "row text")), and visible text as quoted lines in page order (text just above or inside a control usually belongs to it). An id stays with its element across listings and re-renders, so ids from an earlier listing work when what they name is back.
+/// BROWSER act: the command language and how to plan in it.
+const FAST_ACT: &str = r#"run `commands`, a plan of commands (one per line, or separated by `;`), in the active tab. Each command runs as soon as you have written it (while you write the rest), every action waits for the page to go quiet, and the first command that fails ends the plan: the later lines are reported as not run. The result says what each line did, then lists the page: controls as [id] kind "label" (with value=, options=, checked, disabled, focused, offscreen, (col: header), (in: "row text")), and visible text as quoted lines in page order (text just above or inside a control usually belongs to it). An id stays with its element across listings and re-renders, so ids from an earlier listing work when what they name is back.
 Targets T: an id from the listing, or quoted visible text, looked up on the live page when the line runs (waiting up to a second, so it works on things earlier lines make appear): "Save", or "Edit" near "Theo Patel" (the match closest to that text, in its row first). A field's label names the field.
-click T [x3] | dblclick T | rclick T | hover T
+click T [x3] ... | dblclick T ... | rclick T ... | hover T ... (multiple targets batch in order: e.g. click "File" "Save" or click 12 15 18)
 type T "text" (replaces its value; picks the option of a drop-down; \n is a new line) | append T "text" | clear T | type_here "text" (into what has the focus)
 press KEY ... (Enter, Tab, Escape, ArrowDown, Control+a; press T KEY focuses T first) | select T "option"
 scroll up|down|left|right [px] | scroll T (into view) | drag T to T | drag T by DX DY
-clickxy X Y | stroke X,Y X,Y ... (press, move through the points, release: drawing on canvases)
+clickxy X,Y ... (batched coordinate clicks, e.g. clickxy 100,200 300,400) | stroke X,Y X,Y ... (press, move through the points, release: drawing on canvases)
 find "text" (scrolls to it on the page and highlights it; returns the passage around it) | show T ["note"] (highlights a control for the user)
 goto URL | back | forward | reload | newtab [URL] | tab ID | tabs | closetab [ID]
 dialog accept|dismiss ["text"] (answers the open alert, confirm or prompt; before the click that opens one, answers that one)
 upload T "file" ... (relative to the working folder) | wait S (up to 10) | waitfor "text" [gone] [timeout=S]
 peek T T ... [then COMMAND] (opens each in turn and returns what appeared for each, e.g. then press Escape)
-eval "script" (JavaScript in the page: its value, promises awaited)
+eval "script" (JavaScript in the page: its value, promises awaited; keep on its own line)
 look (stops here: the result lists the page) | screenshot (stops here, with an image of the viewport)
 resize W H [mobile] | emulate key=value ... (user_agent, locale, timezone, latitude, longitude, color_scheme, offline, headers, permissions, reset) | cookies [all] [url=U] [path=FILE] | setcookies path=FILE or cookies=[...] | deletecookies [name=N] [url=U] [domain=D] [all] | cleardata [what=all|cookies|storage|cache] [origin=O] | console | network [filter=F] [id=N] [path=FILE] | profiles [delete=NAME]
 # text (a note to yourself; nothing runs)
-Write the whole plan you can already see, not one step: plan through page changes with quoted-text targets for what will be there (dialog buttons, the next form's fields, menu entries), e.g. click "Contacts" / click "Edit" near "Theo Patel" / type "Phone" "+1 555 0100" / click "Save". End with look only when what follows depends on something you must read first (an email's text, search results, which slots are free). To read several items' details, peek them all at once rather than opening them one by one. Repetitive work: all the items in one plan. Readonly date fields and autocompletes: click the field or type a short prefix, look, then click the right entry. Hover menus: hover, then look. Submit with the form's own button, then look once to check it worked. When the page answers a question, find the words of the answer (or show the control holding it) so the user sees it highlighted. Canvas apps: screenshot for coordinates, then clickxy and stroke."#;
+Write the whole plan you can already see, not one step: plan through page changes with quoted-text targets for what will be there (dialog buttons, the next form's fields, menu entries), e.g. click "Contacts" / click "Edit" near "Theo Patel" / type "Phone" "+1 555 0100" / click "Save". End with look only when what follows depends on something you must read first. To read several items' details, peek them all at once rather than opening them one by one. Canvas apps: screenshot for coordinates, then clickxy and stroke."#;
+
+/// WINDOW act: fast streaming desktop & GUI command language.
+const WINDOW_FAST_ACT: &str = r#"run `commands`, a plan of commands (one per line, or separated by `;`), on the current target (or `window`). Each command runs immediately as you write it, and the first error ends the plan. Input commands log `-> sent` (meaning input was dispatched, not verified by the app—use `shot` or `look` to verify before risky follow-ups). At the end, Oak returns the action log and a Windows UI Automation (UIA) control listing as [id] kind "label" (x,y), plus a screenshot when you ask for `shot` or when UIA exposes no controls (games, canvases, Blender).
+Coordinates match the sent screenshot 1:1 (including UIA `(x,y)`, clicks, drags, bubbles, and highlights—no manual scaling needed).
+On desktop:N targets, mouse actions are cursor-free by default (UIA patterns + background window messages — the user's real mouse is not moved). If a custom/DirectInput app ignores background clicks or drags, use `realclick` / `realdblclick` / `realrclick` / `realdrag` (which immediately restore the user's cursor afterwards).
+Targets T: `X,Y` pixel coordinates (in screenshot space), a UIA control `[id]` / `id`, or quoted label `"Save"` (optionally `near "Text"`).
+focus "Title/exe" (brings matching window to foreground) | expect "Title/exe" (pins this batch to that foreground window—aborts immediately if focus changes; `expect off` clears) | pace MS (optional pause between actions, 0–500 ms, useful for 3D/game viewports)
+click T [x3] ... | dblclick T ... | rclick T ... | move T ... (batch multiple targets on one line: e.g. click 100,200 300,400 500,600 or click "File" "Save")
+realclick T ... | realdblclick T ... | realrclick T ... | realdrag T1 to T2 (hardware SendInput fallback, cursor restored)
+type "text" (sends real layout keystrokes where focus is; \n and \t supported) | type T "text" (clicks T, Ctrl+A, types) | append T "text" | type_here "text" | type_keys "text"
+key KEY ... | press KEY ... (enter, tab, escape, backspace, delete, up/down/left/right, home, end, pageup, pagedown, f1-f12, space, ctrl+s, shift+d, shift+tab, alt+f4, win+r; batch multiple keys: press tab tab enter)
+drag T1 to T2 [right] [throw] (e.g. drag 100,200 to 400,300)
+scroll [T] LINES | scroll up|down [LINES] (positive LINES scrolls up, negative down)
+apps [filter] (lists installed Windows Start Menu apps) | open "App Name" / start "App Name" (launches a Start Menu app, UWP/Store app, or ms-settings: URI directly)
+resize W H (windows only) | window ID (switch target mid-plan: hidden:0x…, user:0x…, desktop:0) | wait S (up to 10)
+say "text" | status "2-4 words" | bubble T "note" | highlight T [W H] ["note"] | clear (on-screen Skydive overlays)
+look (stops here, returns fresh UIA listing) | shot (stops here, returns screenshot + UIA listing)
+# text (a note to yourself; nothing runs)
+Write full multi-step plans in one call. Pin risky keyboard batches with `expect "AppName"` (or `focus "AppName"; expect "AppName"`). For desktop:N targets, tapping Escape stops a running plan immediately."#;
 
 /// BROWSER action=help: each action, what it does and its fields.
 pub fn browser_help() -> String {
@@ -301,7 +314,7 @@ pub fn browser_help() -> String {
         "BROWSER drives Oak's browser: a real Chromium page, which exists from action=open to action=close (the other actions fail while it is closed). The user sees it as a preview beside the transcript and can expand it to use it at the same time. One page. Coordinates are viewport CSS pixels, as in its screenshots. Fields go beside `action`.\n",
     );
     let Some((_, actions)) = FAMILIES.iter().find(|(f, _)| *f == "BROWSER") else { return out };
-    for (action, tool) in actions.iter().filter(|(a, t)| *a != "help" && crate::browser::fast::offered(t)) {
+    for (action, tool) in actions.iter().filter(|(a, _)| *a != "help") {
         let Some(d) = defs.as_array().into_iter().flatten().find(|d| d["name"] == *tool) else { continue };
         let required: Vec<&str> = d["input_schema"]["required"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).collect();
         let fields: Vec<String> = d["input_schema"]["properties"]
@@ -426,42 +439,10 @@ fn definitions_with(agent: bool) -> Value {
             json!({"url": {"type": "string"}, "width": {"type": "integer"}, "height": {"type": "integer"},
                    "profile": {"type": "string", "description": "A named profile (made on first use)"}}), &[]),
         tool("BROWSER_CLOSE", "end the browser (it fades out), or let go of the user's tab; the other actions fail until open", json!({}), &[]),
-        tool("BROWSER_ATTACH", "ask the user for one of their own browser's tabs (Brave, Chrome or Edge with Oak's extension): Oak shows them their tabs with `title` (part of the one you mean) picked first and `why`; the actions then go to the tab they allow (instead of your own browser, which closes) until close, or you get a refusal. For what needs their logins or a page they have open; ask only then, they are asked anew each time",
+        tool("BROWSER_ATTACH", "ask the user for one of their own browser's tabs (Brave, Chrome or Edge with Oak's extension): Oak shows them their tabs with `title` (part of the one you mean) picked first and `why` (auto-approved if enabled for this session or in Settings); actions then go to that tab until close",
             json!({"why": {"type": "string", "description": "What you will do in it, for the user"}, "title": {"type": "string", "description": "Part of the tab's title or address"}}), &["why"]),
-        tool("BROWSER_GOTO", "open `url`", json!({"url": {"type": "string"}}), &["url"]),
-        tool("BROWSER_BACK", "go back", json!({}), &[]),
-        tool("BROWSER_FORWARD", "go forward", json!({}), &[]),
-        tool("BROWSER_RELOAD", "reload", json!({}), &[]),
-        tool("BROWSER_READ", "the page as text, its interactive elements numbered [ref kind \"label\"]; `start` reads on in a long page",
-            json!({"start": {"type": "integer"}}), &[]),
-        tool("BROWSER_CLICK", "click element `ref` (from read) or the point `x`,`y`; `button` left (default), right or middle; `clicks` 2 for a double click",
-            json!({"ref": {"type": "integer"},
-                   "x": {"type": "number"}, "y": {"type": "number"},
-                   "button": {"type": "string", "enum": ["left", "right", "middle"]},
-                   "clicks": {"type": "integer"}}), &[]),
-        tool("BROWSER_HOVER", "rest the pointer on element `ref` or the point `x`,`y` (menus and tooltips that open on hover)",
-            json!({"ref": {"type": "integer"}, "x": {"type": "number"}, "y": {"type": "number"}}), &[]),
-        tool("BROWSER_DRAG", "press on `ref` or `x`,`y`, move to `to_ref` or `to_x`,`to_y` and let go (sliders, sortable lists, drag and drop, selecting text)",
-            json!({"ref": {"type": "integer"}, "x": {"type": "number"}, "y": {"type": "number"},
-                   "to_ref": {"type": "integer"}, "to_x": {"type": "number"}, "to_y": {"type": "number"}}), &[]),
-        tool("BROWSER_TYPE", "type `text` where the focus is, or into element `ref` (replacing its value; for a select, picks the option reading `text`)",
-            json!({"text": {"type": "string"}, "ref": {"type": "integer"}}), &["text"]),
-        tool("BROWSER_KEY", "press `key`, e.g. Enter, Escape, Tab, ArrowDown, PageDown, Control+a",
-            json!({"key": {"type": "string"}}), &["key"]),
-        tool("BROWSER_SCROLL", "scroll by `dy` pixels (default most of a screen down; negative is up) and/or `dx` across, at `x`,`y` if given; or bring element `ref` into view",
-            json!({"dy": {"type": "number"}, "dx": {"type": "number"}, "x": {"type": "number"}, "y": {"type": "number"}, "ref": {"type": "integer"}}), &[]),
-        tool("BROWSER_WAIT", "wait until `text` shows on the page (with `gone`, until it no longer does), or without `text` until the page has loaded; at most `timeout` seconds (default 10, up to 60)",
-            json!({"text": {"type": "string"}, "gone": {"type": "boolean"}, "timeout": {"type": "integer"}}), &[]),
-        tool("BROWSER_RESIZE", "set the viewport to `width` x `height` CSS pixels (200 to 4096); `mobile` lays the page out as a phone's, with touch",
-            json!({"width": {"type": "integer"}, "height": {"type": "integer"}, "mobile": {"type": "boolean"}}), &["width", "height"]),
         tool("BROWSER_SCREENSHOT", "see the viewport", json!({}), &[]),
-        tool("BROWSER_EVAL", "run JavaScript `script` in the page; returns its value (promises awaited)",
-            json!({"script": {"type": "string"}}), &["script"]),
-        tool("BROWSER_DIALOG", "answer the page's alert, confirm or prompt: `accept` (default true), `text` for a prompt",
-            json!({"accept": {"type": "boolean"}, "text": {"type": "string"}}), &[]),
-        tool("BROWSER_UPLOAD", "set file input `ref` to the files at `paths` (relative to the working folder)",
-            json!({"ref": {"type": "integer"}, "paths": {"type": "array", "items": {"type": "string"}}}), &["ref", "paths"]),
-        tool("BROWSER_ACT", FAST_ACT, json!({"commands": {"type": "string", "description": "The plan: one command per line"}}), &["commands"]),
+        tool("BROWSER_ACT", FAST_ACT, json!({"commands": {"type": "string", "description": "The plan: one command per line (or `;`-separated)"}}), &["commands"]),
         tool("BROWSER_HELP", "this help", json!({}), &[]),
         // Its description and kits are the session's (`load_tool`).
         tool("LOAD", "", json!({"name": {"type": "string"}, "input": {"type": "object"}}), &["name"]),
@@ -472,47 +453,9 @@ fn definitions_with(agent: bool) -> Value {
         tool("AGENT_DELETE", "delete agent `id` you no longer need: it stops, its tasks are killed and its conversation is removed, with no final reply",
             json!({"id": {"type": "integer"}}), &["id"]),
     ]);
-    // The browser's state and records, before its help (apart: one json!
-    // for them all is past the macro's recursion limit).
-    let more = json!([
-        tool("BROWSER_TABS", "list open tabs (id, title, URL, and which is active)", json!({}), &[]),
-        tool("BROWSER_NEW_TAB", "open a new tab (at `url` if given) and switch to it",
-            json!({"url": {"type": "string"}}), &[]),
-        tool("BROWSER_SWITCH_TAB", "switch to tab `id` (from tabs)",
-            json!({"id": {"type": "integer"}}), &["id"]),
-        tool("BROWSER_CLOSE_TAB", "close tab `id` (default the active tab); refuses to close the last tab (use action=close to end the browser)",
-            json!({"id": {"type": "integer"}}), &[]),
-        tool("BROWSER_COOKIES", "the cookies `url` (default the page's) gets, or every site's with `all`; with `path`, saves them there instead (.json, else Netscape cookies.txt for curl -b)",
-            json!({"url": {"type": "string"}, "all": {"type": "boolean"}, "path": {"type": "string", "description": "A file, relative to the working folder"}}), &[]),
-        tool("BROWSER_SET_COOKIES", "set `cookies` (each: name, value, url or domain (default the page's site), path, expires (Unix seconds), httpOnly, secure, sameSite), or load them from the file at `path` (JSON as cookies saves, Playwright's or a browser extension's export, or cookies.txt)",
-            json!({"cookies": {"type": "array", "items": {"type": "object", "properties": {
-                       "name": {"type": "string"}, "value": {"type": "string"}, "url": {"type": "string"}, "domain": {"type": "string"},
-                       "path": {"type": "string"}, "expires": {"type": "number"}, "httpOnly": {"type": "boolean"}, "secure": {"type": "boolean"},
-                       "sameSite": {"type": "string", "enum": ["Strict", "Lax", "None"]}},
-                   "required": ["name", "value"]}},
-                   "path": {"type": "string"}}), &[]),
-        tool("BROWSER_DELETE_COOKIES", "delete cookie `name` (of `url` or `domain`, default the page's site), or without `name` all of `url`'s or `domain`'s, or with `all` every cookie",
-            json!({"name": {"type": "string"}, "url": {"type": "string"}, "domain": {"type": "string"}, "all": {"type": "boolean"}}), &[]),
-        tool("BROWSER_CLEAR_DATA", "clear `origin`'s (default the page's) site data: `what` all (default: cookies and storage), cookies, storage (local and session storage, IndexedDB, caches, service workers), or cache (the HTTP cache, every site's)",
-            json!({"origin": {"type": "string"}, "what": {"type": "string", "enum": ["all", "cookies", "storage", "cache"]}}), &[]),
-        tool("BROWSER_EMULATE", "override, until reset or close: `user_agent`, `locale` (e.g. fr-FR), `timezone` (e.g. Asia/Tokyo), `latitude`,`longitude` (geolocation, permission granted), `color_scheme` light or dark, `offline`, `headers` (sent with every request), `permissions` granted to every site (e.g. notifications, clipboardReadWrite); \"\" clears one, `reset` clears all first. Says what is in effect",
-            json!({"user_agent": {"type": "string"}, "locale": {"type": "string"}, "timezone": {"type": "string"},
-                   "latitude": {"type": "number"}, "longitude": {"type": "number"},
-                   "color_scheme": {"type": "string", "enum": ["light", "dark", ""]}, "offline": {"type": "boolean"},
-                   "headers": {"type": "object", "description": "Header names and values; {} for none"},
-                   "permissions": {"type": "array", "items": {"type": "string"}}, "reset": {"type": "boolean"}}), &[]),
-        tool("BROWSER_CONSOLE", "the page's console messages and uncaught errors, and the browser's (failed loads, blocked content), since the last call. The first call starts recording (with what the current page logged before); sites that look for automation can notice it",
-            json!({}), &[]),
-        tool("BROWSER_NETWORK", "the requests since the browser opened, newest 50 (or those whose method, status, type or URL has `filter`): #id, method, status, type, size, URL; `id` shows one in full (headers, posted data, response body), and with `path` saves its body there",
-            json!({"filter": {"type": "string"}, "id": {"type": "integer"}, "path": {"type": "string"}}), &[]),
-        tool("BROWSER_PROFILES", "the named profiles (works while closed), when each was last used and where; `delete` deletes one no browser is open on",
-            json!({"delete": {"type": "string"}}), &[]),
-    ]);
     let list = all.as_array_mut().expect("a list");
     list.extend(swarm_definitions().as_array().cloned().unwrap_or_default());
     list.extend(monitor_definitions().as_array().cloned().unwrap_or_default());
-    let at = list.iter().position(|d| d["name"] == "BROWSER_HELP").unwrap_or(list.len());
-    list.splice(at..at, more.as_array().cloned().unwrap_or_default());
     // WINDOW's (Windows only: elsewhere WINDOW is instructions).
     if cfg!(windows) {
         list.extend(window_definitions().as_array().cloned().unwrap_or_default());
@@ -583,31 +526,20 @@ fn window_definitions() -> Value {
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({"name": name, "description": description, "input_schema": {"type": "object", "properties": properties, "required": required}, "eager_input_streaming": true})
     };
-    let window = json!({"type": "string", "description": "A window id from list (hidden:0x…, or user:0x… for one of the user's you attached); default your current window: the one you last launched, attached or acted on (with none, the call fails rather than picking another window). Other agents' Blenders are neither listed nor usable"});
-    let shot = json!({"type": "boolean", "description": "Also return a screenshot after it"});
-    let wait = json!({"type": "integer", "description": "Milliseconds to wait after it, for the app to repaint (default 300)"});
-    let with = |mut p: Value| {
-        p["window"] = window.clone();
-        p["shot"] = shot.clone();
-        p["wait"] = wait.clone();
-        p
-    };
+    let window = json!({"type": "string", "description": "Target id from list (hidden:0x…, user:0x…, or desktop:0); default your current target"});
     json!([
-        tool("WINDOW_LAUNCH", "start `program` (a path, relative to the working folder, or a program on the PATH) with `args` on the hidden desktop, its window `width`x`height` (default 1280x800); waits for its window (up to 60 s) and returns a screenshot. It is yours: it runs until close (or Oak exits), its output goes to a log in the scratchpad",
+        tool("WINDOW_LAUNCH", "start `program` (a path, relative to the working folder, or a program on the PATH) with `args` on the hidden desktop, its window `width`x`height` (default 1280x800); waits for its window (up to 60 s) and returns a screenshot + UIA controls. It is yours until close (or Oak exits)",
             json!({"program": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}, "description": "Literal arguments for ordinary executables. For cmd.exe /c or /k, pass the whole command as one string after the switch, using cmd's quotes (not C backslash escapes); Oak supplies /s and the outer quote pair."}, "width": {"type": "integer"}, "height": {"type": "integer"}}), &["program"]),
-        tool("WINDOW_LIST", "the windows on the hidden desktop: id, process, client size, title, and which are yours", json!({}), &[]),
-        tool("WINDOW_SHOT", "a screenshot of the window's client area", json!({"window": window}), &[]),
-        tool("WINDOW_CLICK", "click at `x`,`y`; `button` left (default) or right; `clicks` 2 for a double click", with(json!({"x": {"type": "integer"}, "y": {"type": "integer"}, "button": {"type": "string", "enum": ["left", "right"]}, "clicks": {"type": "integer"}})), &["x", "y"]),
-        tool("WINDOW_MOVE", "rest the pointer at `x`,`y` (hover)", with(json!({"x": {"type": "integer"}, "y": {"type": "integer"}})), &["x", "y"]),
-        tool("WINDOW_DRAG", "press at `x`,`y`, move to `to_x`,`to_y` and let go; `throw` lets go while still moving", with(json!({"x": {"type": "integer"}, "y": {"type": "integer"}, "to_x": {"type": "integer"}, "to_y": {"type": "integer"}, "button": {"type": "string", "enum": ["left", "right"]}, "throw": {"type": "boolean"}})), &["x", "y", "to_x", "to_y"]),
-        tool("WINDOW_SCROLL", "the wheel at `x`,`y`: `lines` positive scrolls up, negative down", with(json!({"x": {"type": "integer"}, "y": {"type": "integer"}, "lines": {"type": "integer"}})), &["x", "y", "lines"]),
-        tool("WINDOW_TYPE", "type `text` where the focus is", with(json!({"text": {"type": "string"}})), &["text"]),
-        tool("WINDOW_KEY", "press `key`, e.g. enter, tab, escape, backspace, delete, up, pagedown, f5, space, a, ctrl+s, shift+tab, alt+f4", with(json!({"key": {"type": "string"}})), &["key"]),
-        tool("WINDOW_RESIZE", "set the window's outer size to `width`x`height`", with(json!({"width": {"type": "integer"}, "height": {"type": "integer"}})), &["width", "height"]),
-        tool("WINDOW_CLOSE", "ask the window to close; an app you launched is ended if it is still running 5 seconds later (not the user's own windows)", json!({"window": window}), &[]),
-        tool("WINDOW_ATTACH", "ask the user for one of their own windows (on their screen): Oak shows them their windows with `title` (part of the one you mean) picked first and `why`; you get the one they allow, as user:0x… and your current window, with a screenshot, or a refusal. Ask only when the task needs their window; they are asked anew each time",
-            json!({"why": {"type": "string", "description": "What you will do in it, for the user"}, "title": {"type": "string", "description": "Part of the window's title or program name"}}), &["why"]),
-        tool("WINDOW_DETACH", "let go of one of the user's windows you attached", json!({"window": window}), &[]),
+        tool("WINDOW_LIST", "list hidden-desktop windows, attached user windows, desktop monitors (desktop:0, …), and (when auto-approve is on) open user windows", json!({}), &[]),
+        tool("WINDOW_SHOT", "screenshot + UIA controls of the current target (or `window`)", json!({"window": window.clone()}), &[]),
+        tool("WINDOW_ACT", WINDOW_FAST_ACT, json!({"commands": {"type": "string", "description": "The plan: one command per line (or `;`-separated)"}, "window": window.clone()}), &["commands"]),
+        tool("WINDOW_CLOSE", "ask a hidden-desktop window to close (ended if still running 5 s later; not for user windows or desktops)", json!({"window": window.clone()}), &[]),
+        tool("WINDOW_ATTACH", "ask the user for one of their own windows (`target`=\"window\", default, with optional `title` hint) or a full desktop monitor (`target`=\"desktop\", optional `monitor` index default 0, for full screen + cursor-free UIA/background desktop control). Auto-approved when enabled for this session or in Settings",
+            json!({"why": {"type": "string", "description": "What you will do, shown to the user"}, "target": {"type": "string", "enum": ["window", "desktop"], "description": "window (default) or desktop (full monitor)"}, "title": {"type": "string", "description": "Part of the window's title or program name (for target=window)"}, "monitor": {"type": "integer", "description": "Monitor index, 0 = primary (for target=desktop)"}}), &["why"]),
+        tool("WINDOW_DETACH", "let go of an attached user window or desktop monitor", json!({"window": window}), &[]),
+        tool("WINDOW_START", "Windows Start Menu tool: with `app`, launches a matching installed Start Menu app (classic `.lnk` shortcut, UWP/Microsoft Store app, or `ms-settings:` URI) directly on the desktop without touching the Start button or mouse; without `app`, lists installed Start Menu apps (optionally filtered by `query`)",
+            json!({"app": {"type": "string", "description": "Name of the Start Menu app to launch (fuzzy matched, e.g. \"Paint\", \"Visual Studio Code\", \"Calculator\", \"Settings\") or URI"}, "query": {"type": "string", "description": "Optional filter when listing Start Menu apps (omit `app` to list)"}}), &[]),
+        tool("WINDOW_HELP", "this help", json!({}), &[]),
     ])
 }
 

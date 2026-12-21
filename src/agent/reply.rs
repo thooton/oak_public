@@ -437,6 +437,9 @@ impl Worker {
         let local = crate::local::basic(&c.model);
         let policy = c.tool_policy.clone();
         let mut kits: Vec<String> = if mini { vec![] } else { c.prefix.kits.iter().filter(|k| policy.kit(k)).cloned().collect() };
+        if !mini && c.skydive && !kits.iter().any(|k| k == "WINDOW") && policy.kit("WINDOW") {
+            kits.push("WINDOW".into());
+        }
         if local && !c.goal.is_empty() {
             kits.push("GOAL".into());
         }
@@ -532,7 +535,7 @@ impl Worker {
         // tools and effort, and messages for what changed since
         // (`crate::prefix`).
         let mode = crate::prefix::mode(provider, &c.model);
-        let (chat, role, model_now) = (c.chat, super::prompt::text(&c).to_string(), c.model.clone());
+        let (chat, skydive, role, model_now) = (c.chat, c.skydive, super::prompt::text(&c).to_string(), c.model.clone());
         let custom = c.custom_prompt.is_some();
         let render = |pin: &crate::prefix::Pin| {
             // (The folder and model the prompt was first sent with: a CD's
@@ -576,11 +579,15 @@ impl Worker {
                     custom,
                     pin.notes_limit,
                 );
-                if mix && policy.allows(crate::mix::TOOL) {
+                let mut out = if mix && policy.allows(crate::mix::TOOL) {
                     format!("{}\n\n{}", base.trim_end(), crate::mix::prompt().trim_end())
                 } else {
                     base
+                };
+                if skydive {
+                    out = format!("{}\n\n{}", out.trim_end(), crate::skydive::prompt());
                 }
+                out
             };
             if policy.is_empty() {
                 prompt
@@ -1051,28 +1058,63 @@ impl Worker {
                     | Event::Input { .. }
                     | Event::Sig { .. }
             );
-            // Fast browsing: a BROWSER act call's commands run as they come.
+            // Fast browsing & fast window act: commands run as they stream in.
+            let is_text_delta = matches!(&ev, Event::Text { .. });
             let fast_at = match &ev {
-                Event::Input { index, .. } if crate::browser::fast::on() => Some(*index),
+                Event::Input { index, .. } => Some(*index),
                 _ => None,
             };
-            let (drawn, viewport, fast) = {
+            let (drawn, viewport, fast_browser, fast_window, skydive_text) = {
                 let mut l = self.live.lock().unwrap();
                 s.apply(&mut l, batch, ev);
                 l.mark_phase();
+                let skydive_text = if is_text_delta {
+                    l.blocks
+                        .iter()
+                        .rev()
+                        .find(|b| b["type"] == "text")
+                        .and_then(|b| b["text"].as_str())
+                        .map(str::to_string)
+                } else {
+                    None
+                };
                 (
                     l.drawn,
                     l.drawn_viewport.unwrap_or(eframe::egui::ViewportId::ROOT),
-                    fast_at.and_then(|i| crate::browser::fast::streamable(&l.blocks, i)),
+                    fast_at.and_then(|i| crate::browser::fast::streamable_for(&l.blocks, i, "BROWSER")),
+                    #[cfg(windows)]
+                    fast_at.and_then(|i| crate::browser::fast::streamable_for(&l.blocks, i, "WINDOW")),
+                    #[cfg(not(windows))]
+                    None::<(String, String)>,
+                    skydive_text,
                 )
             };
-            if let Some((call, partial)) = fast {
+            if let Some(txt) = skydive_text {
+                let (conv_id, is_skydive) = {
+                    let c = self.conv.lock().unwrap();
+                    (c.id.clone(), c.skydive)
+                };
+                if is_skydive {
+                    crate::skydive::set_reply(&conv_id, &txt, true);
+                }
+            }
+            if let Some((call, partial)) = fast_browser {
                 let (conv, folder, allowed) = {
                     let c = self.conv.lock().unwrap();
                     (c.id.clone(), c.folder.clone(), !c.mini_swe && !c.code_mode && c.parent.is_none() && c.tool_policy.allows("BROWSER_ACT"))
                 };
                 if allowed {
                     crate::browser::fast::feed(&conv, &call, &partial, &folder);
+                }
+            }
+            #[cfg(windows)]
+            if let Some((call, partial)) = fast_window {
+                let (conv, allowed) = {
+                    let c = self.conv.lock().unwrap();
+                    (c.id.clone(), !c.code_mode && c.tool_policy.allows("WINDOW_ACT"))
+                };
+                if allowed {
+                    crate::window_tool::feed(&conv, &call, &partial);
                 }
             }
             if !s.rewrites.is_empty() {
@@ -1121,6 +1163,20 @@ impl Worker {
             bench.done(self, &s.stop);
         }
         let mut blocks = finish_blocks(blocks);
+        {
+            let (conv_id, is_skydive) = {
+                let c = self.conv.lock().unwrap();
+                (c.id.clone(), c.skydive)
+            };
+            if is_skydive {
+                if let Some(txt) = blocks.iter().rev().find(|b| b["type"] == "text").and_then(|b| b["text"].as_str()) {
+                    crate::skydive::set_reply(&conv_id, txt, false);
+                }
+                if s.stop != oak::stop::TOOL_CALLS {
+                    crate::skydive::finish_turn(&conv_id);
+                }
+            }
+        }
         if let Some(tps) = rate.reading() {
             mark_speed(&mut blocks, tps);
         }

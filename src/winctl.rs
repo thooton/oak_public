@@ -77,7 +77,10 @@ unsafe extern "system" {
     fn SetKeyboardState(state: *const u8) -> i32;
     fn SetProcessDpiAwarenessContext(ctx: isize) -> i32;
     fn GetCursorPos(p: *mut [i32; 2]) -> i32;
+    fn SetCursorPos(x: i32, y: i32) -> i32;
     fn ClientToScreen(h: Hwnd, p: *mut [i32; 2]) -> i32;
+    fn ScreenToClient(h: Hwnd, p: *mut [i32; 2]) -> i32;
+    fn WindowFromPoint(p: Pt) -> Hwnd;
     fn ChildWindowFromPointEx(h: Hwnd, p: Pt, flags: u32) -> Hwnd;
     fn MapWindowPoints(from: Hwnd, to: Hwnd, p: *mut [i32; 2], n: u32) -> i32;
     fn GetGUIThreadInfo(thread: u32, info: *mut GuiThreadInfo) -> i32;
@@ -90,6 +93,18 @@ unsafe extern "system" {
 #[link(name = "dwmapi")]
 unsafe extern "system" {
     fn DwmGetWindowAttribute(h: Hwnd, attr: u32, value: *mut c_void, size: u32) -> i32;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ShellExecuteW(
+        hwnd: Hwnd,
+        operation: *const u16,
+        file: *const u16,
+        parameters: *const u16,
+        directory: *const u16,
+        show_cmd: i32,
+    ) -> isize;
 }
 
 thread_local! {
@@ -585,10 +600,9 @@ fn drag(w: Hwnd, (x1, y1): (i32, i32), (x2, y2): (i32, i32), right: bool, throw:
     let (down, up, held) = if right { (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON) } else { (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON) };
     point_at(w, x1, y1, 0);
     mouse(w, down, held, x1, y1);
-    // Slow enough that even a debug build sees the moves over several
-    // frames (all in one frame, a drag reads as a click). A throw: a few
-    // frames' worth, let go with no pause at the end.
-    let (steps, ms) = if throw { (8, 20) } else { (20, 40) };
+    // Fast enough to feel responsive while still giving apps several frames
+    // so a drag doesn't read as a click.
+    let (steps, ms) = if throw { (6, 8) } else { (10, 12) };
     for i in 1..=steps {
         let (x, y) = (x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps);
         std::thread::sleep(Duration::from_millis(ms));
@@ -596,7 +610,7 @@ fn drag(w: Hwnd, (x1, y1): (i32, i32), (x2, y2): (i32, i32), right: bool, throw:
         mouse(w, WM_MOUSEMOVE, held, x, y);
     }
     if !throw {
-        std::thread::sleep(Duration::from_millis(40));
+        std::thread::sleep(Duration::from_millis(12));
         point_at(w, x2, y2, held);
     }
     mouse(w, up, 0, x2, y2);
@@ -686,8 +700,8 @@ impl Held {
     }
 
     fn release(self, w: Hwnd, mods: &[u8]) {
-        // Give the app time to read the state before putting it back.
-        std::thread::sleep(Duration::from_millis(150));
+        // Brief yield so the app reads the modifier state before restoring it.
+        std::thread::sleep(Duration::from_millis(15));
         for &m in mods.iter().rev() {
             post(w, if m == VK_MENU { WM_SYSKEYUP } else { WM_KEYUP }, m as usize, key_lparam(m, true));
         }
@@ -705,12 +719,12 @@ fn is_child(w: Hwnd) -> bool {
     unsafe { GetAncestor(w, 2) != w } // GA_ROOT
 }
 
-fn press(w: Hwnd, vk: u8, ch: Option<u16>, alt: bool) {
+/// A key's down and up. No character with them: the app's message loop
+/// translates the key-down into it (TranslateMessage, top-level windows
+/// like a browser's included), so a character posted too would come twice.
+fn press(w: Hwnd, vk: u8, alt: bool) {
     let (down, up) = if alt { (WM_SYSKEYDOWN, WM_SYSKEYUP) } else { (WM_KEYDOWN, WM_KEYUP) };
     post(w, down, vk as usize, key_lparam(vk, false));
-    if let Some(c) = ch.filter(|_| !is_child(w)) {
-        post(w, WM_CHAR, c as usize, key_lparam(vk, false));
-    }
     post(w, up, vk as usize, key_lparam(vk, true));
 }
 
@@ -728,12 +742,11 @@ fn type_unit(w: Hwnd, unit: u16) {
         let vk = (scan & 0xFF) as u8;
         let shift = scan & 0x100 != 0;
         let held = Held::press(w, if shift { &[VK_SHIFT] } else { &[] });
-        press(w, vk, Some(unit), false);
+        press(w, vk, false);
         if let Some(h) = held {
             h.release(w, &[VK_SHIFT]);
         }
     }
-    std::thread::sleep(Duration::from_millis(8));
 }
 
 fn key(w: Hwnd, spec: &str) -> Result<(), String> {
@@ -750,20 +763,9 @@ fn key(w: Hwnd, spec: &str) -> Result<(), String> {
             _ => return Err(format!("Unknown modifier {m}")),
         });
     }
-    let (vk, ch) = named_key(name)?;
-    // With Ctrl or Alt held, a key types nothing; Ctrl+letter's control
-    // character is what TranslateMessage would have produced.
-    let ch = if mods.contains(&VK_MENU) {
-        None
-    } else if mods.contains(&VK_CONTROL) {
-        ch.filter(|c| (b'a' as u16..=b'z' as u16).contains(c)).map(|c| c - b'a' as u16 + 1)
-    } else if mods.contains(&VK_SHIFT) {
-        ch.map(|c| if (b'a' as u16..=b'z' as u16).contains(&c) { c - 32 } else { c })
-    } else {
-        ch
-    };
+    let (vk, _) = named_key(name)?;
     let held = Held::press(w, &mods);
-    press(w, vk, ch, mods.contains(&VK_MENU));
+    press(w, vk, mods.contains(&VK_MENU));
     if let Some(h) = held {
         h.release(w, &mods);
     }
@@ -789,6 +791,7 @@ fn named_key(name: &str) -> Result<(u8, Option<u16>), String> {
         "up" => Some((0x26, None)),
         "right" => Some((0x27, None)),
         "down" => Some((0x28, None)),
+        "win" | "lwin" | "super" | "meta" | "cmd" | "command" => Some((0x5B, None)),
         _ => None,
     };
     if let Some(k) = named {
@@ -1287,9 +1290,710 @@ pub(crate) fn live(w: usize, l: Live) {
     }
 }
 
+// ------------------------------------------------ desktop monitors & SendInput
+
+/// One physical display monitor (0 is always the primary monitor).
+#[derive(Clone, Debug)]
+pub(crate) struct MonitorInfo {
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) primary: bool,
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+}
+
+/// Enumerates attached monitors, primary first (index 0), then left-to-right.
+pub(crate) fn monitors() -> Vec<MonitorInfo> {
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+
+    unsafe extern "system" fn cb(hm: HMONITOR, _dc: HDC, _r: *mut RECT, data: LPARAM) -> i32 {
+        let out = unsafe { &mut *(data as *mut Vec<MonitorInfo>) };
+        let mut info: MONITORINFOEXW = unsafe { std::mem::zeroed() };
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if unsafe { GetMonitorInfoW(hm, &mut info.monitorInfo as *mut _) } != 0 {
+            let rc = info.monitorInfo.rcMonitor;
+            let primary = info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0;
+            let end = info.szDevice.iter().position(|&c| c == 0).unwrap_or(info.szDevice.len());
+            let name = String::from_utf16_lossy(&info.szDevice[..end]);
+            out.push(MonitorInfo {
+                index: 0,
+                name,
+                primary,
+                x: rc.left,
+                y: rc.top,
+                width: rc.right - rc.left,
+                height: rc.bottom - rc.top,
+            });
+        }
+        1
+    }
+
+    let mut out: Vec<MonitorInfo> = Vec::new();
+    unsafe { EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(cb), &mut out as *mut _ as LPARAM) };
+    out.sort_by_key(|m| (!m.primary, m.x, m.y));
+    for (i, m) in out.iter_mut().enumerate() {
+        m.index = i;
+    }
+    out
+}
+
+pub(crate) fn monitor(index: usize) -> Option<MonitorInfo> {
+    monitors().into_iter().nth(index)
+}
+
+/// Captures monitor `index` (full screen, including layered/overlay windows)
+/// via BitBlt from the screen DC.
+pub(crate) fn desktop_picture(index: usize) -> Result<image::RgbaImage, String> {
+    use windows_sys::Win32::Graphics::Gdi::{BitBlt, CAPTUREBLT, SRCCOPY};
+    let m = monitor(index).ok_or_else(|| format!("No monitor desktop:{index} found."))?;
+    if m.width <= 0 || m.height <= 0 {
+        return Err(format!("Monitor desktop:{index} has empty dimensions."));
+    }
+    let (w, h) = (m.width, m.height);
+    let mut px = vec![0u8; w as usize * h as usize * 4];
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        if screen.is_null() {
+            return Err("Couldn't get screen DC.".into());
+        }
+        let mem = CreateCompatibleDC(screen);
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(mem, bmp);
+        let ok = BitBlt(mem, 0, 0, w, h, screen, m.x, m.y, SRCCOPY | CAPTUREBLT);
+        let info = BitmapInfoHeader {
+            size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+            width: w,
+            height: -h,
+            planes: 1,
+            bit_count: 32,
+            compression: 0,
+            size_image: 0,
+            x_ppm: 0,
+            y_ppm: 0,
+            clr_used: 0,
+            clr_important: 0,
+        };
+        if ok != 0 {
+            GetDIBits(mem, bmp, 0, h as u32, px.as_mut_ptr() as *mut c_void, &info as *const _ as *mut _, 0);
+        }
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        if ok == 0 {
+            return Err(format!("Screen capture of desktop:{index} failed."));
+        }
+    }
+    for p in px.chunks_exact_mut(4) {
+        p.swap(0, 2); // BGRA -> RGBA
+        p[3] = 255;
+    }
+    image::RgbaImage::from_raw(w as u32, h as u32, px).ok_or_else(|| "bad monitor image size".into())
+}
+
+/// Converts absolute virtual-desktop screen coordinates `(sx, sy)` into
+/// SendInput's `0..=65535` `MOUSEEVENTF_VIRTUALDESK` range.
+fn virtual_mouse_pos(sx: i32, sy: i32) -> (i32, i32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
+    unsafe {
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+        let nx = (((sx - vx) as i64 * 65535 + (vw as i64 / 2)) / (vw - 1).max(1) as i64).clamp(0, 65535) as i32;
+        let ny = (((sy - vy) as i64 * 65535 + (vh as i64 / 2)) / (vh - 1).max(1) as i64).clamp(0, 65535) as i32;
+        (nx, ny)
+    }
+}
+
+fn send_inputs(inputs: &[windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT]) -> Result<(), String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, SendInput};
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+    if sent == 0 {
+        return Err(format!("SendInput failed: {}", std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+fn mouse_input(dx: i32, dy: i32, data: u32, flags: u32) -> windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT};
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT { dx, dy, mouseData: data, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+        },
+    }
+}
+
+fn key_input(vk: u16, scan: u16, flags: u32) -> windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT};
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+        },
+    }
+}
+
+fn vk_input(vk: u8, up: bool) -> windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP};
+    let scan = unsafe { MapVirtualKeyW(vk as u32, 0) } as u16;
+    let ext = if matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C) { KEYEVENTF_EXTENDEDKEY } else { 0 };
+    key_input(vk as u16, scan, ext | if up { KEYEVENTF_KEYUP } else { 0 })
+}
+
+/// Real OS input via `SendInput` in monitor `monitor_index`'s pixel coordinates.
+pub(crate) fn desktop_input(monitor_index: usize, i: Input) -> Result<(), String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
+        MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+    };
+    let m = monitor(monitor_index).ok_or_else(|| format!("No monitor desktop:{monitor_index} found."))?;
+    let abs = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    match i {
+        Input::Click { x, y, right, double } => {
+            let (nx, ny) = virtual_mouse_pos(m.x + x, m.y + y);
+            let (dn, up) = if right { (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) } else { (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) };
+            let mut batch = vec![mouse_input(nx, ny, 0, abs), mouse_input(nx, ny, 0, abs | dn), mouse_input(nx, ny, 0, abs | up)];
+            if double {
+                batch.push(mouse_input(nx, ny, 0, abs | dn));
+                batch.push(mouse_input(nx, ny, 0, abs | up));
+            }
+            send_inputs(&batch)
+        }
+        Input::Move { x, y } => {
+            let (nx, ny) = virtual_mouse_pos(m.x + x, m.y + y);
+            send_inputs(&[mouse_input(nx, ny, 0, abs)])
+        }
+        Input::Drag { from: (x1, y1), to: (x2, y2), right, throw } => {
+            let (dn, up) = if right { (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) } else { (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) };
+            let (nx1, ny1) = virtual_mouse_pos(m.x + x1, m.y + y1);
+            send_inputs(&[mouse_input(nx1, ny1, 0, abs), mouse_input(nx1, ny1, 0, abs | dn)])?;
+            let (steps, ms) = if throw { (6, 6) } else { (10, 10) };
+            for step in 1..=steps {
+                std::thread::sleep(Duration::from_millis(ms));
+                let cx = x1 + (x2 - x1) * step / steps;
+                let cy = y1 + (y2 - y1) * step / steps;
+                let (nx, ny) = virtual_mouse_pos(m.x + cx, m.y + cy);
+                send_inputs(&[mouse_input(nx, ny, 0, abs)])?;
+            }
+            let (nx2, ny2) = virtual_mouse_pos(m.x + x2, m.y + y2);
+            send_inputs(&[mouse_input(nx2, ny2, 0, abs | up)])
+        }
+        Input::Scroll { x, y, lines } => {
+            let (nx, ny) = virtual_mouse_pos(m.x + x, m.y + y);
+            let delta = (lines * 120) as i32 as u32;
+            send_inputs(&[mouse_input(nx, ny, 0, abs), mouse_input(nx, ny, delta, MOUSEEVENTF_WHEEL)])
+        }
+        Input::Type(text) => {
+            let mut batch = Vec::with_capacity(text.len() * 4);
+            for unit in text.encode_utf16() {
+                match unit {
+                    0x000A => {
+                        batch.push(vk_input(0x0D, false));
+                        batch.push(vk_input(0x0D, true));
+                    }
+                    0x0009 => {
+                        batch.push(vk_input(0x09, false));
+                        batch.push(vk_input(0x09, true));
+                    }
+                    u => {
+                        // Prefer real virtual-key + hardware scan-code events for characters
+                        // on the active keyboard layout (apps like Blender/SDL/GLFW ignore
+                        // KEYEVENTF_UNICODE / VK_PACKET), falling back to KEYEVENTF_UNICODE
+                        // only for symbols/non-ASCII not directly typable.
+                        let scan = unsafe { VkKeyScanW(u) };
+                        if scan != -1 && ((scan >> 8) & !1) == 0 {
+                            let vk = (scan & 0xFF) as u8;
+                            let shift = (scan & 0x100) != 0;
+                            if shift {
+                                batch.push(vk_input(0xA0, false)); // VK_LSHIFT
+                            }
+                            batch.push(vk_input(vk, false));
+                            batch.push(vk_input(vk, true));
+                            if shift {
+                                batch.push(vk_input(0xA0, true));
+                            }
+                        } else {
+                            batch.push(key_input(0, u, KEYEVENTF_UNICODE));
+                            batch.push(key_input(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+                        }
+                    }
+                }
+            }
+            send_inputs(&batch)
+        }
+        Input::Key(spec) => {
+            let lower = spec.to_lowercase();
+            let mut parts: Vec<&str> = lower.split('+').collect();
+            let name = parts.pop().unwrap_or("");
+            let mut mods: Vec<u8> = Vec::new();
+            for part in parts {
+                mods.push(match part {
+                    "ctrl" | "control" => 0xA2, // VK_LCONTROL
+                    "shift" => 0xA0,            // VK_LSHIFT
+                    "alt" => 0xA4,              // VK_LMENU
+                    "win" | "lwin" | "super" | "meta" | "cmd" | "command" => 0x5B,
+                    _ => return Err(format!("Unknown modifier {part}")),
+                });
+            }
+            let (vk, _) = named_key(name)?;
+            if mods.is_empty() {
+                return send_inputs(&[vk_input(vk, false), vk_input(vk, true)]);
+            }
+            // Send modifiers down, settle briefly so apps like Blender/DirectX
+            // observe the modifier state before the key arrives, press key,
+            // then release modifiers.
+            let downs: Vec<_> = mods.iter().map(|&m| vk_input(m, false)).collect();
+            send_inputs(&downs)?;
+            std::thread::sleep(Duration::from_millis(12));
+            send_inputs(&[vk_input(vk, false), vk_input(vk, true)])?;
+            std::thread::sleep(Duration::from_millis(8));
+            let ups: Vec<_> = mods.iter().rev().map(|&m| vk_input(m, true)).collect();
+            send_inputs(&ups)
+        }
+        Input::Resize { .. } => Err("resize applies to a window, not a desktop monitor.".into()),
+        Input::Close => Err("close applies to a window, not a desktop monitor (use key alt+f4 to close the foreground app, or action=detach to let go).".into()),
+    }
+}
+
+/// The current foreground window on the user's desktop, if any.
+pub(crate) fn foreground_window() -> Option<usize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let h = unsafe { GetForegroundWindow() };
+    (!h.is_null()).then_some(h as usize)
+}
+
+/// Checks whether the current foreground window's title or program name
+/// contains `query` (case-insensitive). Returns a description on match or an
+/// error naming what actually has focus.
+pub(crate) fn foreground_matches(query: &str) -> Result<(usize, String), String> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Err("expect needs a window title or program name (e.g. expect \"Blender\")".into());
+    }
+    let Some(fg) = foreground_window() else {
+        return Err(format!("Focus check failed: expected {query:?}, but no window is in the foreground."));
+    };
+    let t = window_title(fg);
+    let p = program_of(fg);
+    if t.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q) {
+        Ok((fg, format!("{t:?} ({p})")))
+    } else {
+        Err(format!("Focus check failed: expected {query:?}, but foreground is {t:?} ({p}). Use `focus {query:?}` first."))
+    }
+}
+
+/// Brings the first open user window matching `query` (by title or executable
+/// name) to the foreground without moving the mouse cursor.
+pub(crate) fn focus_window_matching(query: &str) -> Result<(usize, String), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Err("focus needs a window title or program name (e.g. focus \"Blender\")".into());
+    }
+    if let Ok(hit) = foreground_matches(query) {
+        return Ok(hit);
+    }
+    let candidates = user_windows();
+    let Some(w) = candidates.into_iter().find(|&w| {
+        window_title(w).to_ascii_lowercase().contains(&q) || program_of(w).to_ascii_lowercase().contains(&q)
+    }) else {
+        return Err(format!("No open window matching {query:?}."));
+    };
+    unsafe {
+        if IsIconic(w as _) != 0 {
+            ShowWindow(w as _, SW_RESTORE);
+        }
+        let fg = foreground_window();
+        let fg_tid = fg.map_or(0, |f| GetWindowThreadProcessId(f as Hwnd, std::ptr::null_mut()));
+        let cur_tid = GetCurrentThreadId();
+        let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
+        SetForegroundWindow(w as _);
+        if attached {
+            AttachThreadInput(cur_tid, fg_tid, 0);
+        }
+    }
+    let t = window_title(w);
+    let p = program_of(w);
+    Ok((w, format!("{t:?} ({p})")))
+}
+
+/// Top-left corner of window `w`'s client area in screen coordinates.
+pub(crate) fn client_origin(w: usize) -> (i32, i32) {
+    let mut pt = [0i32; 2];
+    unsafe { ClientToScreen(w as Hwnd, &mut pt) };
+    (pt[0], pt[1])
+}
+
+/// Finds the top-level window at screen point `(sx, sy)` and returns
+/// `(root_hwnd, client_x, client_y)`. Click-through layered overlays (such as
+/// Skydive's own overlay) are automatically skipped by `WindowFromPoint`.
+pub(crate) fn window_at(sx: i32, sy: i32) -> Option<(usize, i32, i32)> {
+    let h = unsafe { WindowFromPoint(Pt { x: sx, y: sy }) };
+    if h.is_null() {
+        return None;
+    }
+    let root = unsafe {
+        let r = GetAncestor(h, 2); // GA_ROOT
+        if r.is_null() { h } else { r }
+    };
+    let mut pt = [sx, sy];
+    unsafe { ScreenToClient(root, &mut pt) };
+    Some((root as usize, pt[0], pt[1]))
+}
+
+fn is_global_key(spec: &str) -> bool {
+    let lower = spec.trim().to_ascii_lowercase();
+    lower.split('+').any(|p| matches!(p, "win" | "lwin" | "super" | "meta" | "cmd" | "command"))
+        || matches!(lower.as_str(), "alt+tab" | "alt+shift+tab" | "alt+escape" | "alt+esc" | "ctrl+esc" | "ctrl+escape" | "alt+f4")
+}
+
+/// Cursor-free desktop input: interacts with monitor `monitor_index` without
+/// moving the user's real mouse cursor.
+///
+/// - Left single-clicks try UI Automation (`Invoke` / `Toggle` / `Select`)
+///   first, then fall back to focusing + posting gentle `WM_*` messages to the
+///   window under `(sx, sy)`.
+/// - Right/double clicks, moves, drags, and scrolls post gentle `WM_*`
+///   messages directly to the window under `(sx, sy)`.
+/// - Keyboard `Type` / `Key` never move the mouse: global shortcuts and input
+///   for the active foreground window use keyboard-only `SendInput`; input for
+///   a background window Skydive last clicked posts gently to `last_hwnd`.
+///
+/// Returns the target root HWND touched (so consecutive commands know where to
+/// route background keyboard input).
+pub(crate) fn desktop_input_gentle(monitor_index: usize, i: Input, last_hwnd: Option<usize>) -> Result<Option<usize>, String> {
+    let m = monitor(monitor_index).ok_or_else(|| format!("No monitor desktop:{monitor_index} found."))?;
+    match i {
+        Input::Click { x, y, right, double } => {
+            let (sx, sy) = (m.x + x, m.y + y);
+            let win = window_at(sx, sy);
+            if !right && !double && crate::uia::invoke_at(sx, sy).unwrap_or(false) {
+                return Ok(win.map(|(w, _, _)| w).or(last_hwnd));
+            }
+            let _ = crate::uia::focus_at(sx, sy);
+            let Some((root, cx, cy)) = win else {
+                return Err("No window found at that screen position (use `realclick X,Y` if needed).".into());
+            };
+            input_gently(root, Input::Click { x: cx, y: cy, right, double })?;
+            Ok(Some(root))
+        }
+        Input::Move { x, y } => {
+            let (sx, sy) = (m.x + x, m.y + y);
+            if let Some((root, cx, cy)) = window_at(sx, sy) {
+                input_gently(root, Input::Move { x: cx, y: cy })?;
+                return Ok(Some(root));
+            }
+            Ok(last_hwnd)
+        }
+        Input::Scroll { x, y, lines } => {
+            let (sx, sy) = (m.x + x, m.y + y);
+            if let Some((root, cx, cy)) = window_at(sx, sy) {
+                input_gently(root, Input::Scroll { x: cx, y: cy, lines })?;
+                return Ok(Some(root));
+            }
+            Ok(last_hwnd)
+        }
+        Input::Drag { from: (x1, y1), to: (x2, y2), right, throw } => {
+            let (sx1, sy1) = (m.x + x1, m.y + y1);
+            let (sx2, sy2) = (m.x + x2, m.y + y2);
+            let Some((root, cx1, cy1)) = window_at(sx1, sy1) else {
+                return Err("No window found at drag start position (use `realdrag` if needed).".into());
+            };
+            let mut end = [sx2, sy2];
+            unsafe { ScreenToClient(root as Hwnd, &mut end) };
+            input_gently(root, Input::Drag { from: (cx1, cy1), to: (end[0], end[1]), right, throw })?;
+            Ok(Some(root))
+        }
+        Input::Type(text) => {
+            let target = last_hwnd.filter(|&w| alive(w));
+            if target.is_none() || foreground_window() == target {
+                desktop_input(monitor_index, Input::Type(text))?;
+            } else if let Some(w) = target {
+                input_gently(w, Input::Type(text))?;
+            }
+            Ok(target)
+        }
+        Input::Key(spec) => {
+            let target = last_hwnd.filter(|&w| alive(w));
+            if is_global_key(&spec) || target.is_none() || foreground_window() == target {
+                desktop_input(monitor_index, Input::Key(spec))?;
+            } else if let Some(w) = target {
+                input_gently(w, Input::Key(spec))?;
+            }
+            Ok(target)
+        }
+        other => {
+            desktop_input(monitor_index, other)?;
+            Ok(last_hwnd)
+        }
+    }
+}
+
+/// Real hardware `SendInput` fallback (for `realclick` / `realdrag` on apps
+/// that ignore both UIA and posted messages): saves the user's cursor position
+/// before sending input and immediately restores it afterwards.
+pub(crate) fn desktop_input_real(monitor_index: usize, i: Input) -> Result<(), String> {
+    let mut saved = [0i32; 2];
+    let has_saved = unsafe { GetCursorPos(&mut saved) != 0 };
+    let res = desktop_input(monitor_index, i);
+    if has_saved {
+        unsafe { SetCursorPos(saved[0], saved[1]) };
+    }
+    res
+}
+
+// ------------------------------------------------ Start Menu apps & launcher
+
+/// One discoverable Start Menu application (`.lnk` shortcut or UWP/Store AppID).
+#[derive(Clone, Debug)]
+pub(crate) struct StartApp {
+    pub(crate) name: String,
+    pub(crate) target: String,
+    pub(crate) uwp: bool,
+}
+
+fn collect_shortcuts(dir: &std::path::Path, out: &mut Vec<StartApp>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_shortcuts(&path, out);
+            continue;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if ext != "lnk" && ext != "appref-ms" {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()).map(str::trim) else { continue };
+        if stem.is_empty() {
+            continue;
+        }
+        out.push(StartApp {
+            name: stem.to_string(),
+            target: path.to_string_lossy().into_owned(),
+            uwp: false,
+        });
+    }
+}
+
+/// Queries Windows `Get-StartApps` once (cached) to pick up UWP/Microsoft Store
+/// and inbox Windows 11 apps (Settings, Calculator, Paint, Photos, Terminal, …).
+fn cached_uwp_apps() -> &'static [StartApp] {
+    static UWP: std::sync::LazyLock<Vec<StartApp>> = std::sync::LazyLock::new(|| {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let Ok(out) = out else { return vec![] };
+        if !out.status.success() {
+            return vec![];
+        }
+        let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+        let items: Vec<&serde_json::Value> = match &parsed {
+            serde_json::Value::Array(a) => a.iter().collect(),
+            serde_json::Value::Object(_) => vec![&parsed],
+            _ => vec![],
+        };
+        let mut apps = Vec::new();
+        for item in items {
+            let name = item["Name"].as_str().unwrap_or("").trim();
+            let app_id = item["AppID"].as_str().unwrap_or("").trim();
+            if name.is_empty() || app_id.is_empty() {
+                continue;
+            }
+            apps.push(StartApp {
+                name: name.to_string(),
+                target: app_id.to_string(),
+                uwp: true,
+            });
+        }
+        apps
+    });
+    &UWP
+}
+
+fn all_start_menu_apps() -> Vec<StartApp> {
+    let mut raw = Vec::new();
+    for env_key in ["ProgramData", "APPDATA"] {
+        if let Some(base) = std::env::var_os(env_key) {
+            let dir = std::path::PathBuf::from(base)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs");
+            collect_shortcuts(&dir, &mut raw);
+        }
+    }
+    raw.extend_from_slice(cached_uwp_apps());
+
+    // Deduplicate case-insensitively by name, preferring .lnk shortcuts over UWP entries
+    // when both share the exact display name.
+    let mut by_name: std::collections::BTreeMap<String, StartApp> = std::collections::BTreeMap::new();
+    for app in raw {
+        let key = app.name.to_ascii_lowercase();
+        by_name.entry(key).or_insert(app);
+    }
+    by_name.into_values().collect()
+}
+
+/// Lists Start Menu apps (shortcuts + UWP/Store apps), optionally filtered by
+/// case-insensitive whitespace-separated terms.
+pub(crate) fn start_menu_apps(filter: &str) -> Vec<StartApp> {
+    let q = filter.trim().to_ascii_lowercase();
+    let terms: Vec<&str> = q.split_whitespace().collect();
+    let include_uninstall = terms.iter().any(|t| t.contains("uninst"));
+    all_start_menu_apps()
+        .into_iter()
+        .filter(|app| {
+            let lower = app.name.to_ascii_lowercase();
+            if !include_uninstall && lower.starts_with("uninstall") {
+                return false;
+            }
+            terms.iter().all(|t| lower.contains(t))
+        })
+        .collect()
+}
+
+fn pick_best_start_app<'a>(apps: &'a [StartApp], query: &str) -> Option<&'a StartApp> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    // 1. Exact case-insensitive match.
+    if let Some(a) = apps.iter().find(|a| a.name.to_ascii_lowercase() == q) {
+        return Some(a);
+    }
+    // 2. Prefix match (shortest display name wins, e.g. "Paint" over "Paint 3D").
+    let prefix = apps
+        .iter()
+        .filter(|a| a.name.to_ascii_lowercase().starts_with(&q))
+        .min_by_key(|a| a.name.len());
+    if prefix.is_some() {
+        return prefix;
+    }
+    // 3. Substring / multi-word match (shortest display name wins).
+    let terms: Vec<&str> = q.split_whitespace().collect();
+    apps.iter()
+        .filter(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            !lower.starts_with("uninstall") && terms.iter().all(|t| lower.contains(t))
+        })
+        .min_by_key(|a| a.name.len())
+}
+
+fn shell_open(target: &str) -> Result<(), String> {
+    let verb = wide("open");
+    let file = wide(target);
+    let rc = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1, // SW_SHOWNORMAL
+        )
+    };
+    // ShellExecuteW returns > 32 on success.
+    if rc > 32 {
+        Ok(())
+    } else {
+        Err(format!("Windows ShellExecute failed for {target:?} (code {rc})"))
+    }
+}
+
+/// Launches a Start Menu app (by fuzzy name), URI (`ms-settings:…`, URL), or
+/// direct executable/file path on the user's desktop without touching the mouse.
+pub(crate) fn start_menu_launch(query: &str) -> Result<String, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Err("Specify an app name to launch (or call `apps` to list Start Menu apps).".into());
+    }
+    // Direct URI scheme (ms-settings:, https:, calculator:, etc.) or existing file path.
+    if trimmed.contains("://") || trimmed.starts_with("ms-settings:") || std::path::Path::new(trimmed).exists() {
+        shell_open(trimmed)?;
+        return Ok(format!("Launched {trimmed}"));
+    }
+    let apps = all_start_menu_apps();
+    if let Some(app) = pick_best_start_app(&apps, trimmed) {
+        if app.uwp {
+            shell_open(&format!("shell:AppsFolder\\{}", app.target))?;
+            return Ok(format!("Launched Start Menu app {:?} ({})", app.name, app.target));
+        }
+        shell_open(&app.target)?;
+        return Ok(format!("Launched Start Menu app {:?} ({})", app.name, app.target));
+    }
+    // Fallback: try launching directly by executable/command name on PATH (e.g. notepad, calc, mspaint, wt).
+    if !trimmed.contains(' ') && shell_open(trimmed).is_ok() {
+        return Ok(format!("Launched {trimmed}"));
+    }
+    // Suggest close partial matches if any token matched.
+    let first_tok = trimmed.split_whitespace().next().unwrap_or(trimmed).to_ascii_lowercase();
+    let hints: Vec<String> = apps
+        .iter()
+        .filter(|a| a.name.to_ascii_lowercase().contains(&first_tok))
+        .take(8)
+        .map(|a| format!("{:?}", a.name))
+        .collect();
+    if hints.is_empty() {
+        Err(format!("No Start Menu app matching {trimmed:?}. Run `apps` (or WINDOW action=start) to see installed apps."))
+    } else {
+        Err(format!("No Start Menu app matching {trimmed:?}. Did you mean: {}?", hints.join(", ")))
+    }
+}
+
+/// Whether the Escape key is currently physically pressed (zero-overhead abort check for desktop SendInput).
+pub(crate) fn escape_pressed() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    unsafe { GetAsyncKeyState(0x1B) < 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_menu_matching_prefers_exact_then_prefix_then_substring() {
+        let apps = vec![
+            StartApp { name: "Paint 3D".into(), target: "p3d".into(), uwp: true },
+            StartApp { name: "Paint".into(), target: "paint".into(), uwp: true },
+            StartApp { name: "Visual Studio Code".into(), target: "code.lnk".into(), uwp: false },
+            StartApp { name: "Uninstall Notepad++".into(), target: "uninst.lnk".into(), uwp: false },
+            StartApp { name: "Notepad++".into(), target: "npp.lnk".into(), uwp: false },
+        ];
+        assert_eq!(pick_best_start_app(&apps, "paint").unwrap().name, "Paint");
+        assert_eq!(pick_best_start_app(&apps, "Paint 3D").unwrap().name, "Paint 3D");
+        assert_eq!(pick_best_start_app(&apps, "visual studio").unwrap().name, "Visual Studio Code");
+        assert_eq!(pick_best_start_app(&apps, "studio code").unwrap().name, "Visual Studio Code");
+        assert_eq!(pick_best_start_app(&apps, "notepad").unwrap().name, "Notepad++");
+        assert!(pick_best_start_app(&apps, "nonexistent-xyz").is_none());
+    }
+
+    #[test]
+    fn live_start_menu_and_window_at_work() {
+        let mons = monitors();
+        assert!(!mons.is_empty());
+        let m = &mons[0];
+        // Querying center of primary monitor should not crash and typically finds a window.
+        let _ = window_at(m.x + m.width / 2, m.y + m.height / 2);
+        let apps = start_menu_apps("");
+        assert!(!apps.is_empty(), "expected at least one Start Menu app on Windows");
+    }
 
     #[test]
     fn quotes_like_the_c_runtime() {

@@ -1017,6 +1017,8 @@ impl Session {
         self.deleted.store(true, Ordering::SeqCst);
         // This path is also used by AGENT_DELETE, without the GUI's
         // delete_transcript hook: stop pending/private Blender here too.
+        crate::approval::end(&id);
+        crate::skydive::deactivate(&id);
         crate::mcp::blender_run::end(&id);
         #[cfg(windows)]
         crate::window_tool::end(&id);

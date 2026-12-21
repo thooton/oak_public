@@ -39,7 +39,7 @@ use std::ffi::{c_char, c_void};
 /// Changes only if the interface is ever broken (never, by intent).
 pub const OAK_ABI: u32 = 1;
 /// Counts up whenever functions are added at the table's end.
-pub const OAK_API_VERSION: u32 = 20;
+pub const OAK_API_VERSION: u32 = 21;
 /// The symbol a plugin exports: `const OakPlugin *oak_plugin(void)`.
 pub const ENTRY_SYMBOL: &[u8] = b"oak_plugin\0";
 
@@ -2140,6 +2140,12 @@ c_api! {
     /// Out gets a JSON array of {id, name, provider, provider_id, efforts},
     /// where provider is the display name and efforts are effort ids. Any thread.
     fn agent_models(out: OakSink, user: *mut c_void);
+
+    // Version 21: Skydive voice dictation bridge.
+
+    /// Syncs voice dictation status/utterances with Oak's Skydive overlay and
+    /// returns a JSON command object (`{active, conv, hands_free, cmd}`).
+    fn skydive_voice_poll(state: OakStr, out: OakSink, user: *mut c_void);
 }
 
 /// The C header: everything declared above, in C.

@@ -1,16 +1,40 @@
 //! The user's permission for the model to use something of theirs: one of
-//! their own windows (WINDOW action=attach) or one of their browser's tabs
-//! (BROWSER action=attach). A tool call asks (`ask`, blocking its thread)
-//! and the conversation's transcript shows a card at its end (`view`,
-//! drawn by `chat_view.rs`) listing what the model may have, the model's
-//! reason and its suggestion picked; the user picks one and allows it, or
-//! declines. Every request is asked anew: nothing is remembered.
+//! their own windows or desktop monitors (WINDOW action=attach) or one of
+//! their browser's tabs (BROWSER action=attach). A tool call asks (`ask`,
+//! blocking its thread) and the conversation's transcript shows a card at
+//! its end (`view`, drawn by `chat_view.rs`) listing what the model may have,
+//! the model's reason and its suggestion picked; the user picks one and
+//! allows it (once, or for the rest of this session), or declines. A global
+//! toggle in Settings (`auto_approve`) can also approve future attachments
+//! automatically.
 
 use crate::theme::Theme;
 use eframe::egui::{self, Button, Margin, RichText, Stroke, Ui};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
+
+switch!(AUTO_APPROVE, auto_approve, set_auto_approve, false);
+
+/// Conversations where the user clicked "Always allow (this session)".
+static SESSION_ALLOWED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// Whether `conv` automatically approves attachment requests (either globally
+/// via Settings, or for this session via the approval card).
+pub fn is_auto_approved(conv: &str) -> bool {
+    auto_approve() || SESSION_ALLOWED.lock().unwrap().contains(conv)
+}
+
+/// Automatically approve future attachments for conversation `conv`.
+pub fn allow_session(conv: &str) {
+    SESSION_ALLOWED.lock().unwrap().insert(conv.to_string());
+}
+
+/// Cleans up per-session approval state when conversation `conv` ends.
+pub fn end(conv: &str) {
+    SESSION_ALLOWED.lock().unwrap().remove(conv);
+    cancel(conv);
+}
 
 /// One thing the user may let the model have.
 #[derive(Clone)]
@@ -50,6 +74,14 @@ fn repaint() {
 pub fn ask(conv: &str, what: &str, why: &str, choices: Vec<Choice>, suggested: Option<usize>) -> Result<usize, String> {
     if choices.is_empty() {
         return Err(format!("There is nothing to offer: the user has no {what} open."));
+    }
+    if is_auto_approved(conv) {
+        if let Some(i) = suggested.filter(|&i| i < choices.len()) {
+            return Ok(i);
+        }
+        if choices.len() == 1 {
+            return Ok(0);
+        }
     }
     let id = rand::random::<u64>();
     {
@@ -122,7 +154,7 @@ pub(crate) fn view(ui: &mut Ui, t: &Theme, conv: &str) {
             }
         });
         ui.add_space(10.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let ready = r.picked.is_some();
             let allow = ui
                 .add_enabled(ready, Button::new(RichText::new("Allow").color(if ready { t.accent } else { t.ink3 })))
@@ -130,10 +162,17 @@ pub(crate) fn view(ui: &mut Ui, t: &Theme, conv: &str) {
             if allow.clicked() {
                 r.answer = Some(r.picked);
             }
+            let allow_session_btn = ui
+                .add_enabled(ready, Button::new(RichText::new("Always allow (this session)").color(if ready { t.ink } else { t.ink3 })))
+                .on_hover_text("Allow this and automatically approve future window, desktop, and browser tab attachments in this conversation");
+            if allow_session_btn.clicked() {
+                allow_session(conv);
+                r.answer = Some(r.picked);
+            }
             if ui.button(RichText::new("Decline").color(t.ink2)).clicked() {
                 r.answer = Some(None);
             }
-            ui.label(RichText::new("asked anew each time").size(11.5).color(t.ink3));
+            ui.label(RichText::new("or enable globally in Settings").size(11.5).color(t.ink3));
         });
     });
     ui.add_space(6.0);
@@ -165,5 +204,14 @@ mod tests {
         PENDING.lock().unwrap().get_mut("appr-test").unwrap().answer = Some(None);
         assert_eq!(h.join().unwrap(), Err("The user declined.".into()));
         assert!(ask("appr-test", "a thing", "", vec![], None).is_err());
+
+        // Session auto-approve skips prompting when a choice is suggested or lone.
+        let choices = vec![Choice { label: "a".into(), detail: String::new() }, Choice { label: "b".into(), detail: "x".into() }];
+        allow_session("appr-auto-test");
+        assert!(is_auto_approved("appr-auto-test"));
+        assert_eq!(ask("appr-auto-test", "a thing", "why", choices.clone(), Some(1)), Ok(1));
+        assert_eq!(ask("appr-auto-test", "a thing", "why", vec![choices[0].clone()], None), Ok(0));
+        end("appr-auto-test");
+        assert!(!is_auto_approved("appr-auto-test"));
     }
 }

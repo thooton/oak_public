@@ -78,6 +78,8 @@ mod update;
 mod usage;
 mod web;
 #[cfg(windows)]
+mod uia;
+#[cfg(windows)]
 mod winctl;
 #[cfg(windows)]
 mod window_tool;
@@ -120,6 +122,9 @@ mod select;
 mod session_box;
 mod settings;
 mod side_chat;
+mod skydive;
+#[cfg(windows)]
+mod skydive_overlay;
 mod super_local;
 mod super_view;
 mod swarm_view;
@@ -506,7 +511,7 @@ impl App {
         api::set_threads(settings.threads);
         api::set_keep_alive(settings.keep_alive);
         api::set_diagnostics(settings.cache_diagnostics);
-        browser::fast::set_on(settings.fast_browsing);
+        approval::set_auto_approve(settings.auto_approve_attachments);
         api::set_rotation(settings.rotation);
         agent::set_notes_alert(settings.notes_alert);
         agent::set_notes_limit(settings.notes_limit);
@@ -929,6 +934,40 @@ impl App {
         self.window_preview(&ctx, t, central.response.rect, blender.or(browser));
         #[cfg(not(windows))]
         let _ = blender;
+        // Skydive mode: deliver any dictated utterances immediately and draw
+        // the floating top-of-monitor pill + click-through screen overlays.
+        for (conv_id, spoken) in skydive::take_incoming() {
+            if let Some(s) = self.sessions.get(&conv_id) {
+                s.send(spoken, vec![]);
+            }
+        }
+        if let Some(sky_id) = skydive::active_conv() {
+            let (working, paused, live_status) = self
+                .sessions
+                .get(&sky_id)
+                .map(|s| {
+                    let (busy, status) = {
+                        let l = s.live.lock().unwrap();
+                        (l.busy, l.status.clone())
+                    };
+                    (busy, s.pause_on(), status)
+                })
+                .unwrap_or((false, false, String::new()));
+            let act = skydive::show_overlays(&ctx, t, working, paused, &live_status);
+            if (act.interrupt || act.dismiss)
+                && let Some(s) = self.sessions.get(&sky_id)
+            {
+                s.interrupt();
+            }
+            if act.focus_oak {
+                self.open(sky_id.clone());
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            if act.dismiss {
+                skydive::deactivate(&sky_id);
+            }
+        }
         let Screen::Chat(id) = &self.screen else {
             return;
         };
