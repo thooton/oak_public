@@ -41,6 +41,7 @@ use std::time::{Duration, Instant};
 pub(crate) mod agy;
 mod alerts;
 mod memory;
+pub(crate) mod mini_swe;
 pub(crate) mod prompt;
 pub(crate) mod pulse;
 pub(crate) mod repl;
@@ -2074,10 +2075,11 @@ impl Worker {
         for cmd in cmds {
             // A chat has no goals and no Freebuff (whatever sent them).
             let refused = match &cmd {
-                Command::Goal(..) => c.chat,
+                Command::Goal(..) => c.chat || c.mini_swe,
                 Command::Swarm(_) => swarm::refuses(&c).is_some(),
                 Command::Model(p, m) => chat_refuses_provider(c.chat, *p)
                     .or_else(|| code_mode_refuses_provider(c.code_mode, *p))
+                    .or_else(|| c.mini_swe.then(|| mini_swe::refuses_provider(*p)).flatten())
                     .or_else(|| mix_refuses_provider(c.mix.is_some(), *p))
                     .or_else(|| agy::refuses_model(&c, *p, m))
                     .is_some(),
@@ -2554,6 +2556,8 @@ impl Worker {
         let mut exhausted = std::collections::HashSet::new();
         let mut quick_retry = None;
         let mut refusals = 0;
+        let mini = self.conv.lock().unwrap().mini_swe;
+        let mut mini_errors = 0;
         // The summary cut a refusal as too long was summarized on, so a
         // refusal after the summary (a conversation another model left past
         // this one's window takes more than one) summarizes again, and one
@@ -2749,6 +2753,14 @@ impl Worker {
                 if stop == tool_calls::CUT_SHORT {
                     return;
                 }
+                if mini && stop != oak::stop::CONTEXT {
+                    mini_errors += 1;
+                    if mini_errors >= mini_swe::MAX_FORMAT_ERRORS {
+                        return self.set(|l| l.error = Some("Mini SWE stopped after three replies without valid bash calls.".into()));
+                    }
+                    self.push("user", vec![context_block(mini_swe::FORMAT_ERROR)]);
+                    continue;
+                }
                 // A goal that isn't finished keeps the model going.
                 if self.goal_step() {
                     continue;
@@ -2766,6 +2778,20 @@ impl Worker {
                 // on from the killed calls' results once resumed.
                 if stopped && !self.paused.load(Ordering::SeqCst) && !self.absorb_queued() {
                     return;
+                }
+                if mini {
+                    if stopped {
+                        mini_errors = 0;
+                    } else if mini_swe::submitted(&self.conv.lock().unwrap(), &calls) {
+                        return;
+                    } else if mini_swe::malformed(&calls) || stop == oak::stop::MAX_TOKENS {
+                        mini_errors += 1;
+                        if mini_errors >= mini_swe::MAX_FORMAT_ERRORS {
+                            return self.set(|l| l.error = Some("Mini SWE stopped after three replies without valid bash calls.".into()));
+                        }
+                    } else {
+                        mini_errors = 0;
+                    }
                 }
                 // A swarm member went to sleep on the board (SWARM wait),
                 // with nothing come in meanwhile.
@@ -3281,6 +3307,7 @@ pub(crate) fn pick_fallback(
                 && !tried.iter().any(|(p, m)| *p == f.provider && *m == f.model)
                 && chat_refuses_provider(c.chat, f.provider).is_none()
                 && code_mode_refuses_provider(c.code_mode, f.provider).is_none()
+                && (!c.mini_swe || mini_swe::refuses_provider(f.provider).is_none())
                 && mix_refuses_provider(c.mix.is_some(), f.provider).is_none()
                 && ready(f.provider, &f.model)
         })
@@ -4340,10 +4367,13 @@ fn memory_context(c: &Conversation) -> &str {
 /// `messages` (the start of the transcript) as a request sends them: in
 /// the rolling view, fit for the model, with the context block.
 fn request_messages(c: &Conversation, messages: &[Value]) -> Vec<Value> {
-    with_context(
-        c.rolling.view(&for_provider_since(messages, c.provider(), quick_opened(c))),
-        memory_context(c),
-    )
+    let mut messages = c.rolling.view(&for_provider_since(messages, c.provider(), quick_opened(c)));
+    if c.mini_swe {
+        mini_swe::brief(c, &mut messages);
+        messages
+    } else {
+        with_context(messages, memory_context(c))
+    }
 }
 
 /// The messages the latest request of `c` sent, rebuilt from its saved

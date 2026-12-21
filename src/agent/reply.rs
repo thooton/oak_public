@@ -409,14 +409,19 @@ impl Worker {
             return self.agy_request(&mut c);
         }
         let now = api::now_ms();
-        let start = c.memory.is_none();
+        let mini = c.mini_swe;
+        let start = if mini {
+            !c.marks.iter().any(|m| m.kind == MarkKind::Tools)
+        } else {
+            c.memory.is_none()
+        };
         let marks_before = c.marks.len();
         let provider = c.provider();
         // What was sent stays as it was (`crate::prefix`): the session memory
         // is read again only with a summary, like the rest.
-        let memory = memory_for_request(&mut c, now);
-        // A chat has no folder, so no scratchpad either.
-        let scratch = if c.chat {
+        let memory = if mini { String::new() } else { memory_for_request(&mut c, now) };
+        // A chat or Mini SWE session doesn't use a scratchpad in its prompt.
+        let scratch = if c.chat || mini {
             PathBuf::new()
         } else {
             scratchpad(&mut c)
@@ -430,7 +435,7 @@ impl Worker {
         // only, and the goal's tools while there is one.
         let local = crate::local::basic(&c.model);
         let policy = c.tool_policy.clone();
-        let mut kits: Vec<String> = c.prefix.kits.iter().filter(|k| policy.kit(k)).cloned().collect();
+        let mut kits: Vec<String> = if mini { vec![] } else { c.prefix.kits.iter().filter(|k| policy.kit(k)).cloned().collect() };
         if local && !c.goal.is_empty() {
             kits.push("GOAL".into());
         }
@@ -443,7 +448,7 @@ impl Worker {
         // the prefix's tools (its LOAD's result has its instructions, its
         // tools join after it); one a summary covers (or loaded with no
         // LOAD) is in them.
-        let loads = if c.chat {
+        let loads = if c.chat || mini {
             vec![]
         } else {
             crate::prefix::loads_of(&c.messages)
@@ -457,7 +462,9 @@ impl Worker {
         // A Mix has SWITCH too (`crate::mix`).
         let mix = c.mix.is_some() && !c.chat && !code_mode;
         let defs = |kits: &[String]| {
-            if is_chat {
+            if mini {
+                super::mini_swe::definitions(&policy)
+            } else if is_chat {
                 tools::chat_definitions_for(&policy)
             } else if code_mode {
                 if policy.allows("REPL") { vec![crate::code_mode::tool_definition()] } else { vec![] }
@@ -533,6 +540,9 @@ impl Worker {
             } else {
                 &pin.model
             };
+            if mini {
+                return super::mini_swe::SYSTEM.to_string();
+            }
             let prompt = if chat {
                 super::prompt::chat_prompt(&pin.day, model, pin.notes_limit)
             } else if code_mode && policy.allows("REPL") {
@@ -841,6 +851,8 @@ impl Worker {
             let c = self.conv.lock().unwrap();
             chat_refuses_provider(c.chat, c.provider())
                 .or_else(|| code_mode_refuses_provider(c.code_mode, c.provider()))
+                .or_else(|| c.mini_swe.then(|| super::mini_swe::refuses_provider(c.provider())).flatten())
+                .or_else(|| (c.mini_swe && !c.tool_policy.allows(super::mini_swe::POLICY_TOOL)).then(|| "Enable bash in Allowed tools before continuing Mini SWE.".into()))
                 .or_else(|| mix_refuses_provider(c.mix.is_some(), c.provider()))
                 .or_else(|| super::agy::refuses_model(&c, c.provider(), &c.model))
         } {
@@ -1052,7 +1064,7 @@ impl Worker {
             if let Some((call, partial)) = fast {
                 let (conv, folder, allowed) = {
                     let c = self.conv.lock().unwrap();
-                    (c.id.clone(), c.folder.clone(), !c.code_mode && c.parent.is_none() && c.tool_policy.allows("BROWSER_ACT"))
+                    (c.id.clone(), c.folder.clone(), !c.mini_swe && !c.code_mode && c.parent.is_none() && c.tool_policy.allows("BROWSER_ACT"))
                 };
                 if allowed {
                     crate::browser::fast::feed(&conv, &call, &partial, &folder);

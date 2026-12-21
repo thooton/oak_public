@@ -10,6 +10,7 @@ The New screen starts every conversation. The top row chooses where it runs:
 - `Chat` starts a conversation with no folder, role or goal.
 - `Super agent` starts a coordinating agent in a folder, under a name.
 - `Code Mode` starts an experimental JavaScript REPL conversation in a folder.
+- `Mini SWE` starts a local coding conversation with the mini-SWE-agent-style prompt and one `bash` tool.
 - `Cloud` starts a Claude Code session in Anthropic's cloud on one of your Claude accounts.
 
 The same row also lists cloud services and new conversation kinds that plugins add. Each choice has its own form below the row.
@@ -44,6 +45,12 @@ A super agent is a conversation in a folder that coordinates other agents. Its r
 Code Mode is experimental. It works in a folder, and its one tool is REPL: the model writes JavaScript, and every other tool is an async function inside the script (`await READ({path})`, families by `action`), with helpers such as `$` for the shell and `file`, `edit`, `write`, `log`, `searchTools` and `describeTool`. It uses the user's own Node.js 18 or later (`OAK_NODE`, then PATH and the usual install folders) and refuses to start without it. A direct call to another tool is refused; calls from a script go through Oak's usual checks.
 
 One persistent REPL context lasts for the conversation. After each script its variables are saved under `code-mode/` in the data folder and restored after a restart or a new host; promises, closures' hidden state and similar values that cannot be saved are named in the result. A script stops after 10 minutes, not counting ASK waits; an interrupt or ultrapause stops it, and a loop that never awaits has its host restarted. A host unused for 15 minutes is stopped. Freebuff is not offered, subagents are ordinary agents, and a side chat starts from a copy of the snapshot. The Home row says `<folder>, Code Mode`.
+
+### Mini SWE
+
+Choose `Mini SWE`, pick a folder and model, and send the issue you want it to solve. Oak replaces its normal system prompt with the one-line [mini-SWE-agent v2 CLI prompt](https://github.com/SWE-agent/mini-swe-agent/blob/main/src/minisweagent/config/mini.yaml) and adds an adapted workflow to the first message the model sees. The text you typed stays unchanged in the transcript.
+
+The only tool is `bash`. Each call starts a fresh shell in the selected folder and returns its exit code and combined output as JSON. Commands run on this computer under Oak's command guards, not in a sandbox, and are stopped after 30 seconds rather than moved to the background. The model ends the turn by calling `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` on its own. You can then send a follow-up in the same conversation. Quick, Freebuff and plugin-provided models are not offered. `Allowed tools` can disable Bash, which also stops Mini SWE from making more requests until it is enabled; goals and swarms aren't available.
 
 ### Cloud
 

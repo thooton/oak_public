@@ -522,6 +522,7 @@ impl App {
                             format!("{folder}, super agent")
                         }
                         _ if c.code_mode => format!("{folder}, Code Mode"),
+                        _ if c.mini_swe => format!("{folder}, Mini SWE"),
                         _ if c.mix.is_some() => format!("{folder}, Mix"),
                         _ => folder,
                     },

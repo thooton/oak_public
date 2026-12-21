@@ -374,6 +374,7 @@ fn prompt_variables(
 pub(crate) struct ToolMode {
     pub(crate) chat: bool,
     pub(crate) code: bool,
+    pub(crate) mini_swe: bool,
     pub(crate) local: bool,
     pub(crate) agy: Option<crate::antigravity::agy::Role>,
     pub(crate) mix: bool,
@@ -420,7 +421,11 @@ pub(crate) fn allowed_tools(
             );
             ui.data_mut(|d| d.insert_temp(search_id, search.clone()));
             let query = search.trim().to_lowercase();
-            let mut catalog = tools::catalog(mode.chat, mode.code, mode.local, mode.agy.as_ref());
+            let mut catalog = if mode.mini_swe {
+                [("Commands".into(), vec![(agent::mini_swe::POLICY_TOOL.into(), agent::mini_swe::TOOL.into())])].into()
+            } else {
+                tools::catalog(mode.chat, mode.code, mode.local, mode.agy.as_ref())
+            };
             if mode.mix {
                 let name = crate::mix::TOOL;
                 catalog

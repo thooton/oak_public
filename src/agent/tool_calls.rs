@@ -428,6 +428,9 @@ impl Worker {
     /// Runs one tool call and returns its tool_result block, and whether
     /// the user sent a message.
     pub(super) fn run_call(&self, call: &Value, stop: &str) -> (Value, bool) {
+        if self.conv.lock().unwrap().mini_swe {
+            return self.mini_bash(call, stop);
+        }
         // A family's call (`TASK` with an action) runs as its action's tool.
         let canon = tools::canonical(call["name"].as_str().unwrap_or(""), &call["input"]);
         let (name, input) = match &canon {
@@ -1673,6 +1676,7 @@ pub(crate) struct Batch<'scope, 'env> {
     w: &'env Worker,
     scope: &'scope std::thread::Scope<'scope, 'env>,
     calls: Vec<Value>,
+    mini_swe: bool,
     pub(super) started: Vec<bool>,
     running: Vec<Option<std::thread::ScopedJoinHandle<'scope, Value>>>,
     results: Vec<Option<Value>>,
@@ -1696,6 +1700,7 @@ impl<'scope, 'env> Batch<'scope, 'env> {
             w,
             scope,
             calls: vec![],
+            mini_swe: w.conv.lock().unwrap().mini_swe,
             started: vec![],
             running: vec![],
             results: vec![],
@@ -1848,10 +1853,15 @@ impl<'scope, 'env> Batch<'scope, 'env> {
                 self.results[i] = Some(self.w.not_run(&self.calls[i], &why));
                 self.started[i] = true;
             } else if !stopped
-                && (last || early_ok(&self.calls[i]))
+                && (last || (!self.mini_swe && early_ok(&self.calls[i])))
                 && deps.iter().all(|&j| self.results[j].is_some())
             {
-                self.start(i, stop);
+                if self.mini_swe && self.calls.len() != 1 && mini_swe::is_submission(&self.calls[i]) {
+                    self.results[i] = Some(mini_swe::error_result(&self.calls[i], "The submission command must be the only tool call in the reply."));
+                    self.started[i] = true;
+                } else {
+                    self.start(i, stop);
+                }
             }
         }
         // The reply is in: the status line names the calls still running
@@ -1952,7 +1962,7 @@ impl<'scope, 'env> Batch<'scope, 'env> {
 
 /// Whether a call runs a command or code that may change files.
 fn runs_commands(call: &Value) -> bool {
-    matches!(call["name"].as_str(), Some("EXECUTE" | "TASK_NEW" | "REPL"))
+    matches!(call["name"].as_str(), Some("EXECUTE" | "TASK_NEW" | "REPL" | mini_swe::TOOL))
         || (call["name"] == "TASK" && call["input"]["action"] == "new")
 }
 

@@ -60,6 +60,7 @@ pub(crate) struct SessionInfo {
     pub(crate) chat: bool,
     /// In Code Mode (`Conversation::code_mode`): no Freebuff.
     pub(crate) code_mode: bool,
+    pub(crate) mini_swe: bool,
     /// A named prompt to show in the conversation info, and its live tool choices.
     pub(crate) prompt_name: Option<String>,
     pub(crate) tool_mode: Option<crate::agent_options::ToolMode>,
@@ -175,6 +176,7 @@ impl SessionInfo {
             note_separate_system: false,
             chat: false,
             code_mode: false,
+            mini_swe: false,
             prompt_name: None,
             tool_mode: None,
             tool_policy: Default::default(),
@@ -226,12 +228,15 @@ impl SessionInfo {
             c.folder.display().to_string()
         };
         let mut info = SessionInfo {
-            prompt_name: (!c.chat && !agent::agy::on(&c) && c.provider() != api::Provider::Quick).then(|| {
-                c.custom_prompt.as_ref().map_or_else(|| agent::prompt::role(&c.role).name.into(), |p| p.name.clone())
-            }),
+            prompt_name: if c.mini_swe { Some("Mini SWE".into()) } else {
+                (!c.chat && !agent::agy::on(&c) && c.provider() != api::Provider::Quick).then(|| {
+                    c.custom_prompt.as_ref().map_or_else(|| agent::prompt::role(&c.role).name.into(), |p| p.name.clone())
+                })
+            },
             tool_mode: Some(crate::agent_options::ToolMode {
                 chat: c.chat,
                 code: c.code_mode,
+                mini_swe: c.mini_swe,
                 local: crate::local::basic(&c.model),
                 agy: agent::agy::on(&c).then(|| c.agy.role.clone()),
                 mix: c.mix.is_some(),
@@ -264,6 +269,7 @@ impl SessionInfo {
             note_separate_system: crate::cloud::is_key(&c.id),
             chat,
             code_mode: c.code_mode,
+            mini_swe: c.mini_swe,
             fallbacks: c
                 .fallbacks
                 .iter()
@@ -274,6 +280,9 @@ impl SessionInfo {
         if info.code_mode {
             info.models
                 .retain(|m| agent::code_mode_refuses_provider(true, m.provider).is_none());
+        }
+        if info.mini_swe {
+            info.models.retain(|m| agent::mini_swe::refuses_provider(m.provider).is_none());
         }
         // An agent Oak's harness started can't go on agy's.
         info.models
@@ -1037,7 +1046,7 @@ pub(crate) fn session_rows(
         // prompt: Oak is only the pipe to them.
         (info.provider == api::Provider::Freebuff || info.note_separate_system).then_some("Uses its own agent and system prompt"),
         // A model on the user's own server gets the basics only (`local`).
-        (info.provider == api::Provider::Local && !info.chat).then_some("Limited tools; no notes, heartbeats, progress meters, subagents, or screenshots."),
+        (info.provider == api::Provider::Local && !info.chat && !info.mini_swe).then_some("Limited tools; no notes, heartbeats, progress meters, subagents, or screenshots."),
         info.code_mode.then_some("Code Mode (experimental): the model runs JavaScript in a Node.js REPL, with Oak's tools as functions"),
     ];
     for note in notes.into_iter().flatten() {
@@ -1046,7 +1055,7 @@ pub(crate) fn session_rows(
     }
     ui.add_space(4.0);
     // (A chat has no goals: `tools::CHAT_TOOLS`.)
-    if !info.chat {
+    if !info.chat && !info.mini_swe {
         goal_rows(ui, t, info, &font, editing, act);
     }
     if !info.meters.is_empty() {

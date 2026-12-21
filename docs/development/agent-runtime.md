@@ -8,6 +8,7 @@ Each conversation runs on its own worker thread. The worker turns the saved tran
 - `src/agent/reply.rs`: `request_body`, streaming event handling, cache keep-alive, `after_reply`, background summaries and Quick compaction.
 - `src/agent/tool_calls.rs`: `Batch`, ordering (`waits_for`), `run_call`, ASK, task notifications, MONITOR delivery and file-change reporting.
 - `src/agent/prompt.rs`: roles, templates, placeholders, kit blocks and the scratchpad folder.
+- `src/agent/mini_swe.rs`: Mini SWE's standalone prompt, user-task wrapper, native `bash` schema and JSON observations.
 - `src/agent/memory.rs`: goals, notes, heartbeats, progress meters, their tools and the session memory block.
 - `src/agent/title.rs`, `src/agent/rewrite.rs`, `src/agent/alerts.rs`, `src/agent/pulse.rs`, `src/rename.rs`: titles, Freebuff prompt rewriting, ACCOUNTS, pulse and rename.
 - `src/agent/rolling_capture.rs`: opt-in check that summary requests carry only the part of the conversation they replace, as the model saw it, against a fake API that records each request.
@@ -41,7 +42,7 @@ The app makes a `Session` for every saved conversation at Oak start (`src/lib.rs
 4. Run `ask`, which builds the request, streams the reply and returns `Reply`: `Done(blocks, stop, usage)`, `Interrupted`, `Paused`, `Limited(reset_time)` or `Failed(error)`.
 5. Handle the outcome:
    - A reply without tool calls ends the turn unless `goal_step` asks the model to carry on or a output/context limit error is recorded.
-   - A reply with tool calls runs them through `Batch::finish` and loops for the next request.
+   - A reply with tool calls runs them through `Batch::finish` and loops for the next request. Mini SWE waits until the full reply is in, then runs only `bash`; a successful stand-alone submission command ends the turn. Three consecutive malformed replies end it with an error.
    - A Quick reply with `stop::COMPLETE` is already complete; `stop::STEERED` means Quick took in a user message mid-turn and continues on the same thread.
    - A safety-classifier refusal retries on the normal schedule, then every minute and a half, without falling back to another model (`wait_after_refusal`).
    - A "prompt is too long" error summarizes immediately (`summarize_now`) and retries unless the summary made no headway (`overflowed`).
@@ -56,6 +57,7 @@ Usage-limit waits set `limit_wait` and a transcript mark. `wait_for_limit_if` sl
 
 - `memory_for_request` refreshes session memory and context only on the first request or when the rolling base changes; otherwise the pinned memory stays as sent.
 - `scratchpad` creates the scratchpad folder lazily, except for chats.
+- Mini SWE skips Oak's role, session memory and starter kits. Its system prompt is a single sentence; the workflow is added to the request view of the first user message (or the summary after compaction), not to the saved transcript. Its Bash tool honors the `EXECUTE` policy entry.
 - Kits are filtered by `tools::Policy`. Loaded protocols, the Advisor kit and a local model's GOAL kit join the list. `prefix::loads_of` finds kit LOADs shown in the current summary view: those kits stay out of the base prompt and tool list, and their tools appear as `prefix::Join` entries right after their LOAD result. Kits covered by a summary move into the base prompt and tools.
 - Tool definitions come from `tools::definitions_with_policy`. A chat gets `tools::chat_definitions_for`; Code Mode gets only the `REPL` definition; a Mix adds `SWITCH`.
 - `effort_for` maps the conversation's effort to a level the model accepts, or returns empty for models without effort levels.

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 /// Whether conversation `c` goes through agy's harness: a coding
 /// conversation on a Gemini model through Antigravity.
 pub(crate) fn on(c: &Conversation) -> bool {
-    c.provider() == api::Provider::Antigravity && native::on(&c.model) && !c.chat && !c.code_mode && c.mix.is_none()
+    c.provider() == api::Provider::Antigravity && native::on(&c.model) && !c.chat && !c.code_mode && !c.mini_swe && c.mix.is_none()
 }
 
 /// Whether `model` on `provider` runs on agy's harness (as `on`, in a

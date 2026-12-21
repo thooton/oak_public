@@ -1367,6 +1367,9 @@ pub struct Conversation {
     /// time (`tool_calls::run_call`); its subagents are ordinary ones.
     #[serde(default, skip_serializing_if = "is_default")]
     pub code_mode: bool,
+    /// Mini SWE: the mini-SWE-agent-style prompt and native bash tool.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub mini_swe: bool,
     /// Mix (`crate::mix`): a coding conversation on two models, a planner
     /// and an executor, that hand it to each other with SWITCH; `model` is
     /// the one it is on now. Unset, one model.

@@ -383,6 +383,7 @@ impl App {
                         (Slash::Swarm, new_screen::Here::Chat) => Some("A chat can't run a swarm"),
                         (Slash::Swarm, new_screen::Here::Code) => Some("Code Mode can't run a swarm"),
                         (Slash::Swarm, new_screen::Here::Super) => Some("A super agent can't run a swarm"),
+                        (_, new_screen::Here::MiniSwe) => Some("Mini SWE doesn't use goals or swarms"),
                         _ => None,
                     };
                     match refused {
@@ -395,6 +396,7 @@ impl App {
                     let refused = {
                         let c = s.conv.lock().unwrap();
                         match cmd {
+                            Slash::Goal if c.mini_swe => Some("Mini SWE doesn't use goals".into()),
                             Slash::Goal => c.chat.then(|| "A chat has no goals".to_string()),
                             Slash::Swarm => agent::swarm::refuses(&c),
                         }

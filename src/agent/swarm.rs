@@ -33,6 +33,9 @@ pub(crate) fn refuses(c: &Conversation) -> Option<String> {
     if c.code_mode {
         return Some("Code Mode can't run a swarm".into());
     }
+    if c.mini_swe {
+        return Some("Mini SWE can't run a swarm".into());
+    }
     match c.provider() {
         api::Provider::Local => Some("A model on your own server can't run a swarm".into()),
         api::Provider::Freebuff | api::Provider::Plugin => Some("This model runs its own agent: it can't coordinate a swarm".into()),

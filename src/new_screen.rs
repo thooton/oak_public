@@ -29,6 +29,8 @@ pub(crate) enum Here {
     /// A conversation in a folder in Code Mode (`Conversation::code_mode`,
     /// experimental): only with Node.js installed.
     Code,
+    /// A mini-SWE-agent-style coding conversation using native bash calls.
+    MiniSwe,
 }
 
 impl App {
@@ -106,12 +108,17 @@ impl App {
             }
             self.local_rows(ui, t);
             ui.add_space(16.0);
-            self.role_row(ui, t);
+            let mini_swe = self.new_here == Here::MiniSwe;
+            if mini_swe {
+                ui.label(RichText::new("Uses the Mini SWE prompt and one Bash tool. Commands run locally, not in a sandbox.").small().color(t.ink3));
+            } else {
+                self.role_row(ui, t);
+            }
             ui.add_space(12.0);
             let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
             let code = self.new_here == Here::Code;
-            let agy = (!code && agent::agy::harness_model(provider, &self.settings.model)).then_some(crate::antigravity::agy::Role::Main);
-            let mode = crate::agent_options::ToolMode { code, local: crate::local::basic(&self.settings.model), agy, ..Default::default() };
+            let agy = (!code && !mini_swe && agent::agy::harness_model(provider, &self.settings.model)).then_some(crate::antigravity::agy::Role::Main);
+            let mode = crate::agent_options::ToolMode { code, mini_swe, local: crate::local::basic(&self.settings.model), agy, ..Default::default() };
             let list_height = (height - 112.0).clamp(64.0, 560.0);
             let tools = crate::agent_options::allowed_tools(ui, "new-tools", &mode, &mut self.settings.tool_policy, crate::agent_options::ToolsLayout::New(list_height));
             if tools.changed {
@@ -147,6 +154,7 @@ impl App {
                 (Here::Chat, "Chat".to_string(), "Web search and fetch only; no access to files, commands or the browser"),
                 (Here::Super, format!("{} Super agent", agent::prompt::role(agent::prompt::SUPER_ROLE).icon), "Runs subagents in a folder on this machine"),
                 (Here::Code, "Code Mode".to_string(), CODE_TIP),
+                (Here::MiniSwe, "Mini SWE".to_string(), "Uses a mini-SWE-agent-style prompt and a single native Bash tool"),
             ];
             let node = crate::code_mode::available(ui.ctx());
             for (h, label, tip) in choices {
@@ -232,9 +240,11 @@ impl App {
             Some(Ok(list)) => list,
         };
         let (chat, code) = (self.new_here == Here::Chat, self.new_here == Here::Code);
+        let mini_swe = self.new_here == Here::MiniSwe;
         let providers: Vec<api::Provider> = api::Provider::ALL
             .into_iter()
-            .filter(|p| list.iter().any(|m| m.provider == *p) && agent::chat_refuses_provider(chat, *p).is_none() && agent::code_mode_refuses_provider(code, *p).is_none())
+            .filter(|p| list.iter().any(|m| m.provider == *p) && agent::chat_refuses_provider(chat, *p).is_none() && agent::code_mode_refuses_provider(code, *p).is_none()
+                && (!mini_swe || agent::mini_swe::refuses_provider(*p).is_none()))
             .collect();
         let mut provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
         if !providers.contains(&provider)
@@ -352,6 +362,7 @@ impl App {
         // never one).
         let chat = self.new_here == Here::Chat && named.is_none();
         let code_mode = self.new_here == Here::Code && named.is_none();
+        let mini_swe = self.new_here == Here::MiniSwe && named.is_none();
         let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
         let folder = if chat {
             std::path::PathBuf::new()
@@ -372,7 +383,10 @@ impl App {
             self.hint = Some("Model required".into());
             return None;
         }
-        if let Some(why) = agent::chat_refuses_provider(chat, provider).or_else(|| agent::code_mode_refuses_provider(code_mode, provider)) {
+        if let Some(why) = agent::chat_refuses_provider(chat, provider)
+            .or_else(|| agent::code_mode_refuses_provider(code_mode, provider))
+            .or_else(|| mini_swe.then(|| agent::mini_swe::refuses_provider(provider)).flatten())
+        {
             self.hint = Some(why);
             return None;
         }
@@ -380,13 +394,13 @@ impl App {
             self.hint = Some(crate::code_mode::missing(&e));
             return None;
         }
-        let cmd = cmd.filter(|_| !chat);
+        let cmd = cmd.filter(|_| !chat && !mini_swe);
         store::save_settings(&self.settings);
         let now = api::now_ms();
-        let custom_prompt = if chat || named.is_some() { None } else {
+        let custom_prompt = if chat || mini_swe || named.is_some() { None } else {
             self.settings.custom_prompts.iter().find(|p| p.id == self.settings.role).cloned()
         };
-        let role = if chat {
+        let role = if chat || mini_swe {
             String::new()
         } else if let Some(p) = &custom_prompt {
             p.id.clone()
@@ -406,6 +420,7 @@ impl App {
             tool_policy,
             chat,
             code_mode,
+            mini_swe,
             messages: Default::default(),
             last_message_at: now,
             next_task_id: 0,

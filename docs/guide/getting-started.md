@@ -39,6 +39,7 @@ The first choice on the New screen picks the kind of conversation:
 - **Chat**: web search and fetch only; no access to files, commands or the browser. A chat has no folder, no goal and no system prompt role.
 - **Super agent**: runs subagents in a folder on this machine. Give it a name and a folder; it coordinates subagents to get a larger task done. See [agent-and-tools.md](agent-and-tools.md).
 - **Code Mode**: experimental; the model works in a folder by running JavaScript in a persistent Node.js REPL, with Oak's tools as functions. When Node.js is missing the choice is shown greyed out, and its hover text says that Node.js 18 or later is needed.
+- **Mini SWE**: works on an issue in a local folder with a mini-SWE-agent-style prompt and one Bash tool. It has no system prompt picker.
 - **Cloud**: a Claude Code session in Anthropic's cloud on one of your Claude accounts, offered when you have a Claude sign-in. A plugin can add other cloud services.
 
 A plugin can add its own choice to this row.

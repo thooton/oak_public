@@ -120,7 +120,7 @@ Each conversation is a JSON object serialized from `store::Conversation`. The fi
 
 Top-level fields include:
 
-- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mix`, `scratch`, `titled`, `last_message_at`.
+- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mini_swe`, `mix`, `scratch`, `titled`, `last_message_at`.
 - Transcript and prefix: `messages`, `format`, `prefix`, `rolling`, `cache`, `memory`, `earlier`.
 - Goals, notes and progress: `goal`, `goal_justification`, `goal_finished`, `goal_endless`, `goal_paused`, `pending_ask`, `notes`, `next_note_id`, `heartbeats`, `next_heartbeat_id`, `meters`, `next_meter_id`, `progress_at`, `progress`, `marks`.
 - Relations and orchestration: `parent`, `agent_id`, `side_chat_of`, `spawner`, `swarm`, `agents`, `next_agent_id`, `advisor`, `is_advisor`, `inbox`, `held`, `task_waits`.

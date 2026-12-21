@@ -36,7 +36,7 @@ A Home plugin tab can open full screen under the title bar (`App::home_max`, not
 
 ### New screen
 
-`src/new_screen.rs` draws the New conversation screen in a centered 640-point scrolling column. `where_row` selects a local folder, chat, super agent, Code Mode, cloud provider or plugin `NewKind`; `Here` records `Folder`, `Chat`, `Super` or `Code`. The form shows folder, model, effort, role and `agent_options::allowed_tools`; a chat shows only model and effort, a super agent adds a name field of up to 40 characters, and Code Mode is disabled when Node.js is missing. Cloud choices draw `cloud_new_info` and optional plugin forms.
+`src/new_screen.rs` draws the New conversation screen in a centered 640-point scrolling column. `where_row` selects a local folder, chat, super agent, Code Mode, Mini SWE, cloud provider or plugin `NewKind`; `Here` records `Folder`, `Chat`, `Super`, `Code` or `MiniSwe`. The form shows folder, model, effort, role and `agent_options::allowed_tools`; a chat shows only model and effort, a super agent adds a name field of up to 40 characters, Code Mode is disabled when Node.js is missing, and Mini SWE replaces the role picker with a note and lists only Bash under Allowed tools. Cloud choices draw `cloud_new_info` and optional plugin forms.
 
 ### Conversation page layout
 
