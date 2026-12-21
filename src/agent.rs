@@ -2075,7 +2075,7 @@ impl Worker {
         for cmd in cmds {
             // A chat has no goals and no Freebuff (whatever sent them).
             let refused = match &cmd {
-                Command::Goal(..) => c.chat || c.mini_swe,
+                Command::Goal(g, _) => c.chat || c.mini_swe || (!g.is_empty() && c.freebuff_native()),
                 Command::Swarm(_) => swarm::refuses(&c).is_some(),
                 Command::Model(p, m) => chat_refuses_provider(c.chat, *p)
                     .or_else(|| code_mode_refuses_provider(c.code_mode, *p))
@@ -3325,6 +3325,8 @@ fn fallback_reason(why: &str) -> String {
     }
 }
 
+pub(crate) const FREEBUFF_NATIVE_GOAL: &str = "Oak goals require extra Oak tools. Turn off ‘Use only Freebuff’s tools’ for a new conversation to use goals.";
+
 pub(crate) fn chat_refuses_provider(chat: bool, provider: api::Provider) -> Option<String> {
     match provider {
         _ if !chat => None,
@@ -4144,7 +4146,7 @@ fn for_provider_since(messages: &[Value], provider: api::Provider, opened: Optio
 /// interrupted or paused the goal (then nothing is sent or marked: the
 /// model never learns of the pause).
 fn after_turn(c: &mut Conversation, interrupted: bool, now: i64) -> Option<Value> {
-    if c.goal.is_empty() {
+    if c.goal.is_empty() || c.freebuff_native() {
         return None;
     }
     if agy::on(c) {

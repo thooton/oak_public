@@ -1442,18 +1442,23 @@ fn prompt_label(model: &str) -> String {
 }
 
 /// The CLI's tool schemas, which the service also expects.
+static CLI_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../assets/freebuff-tools.json")).unwrap_or_default()
+});
+
 fn cli_tools() -> Vec<Value> {
-    serde_json::from_str::<Value>(include_str!("../assets/freebuff-tools.json"))
-        .ok()
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default()
+    CLI_TOOLS.clone()
+}
+
+pub(crate) fn is_cli_tool(name: &str) -> bool {
+    CLI_TOOLS.iter().any(|t| t["function"]["name"] == name)
 }
 
 /// OAK's messages as chat-completions messages (Freebuff runs its own
 /// system prompt, so OAK's isn't sent). Tool calls go back as the Freebuff
 /// calls they came from, answered as the CLI answers them
 /// (`freebuff_tools`); an answer always comes right after its call.
-pub(crate) fn chat_messages(msgs: &[Value]) -> Vec<Value> {
+pub(crate) fn chat_messages(msgs: &[Value], native_only: bool) -> Vec<Value> {
     use crate::freebuff_tools::{self as ft, Origin, Part};
     let blocks = |m: &Value| m["content"].as_array().cloned().unwrap_or_default();
     let (mut origins, mut results) = (
@@ -1463,7 +1468,11 @@ pub(crate) fn chat_messages(msgs: &[Value]) -> Vec<Value> {
     for b in msgs.iter().flat_map(blocks) {
         match b["type"].as_str() {
             Some("tool_call") => {
-                drop(origins.insert(b["id"].as_str().unwrap_or("").to_string(), ft::origin(&b)))
+                let origin = ft::origin(&b);
+                // Do not replay Oak-only snippets as CLI commands after a model switch.
+                if !native_only || !matches!(&origin, Origin::Call(c) if c.oak || !is_cli_tool(&c.name)) {
+                    origins.insert(b["id"].as_str().unwrap_or("").to_string(), origin);
+                }
             }
             Some("tool_result") => {
                 drop(results.insert(b["call_id"].as_str().unwrap_or("").to_string(), b))
@@ -2179,13 +2188,13 @@ fn build_request(
     // The CLI's compaction request sends the summary instruction as its own
     // last user message; other requests join it to the last user turn.
     let mut convo = if summary {
-        let mut c = chat_messages(&body.messages);
+        let mut c = chat_messages(&body.messages, body.freebuff_native_tools);
         if let Some(i) = &body.instruction {
             c.push(json!({"role": "user", "content": [{"type": "text", "text": i}]}));
         }
         c
     } else {
-        chat_messages(&body.messages_with_instruction())
+        chat_messages(&body.messages_with_instruction(), body.freebuff_native_tools)
     };
     if !summary {
         // The conversation's first message asks for the file with Oak's prompt
@@ -2276,7 +2285,7 @@ static BRIEFINGS: LazyLock<Mutex<std::collections::HashMap<String, (String, Brie
 /// a request without Oak's prompt (a title), nor for a smart-context summary
 /// (the CLI's compaction request carries no briefing). With READ off, it goes inline.
 fn oak_briefing(body: &Request) -> Option<Briefing> {
-    if body.system.trim().is_empty()
+    if body.freebuff_native_tools || body.system.trim().is_empty()
         || matches!(body.purpose, oak::Purpose::Title | oak::Purpose::Summary)
     {
         return None;
@@ -2467,6 +2476,7 @@ struct Blocks {
     tool_calls: bool,
     /// Until the briefing's file is read, only reads of it run.
     gate: Option<Gate>,
+    native_only: bool,
     count: crate::nodeclub::ThinkCount,
     /// The latest `usage` the stream gave: OpenRouter-style streams send it
     /// in a chunk of its own after the one with the `finish_reason`.
@@ -2642,7 +2652,7 @@ fn close_all(b: &mut Blocks, out: &mut Vec<Event>) {
     stop(&mut b.text, out);
     stop(&mut b.think, out);
     for t in std::mem::take(&mut b.tools) {
-        let mut calls = crate::freebuff_tools::to_oak(&t.id, &t.name, &t.args);
+        let mut calls = crate::freebuff_tools::to_oak(&t.id, &t.name, &t.args, b.native_only);
         if let Some(g) = b.gate.as_ref().filter(|g| !g.lets(&calls)) {
             calls = crate::freebuff_tools::refused(&t.id, &t.name, &t.args, &g.why);
         }
@@ -2747,6 +2757,7 @@ fn stream_once(body: Request, tx: Sender<Sse>, attempt: u8) {
     };
     let mut b = Blocks {
         gate: (!summary).then(|| Gate::of(&body)).flatten(),
+        native_only: body.freebuff_native_tools,
         ..Default::default()
     };
     for line in std::io::BufReader::new(resp).lines() {
@@ -3152,6 +3163,29 @@ mod tests {
         assert!(first(&b).starts_with("<environment>"), "no prompt, no briefing");
     }
 
+    #[test]
+    fn freebuff_native_tools_keeps_cli_tools_but_omits_oak_briefing() {
+        let mut b = body();
+        b.conv = Some("native-briefing-test".into());
+        b.system = "OAK BRIEFING MARKER".into();
+        b.tools = vec![json!({"name": "READ"})];
+        // Exercise the existing pin, too: native-only must not reuse it.
+        assert!(oak_briefing(&b).is_some());
+        b.freebuff_native_tools = true;
+        assert!(oak_briefing(&b).is_none());
+        assert!(Gate::of(&b).is_none());
+        b.messages.extend([
+            json!({"role": "assistant", "content": [{"type": "tool_call", "id": "o", "name": "NOTE", "input": {"action": "list"}}, {"type": "tool_call", "id": "r", "name": "READ", "input": {"path": "a.rs"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "call_id": "o", "content": "notes"}, {"type": "tool_result", "call_id": "r", "content": "contents"}]}),
+        ]);
+        let req = build_request(&b, "m", "m", None, &turn());
+        assert_eq!(req["tools"], json!(cli_tools()));
+        assert_eq!(req["messages"][1]["content"][0]["text"], "<environment>context</environment>fix it");
+        let wire = req.to_string();
+        assert!(!wire.contains("OAK BRIEFING MARKER") && !wire.contains("NOTE("));
+        assert!(wire.contains("contents") && wire.contains("read_files"));
+    }
+
     /// With a scratchpad, the briefing is a file the first message asks for,
     /// and nothing but reads of it runs until every line of it was read.
     #[test]
@@ -3178,9 +3212,9 @@ mod tests {
         // Unread: a call is refused, its block opened only once it is in.
         let g = Gate::of(&b).unwrap();
         assert!(g.why.starts_with(&format!("Not run: read {} first", f.shown)), "{}", g.why);
-        let task = crate::freebuff_tools::to_oak("t", "run_terminal_command", r#"{"command": "TASK(action=\"list\")"}"#);
+        let task = crate::freebuff_tools::to_oak("t", "run_terminal_command", r#"{"command": "TASK(action=\"list\")"}"#, false);
         assert!(!g.lets(&task));
-        let read = crate::freebuff_tools::to_oak("r", "read_files", &json!({"paths": [f.path.to_string_lossy(), "x.rs"]}).to_string());
+        let read = crate::freebuff_tools::to_oak("r", "read_files", &json!({"paths": [f.path.to_string_lossy(), "x.rs"]}).to_string(), false);
         assert!(g.lets(&read));
         let mut blocks = Blocks { gate: Some(g), ..Default::default() };
         let ev = |name: &str, args: &str| json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "t", "function": {"name": name, "arguments": args}}]}}]});

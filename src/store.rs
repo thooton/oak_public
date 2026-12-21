@@ -1354,6 +1354,9 @@ pub struct Conversation {
     /// Tool choices for this conversation, independent of the New screen defaults.
     #[serde(default, skip_serializing_if = "crate::tools::Policy::is_empty")]
     pub tool_policy: crate::tools::Policy,
+    /// Freebuff uses only its own tools, without Oak’s briefing or tool snippets.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub freebuff_native_tools: bool,
     /// A chat: conversation only, no project. It has no working folder,
     /// its own system prompt (`agent::prompt::CHAT`) and only the tools
     /// in `tools::CHAT_TOOLS` (web search and fetch, ASK, notes): no file,
@@ -1702,6 +1705,11 @@ impl Conversation {
         self.provider = Some(provider);
         self.format = Format::default();
         true
+    }
+
+    /// Whether this request uses Freebuff without Oak’s setup briefing or extra tools.
+    pub(crate) fn freebuff_native(&self) -> bool {
+        self.freebuff_native_tools && self.provider() == crate::providers::Kind::Freebuff
     }
 
     /// Who serves the conversation.
@@ -2834,6 +2842,8 @@ pub struct Settings {
     pub custom_prompts: Vec<crate::agent::prompt::CustomPrompt>,
     /// Default tool choices for new folder conversations.
     pub tool_policy: crate::tools::Policy,
+    /// Default for new Freebuff conversations: do not add Oak’s prompt and tools.
+    pub freebuff_native_tools: bool,
     /// Smart context for new conversations.
     pub rolling: bool,
     /// Summarize past this many tokens of context...
@@ -2929,6 +2939,7 @@ impl Default for Settings {
             role: String::new(),
             custom_prompts: vec![],
             tool_policy: Default::default(),
+            freebuff_native_tools: false,
             rolling: true,
             roll_trigger: crate::rolling::DEFAULT.trigger,
             roll_keep: crate::rolling::DEFAULT.keep,
@@ -3542,7 +3553,7 @@ mod tests {
                     .max(body["messages"].as_array().unwrap().len())
             );
             let _ = crate::codex::request_body(&req);
-            let _ = crate::freebuff::chat_messages(&req.messages);
+            let _ = crate::freebuff::chat_messages(&req.messages, req.freebuff_native_tools);
         }
         eprintln!("{blocks} blocks checked");
     }

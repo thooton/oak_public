@@ -45,6 +45,7 @@ fn copy(source: &Conversation, id: String, now: i64) -> Conversation {
         fallbacks: source.fallbacks.clone(),
         role: source.role.clone(),
         custom_prompt: source.custom_prompt.clone(),
+        freebuff_native_tools: source.freebuff_native_tools,
         tool_policy: source.tool_policy.clone(),
         chat: source.chat,
         code_mode: source.code_mode,

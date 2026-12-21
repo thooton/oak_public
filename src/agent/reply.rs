@@ -417,6 +417,7 @@ impl Worker {
         };
         let marks_before = c.marks.len();
         let provider = c.provider();
+        let freebuff_native_tools = c.freebuff_native();
         // What was sent stays as it was (`crate::prefix`): the session memory
         // is read again only with a summary, like the rest.
         let memory = if mini { String::new() } else { memory_for_request(&mut c, now) };
@@ -648,6 +649,7 @@ impl Worker {
         let cache = cache_choice(&c, provider, messages.len(), now);
         let req = oak::Request {
             provider,
+            freebuff_native_tools,
             model: c.model.clone(),
             max_tokens: api::max_output(&c.model),
             system: system + &memory,
@@ -669,7 +671,7 @@ impl Worker {
             unseen,
             quick_session: c.quick_session.clone().filter(|_| provider == api::Provider::Quick),
             // Quick's cut conversations and Freebuff's briefing go there.
-            scratch: matches!(provider, api::Provider::Quick | api::Provider::Freebuff)
+            scratch: (provider == api::Provider::Quick || (provider == api::Provider::Freebuff && !freebuff_native_tools))
                 .then(|| super::prompt::scratchpad(&mut c).to_string_lossy().into_owned()),
             seat: match (&c.swarm, c.parent.is_some()) {
                 (Some(s), true) => oak::Seat::Member(s.name.clone()),

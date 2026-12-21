@@ -221,6 +221,8 @@ pub struct Request {
     pub tools: Vec<Value>,
     /// The model may not call tools (a summary asked again).
     pub tools_off: bool,
+    /// Freebuff only: skip Oak’s briefing and disable the extra tool bridge.
+    pub freebuff_native_tools: bool,
     /// Thinking before it answers (adaptive, where the model decides).
     pub thinking: bool,
     /// "low" … "max", where the model has effort levels.

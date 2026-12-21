@@ -252,7 +252,7 @@ fn live_freebuff() {
     for m in &c.messages {
         println!("{m}\n");
     }
-    println!("AS SENT: {}", serde_json::to_string_pretty(&crate::freebuff::chat_messages(&c.messages)).unwrap());
+    println!("AS SENT: {}", serde_json::to_string_pretty(&crate::freebuff::chat_messages(&c.messages, c.freebuff_native())).unwrap());
     crate::store::remove_conversation(&id);
     crate::freebuff::release();
 }

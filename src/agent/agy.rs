@@ -1072,6 +1072,7 @@ fn start_agent(parent: &Arc<store::Shared>, ctx: &eframe::egui::Context, title: 
         effort,
         role: c.role.clone(),
         custom_prompt: c.custom_prompt.clone(),
+        freebuff_native_tools: c.freebuff_native_tools,
         tool_policy: c.tool_policy.clone(),
         last_message_at: api::now_ms(),
         rolling: rolling::State { off: c.rolling.off, ..Default::default() },

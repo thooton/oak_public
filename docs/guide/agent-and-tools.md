@@ -13,7 +13,7 @@ A conversation's system prompt has two parts: a role that says who the model is 
 
 The New screen saves the chosen preset in Settings, and each new conversation keeps its own copy of the role. Oak fills `{{folder}}`, `{{scratch}}`, `{{date}}`, `{{os}}`, `{{model}}`, `{{agent}}` and `{{notes_limit}}` when it renders the prompt. Conditional blocks such as `{{#windows}}` and `{{#unix}}`, `{{#main}}` and `{{#agent}}`, `{{#full}}` and `{{#local}}`, and the kit blocks are kept only where they apply. HTML comments in prompts are dropped. Changing the prompt starts a new prompt cache, so the next request costs more.
 
-Quick and Antigravity Gemini models use their own system prompts. Freebuff receives Oak's prompt and tools as part of its setup briefing, not as its native system prompt.
+Quick and Antigravity Gemini models use their own system prompts. By default, Freebuff receives Oak’s prompt and tools as part of its setup briefing, not as its native system prompt. Turn on `Use only Freebuff’s tools` on the New screen to skip the briefing and Oak’s extra tools.
 
 ## Allowed tools
 

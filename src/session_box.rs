@@ -56,6 +56,7 @@ pub(crate) struct SessionInfo {
     pub(crate) swarm: Option<(String, String, Option<String>)>,
     /// Draws the separate agent and system prompt note (cloud sessions).
     pub(crate) note_separate_system: bool,
+    pub(crate) freebuff_native: bool,
     /// A chat (`Conversation::chat`): no folder, no goal, no Freebuff.
     pub(crate) chat: bool,
     /// In Code Mode (`Conversation::code_mode`): no Freebuff.
@@ -174,6 +175,7 @@ impl SessionInfo {
             parent: None,
             swarm: None,
             note_separate_system: false,
+            freebuff_native: provider == api::Provider::Freebuff && settings.freebuff_native_tools,
             chat: false,
             code_mode: false,
             mini_swe: false,
@@ -227,8 +229,10 @@ impl SessionInfo {
         } else {
             c.folder.display().to_string()
         };
+        let freebuff_native = provider == api::Provider::Freebuff && c.freebuff_native_tools;
         let mut info = SessionInfo {
-            prompt_name: (c.mini_swe || (!c.chat && !agent::agy::on(&c) && c.provider() != api::Provider::Quick))
+            freebuff_native,
+            prompt_name: (c.mini_swe || (!c.chat && !freebuff_native && !agent::agy::on(&c) && c.provider() != api::Provider::Quick))
                 .then(|| agent::prompt::name(&c).to_owned()),
             tool_mode: Some(crate::agent_options::ToolMode {
                 chat: c.chat,
@@ -533,14 +537,18 @@ impl App {
             }
         }
         if let Some((g, endless)) = act.goal.and_then(|(g, e)| goal_change(info, g, e)) {
-            match self.sessions.get(key) {
-                Some(s) => s.command(Command::Goal(g, endless)),
-                // Before a conversation, a goal starts one (with the
-                // message being written, if any).
-                None if !g.is_empty() => self.send_input(|app, text, images| {
-                    app.start_conversation(text, images, Some(Command::Goal(g, endless)), ctx)
+            if info.freebuff_native && !g.is_empty() {
+                self.hint = Some(agent::FREEBUFF_NATIVE_GOAL.into());
+            } else {
+                match self.sessions.get(key) {
+                    Some(s) => s.command(Command::Goal(g, endless)),
+                    // Before a conversation, a goal starts one (with the
+                    // message being written, if any).
+                    None if !g.is_empty() => self.send_input(|app, text, images| {
+                        app.start_conversation(text, images, Some(Command::Goal(g, endless)), ctx)
                 }),
                 None => {}
+                }
             }
         }
         if let (Some(beat), Some(s)) = (act.stop_beat, self.sessions.get(key)) {
@@ -1041,7 +1049,8 @@ pub(crate) fn session_rows(
     let notes = [
         // Freebuff (and the cloud sessions) run their own agent and system
         // prompt: Oak is only the pipe to them.
-        (info.provider == api::Provider::Freebuff || info.note_separate_system).then_some("Uses its own agent and system prompt"),
+        info.freebuff_native.then_some("Uses only Freebuff’s prompt and tools; no Oak setup briefing"),
+        ((info.provider == api::Provider::Freebuff && !info.freebuff_native) || info.note_separate_system).then_some("Uses its own agent and system prompt"),
         // A model on the user's own server gets the basics only (`local`).
         (info.provider == api::Provider::Local && !info.chat && !info.mini_swe).then_some("Limited tools; no notes, heartbeats, progress meters, subagents, or screenshots."),
         info.code_mode.then_some("Code Mode (experimental): the model runs JavaScript in a Node.js REPL, with Oak's tools as functions"),
@@ -1052,7 +1061,7 @@ pub(crate) fn session_rows(
     }
     ui.add_space(4.0);
     // (A chat has no goals: `tools::CHAT_TOOLS`.)
-    if !info.chat && !info.mini_swe {
+    if !info.chat && !info.mini_swe && (!info.freebuff_native || !info.goal.is_empty()) {
         goal_rows(ui, t, info, &font, editing, act);
     }
     if !info.meters.is_empty() {

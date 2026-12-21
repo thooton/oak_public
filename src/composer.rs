@@ -396,6 +396,7 @@ impl App {
                     let refused = {
                         let c = s.conv.lock().unwrap();
                         match cmd {
+                            Slash::Goal if c.freebuff_native() => Some(agent::FREEBUFF_NATIVE_GOAL.into()),
                             Slash::Goal if c.mini_swe => Some("Mini SWE doesn't use goals".into()),
                             Slash::Goal => c.chat.then(|| "A chat has no goals".to_string()),
                             Slash::Swarm => agent::swarm::refuses(&c),

@@ -91,6 +91,7 @@ impl App {
                 crate::text_menu::add(ui, TextEdit::singleline(&mut self.new_super_name).desired_width(ui.available_width()).char_limit(40).hint_text("e.g. Release train"));
                 ui.add_space(16.0);
                 self.local_rows(ui, t);
+                self.freebuff_tools_row(ui, t);
                 ui.add_space(16.0);
                 if ui.button("Create").on_hover_text("Or send its first message below").clicked() {
                     let ctx = ui.ctx().clone();
@@ -107,11 +108,12 @@ impl App {
                 return;
             }
             self.local_rows(ui, t);
+            self.freebuff_tools_row(ui, t);
             ui.add_space(16.0);
             let mini_swe = self.new_here == Here::MiniSwe;
             if mini_swe {
                 ui.label(RichText::new("Uses the Mini SWE prompt and one Bash tool. Commands run locally, not in a sandbox.").small().color(t.ink3));
-            } else {
+            } else if !self.new_freebuff_native() {
                 self.role_row(ui, t);
             }
             ui.add_space(12.0);
@@ -321,6 +323,28 @@ impl App {
         });
     }
 
+    fn new_freebuff_native(&self) -> bool {
+        self.settings.freebuff_native_tools && self.new_freebuff()
+    }
+
+    fn new_freebuff(&self) -> bool {
+        matches!(self.new_here, Here::Folder | Here::Super)
+            && self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model)) == api::Provider::Freebuff
+    }
+
+    fn freebuff_tools_row(&mut self, ui: &mut Ui, t: &Theme) {
+        if !self.new_freebuff() {
+            return;
+        }
+        ui.add_space(12.0);
+        if ui.checkbox(&mut self.settings.freebuff_native_tools, "Use only Freebuff’s tools").changed() {
+            store::save_settings(&self.settings);
+        }
+        if self.settings.freebuff_native_tools {
+            ui.add(egui::Label::new(RichText::new("Skips Oak’s setup briefing and extra tools. Freebuff’s tools still run locally through Oak.").small().color(t.ink3)).wrap());
+        }
+    }
+
     /// Who the model is and how it works with the user.
     fn role_row(&mut self, ui: &mut Ui, t: &Theme) {
         caption(ui, "System prompt", t.ink3);
@@ -396,6 +420,11 @@ impl App {
             self.hint = Some(crate::code_mode::missing(&e));
             return None;
         }
+        let freebuff_native_tools = self.new_freebuff_native() && named.as_ref().is_none_or(|(role, _)| role == agent::prompt::SUPER_ROLE);
+        if freebuff_native_tools && matches!(&cmd, Some(Command::Goal(g, _)) if !g.is_empty()) {
+            self.hint = Some(agent::FREEBUFF_NATIVE_GOAL.into());
+            return None;
+        }
         let cmd = cmd.filter(|_| !chat && !mini_swe);
         store::save_settings(&self.settings);
         let now = api::now_ms();
@@ -420,6 +449,7 @@ impl App {
             role,
             custom_prompt,
             tool_policy,
+            freebuff_native_tools,
             chat,
             code_mode,
             mini_swe,

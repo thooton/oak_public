@@ -33,7 +33,7 @@ pub fn early_name(name: &str) -> Option<&'static str> {
 /// A Freebuff call as the OAK calls that run it: (id, OAK name, input). The
 /// first keeps call `id` and carries the original under `KEY`; the others
 /// are `{id}_{k}`, pointing back at it.
-pub fn to_oak(id: &str, name: &str, args: &str) -> Vec<(String, String, Value)> {
+pub fn to_oak(id: &str, name: &str, args: &str, native_only: bool) -> Vec<(String, String, Value)> {
     let v = parse_args(args);
     // str_replace's input repaired as the CLI repairs it (the call kept as
     // sent when it doesn't validate, so the error can quote it).
@@ -41,9 +41,16 @@ pub fn to_oak(id: &str, name: &str, args: &str) -> Vec<(String, String, Value)> 
         "str_replace" => str_replace_input(&v).unwrap_or(v),
         _ => v,
     };
-    let (parts, local) = parts(id, name, &v);
-    // A command of Oak calls (`snippet`) runs as them, shown as Oak's own.
-    let oak = local.is_none() && name == "run_terminal_command" && snippet(&v).is_some();
+    // Never run Oak snippets as commands in native-only mode.
+    let command = (name == "run_terminal_command").then(|| snippet(&v)).flatten();
+    if native_only && (command.is_some() || !crate::freebuff::is_cli_tool(name)) {
+        return refused(id, name, args, "Oak’s extra tools are disabled. Use Freebuff tools or pass a shell command to run_terminal_command.");
+    }
+    let (parts, local) = match command {
+        Some(command) => snippet_parts(command),
+        None => parts(id, name, &v),
+    };
+    let oak = local.is_none() && command.is_some();
     let n = parts.len();
     parts
         .into_iter()
@@ -364,10 +371,7 @@ fn parts(id: &str, name: &str, v: &Value) -> (Vec<(String, Value)>, Option<Value
         "read_files" => read_files_parts(v),
         "str_replace" => str_replace_parts(v),
         "write_file" => one(("WRITE".into(), json!({"path": s("path"), "content": s("content")}))),
-        "run_terminal_command" => match snippet(v) {
-            Some(command) => snippet_parts(command),
-            None => one(terminal_part(id, v, cwd)),
-        },
+        "run_terminal_command" => one(terminal_part(id, v, cwd)),
         "code_search" => code_search_parts(v, cwd),
         "glob" => {
             let pattern = s("pattern");
@@ -911,7 +915,7 @@ pub struct Call {
     /// Made by OAK's own tools rather than streamed from Freebuff.
     native: bool,
     /// A run_terminal_command of Oak calls (`snippet`), its parts theirs.
-    oak: bool,
+    pub oak: bool,
 }
 
 pub fn origin(b: &Value) -> Origin {
@@ -1475,6 +1479,33 @@ fn skill_parts(text: &str) -> (String, String) {
 mod tests {
     use super::*;
 
+    fn to_oak(id: &str, name: &str, args: &str) -> Vec<(String, String, Value)> {
+        super::to_oak(id, name, args, false)
+    }
+
+    #[test]
+    fn freebuff_native_tools_rejects_snippets_but_runs_cli_tools() {
+        let calls = super::to_oak("n", "run_terminal_command", r#"{"command": "NOTE(action=\"list\")"}"#, true);
+        assert_eq!(calls.len(), 1);
+        let (id, name, input) = &calls[0];
+        assert_eq!(id, "n");
+        assert_ne!(name, "NOTE");
+        assert!(input[KEY]["local"]["errorMessage"].as_str().unwrap().contains("extra tools are disabled"));
+        let direct = super::to_oak("direct", "NOTE", r#"{"action": "list"}"#, true);
+        assert_ne!(direct[0].1, "NOTE");
+        assert!(direct[0].2[KEY]["local"]["errorMessage"].is_string());
+        let cmd = r#"{"command": "echo ok"}"#;
+        let shell = super::to_oak("sh", "run_terminal_command", cmd, true);
+        assert_eq!(shell, to_oak("sh", "run_terminal_command", cmd));
+        assert_eq!(shell[0].1, "EXECUTE");
+        let read = r#"{"paths": ["a.rs", "b.rs"]}"#;
+        let reads = super::to_oak("r", "read_files", read, true);
+        assert_eq!(reads, to_oak("r", "read_files", read));
+        assert_eq!(reads.len(), 2);
+        assert!(reads.iter().all(|(_, name, _)| name == "READ"));
+    }
+
+
     fn part(text: &str, error: bool) -> Option<Part> {
         Some(Part { text: text.into(), error, images: vec![] })
     }
@@ -1549,7 +1580,7 @@ mod tests {
             json!({"role": "assistant", "content": [{"type": "reasoning", "text": "hmm", "by": "freebuff"}, {"type": "tool_call", "id": "r", "name": "READ", "input": read[0].2}]}),
             json!({"role": "user", "content": [{"type": "tool_result", "call_id": "r", "content": [{"type": "image", "media_type": "image/png", "data": "AAAA"}]}, {"type": "text", "text": "next"}]}),
         ];
-        let msgs = crate::freebuff::chat_messages(&messages);
+        let msgs = crate::freebuff::chat_messages(&messages, false);
         let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["assistant", "tool", "user", "user"]);
         assert_eq!(msgs[0]["reasoning_content"], "hmm");
