@@ -89,9 +89,10 @@ pub fn take_accounts_changed() -> bool {
     ACCOUNTS_CHANGED.swap(false, Ordering::Relaxed)
 }
 
-/// The vault is gone: its accounts go from this machine (they stay in
+/// The vault is gone (disconnected, or its plugin isn't running, at a
+/// reload or at startup): its accounts go from this machine (they stay in
 /// the vault).
-fn forget_vault() {
+pub(crate) fn forget_vault() {
     let mut a = ACCOUNTS.lock().unwrap();
     let before = a.list.len();
     a.list.retain(|s| !s.remote());

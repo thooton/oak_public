@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::oak::Event;
 use crate::time::parse_time;
 pub use vault::{move_to_vault, sync_vault, take_accounts_changed, vault_changed, vault_name, vault_on};
-pub(crate) use vault::{capital, signing_in_remotely, vault_add, vault_cannot_keep, vault_failed, vault_list, vault_remove, vault_token, vault_unreachable};
+pub(crate) use vault::{capital, forget_vault, signing_in_remotely, vault_add, vault_cannot_keep, vault_failed, vault_list, vault_remove, vault_token, vault_unreachable};
 use vault::{add_remote, remote_token};
 
 mod vault;

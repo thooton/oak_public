@@ -538,7 +538,14 @@ impl App {
         startup::step("settings, fonts and theme");
         // Before the sessions start: one resuming at once (after a usage
         // limit) sends its request through these accounts.
-        let signed_in = api::load_auth();
+        let mut signed_in = api::load_auth();
+        // The plugin that brought the vault was switched off or removed
+        // before this start: its accounts go, as they do at a reload. (Not
+        // under test: the tests share the real accounts.)
+        if !cfg!(test) && plugins::vault_absent() {
+            api::forget_vault();
+            signed_in = api::signed_in();
+        }
         if !cfg!(test) {
             gateway::start_in_app();
         }

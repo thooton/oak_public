@@ -125,7 +125,7 @@ The local server form takes its URL, name and context cap. Empty fields use what
 
 ### Accounts, vaults and removal
 
-Logins and keys are kept on this machine in Oak's data folder. Oak renews a Claude or Codex login itself when its access token nears expiry. A plugin can bring a vault (`src/api/vault.rs`), an external store that keeps logins and keys and renews them for several machines. When a vault that takes new logins is connected, new sign-ins go to the vault; Oak keeps only access tokens and uses the logins on this machine only when none of the vault's accounts can be used.
+Logins and keys are kept on this machine in Oak's data folder. Oak renews a Claude or Codex login itself when its access token nears expiry. A plugin can bring a vault (`src/api/vault.rs`), an external store that keeps logins and keys and renews them for several machines. When a vault that takes new logins is connected, new sign-ins go to the vault; Oak keeps only access tokens and uses the logins on this machine only when none of the vault's accounts can be used. When the vault is disconnected, or its plugin is switched off or removed (applied by Reload or a restart), its accounts leave this machine but stay in the vault, and they come back when it connects again.
 
 - Right-click an account card and choose `Move to <vault>` to move a login or key to the vault. Claude accounts on this machine shown beside vault accounts appear under `Local fallback accounts`; `Move all N to <vault>` moves them together.
 - Removing a shared account says `Remove shared account (every machine)` or `Sign out (every machine)`; the account is removed everywhere.

@@ -970,6 +970,12 @@ pub(crate) fn vault() -> Option<&'static Arc<Vault>> {
     parts().vault.as_ref()
 }
 
+/// Plugins were loaded and none brought a vault. (Not with `--no-plugins`:
+/// a start without them for once leaves the vault's accounts listed.)
+pub(crate) fn vault_absent() -> bool {
+    LOADED.load(Ordering::SeqCst) && !none_loaded() && vault().is_none()
+}
+
 /// What plugins tell each other: a value under a name.
 static SHARED: Mutex<Option<HashMap<String, Value>>> = Mutex::new(None);
 
