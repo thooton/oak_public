@@ -240,6 +240,8 @@ impl App {
         });
         ui.end_row();
 
+        #[cfg(target_os = "linux")]
+        self.route_row(ui, t);
         self.on_off_row(ui, t, "Account rotation", |s| &mut s.rotation, api::set_rotation, "Switches to the account with the most remaining usage at a limit. Off: waits for the selected account to reset.");
         let tip = "Hard limit on a session's notes, all together. At it, the model must shorten or delete notes before adding or lengthening one; \
                    notes already over it are kept. Running sessions are told of a change in a message.";
@@ -285,6 +287,71 @@ impl App {
                 store::save_settings(&self.settings);
             }
             ui.end_row();
+        }
+    }
+
+    /// The Model requests row: the way they leave the machine (`route.rs`),
+    /// and whether it works now.
+    #[cfg(target_os = "linux")]
+    fn route_row(&mut self, ui: &mut Ui, t: &Theme) {
+        use crate::route::{self, INTERFACE, MULLVAD, RELAY_NAME};
+        const OUTSIDE: &str = "Outside Mullvad";
+        let before = self.settings.model_route.clone();
+        let mut choice = before.clone();
+        let interfaces = route::interfaces();
+        caption(ui, "Model requests", t.ink3);
+        ui.horizontal(|ui| {
+            let shown = match before.strip_prefix(INTERFACE) {
+                Some(name) => name,
+                None if before == MULLVAD => OUTSIDE,
+                None => "Default route",
+            };
+            egui::ComboBox::from_id_salt("model-route")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut choice, String::new(), "Default route");
+                    if route::has_mullvad() || before == MULLVAD {
+                        ui.selectable_value(&mut choice, MULLVAD.to_string(), OUTSIDE);
+                    }
+                    for name in &interfaces {
+                        ui.selectable_value(&mut choice, format!("{INTERFACE}{name}"), name);
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "How requests to model providers leave this machine, with their sign-ins, usage and model lists. Tools, commands, web search, FETCH, browsers, \
+                     plugins and updates always use the default route. Name lookups may still go through the VPN. If the chosen way is unavailable, requests fail instead of using the VPN.",
+                );
+            ui.add_space(6.0);
+            if let Some(e) = &self.route_error {
+                caption(ui, e, t.error);
+            } else if before == MULLVAD {
+                let (state, says) = if route::relay().is_some() {
+                    (Conn::Ok, "Relay running".to_string())
+                } else if route::tunnelled() {
+                    (Conn::Failing, format!("Start {RELAY_NAME} from Split tunneling in the Mullvad app"))
+                } else {
+                    (Conn::Off, format!("No VPN now. With one, start {RELAY_NAME} from Split tunneling in the Mullvad app"))
+                };
+                status_dot(ui, t, &says, state).on_hover_text(
+                    "Mullvad only lets out programs started from its Split tunneling page. The relay runs until you log out or change this setting. Programs running as you can use it too.",
+                );
+                // It is started in another window.
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+            } else if let Some(name) = before.strip_prefix(INTERFACE) {
+                if !interfaces.iter().any(|i| i == name) {
+                    status_dot(ui, t, "No such interface now", Conn::Failing);
+                } else if route::has_mullvad() {
+                    caption(ui, "Blocked while Mullvad is connected", t.ink3);
+                }
+            }
+        });
+        ui.end_row();
+        if choice != before {
+            self.route_error = route::changed(&before, &choice).err().map(|e| format!("Couldn't add {RELAY_NAME} to the applications: {e}"));
+            route::set(&choice);
+            self.settings.model_route = choice;
+            store::save_settings(&self.settings);
         }
     }
 

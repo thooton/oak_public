@@ -229,7 +229,7 @@ pub fn remove() {
 /// The server's model alias and context window, from /v1/models and /props.
 fn probe(url: &str) -> Result<(String, u64), String> {
     let get = |p: &str| -> Result<Value, String> {
-        let r = api::http().get(format!("{url}{p}")).timeout(Duration::from_secs(3)).send().map_err(|e| api::error_chain(&e))?;
+        let r = api::default_http().get(format!("{url}{p}")).timeout(Duration::from_secs(3)).send().map_err(|e| api::error_chain(&e))?;
         r.json::<Value>().map_err(|e| e.to_string())
     };
     let models = get("/v1/models")?;
@@ -389,7 +389,7 @@ pub fn stream(req: Request, tx: Sender<Sse>) {
     let body = body_for(&req, &alias);
     let mut tries: u32 = 0;
     let resp = loop {
-        let result = api::http()
+        let result = api::default_http()
             .post(format!("{}/v1/messages", s.url))
             .header("anthropic-version", "2023-06-01")
             .json(&body)

@@ -67,7 +67,7 @@ See [guide/providers-and-accounts.md](guide/providers-and-accounts.md) for the p
 | `src/main.rs`, `src/lib.rs` | Entry point, `App` state, screens dispatch, egui frame loop, startup, preload, crash log and shutdown |
 | `src/agent.rs`, `src/agent/` | One worker thread per conversation, turn loop, reply streaming, tool execution, prompt rendering, session memory, titles, rewrites, subagents, swarms, Advisor, Code Mode bridge, Antigravity harness, alerts, live state and progress meters |
 | `src/prefix.rs`, `src/rolling.rs`, `src/agent/rolling_capture.rs`, `src/cache_ttl.rs` | Prefix invariant and prompt cache pins; smart-context configuration, summaries and cuts; cache TTL choice |
-| `src/providers.rs`, `src/provider.rs`, `src/api.rs`, `src/api/` | Provider kinds and helpers, shared request/stream mechanics, Claude API, models, limits, resets, vault |
+| `src/providers.rs`, `src/provider.rs`, `src/route.rs`, `src/api.rs`, `src/api/` | Provider kinds and helpers, shared request/stream mechanics, the way requests leave the machine, Claude API, models, limits, resets, vault |
 | `src/codex.rs`, `src/antigravity/`, `src/openrouter.rs`, `src/musecode.rs`, `src/nodeclub.rs`, `src/freebuff.rs`, `src/freebuff_tools.rs`, `src/refuseless.rs`, `src/local.rs`, `src/provided.rs`, `src/quick/` | Provider adapters and local, plugin, Quick and harness-specific code |
 | `src/cloud.rs`, `src/cloud/cloud_carry.rs`, `src/rotation.rs`, `src/mix.rs`, `src/usage.rs` | Cloud sessions and carry-over, account rotation and seats, Mix planner/executor conversations, usage tracking |
 | `src/tools.rs`, `src/tools/` | Tool registry, family resolution, validation and definition building, search and image search |

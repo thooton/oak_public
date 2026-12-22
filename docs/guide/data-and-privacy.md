@@ -102,6 +102,8 @@ Oak sends data only to services that do the work a conversation asks for.
 
 ### Model providers
 
+On Linux, Settings can send these requests around a VPN ([Model requests and VPNs](providers-and-accounts.md#model-requests-and-vpns)).
+
 A model request includes the conversation's messages from the current summary cut on, the system prompt and tools, session memory (notes and instruction files), and tool results. Provider-specific details:
 
 - **Claude, Codex and Antigravity:** requests go to Anthropic, OpenAI's Codex backend and Google's Cloud Code Assist endpoints with the account's login or key.

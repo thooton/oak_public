@@ -62,6 +62,7 @@ mod refuseless;
 mod rewrites;
 mod rolling;
 mod rotation;
+mod route;
 mod scratch;
 mod monitor;
 mod sleeps;
@@ -354,6 +355,9 @@ struct App {
     codex_login: Option<codex::Login>,
     codex_paste: String,
     codex_error: Option<String>,
+    /// Why the model relay could not be offered to Mullvad (Settings, `route.rs`).
+    #[cfg(target_os = "linux")]
+    route_error: Option<String>,
     /// An Antigravity sign-in under way from Home; the address pasted for it;
     /// why the last one failed.
     antigravity_login: Option<antigravity::Login>,
@@ -520,6 +524,7 @@ impl App {
         agent::set_notes_limit(settings.notes_limit);
         openrouter::set_title_model(&settings.title_model);
         openrouter::set_routing(&settings.or_routing);
+        route::set(&settings.model_route);
         openrouter::set_added(&settings.or_models);
         scratch::set_auto(settings.scratch_clear);
         // The user's browser's extension finds Oak here (browser/bridge.rs).
@@ -1239,6 +1244,11 @@ pub fn main() -> eframe::Result {
                 std::process::exit(2);
             }
         }
+    }
+    // What the user starts from Mullvad to let model requests out (`route.rs`).
+    #[cfg(target_os = "linux")]
+    if args.len() > 1 && args[1] == route::FLAG {
+        std::process::exit(route::main(&args[2..]));
     }
     if args.len() > 1 && args[1] == "--gateway" {
         log_panics(store::dir().join("crash.log"));

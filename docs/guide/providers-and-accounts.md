@@ -183,6 +183,16 @@ What one provider's model wrote and another cannot take is left out of its reque
 
 When Claude continues another provider's tool turn without signed Claude thinking, Oak uses `disabled` or `between_tools` as the model supports, caps effort at high in those modes and keeps adaptive thinking on for models that require it. Only adaptive thinking gets the context edit that preserves earlier thinking. Prefix and cache details are in [../development/agent-runtime.md](../development/agent-runtime.md) and [../development/providers.md](../development/providers.md).
 
+## Model requests and VPNs
+
+On Linux, Settings → **Model requests** chooses how requests to model providers leave the machine, with their sign-ins, usage and model lists. Tools, commands, web search, FETCH, browsers, plugins, protocols, a local server and updates always use the system's default route, so a VPN can carry those while model requests go around it.
+
+- **Default route**: like everything else.
+- **Outside Mullvad** (when Mullvad is installed): through **Oak model relay**, a small program Mullvad lets out of its tunnel. Oak cannot start it that way itself: choosing the option adds it to the applications in the Mullvad app, and the user starts it there, under Split tunneling. It runs until logout or until the setting changes (which also removes the entry), so it is started once per login. With no tunnel up, requests need no relay. Settings shows whether it runs. Other programs running as the same user could use the relay too.
+- **An interface** (such as `wlan0`): connections are bound to it. This goes around a plain WireGuard tunnel. Mullvad's firewall blocks it while Mullvad is connected.
+
+When the chosen way is unavailable, requests fail and say why; they never fall back to the VPN. Name lookups may still go through the VPN. Requests in progress when the setting changes finish the way they started.
+
 ## Cloud sessions
 
 Cloud sessions (`src/cloud.rs`) are Claude Code sessions in Anthropic's cloud on the Claude accounts (logins on this machine and a vault's, when a plugin brings one). The `Cloud` tab on Home lists them, and the New screen's `Cloud` choice starts one. Oak calls Anthropic's session API itself and only while sessions are on screen: the list is fetched while Home's Cloud tab shows, and a session's stream is open only while its tab is shown. Nothing polls in the background. Each account gets an environment named `OAK <hash>`.

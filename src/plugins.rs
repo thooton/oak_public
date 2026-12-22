@@ -1082,26 +1082,20 @@ fn take_answer(handle: u64) -> Option<Response> {
 
 /// Oak's HTTP client for a plugin's request: its own, or one like it that
 /// answers a redirect instead of following it (`redirects` false), or
-/// goes around the proxy (`direct`).
+/// goes around the proxy (`direct`). A model provider's leave as Oak's
+/// model requests do (`route.rs`).
 fn http_client(redirects: bool, direct: bool) -> reqwest::blocking::Client {
     static CLIENTS: [OnceLock<reqwest::blocking::Client>; 4] = [const { OnceLock::new() }; 4];
+    if crate::route::serving_model() && !direct {
+        return crate::route::client(redirects);
+    }
     if redirects && !direct {
-        return accounts::http();
+        return accounts::default_http();
     }
     CLIENTS[redirects as usize * 2 + direct as usize]
         .get_or_init(|| {
-            let mut b = crate::api::client_builder()
-                .timeout(None)
-                .connect_timeout(Duration::from_secs(30))
-                .pool_idle_timeout(Duration::from_secs(60))
-                .tcp_keepalive(Duration::from_secs(30));
-            if !redirects {
-                b = b.redirect(reqwest::redirect::Policy::none());
-            }
-            if direct {
-                b = b.no_proxy();
-            }
-            b.build().unwrap()
+            let b = accounts::oak_client(redirects);
+            if direct { b.no_proxy() } else { b }.build().unwrap()
         })
         .clone()
 }

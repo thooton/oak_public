@@ -239,7 +239,8 @@ What a plugin works with:
   page content, input, or cookies. The browser uses a temporary profile and closes when the
   user leaves the plugin page.
 - **`oak_sdk::host()`** is Oak's services, from any thread: HTTP with Oak's client
-  (`oak_sdk::Request`), Oak's folder, private files, repaints, the usage log, the cloud engine's
+  (`oak_sdk::Request`; from a model provider, on the thread it was called on, it leaves as
+  Settings → Model requests says, and otherwise by the default route), Oak's folder, private files, repaints, the usage log, the cloud engine's
   names and accounts, a JSON blackboard plugins tell each other things through (`shared`,
   `share`).
 - **`oak_sdk::ui`, `widgets`, `text_menu`** are Oak's look: markdown, the message bar, corner

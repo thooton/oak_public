@@ -307,7 +307,7 @@ impl Socket {
         use rustls::pki_types::ServerName;
         let addr = format!("{host}:443");
         let tcp =
-            TcpStream::connect(&addr).map_err(|e| format!("Couldn't reach Quick ({addr}): {e}"))?;
+            crate::route::connect(host, 443).map_err(|e| format!("Couldn't reach Quick ({addr}): {e}"))?;
         let _ = tcp.set_nodelay(true);
         let _ = tcp.set_read_timeout(Some(Duration::from_secs(600)));
         let name = ServerName::try_from(host.to_string())

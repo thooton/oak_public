@@ -221,7 +221,7 @@ pub fn stream(req: Request, tx: Sender<Sse>) {
     let mut blocks = Blocks::default();
     let mut attempt = 0;
     let mut gone = false;
-    let result = p.stream(&body, &mut |text| {
+    let result = crate::route::as_model(|| p.stream(&body, &mut |text| {
         let Ok(v) = serde_json::from_str::<Value>(text) else { return !gone };
         for e in blocks.take(&v, &mut attempt) {
             if tx.send(Sse::Event(e)).is_err() {
@@ -229,7 +229,7 @@ pub fn stream(req: Request, tx: Sender<Sse>) {
             }
         }
         !gone
-    });
+    }));
     if gone {
         return;
     }

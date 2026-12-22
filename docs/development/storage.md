@@ -56,6 +56,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `openrouter.json`, `nodeclub.json`, `refuseless.json`, `musecode.json`, `local.json` | Provider API keys and local-provider configuration (`src/provider.rs` keys and `src/local.rs`). |
 | `freebuff.json`, `freebuff-device.json`, `freebuff-device-key.json`, `freebuff-instance.json` | Freebuff login, device authorization, device key and the stable `cli:<uuid>` instance id reused across runs. |
 | `gateway.json` | Model gateway configuration: `port` (default 47801), bearer `token` and `in_app`. Written with private permissions when created or repaired. |
+| `model-relay.json` | The running model relay's process id, port and token (`src/route.rs`). Owner-only; stale once the relay stops. |
 | `models.json` | Cached model lists, output limits, context windows, effort levels and thinking-off capabilities (`src/api/models.rs`). |
 | `antigravity-models.json` | Cached Antigravity model catalog (`src/antigravity/catalog.rs`). |
 | `seats.json` | The account each conversation is seated on, by provider and conversation id, with when its cache was last used and its TTL (`src/rotation.rs`). |
@@ -105,6 +106,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `notes_limit` | `agent::DEFAULT_NOTES_LIMIT` | Hard limit on session notes in tokens. |
 | `title_model` | first OpenRouter title choice | OpenRouter model that names conversations. |
 | `or_routing` | `"balanced"` | OpenRouter provider routing choice. |
+| `model_route` | `""` | How model requests leave the machine: `""` default route, `"mullvad"`, or `"if:<interface>"`. |
 | `or_models` | `[]` | Extra OpenRouter models added to the picker. |
 | `paused_on_close` | `[]` | Conversations paused because Oak closed while they worked; offered once for resume at the next start. |
 | `scratch_clear` | `0` | Idle scratchpad clearing age in seconds; `0` means never. |

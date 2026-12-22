@@ -594,28 +594,36 @@ pub(crate) fn client_builder() -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
 }
 
+/// The client model requests, and a provider's sign-in, usage and model
+/// lists, are sent with: they leave the way Settings' "Model requests" says
+/// (`route.rs`). Everything else uses `default_http`, or a client of its own.
+///
+/// One client for all of them: a clone shares its connection pool, so
+/// requests reuse a kept-alive connection instead of paying a new
+/// connection and TLS handshake each time (about 50 ms a request).
+/// `OAK_SHARED_CLIENT=0` makes a new client per request, for comparison.
 pub(crate) fn http() -> reqwest::blocking::Client {
-    // One client for everything: a clone shares its connection pool, so
-    // requests reuse a kept-alive connection instead of paying a new
-    // connection and TLS handshake each time (about 50 ms a request).
-    // `OAK_SHARED_CLIENT=0` makes a new client per request, for comparison.
-    static SHARED: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
-    if crate::bench::shared_client() {
-        return SHARED.get_or_init(new_client).clone();
-    }
-    new_client()
+    crate::route::client(true)
 }
 
-fn new_client() -> reqwest::blocking::Client {
-    client_builder()
+/// `http`, always by the system's default route: updates, a local server
+/// and plugins' own requests.
+pub(crate) fn default_http() -> reqwest::blocking::Client {
+    static SHARED: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| oak_client(true).build().unwrap()).clone()
+}
+
+/// A builder with the options of Oak's clients; `redirects` false answers a
+/// redirect instead of following it.
+pub(crate) fn oak_client(redirects: bool) -> reqwest::blocking::ClientBuilder {
+    let b = client_builder()
         .timeout(None)
         .connect_timeout(Duration::from_secs(30))
         // Idle connections are dropped before the server or a NAT is likely
         // to close them; keepalive probes notice a dead one sooner.
         .pool_idle_timeout(Duration::from_secs(60))
-        .tcp_keepalive(Duration::from_secs(30))
-        .build()
-        .unwrap()
+        .tcp_keepalive(Duration::from_secs(30));
+    if redirects { b } else { b.redirect(reqwest::redirect::Policy::none()) }
 }
 
 /// A failure that a fresh connection is likely to fix: a kept-alive one the
@@ -659,11 +667,15 @@ pub(crate) fn json_or(resp: reqwest::blocking::Response, error: fn(u16, &str) ->
 }
 
 /// An error with its causes ("error sending request: …: connection
-/// reset"): reqwest's own message leaves out why.
+/// reset"): reqwest's own message leaves out why. A request that couldn't
+/// take its way out (`route.rs`) gives that reason alone.
 pub fn error_chain(e: &dyn std::error::Error) -> String {
     let mut out = e.to_string();
     let mut cur = e.source();
     while let Some(c) = cur {
+        if let Some(why) = c.downcast_ref::<crate::route::Unavailable>() {
+            return why.to_string();
+        }
         let c_text = c.to_string();
         if !out.contains(&c_text) {
             out += &format!(": {c_text}");

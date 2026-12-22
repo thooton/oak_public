@@ -357,7 +357,7 @@ pub(crate) fn newer(candidate: &str, current: &str) -> bool {
 fn github(path: &str, accept: &str, timeout: Duration) -> Result<reqwest::blocking::Response, String> {
     let base = api_base();
     let send = |token: Option<&str>| {
-        let mut req = api::http()
+        let mut req = api::default_http()
             .get(format!("{base}{path}"))
             .timeout(timeout)
             .header("Accept", accept)

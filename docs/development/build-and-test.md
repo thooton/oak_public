@@ -96,6 +96,7 @@ The script watches `.git/HEAD`, `packed-refs` and the branch HEAD points to (`ca
 | `oak --window ...` | Windows hidden-desktop driver (`src/winctl.rs`). Other systems print a message and exit with code 1. The WINDOW kit uses the same desktop; see [protocols.md](protocols.md). |
 | `oak --measure-thinking [ids]` | Lists Claude conversations that keep earlier thinking, with the thinking tokens in their current view. `--probe [model] [--tool]` and `--probe-prefix [codex [model]]` make real API calls to measure thinking and prefix cache behavior (`src/measure.rs`). |
 | `oak --gateway` | Runs the headless model gateway on `127.0.0.1` (`src/gateway.rs`). It reads `gateway.json` in the data folder, serves `GET /v1/status` and `POST /v1/reply` with a bearer token, and exits with code 1 if the port is taken. The app also starts it when `gateway.json` has `"in_app": true`. |
+| `oak --model-relay <data folder>` | Linux: the relay for model requests outside Mullvad (`src/route.rs`), started by the user from the Mullvad app. Exits with code 1 when Mullvad does not exclude it. |
 | `oak --ctrl-c <pid>...` | Windows helper that sends Ctrl+Break to the given process groups for command interrupts (`src/tasks.rs`). |
 | `oak --hold-jobs` | Windows legacy helper for old job holders (`src/lib.rs`, `src/tasks.rs`); exits immediately. |
 | `oak --tasks-tray` | Windows taskbar widget for tasks left running after Oak closes (`src/tray.rs`). |

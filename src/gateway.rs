@@ -85,6 +85,7 @@ pub static IN_APP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 static DYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn main(_args: &[String]) -> i32 {
+    crate::route::set(&crate::store::load_settings().model_route);
     crate::api::load_auth();
     let c = config();
     let listener = match TcpListener::bind(("127.0.0.1", c.port)) {

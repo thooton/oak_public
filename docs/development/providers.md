@@ -32,6 +32,18 @@ Every conversation, tool call and stream in Oak uses one common format, and each
 - `provider::send` retries once on a stale kept-alive connection; `api::send_fresh` opens a new connection per attempt.
 - `provider::Keys<E>` manages keys from a data-folder file, an environment variable (used, never saved) and a vault kind. A key id is the first 12 hex characters of its SHA-256; entries keep the key, id, short display form, remote/env flags, spend, `limited_until`, `rejected` reason (401/403) and provider extras. `pick` uses `rotation::pick`; `limited`, `reject` and `accepted` track refusals; `sync`, `forget_remote`, `movable` and `move_to_vault` keep local and vault keys in step.
 
+## The way out
+
+`api::http` is the client for model requests and for a provider's sign-in, usage and model lists; `src/route.rs` decides how it leaves the machine (`Settings::model_route`). `api::default_http` always takes the default route and serves updates, the local server and plugins' own requests; FETCH, SEARCH and MCP have clients of their own. New provider code uses `api::http`, or `route::connect` when it speaks its own protocol, as Quick's socket does. New tools never do.
+
+`route::client` works out the way at each call and keeps one client, and so one connection pool, until the way changes:
+
+- `if:<name>` binds sockets with `SO_BINDTODEVICE`, which needs no privileges, and ignores proxies from the environment.
+- `mullvad` uses the relay (`oak --model-relay`), a SOCKS5 server on the loopback address that requires the token in `model-relay.json`. Binding is not enough here: while connected, Mullvad's firewall rejects what leaves outside its tunnel, except from processes in its `mullvad-exclusions` cgroup. Oak never runs `mullvad-exclude`, because bypassing the VPN is the user's decision: it writes `~/.local/share/applications/oak-model-relay.desktop`, which Mullvad's Split tunneling page lists. The relay refuses to run outside that cgroup, and Oak checks the process's command line and cgroup before each use. Without a relay, the default route is used only when it does not go into a tunnel.
+- An unavailable way gives a client whose every request fails with `route::Unavailable` before anything is sent; `api::error_chain` shows its text alone.
+
+`provided::stream` runs a plugin's model provider in `route::as_model`, so requests it makes with the host's HTTP client on that thread are model requests.
+
 ## Request flow
 
 A worker builds an `oak::Request` in `src/agent.rs` and calls the provider's `stream` function (or `api::stream_messages` / `api::stream_thread` for Claude) with an `Sse` sender. No provider performs a hidden fallback; a refusal returns as an error or refusal stop and the agent decides whether to retry or move to a fallback. HTTP uses `api::client_builder` and `api::http` with blocking requests. `api::tls_provider` installs rustls' ring provider once because reqwest is built without one; `clippy.toml` rejects plain `Client::builder`. `OAK_API_BASE` (read by `bench::api_base`) redirects Claude requests for tests and `OAK_SHARED_CLIENT` shares the client. Providers convert results to Oak events and token measures: `usage::record_claude` prices Claude at list, `usage::record_openrouter` uses OpenRouter's cost, `usage::record_local` stores token counts, and others compute from model tables; `usage::note_limits` and `usage::note_credits` keep snapshots for the Usage page.

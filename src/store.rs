@@ -2908,6 +2908,9 @@ pub struct Settings {
     /// How OpenRouter requests pick a provider (an id of
     /// `crate::openrouter::Routing`).
     pub or_routing: String,
+    /// The way model requests leave the machine (`crate::route`): "" for
+    /// the system's default route, "mullvad", or "if:" and an interface.
+    pub model_route: String,
     /// OpenRouter models added to the picker, after
     /// `crate::openrouter::MODELS` (`crate::openrouter::set_added`).
     pub or_models: Vec<crate::openrouter::Added>,
@@ -2968,6 +2971,7 @@ impl Default for Settings {
             notes_limit: crate::agent::DEFAULT_NOTES_LIMIT,
             title_model: crate::openrouter::TITLE_CHOICES[0].0.into(),
             or_routing: "balanced".into(),
+            model_route: String::new(),
             or_models: vec![],
             paused_on_close: vec![],
             scratch_clear: 0,

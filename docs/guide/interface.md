@@ -77,6 +77,7 @@ Settings opens from the gear in a conversation's bottom left corner or in Home's
 | **OpenRouter models** | Built-in and added models (click to remove); **Add…** opens the picker. |
 | **Local summaries** | **Local model** (default), **DeepSeek**, **Particle-1 (free)**, **Nemotron (free)** or **Haiku**; others fall back to local. |
 | **Connections** | Provider status; manage connections on Home. |
+| **Model requests** | Linux only: **Default route** (default), **Outside Mullvad** or a network interface. See [Model requests and VPNs](providers-and-accounts.md#model-requests-and-vpns). |
 | **Account rotation** | On (default): use the account with the most remaining usage at a limit; off: wait for a reset. |
 | **Notes limit** | **1,000**, **2,000** (default), **4,000**, **8,000** or **16,000** tokens; NOTE must shorten notes before growing past it. |
 | **Notes reminder** | On (default): remind the model to prune notes past 85% of the limit. |

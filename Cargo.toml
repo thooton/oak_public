@@ -23,7 +23,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 open = "5.4.5"
 pulldown-cmark = { version = "0.13.5", default-features = false }
 rand = "0.10.3"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "gzip", "brotli", "deflate", "zstd"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "gzip", "brotli", "deflate", "zstd", "socks"] }
 rfd = "0.17"
 # Quick's chat is a WebSocket of its own (src/quick.rs): its TLS is rustls, as reqwest's is.
 # Both use ring (`api::tls_provider`); reqwest's `rustls-no-provider` keeps out
@@ -48,6 +48,8 @@ libc = "0.2"
 # The monitors, to put the window back where it was (`src/geometry.rs`);
 # winit's own, so nothing new is built.
 [target.'cfg(target_os = "linux")'.dependencies]
+# The interface model requests are bound to (`src/route.rs`); in the tree already.
+socket2 = { version = "0.6", features = ["all"] }
 x11rb = { version = "0.13", default-features = false, features = ["allow-unsafe-code", "dl-libxcb", "randr"] }
 
 [target.'cfg(windows)'.dependencies]
