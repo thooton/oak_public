@@ -150,13 +150,13 @@ pub(crate) fn available_kits(agent: bool, policy: &Policy) -> Vec<&'static str> 
 const KITS: &[(&str, &str)] = &[
     ("WEB", "search the web (pages and images), fetch readable web pages, and screenshot URLs"),
     ("HEARTBEAT", "reminders sent to you while idle (e.g. to check on a long job)"),
-    ("PROGRESS", "live progress meters shown to the user under the goal (only when the user asks for them)"),
+    ("PROGRESS", "live progress meters shown to the user under the goal"),
     ("ACCOUNTS", "check OpenRouter credit balance and spend"),
     ("AGENT", "subagents (only when the user asks for them)"),
     ("ADVISOR", "a persistent second-opinion agent (only when the user asks for Advisor)"),
     ("BROWSER", ""),
     ("WINDOW", ""),
-    ("SWARM", "coordinating a swarm of agents on a shared board (only once the user starts one with /swarm)"),
+    ("SWARM", "coordinating a swarm of agents on a shared board"),
 ];
 
 #[cfg(not(windows))]
@@ -203,7 +203,17 @@ pub fn kit_of(tool: &str, agent: bool) -> Option<&'static str> {
 
 /// LOAD, offering `kits` and MCP `servers` (name, what it is).
 fn load_tool(kits: &[&str], servers: &[(String, String)]) -> Value {
-    let describe = |k: &str, d: &str| if d.is_empty() { format!("{k}: {}", crate::mcp::native_description(k)) } else { format!("{k}: {d}") };
+    let describe = |k: &str, d: &str| {
+        if d.is_empty() {
+            if LEAN && k == "BROWSER" {
+                "BROWSER: Oak's browser (a real Chromium you can open and drive)".to_string()
+            } else {
+                format!("{k}: {}", crate::mcp::native_description(k))
+            }
+        } else {
+            format!("{k}: {d}")
+        }
+    };
     let list: Vec<String> = KITS.iter().filter(|(k, _)| kits.contains(k)).map(|(k, d)| describe(k, d)).chain(servers.iter().map(|(n, d)| format!("{n}: {d}"))).collect();
     let mut description = format!(
         "Loads a kit: tools or instructions you don't have by default. Its instructions come back as the result, and its tool is yours from then on. Load one only when the task needs it. Kits: {}.",
@@ -250,13 +260,15 @@ pub fn kit_help_for(kit: &str, agent: bool, policy: &Policy) -> String {
 /// What each family is, before its actions.
 fn family_intro(family: &str, agent: bool) -> String {
     match family {
-        "TASK" if LEAN => format!("Background commands ({}, working folder). Start background jobs with EXECUTE (`background: true`), or resume a timed-out EXECUTE with `continue`.", SHELL.1),
+        "TASK" if LEAN => format!("Background commands ({}, working folder). Start background jobs with EXECUTE (`background: true`), or continue/stop a timed-out EXECUTE with EXECUTE (`action=\"continue\"`/`\"stop\"`).", SHELL.1),
         "TASK" => format!("Background commands ({}, working folder).", SHELL.1),
         "WEB" => "Web tools.".into(),
         "NOTE" => "Your notes, which stay in your system prompt.".into(),
         "HEARTBEAT" => "Reminders while you are idle.".into(),
+        "PROGRESS" if LEAN => "Live progress meters shown to the user under the goal.".into(),
         "PROGRESS" => "Only when the user asks for one.".into(),
         "GOAL" => "Only while a goal is set. A goal is separate from the user's ordinary requests: the user sets it explicitly, it arrives in a <goal> message and stays listed under \"Goal\" in your system prompt until finished. With no goal listed there, there is none: don't use this tool, even for a big task.".into(),
+        "BROWSER" if LEAN => FAST_INTRO_LEAN.into(),
         "BROWSER" => FAST_INTRO.into(),
         "WINDOW" => "GUI apps on Oak's hidden desktop, attached user windows (user:0x…), and full desktop monitors (desktop:0, …). You drive the current target with action=act: a fast plan in a compact command language, run immediately as you write it, with Windows UI Automation (UIA) control IDs/labels and pixel coordinates. On desktop:N, mouse actions use cursor-free UIA/background messages by default so the user's real mouse is not hijacked (`realclick`/`realdrag` available if an app ignores background clicks). Use action=start (or `apps`/`open` in action=act) to list and launch installed Windows Start Menu apps. Coordinates are pixels in the window's client area (or monitor pixels for desktop:N), as in screenshots.".into(),
         "MONITOR" => "Watches in the background, for you: a command's output or a task's, each new line (or matching line) sent to you as a <task-notification> as it appears, while your turns go on or you are idle. Nothing to wait or poll for.".into(),
@@ -309,6 +321,9 @@ fn families(tools: Vec<Value>, agent: bool) -> Vec<Value> {
 
 /// What BROWSER is, before its actions.
 const FAST_INTRO: &str = "Oak's browser: a real Chromium, which exists from action=open to action=close. The user sees it as a preview beside the transcript and can expand it to use it at the same time. You drive its active tab with action=act: a plan in a short command language, run line by line (or `;`-separated) while you write it. Coordinates are viewport CSS pixels, as in its screenshots. Only use it when the user explicitly asks you to use the browser tool.";
+
+/// What BROWSER is on Windows (without the user-permission gate).
+const FAST_INTRO_LEAN: &str = "Oak's browser: a real Chromium, which exists from action=open to action=close. The user sees it as a preview beside the transcript and can expand it to use it at the same time. You drive its active tab with action=act: a plan in a short command language, run line by line (or `;`-separated) while you write it. Coordinates are viewport CSS pixels, as in its screenshots.";
 
 /// BROWSER act: the command language and how to plan in it.
 const FAST_ACT: &str = r#"run `commands`, a plan of commands (one per line, or separated by `;`), in the active tab. Each command runs as soon as you have written it (while you write the rest), every action waits for the page to go quiet, and the first command that fails ends the plan: the later lines are reported as not run. The result says what each line did, then lists the page: controls as [id] kind "label" (with value=, options=, checked, disabled, focused, offscreen, (col: header), (in: "row text")), and visible text as quoted lines in page order (text just above or inside a control usually belongs to it). An id stays with its element across listings and re-renders, so ids from an earlier listing work when what they name is back.
@@ -402,11 +417,13 @@ fn definitions_with(agent: bool) -> Value {
             json!({"path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"},
                    "replace_all": {"type": "boolean"}}), &["path", "old_string", "new_string"]),
         if LEAN {
-            tool("EXECUTE", &format!("Run a command in {} in the working folder. Waits up to `timeout` seconds of inactivity ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}, default {EXECUTE_TIMEOUT_DEFAULT}) and checks in at twice `timeout` elapsed, then lets you continue waiting, stop it, or leave it in the background. Set `background: true` for servers, watchers and long-running jobs: returns its task ID and log path immediately and notifies you with its output when it finishes.", SHELL.0),
-                json!({"command": {"type": "string"},
+            tool("EXECUTE", &format!("Run a command in {} in the working folder ($SCRATCH is your scratchpad path). Without `action`, runs `command` and waits up to `timeout` seconds of inactivity ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}, default {EXECUTE_TIMEOUT_DEFAULT}) with a hard check-in at twice `timeout`, then lets you continue waiting (`action=\"continue\"`, `id`), stop it (`action=\"stop\"`, `id`), or proceed with anything else to leave it as a background TASK. Set `background: true` for servers, watchers and long-running jobs: pipes output to `$SCRATCH/task-output/task<id>.output`, returns task ID and log path immediately, and notifies you with output on exit.", SHELL.0),
+                json!({"action": {"type": "string", "enum": ["run", "continue", "stop"], "description": "Omit (or \"run\") to run a command; \"continue\" to wait another timeout cycle on task `id`; \"stop\" to kill and remove task `id`"},
+                       "command": {"type": "string", "description": "Shell command to run (required when running a command)"},
                        "summary": {"type": "string", "description": SUMMARY},
                        "timeout": {"type": "integer", "description": format!("Optional inactivity timeout in seconds ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}, default {EXECUTE_TIMEOUT_DEFAULT}); hard check-in at 2x timeout")},
-                       "background": {"type": "boolean", "description": "Start in the background immediately (returns task ID and log path; notifies you with output on exit)"}}), &["command", "summary"])
+                       "background": {"type": "boolean", "description": "Start in the background immediately as a TASK (logs to $SCRATCH/task-output/task<id>.output; notifies with output on exit)"},
+                       "id": {"type": "integer", "description": "Task ID (required for action=\"continue\" or \"stop\")"}}), &[])
         } else {
             tool("EXECUTE", &format!("Run a command in {} in the working folder and wait up to `timeout` seconds ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}). If it is still running then, or the user sends a message, it keeps running as a background task and you get its task ID.", SHELL.0),
                 json!({"command": {"type": "string"},
@@ -519,7 +536,7 @@ fn definitions_with(agent: bool) -> Value {
         list.retain(|d| {
             let n = d["name"].as_str().unwrap_or("");
             !n.starts_with("NOTE_")
-                && !matches!(n, "TASK_NEW" | "TASK_GET_NEW_OUTPUT" | "TASK_WAIT" | "TASK_DELETE")
+                && !matches!(n, "TASK_NEW" | "TASK_GET_NEW_OUTPUT" | "TASK_WAIT" | "TASK_CONTINUE" | "TASK_DELETE")
         });
     } else {
         list.retain(|d| !matches!(d["name"].as_str(), Some("TASK_STOP" | "TASK_CONTINUE")));

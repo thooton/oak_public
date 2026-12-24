@@ -138,6 +138,14 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
         // Cloud sessions' Bash calls (Claude Code's names) give theirs as
         // the description.
         "EXECUTE" | "TASK_NEW" | "BASH" | "Bash" => {
+            if name == "EXECUTE"
+                && let Some(action) = input["action"].as_str().map(|a| a.trim().to_ascii_lowercase())
+                && matches!(action.as_str(), "continue" | "stop")
+            {
+                return input["id"]
+                    .as_u64()
+                    .map_or(action.clone(), |id| format!("{action} task {id}"));
+            }
             let summary = if name == "Bash" {
                 s("description")
             } else {

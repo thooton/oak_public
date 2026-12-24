@@ -23,7 +23,7 @@ Each conversation runs on its own worker thread. The worker turns the saved tran
 
 `Session::start_with` prepares a conversation before spawning its worker:
 
-- Answers tool calls left without results by a previous close, except `TASK wait` (Linux) / `TASK continue` (Windows) calls that can carry on (`answer_lost_calls_but`, `carry_waits`).
+- Answers tool calls left without results by a previous close, except `TASK wait` (Linux) / `EXECUTE continue` (Windows) calls that can carry on (`answer_lost_calls_but`, `carry_waits`).
 - Turns a saved `pause_queued` into `paused`, retires the removed `REQUEST_ASK` with a message, and sets `resume` when the conversation is paused; the worker checks the last message for a user turn when it resumes.
 - Resets meter watchers, restores a pending ASK asked during a goal, starts unfinished plugin rewrites, starts progress watchers (`src/progress.rs`) and re-registers for notifications from tasks that survived the restart (`Worker::watch_revived`).
 - Registers the session in the global `SESSIONS` table by conversation id and starts its worker thread only if it has something to do now: open task waits, revived tasks, inbox messages, heartbeats or a usage-limit wait. Otherwise the worker is stored as a closure and its thread starts on the first `wake` (a message, command, pause toggle, resume and so on).

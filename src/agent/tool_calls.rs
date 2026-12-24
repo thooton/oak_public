@@ -19,9 +19,30 @@ impl Worker {
     /// Registers a running command as a task that reports when it exits.
     fn adopt(&self, p: &Arc<Proc>, summary: &str) -> u64 {
         let id = self.alloc_task_id();
+        self.adopt_with_id(id, p, summary)
+    }
+
+    /// Registers a running command under pre-allocated task `id`.
+    fn adopt_with_id(&self, id: u64, p: &Arc<Proc>, summary: &str) -> u64 {
         self.tasks.add(id, p.clone(), summary);
         self.tell_exit(id, p);
         id
+    }
+
+    /// Stops task `id` (SIGINT, then SIGKILL after 2s) and removes it.
+    fn stop_task(&self, id: u64) -> Result<String, String> {
+        match self.tasks.remove(id) {
+            None => Err(format!("No task {id}.")),
+            Some(p) => {
+                self.mark_reported(id);
+                let how = p.stop();
+                self.tasks.retire(id, &p);
+                Ok(format!(
+                    "Task {id} {how} after running {} in all, and was removed.",
+                    tasks::fmt_took(p.elapsed())
+                ))
+            }
+        }
     }
 
     /// The tasks left running when Oak last closed: the model is told when
@@ -492,7 +513,14 @@ impl Worker {
             } else if name == "WINDOW_ACT" {
                 #[cfg(windows)]
                 crate::window_tool::cancel(call["id"].as_str().unwrap_or(""));
-            } else if name == "TASK_WAIT" || name == "TASK_CONTINUE" {
+            } else if name == "TASK_WAIT"
+                || name == "TASK_CONTINUE"
+                || (tools::LEAN
+                    && name == "EXECUTE"
+                    && input["action"]
+                        .as_str()
+                        .is_some_and(|a| a.trim().eq_ignore_ascii_case("continue")))
+            {
                 self.end_wait(call["id"].as_str().unwrap_or(""));
             }
             return (result_block(call, json!(e), true), false);
@@ -1222,18 +1250,7 @@ impl Worker {
             "TASK_GET_NEW_OUTPUT" => self.task(id).map(|p| self.task_output(id, &p, "", "")),
             "TASK_WAIT" => return self.task_wait(call_id, id, input),
             "TASK_CONTINUE" => return self.task_continue(call_id, id),
-            "TASK_DELETE" | "TASK_STOP" => match self.tasks.remove(id) {
-                None => Err(format!("No task {id}.")),
-                Some(p) => {
-                    self.mark_reported(id);
-                    let how = p.stop();
-                    self.tasks.retire(id, &p);
-                    Ok(format!(
-                        "Task {id} {how} after running {} in all, and was removed.",
-                        tasks::fmt_took(p.elapsed())
-                    ))
-                }
-            },
+            "TASK_DELETE" | "TASK_STOP" => self.stop_task(id),
             "SEARCH" => {
                 let input = input.clone();
                 return self.abandonable("Search", move || tools::search(&input));
@@ -1566,7 +1583,7 @@ impl Worker {
             String::new()
         };
         let msg = format!(
-            "Output so far:\n{}\n\nTask {id} is still running ({} so far{why}; log: {}).{more_note}{after} Call TASK action=continue (id: {id}) to resume waiting, TASK action=stop (id: {id}) to kill it, or leave it in the background.",
+            "Output so far:\n{}\n\nTask {id} is still running ({} so far{why}; log: {}).{more_note}{after} Call EXECUTE action=continue (id: {id}) to resume waiting, EXECUTE action=stop (id: {id}) to kill it, or proceed with anything else to leave it as a background TASK.",
             if out.trim().is_empty() { "(none)" } else { out.trim_end() },
             tasks::fmt_took(p.elapsed()),
             p.log_path().display()
@@ -1611,6 +1628,29 @@ impl Worker {
         input: &Value,
         folder: &std::path::Path,
     ) -> (Result<String, String>, bool) {
+        if tools::LEAN
+            && let Some(action) = input["action"].as_str().map(|a| a.trim().to_ascii_lowercase())
+        {
+            match action.as_str() {
+                "continue" => {
+                    let id = input["id"].as_u64().unwrap_or(0);
+                    return self.task_continue(call_id, id);
+                }
+                "stop" => {
+                    let id = input["id"].as_u64().unwrap_or(0);
+                    return (self.stop_task(id), false);
+                }
+                "run" => {}
+                other => {
+                    return (
+                        Err(format!(
+                            "Unknown EXECUTE action `{other}` (use \"run\", \"continue\", or \"stop\")."
+                        )),
+                        false,
+                    );
+                }
+            }
+        }
         let command = input["command"].as_str().unwrap();
         let summary = input["summary"].as_str().unwrap_or("");
         let background = tools::LEAN && input["background"].as_bool() == Some(true);
@@ -1619,16 +1659,38 @@ impl Worker {
                 crate::sleeps::check(command)?;
             }
             crate::guard::check(command, folder)?;
-            let p = tasks::spawn(command, folder)?;
+            let (p, pre_id) = if tools::LEAN {
+                let scratch = scratchpad(&mut self.conv.lock().unwrap());
+                let scratch_env = scratch.display().to_string().replace('\\', "/");
+                let (log_id, pre_id) = if background {
+                    let id = self.alloc_task_id();
+                    (id, Some(id))
+                } else {
+                    (self.conv.lock().unwrap().next_task_id, None)
+                };
+                let log = scratch.join("task-output").join(format!("task{log_id}.output"));
+                let _ = std::fs::remove_file(&log);
+                let opts = tasks::Opts {
+                    env: vec![("SCRATCH".into(), scratch_env)],
+                    log: Some(log),
+                    stdin: false,
+                };
+                (tasks::spawn_with(command, folder, opts)?, pre_id)
+            } else {
+                (tasks::spawn(command, folder)?, None)
+            };
             p.set_timeout(timeout);
-            Ok((timeout, p))
+            Ok((timeout, p, pre_id))
         });
-        let (timeout, p) = match started {
+        let (timeout, p, pre_id) = match started {
             Ok(started) => started,
             Err(e) => return (Err(e), false),
         };
         if background {
-            let id = self.adopt(&p, summary);
+            let id = match pre_id {
+                Some(id) => self.adopt_with_id(id, &p, summary),
+                None => self.adopt(&p, summary),
+            };
             return (
                 Ok(format!(
                     "Started background task {id} (log: {}). You will be notified with its output when it finishes.",
@@ -1680,7 +1742,7 @@ impl Worker {
                             String::new()
                         };
                         format!(
-                            "Output so far:\n{}\n\nThe user sent a message after the command had run for {}, so it was moved to the background as task {id} (log: {}).{more_note} You will be notified with its output when it finishes, or call TASK action=continue (id: {id}) to resume waiting.",
+                            "Output so far:\n{}\n\nThe user sent a message after the command had run for {}, so it was moved to the background as task {id} (log: {}).{more_note} You will be notified with its output when it finishes, or call EXECUTE action=continue (id: {id}) to resume waiting.",
                             if out.is_empty() { "(none)" } else { out.trim_end() },
                             tasks::fmt_took(took),
                             p.log_path().display()
@@ -1847,7 +1909,7 @@ fn format_checkin(
         ""
     };
     format!(
-        "Output so far:\n{}\n\nStill running after {} ({reason}; task {id}, log: {}).{more_note}{after}\nContinue waiting: TASK action=continue (id: {id}) | Stop: TASK action=stop (id: {id}) | Background: proceed or end your turn (notified with output on exit).",
+        "Output so far:\n{}\n\nStill running after {} ({reason}; task {id}, log: {}).{more_note}{after}\nContinue waiting: EXECUTE action=continue (id: {id}) | Stop: EXECUTE action=stop (id: {id}) | Background: proceed or end your turn (becomes a background TASK; notified with output on exit).",
         if out.is_empty() { "(none)" } else { out.trim_end() },
         tasks::fmt_took(took),
         log.display()

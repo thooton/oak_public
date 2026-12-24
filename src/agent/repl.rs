@@ -312,7 +312,18 @@ impl Worker {
         run += command;
         let left = code_mode::SCRIPT_LIMIT.saturating_sub(*script.counted.lock().unwrap()).max(Duration::from_secs(1));
         let timeout = Duration::from_millis(input["timeout_ms"].as_u64().unwrap_or(SHELL_TIMEOUT_MS).clamp(1, SHELL_TIMEOUT_MAX_MS)).min(left);
-        let started = crate::sleeps::check(command).and_then(|_| crate::guard::check(command, &folder)).and_then(|_| crate::guard::check(command, &cwd)).and_then(|_| tasks::spawn(&run, &cwd));
+        let started = crate::sleeps::check(command)
+            .and_then(|_| crate::guard::check(command, &folder))
+            .and_then(|_| crate::guard::check(command, &cwd))
+            .and_then(|_| {
+                if tools::LEAN {
+                    let scratch = scratchpad(&mut self.conv.lock().unwrap());
+                    let scratch_env = scratch.display().to_string().replace('\\', "/");
+                    tasks::spawn_with(&run, &cwd, tasks::Opts { env: vec![("SCRATCH".into(), scratch_env)], log: None, stdin: false })
+                } else {
+                    tasks::spawn(&run, &cwd)
+                }
+            });
         let p = match started {
             Ok(p) => p,
             Err(e) => return Answer::err(e),
@@ -349,7 +360,7 @@ impl Worker {
             Ran::Moved { out, id, took, interrupted, .. } => {
                 let why = if interrupted { "the user sent a message".to_string() } else { format!("it was still running after {} (its timeout)", tasks::fmt_took(took)) };
                 let err = if tools::LEAN {
-                    format!("{why}, so it moved to the background as task {id} (log: {}): TASK({{action: \"continue\", id: {id}}}) resumes waiting, TASK({{action: \"stop\", id: {id}}}) stops it, or you are notified with its output when it ends", p.log_path().display())
+                    format!("{why}, so it moved to the background as task {id} (log: {}): EXECUTE({{action: \"continue\", id: {id}}}) resumes waiting, EXECUTE({{action: \"stop\", id: {id}}}) stops it, or you are notified with its output when it ends", p.log_path().display())
                 } else {
                     format!("{why}, so it moved to the background as task {id}: TASK({{action: \"output\", id: {id}}}) reads what it prints next, and you are told when it ends")
                 };

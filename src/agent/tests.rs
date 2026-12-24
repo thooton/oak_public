@@ -1370,7 +1370,7 @@ fn task_waits_left_open_to_carry_on() {
     );
     let wait = |id: &str, task: u64| {
         if crate::tools::LEAN {
-            json!({"type": "tool_call", "id": id, "name": "TASK", "input": {"action": "continue", "id": task}})
+            json!({"type": "tool_call", "id": id, "name": "EXECUTE", "input": {"action": "continue", "id": task}})
         } else {
             json!({"type": "tool_call", "id": id, "name": "TASK", "input": {"action": "wait", "id": task, "timeout": 60}})
         }
@@ -1566,7 +1566,7 @@ fn open_waits_carry_on_first() {
         !w.live.lock().unwrap().notes.is_empty()
     });
     let call = if crate::tools::LEAN {
-        json!({"type": "tool_call", "id": "w", "name": "TASK", "input": {"action": "continue", "id": 0}})
+        json!({"type": "tool_call", "id": "w", "name": "EXECUTE", "input": {"action": "continue", "id": 0}})
     } else {
         json!({"type": "tool_call", "id": "w", "name": "TASK", "input": {"action": "wait", "id": 0, "timeout": 60}})
     };
@@ -4500,14 +4500,24 @@ fn monitor_lines_come_as_notifications() {
     w.tool("TASK_DELETE", &json!({"id": 1})).0.unwrap();
 }
 
-/// Windows lean EXECUTE and TASK lifecycle: background start with inline
-/// exit output + log path, inactivity check-in + TASK continue (keeping
-/// original timeout), and 2x wall-clock check-in + TASK stop.
+/// Windows lean EXECUTE and TASK lifecycle: $SCRATCH env var, background start
+/// logging to $SCRATCH/task-output/task<id>.output with inline exit output,
+/// inactivity check-in + EXECUTE action=continue (keeping original timeout),
+/// and 2x wall-clock check-in + EXECUTE action=stop.
 #[cfg(windows)]
 #[test]
 fn lean_execute_and_task_lifecycle() {
     let (w, _s) = idle_worker("lean-exec", Conversation::default());
-    // 1. Background EXECUTE returns task ID + log path, and notifies with output on exit.
+    // 0. $SCRATCH env var is set to the conversation's scratchpad folder.
+    let env_out = w
+        .tool("EXECUTE", &json!({"command": "echo SCRATCH=$SCRATCH", "summary": "check scratch"}))
+        .0
+        .unwrap();
+    let scratch = scratchpad(&mut w.conv.lock().unwrap());
+    let expected_scratch = scratch.display().to_string().replace('\\', "/");
+    assert!(env_out.contains(&format!("SCRATCH={expected_scratch}")), "{env_out}");
+
+    // 1. Background EXECUTE logs to $SCRATCH/task-output/task0.output and notifies with output on exit.
     let bg = w
         .tool(
             "EXECUTE",
@@ -4515,7 +4525,12 @@ fn lean_execute_and_task_lifecycle() {
         )
         .0
         .unwrap();
-    assert!(bg.contains("Started background task 0") && bg.contains("log:"), "{bg}");
+    assert!(
+        bg.contains("Started background task 0")
+            && bg.contains("task-output")
+            && bg.contains("task0.output"),
+        "{bg}"
+    );
     wait_until("background exit notification", || {
         w.live
             .lock()
@@ -4528,15 +4543,15 @@ fn lean_execute_and_task_lifecycle() {
     assert!(
         note.contains("Task 0 (")
             && note.contains("exited with code 0")
-            && note.contains("Log:")
+            && note.contains("task0.output")
             && note.contains("bg_hello")
             && note.contains("bg_world"),
         "{note}"
     );
     let listed = w.tool("TASK_LIST", &json!({})).0.unwrap();
-    assert!(listed.contains("log") && listed.contains("bg_hello"), "{listed}");
+    assert!(listed.contains("log") && listed.contains("task0.output") && listed.contains("bg_hello"), "{listed}");
 
-    // 2. Inactivity timeout triggers check-in; TASK continue resumes with original timeout.
+    // 2. Inactivity timeout triggers check-in; EXECUTE action=continue resumes with original timeout.
     let paused = w
         .tool(
             "EXECUTE",
@@ -4547,14 +4562,15 @@ fn lean_execute_and_task_lifecycle() {
     assert!(
         paused.contains("step1")
             && paused.contains("no output for 1s")
-            && paused.contains("TASK action=continue (id: 1)")
-            && paused.contains("TASK action=stop (id: 1)"),
+            && paused.contains("task1.output")
+            && paused.contains("EXECUTE action=continue (id: 1)")
+            && paused.contains("EXECUTE action=stop (id: 1)"),
         "{paused}"
     );
-    let cont = w.tool("TASK_CONTINUE", &json!({"id": 1})).0.unwrap();
+    let cont = w.tool("EXECUTE", &json!({"action": "continue", "id": 1})).0.unwrap();
     assert!(cont.contains("step2") && cont.contains("[exit code 0"), "{cont}");
 
-    // 3. Continuous output still hits 2x wall-clock check-in; TASK stop ends and removes it.
+    // 3. Continuous output still hits 2x wall-clock check-in; EXECUTE action=stop ends and removes it.
     let wall = w
         .tool(
             "EXECUTE",
@@ -4565,11 +4581,12 @@ fn lean_execute_and_task_lifecycle() {
     assert!(
         wall.contains("tick_1")
             && wall.contains("2x timeout")
-            && wall.contains("TASK action=continue (id: 2)")
-            && wall.contains("TASK action=stop (id: 2)"),
+            && wall.contains("task2.output")
+            && wall.contains("EXECUTE action=continue (id: 2)")
+            && wall.contains("EXECUTE action=stop (id: 2)"),
         "{wall}"
     );
-    let stopped = w.tool("TASK_STOP", &json!({"id": 2})).0.unwrap();
+    let stopped = w.tool("EXECUTE", &json!({"action": "stop", "id": 2})).0.unwrap();
     assert!(stopped.contains("Task 2 stopped") && stopped.contains("removed"), "{stopped}");
     let listed = w.tool("TASK_LIST", &json!({})).0.unwrap();
     assert!(!listed.contains("noisy"), "{listed}");

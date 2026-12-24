@@ -73,7 +73,7 @@ pub fn allowed(name: &str, agent: bool, spawner: bool) -> bool {
 /// the families carries on as it was.
 #[cfg(windows)]
 const FAMILIES: &[(&str, &[(&str, &str)])] = &[
-    ("TASK", &[("list", "TASK_LIST"), ("stop", "TASK_STOP"), ("continue", "TASK_CONTINUE")]),
+    ("TASK", &[("list", "TASK_LIST"), ("stop", "TASK_STOP")]),
     ("WEB", &[("search", "SEARCH"), ("fetch", "FETCH"), ("screenshot", "SCREENSHOT")]),
     ("HEARTBEAT", &[("start", "HEARTBEAT_START"), ("stop", "HEARTBEAT_STOP")]),
     ("PROGRESS", &[("set", "PROGRESS_SET"), ("remove", "PROGRESS_REMOVE")]),
@@ -126,6 +126,7 @@ fn legacy_family_of(tool: &str) -> Option<(&'static str, &'static str)> {
         "TASK_NEW" => ("TASK", "new"),
         "TASK_GET_NEW_OUTPUT" => ("TASK", "output"),
         "TASK_WAIT" => ("TASK", "wait"),
+        "TASK_CONTINUE" => ("TASK", "continue"),
         "TASK_DELETE" => ("TASK", "delete"),
         "NOTE_NEW" => ("NOTE", "new"),
         "NOTE_UPDATE" => ("NOTE", "update"),
@@ -388,8 +389,8 @@ pub fn definitions(agent: bool) -> Value {
 /// (it sees no images); GOAL only while a goal is set, so that one can be
 /// finished.
 #[cfg(windows)]
-pub const LOCAL_TOOLS: [&str; 12] = [
-    "READ", "WRITE", "EDIT", "EXECUTE", "CD", "TASK_LIST", "TASK_STOP", "TASK_CONTINUE", "SEARCH", "FETCH", "ASK", "DISPLAY",
+pub const LOCAL_TOOLS: [&str; 11] = [
+    "READ", "WRITE", "EDIT", "EXECUTE", "CD", "TASK_LIST", "TASK_STOP", "SEARCH", "FETCH", "ASK", "DISPLAY",
 ];
 #[cfg(not(windows))]
 pub const LOCAL_TOOLS: [&str; 13] = [
@@ -498,6 +499,26 @@ pub fn validate(name: &str, input: &Value) -> Result<(), String> {
     for r in schema["required"].as_array().unwrap() {
         if !obj.contains_key(r.as_str().unwrap()) {
             return Err(format!("Missing required field `{}`", r.as_str().unwrap()));
+        }
+    }
+    if LEAN && name == "EXECUTE" {
+        let action = match obj.get("action") {
+            None => None,
+            Some(v) => match v.as_str().map(|s| s.trim().to_ascii_lowercase()) {
+                Some(a) if matches!(a.as_str(), "run" | "continue" | "stop") => Some(a),
+                _ => return Err("Field `action` must be \"run\", \"continue\", or \"stop\"".into()),
+            },
+        };
+        if matches!(action.as_deref(), Some("continue" | "stop")) {
+            if !obj.contains_key("id") {
+                return Err("Missing required field `id`".into());
+            }
+        } else {
+            for r in ["command", "summary"] {
+                if !obj.contains_key(r) {
+                    return Err(format!("Missing required field `{r}`"));
+                }
+            }
         }
     }
     for (k, v) in obj {
@@ -1183,13 +1204,16 @@ mod tests {
         let actions = |p: &Policy| definitions_with_policy(false, false, false, &[], p).into_iter()
             .find(|d| d["name"] == "TASK").unwrap()["input_schema"]["properties"]["action"]["enum"].clone();
         if LEAN {
-            assert_eq!(actions(&policy), json!(["list", "stop", "continue"]));
-            assert!(validate("TASK", &json!({"action": "continue", "id": 1})).is_ok());
+            assert_eq!(actions(&policy), json!(["list", "stop"]));
+            assert!(validate("EXECUTE", &json!({"command": "echo hi", "summary": "Hi"})).is_ok());
+            assert!(validate("EXECUTE", &json!({"action": "continue", "id": 1})).is_ok());
+            assert!(validate("EXECUTE", &json!({"action": "stop", "id": 1})).is_ok());
+            assert!(validate("EXECUTE", &json!({"action": "continue"})).is_err());
             assert!(validate("TASK", &json!({"action": "wait", "id": 1})).is_err());
-            policy.set("TASK_CONTINUE", false);
-            assert!(!actions(&policy).as_array().unwrap().contains(&json!("continue")));
-            assert!(actions(&policy).as_array().unwrap().contains(&json!("stop")));
-            assert!(policy.refusal("TASK_CONTINUE").unwrap().contains("Blocked"));
+            policy.set("TASK_STOP", false);
+            assert!(!actions(&policy).as_array().unwrap().contains(&json!("stop")));
+            assert!(actions(&policy).as_array().unwrap().contains(&json!("list")));
+            assert!(policy.refusal("TASK_STOP").unwrap().contains("Blocked"));
         } else {
             assert!(actions(&policy).as_array().unwrap().contains(&json!("wait")));
             assert!(validate("TASK", &json!({"action": "wait", "id": 1, "timeout": 2})).is_ok());
