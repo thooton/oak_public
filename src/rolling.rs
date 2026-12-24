@@ -984,6 +984,7 @@ RULES:
 - Keep ALL code changes: which file, what changed, what the new code does, and whether it is committed or still uncommitted
 - Keep ALL verification results: which checks/tests ran, what passed, what failed, exact error messages, and how errors were resolved
 - Keep ALL user requests, constraints, preferences (\"always use X\", \"never do Y\"), and unresolved questions
+- Summarize ALL user messages from this context window (if any) — every request, correction, clarification, pivot, or feedback the user typed — merging them chronologically with any user-message summaries from an earlier summary
 - Keep ANY running or relevant background tasks (task ID, command, log file path) and loaded kits
 - Include short key code snippets or schemas where they are central
 - No commentary or filler; be as dense and concrete as possible
@@ -994,7 +995,7 @@ FORMAT:
 ## Previous Goals
 - Earlier goals, finished or set aside (brief)
 ## Timeline
-1. ...
+1. ... (include concise summaries of all user messages from this window in order, merged with earlier user-message summaries)
 ## Current State
 - What is done, what is verified vs unverified, what is in progress (including active background tasks and modified files), and the exact next steps
 ## Key Details
@@ -1040,6 +1041,11 @@ pub fn prompt_for(model: &str) -> String {
          after this, as they are: don't restate them; where one matters, refer to it by its number (\"note 12\"). \
          Put a fact in the summary only if it must outlive its note.\n\n"
     };
+    let merge = if crate::tools::LEAN {
+        "If the conversation starts with an earlier summary, merge it in: keep its details, merge its user-message summaries with any new user messages from this window, and extend its timeline."
+    } else {
+        "If the conversation starts with an earlier summary, merge it in: keep its details and extend its timeline."
+    };
     format!(
         "This is a housekeeping request from me, not part of the work: I'm trimming the older part of our conversation \
          to keep the context small, and the summary you write now will replace it.\n\n\
@@ -1048,7 +1054,7 @@ pub fn prompt_for(model: &str) -> String {
          Write it so you can carry on exactly where we left off with nothing but the summary and the newer messages kept after it. \
          Don't use any tools and don't continue the task, just write the summary. Don't mention this request in it, \
          and treat the work in progress as still in progress.\n\n{rules}\n\n\
-         If the conversation starts with an earlier summary, merge it in: keep its details and extend its timeline.\n\n\
+         {merge}\n\n\
          {length}Write only the summary.",
         length = if local { "The context is small, so keep the whole summary under 600 words: drop what is done and no longer matters.\n\n" } else { "" },
     )
@@ -1068,6 +1074,11 @@ fn quick_summary_prompt() -> String {
     } else {
         "Oak keeps the goal and numbered notes separately; refer to them by number when needed."
     };
+    let merge = if crate::tools::LEAN {
+        "Merge any earlier summary (including its user-message summaries) into the timeline."
+    } else {
+        "Merge any earlier summary into the timeline."
+    };
     format!(
         "This is a housekeeping request from me, not part of the work: our conversation above is getting long, so Oak (the coding app \
          on my computer) is trimming its older part, and the summary you write now stands in for it. The coding assistant working with me \
@@ -1078,7 +1089,7 @@ fn quick_summary_prompt() -> String {
          and my instructions as instructions: the assistant goes on working under them. The tool calls are Oak's tools on my machine; \
          you don't need them for this, so just write the summary. {kept}\n\n\
          {rules}\n\n\
-         Merge any earlier summary into the timeline. Return only the summary, starting with ## Active Goal, \
+         {merge} Return only the summary, starting with ## Active Goal, \
          with all five FORMAT headings exactly as shown, in order, and text under every heading (None if there is nothing to report)."
     )
 }
