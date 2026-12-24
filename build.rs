@@ -9,17 +9,22 @@ fn main() {
     ripgrep();
     println!("cargo:rerun-if-changed=prompts");
     let dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("prompts");
-    let mut out = String::from("/// Built-in roles (made by build.rs).\npub(crate) const ROLES: &[Role] = &[\n");
-    for (id, name, icon, offered) in [
-        ("normal", "Normal", "", true),
-        ("normal-codex", "Normal codex", "", true),
-        ("super", "Super agent", "\u{f1bb}", false),
-    ] {
-        let path = dir.join(format!("{id}.md"));
-        let path = path.to_str().expect("a prompt's path isn't UTF-8");
-        writeln!(out, "    Role {{ id: {id:?}, name: {name:?}, text: include_str!({path:?}), icon: {icon:?}, offered: {offered} }},").unwrap();
-    }
-    out.push_str("];\n");
+    let mut out = String::from("/// Built-in roles (made by build.rs).\n");
+    let mut emit = |cfg: &str, suffix: &str| {
+        writeln!(out, "#[cfg({cfg})]\npub(crate) const ROLES: &[Role] = &[").unwrap();
+        for (id, name, icon, offered) in [
+            ("normal", "Normal", "", true),
+            ("normal-codex", "Normal codex", "", true),
+            ("super", "Super agent", "\u{f1bb}", false),
+        ] {
+            let path = dir.join(format!("{id}{suffix}.md"));
+            let path = path.to_str().expect("a prompt's path isn't UTF-8");
+            writeln!(out, "    Role {{ id: {id:?}, name: {name:?}, text: include_str!({path:?}), icon: {icon:?}, offered: {offered} }},").unwrap();
+        }
+        out.push_str("];\n");
+    };
+    emit("windows", "-win");
+    emit("not(windows)", "");
     let file = Path::new(&std::env::var("OUT_DIR").unwrap()).join("roles.rs");
     std::fs::write(file, out).unwrap();
 }

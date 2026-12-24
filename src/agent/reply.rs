@@ -549,8 +549,44 @@ impl Worker {
             if mini {
                 return super::mini_swe::SYSTEM.to_string();
             }
-            let prompt = if chat {
-                super::prompt::chat_prompt(&pin.day, model, pin.notes_limit)
+            if chat {
+                let p = super::prompt::chat_prompt(&pin.day, model, pin.notes_limit);
+                if policy.is_empty() {
+                    p
+                } else {
+                    format!("{p}\n\nThe user restricted Allowed tools for this conversation. Only use tools and actions currently offered; older instructions or messages may refer to tools that are no longer available.")
+                }
+            } else if tools::LEAN {
+                let mut mode_parts: Vec<String> = vec![];
+                if code_mode && policy.allows("REPL") {
+                    mode_parts.push(crate::code_mode::prompt(&inner(&pin.kits)));
+                } else {
+                    if mix && policy.allows(crate::mix::TOOL) {
+                        mode_parts.push(crate::mix::prompt().trim().to_string());
+                    }
+                    if skydive {
+                        mode_parts.push(crate::skydive::prompt().trim().to_string());
+                    }
+                }
+                if !policy.is_empty() {
+                    mode_parts.push("The user restricted Allowed tools for this conversation. Only use tools and actions currently offered; older instructions or messages may refer to tools that are no longer available.".to_string());
+                }
+                let mode_text = mode_parts.join("\n\n");
+                system_prompt_on(
+                    &pin.day,
+                    Path::new(&pin.folder),
+                    &scratch,
+                    model,
+                    agent.as_deref(),
+                    &pin.kits,
+                    &role,
+                    custom,
+                    pin.notes_limit,
+                    super::prompt::Extras {
+                        mode: &mode_text,
+                        memory: &memory,
+                    },
+                )
             } else if code_mode && policy.allows("REPL") {
                 let base = system_prompt_on(
                     &pin.day,
@@ -562,12 +598,18 @@ impl Worker {
                     &role,
                     custom,
                     pin.notes_limit,
+                    super::prompt::Extras::default(),
                 );
-                format!(
+                let out = format!(
                     "{}\n\n{}",
                     base.trim_end(),
                     crate::code_mode::prompt(&inner(&pin.kits))
-                )
+                );
+                if policy.is_empty() {
+                    out
+                } else {
+                    format!("{out}\n\nThe user restricted Allowed tools for this conversation. Only use tools and actions currently offered; older instructions or messages may refer to tools that are no longer available.")
+                }
             } else {
                 let base = system_prompt_on(
                     &pin.day,
@@ -579,6 +621,7 @@ impl Worker {
                     &role,
                     custom,
                     pin.notes_limit,
+                    super::prompt::Extras::default(),
                 );
                 let mut out = if mix && policy.allows(crate::mix::TOOL) {
                     format!("{}\n\n{}", base.trim_end(), crate::mix::prompt().trim_end())
@@ -588,12 +631,11 @@ impl Worker {
                 if skydive {
                     out = format!("{}\n\n{}", out.trim_end(), crate::skydive::prompt());
                 }
-                out
-            };
-            if policy.is_empty() {
-                prompt
-            } else {
-                format!("{prompt}\n\nThe user restricted Allowed tools for this conversation. Only use tools and actions currently offered; older instructions or messages may refer to tools that are no longer available.")
+                if policy.is_empty() {
+                    out
+                } else {
+                    format!("{out}\n\nThe user restricted Allowed tools for this conversation. Only use tools and actions currently offered; older instructions or messages may refer to tools that are no longer available.")
+                }
             }
         };
         let (pin, system) = match mode {
@@ -660,7 +702,7 @@ impl Worker {
             freebuff_native_tools,
             model: c.model.clone(),
             max_tokens: api::max_output(&c.model),
-            system: system + &memory,
+            system: if tools::LEAN { system } else { system + &memory },
             messages,
             tools: tools.as_array().cloned().unwrap_or_default(),
             thinking: true,

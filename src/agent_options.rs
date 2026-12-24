@@ -19,8 +19,38 @@ pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
     let mut pick = None;
     ui.horizontal_wrapped(|ui| {
         for r in agent::prompt::offered() {
-            if ui.selectable_label(shown == r.id, r.name).clicked() {
+            let row = ui.selectable_label(shown == r.id, r.name);
+            let row = if crate::tools::LEAN {
+                row.on_hover_text("Right-click to view or edit a copy")
+            } else {
+                row
+            };
+            if row.clicked() {
                 pick = Some(r.id.to_string());
+            }
+            if crate::tools::LEAN {
+                row.context_menu(|ui| {
+                    if ui.button("View prompt…").clicked() {
+                        ui.data_mut(|d| {
+                            d.insert_temp(viewer, r.id);
+                            d.remove::<bool>(viewer.with("shared"));
+                        });
+                        ui.close();
+                    }
+                    if ui.button("Edit a copy…").clicked() {
+                        ui.data_mut(|d| {
+                            d.insert_temp(
+                                editor,
+                                CustomPrompt {
+                                    id: String::new(),
+                                    name: format!("{} (copy)", r.name),
+                                    text: r.text.to_string(),
+                                },
+                            )
+                        });
+                        ui.close();
+                    }
+                });
             }
         }
         for p in &settings.custom_prompts {
@@ -66,7 +96,7 @@ pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
         });
     });
     if let Some(id) = ui.data(|d| d.get_temp::<&'static str>(viewer)) {
-        view_preset(ui, t, viewer, prompt::role(id));
+        view_preset(ui, t, viewer, editor, prompt::role(id));
     }
     if let Some(pick) = pick.filter(|p| p != &settings.role) {
         settings.role = pick;
@@ -111,7 +141,11 @@ pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
                     prompt_variables(ui, t, &mut draft.text, edit_w, body_h.min(230.0), cursor, text_id);
                 }
                 ui.add_space(4.0);
-                ui.label(RichText::new("This replaces Oak’s base prompt. Add {{tools}} to include the shared instructions. Oak still adds session and mode context. Editing a preset only affects new conversations.").small().color(t.ink3));
+                ui.label(RichText::new(if crate::tools::LEAN {
+                    "Sent verbatim with only the variables and blocks you write expanded; nothing else is appended. Editing a preset only affects new conversations."
+                } else {
+                    "This replaces Oak’s base prompt. Add {{tools}} to include the shared instructions. Oak still adds session and mode context. Editing a preset only affects new conversations."
+                }).small().color(t.ink3));
                 ui.add_space(8.0);
                 let valid = !draft.name.trim().is_empty() && !draft.text.trim().is_empty();
                 ui.horizontal(|ui| {
@@ -146,9 +180,10 @@ pub(crate) fn prompt_picker(ui: &mut Ui, t: &Theme, settings: &mut Settings) {
 }
 
 /// Read-only template text, before session variables and conditionals are resolved.
-fn view_preset(ui: &Ui, t: &Theme, id: Id, role: &prompt::Role) {
+fn view_preset(ui: &Ui, t: &Theme, id: Id, editor: Id, role: &prompt::Role) {
     let tab = id.with("shared");
-    let mut shared = ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
+    let mut shared = !crate::tools::LEAN && ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
+    let mut edit_copy = false;
     let modal = egui::Modal::new(id)
         .frame(egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.0, t.line)).inner_margin(Margin::same(18)))
         .show(ui.ctx(), |ui| {
@@ -157,15 +192,21 @@ fn view_preset(ui: &Ui, t: &Theme, id: Id, role: &prompt::Role) {
             let height = (screen.height() - 220.0).clamp(100.0, 540.0);
             ui.set_width(width);
             ui.heading(format!("{} system prompt", role.name));
-            ui.horizontal(|ui| {
-                if ui.selectable_label(!shared, "Preset template").clicked() {
-                    shared = false;
-                }
-                if ui.selectable_label(shared, "Shared instructions").clicked() {
-                    shared = true;
-                }
-            });
-            ui.label(RichText::new("Read-only templates. Oak fills in variables and keeps only the blocks that apply to the session.").small().color(t.ink3));
+            if !crate::tools::LEAN {
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(!shared, "Preset template").clicked() {
+                        shared = false;
+                    }
+                    if ui.selectable_label(shared, "Shared instructions").clicked() {
+                        shared = true;
+                    }
+                });
+            }
+            ui.label(RichText::new(if crate::tools::LEAN {
+                "Read-only template. Oak expands only the variables and blocks included here; nothing else is appended."
+            } else {
+                "Read-only templates. Oak fills in variables and keeps only the blocks that apply to the session."
+            }).small().color(t.ink3));
             let mut source = if shared { prompt::TOOLS } else { role.text };
             ScrollArea::vertical().id_salt(("preset-text", role.id, shared)).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 ui.add(TextEdit::multiline(&mut source).id(id.with((role.id, shared))).font(egui::TextStyle::Monospace).desired_width(width));
@@ -174,11 +215,24 @@ fn view_preset(ui: &Ui, t: &Theme, id: Id, role: &prompt::Role) {
                 if ui.button("Copy template").clicked() {
                     ui.ctx().copy_text(source.to_owned());
                 }
+                if crate::tools::LEAN && ui.button("Edit copy…").clicked() {
+                    edit_copy = true;
+                }
                 ui.button("Close").clicked()
             }).inner
         });
-    let close = modal.inner || modal.should_close();
+    let close = modal.inner || modal.should_close() || edit_copy;
     ui.data_mut(|d| {
+        if edit_copy {
+            d.insert_temp(
+                editor,
+                CustomPrompt {
+                    id: String::new(),
+                    name: format!("{} (copy)", role.name),
+                    text: role.text.to_string(),
+                },
+            );
+        }
         if close {
             d.remove::<&'static str>(id);
             d.remove::<bool>(tab);
@@ -579,20 +633,20 @@ mod tests {
         let id = Id::unique("prompt-editor-test");
         let mut text = String::from("Hello {{folder}}");
         let mut time = 0.0;
-        let size = vec2(900.0, 600.0);
+        let size = vec2(900.0, 900.0);
         let mut frame = |text: &mut String, events: Vec<egui::Event>| {
             let t = &t;
             run_frame(&ctx, size, &mut time, 1.0 / 60.0, events, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
                     let mut cursor = None;
-                    ui.allocate_ui_with_layout(vec2(500.0, 500.0), Layout::top_down(Align::Min), |ui| {
+                    ui.allocate_ui_with_layout(vec2(500.0, 850.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(500.0);
-                        cursor = prompt_editor(ui, t, text, 500.0, 500.0, id);
+                        cursor = prompt_editor(ui, t, text, 500.0, 850.0, id);
                     });
-                    ui.allocate_ui_with_layout(vec2(250.0, 500.0), Layout::top_down(Align::Min), |ui| {
+                    ui.allocate_ui_with_layout(vec2(250.0, 850.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(250.0);
-                        prompt_variables(ui, t, text, 250.0, 500.0, cursor, id);
+                        prompt_variables(ui, t, text, 250.0, 850.0, cursor, id);
                     });
                 });
             })

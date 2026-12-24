@@ -35,6 +35,25 @@ pub struct CustomPrompt {
 
 /// The placeholders (`{{name}}`) a prompt can use, with what Oak fills in,
 /// listed in the custom prompt editor.
+#[cfg(windows)]
+pub(crate) const VARIABLES: &[(&str, &str)] = &[
+    ("folder", "The conversation's working folder"),
+    ("scratch", "The session's scratchpad folder"),
+    ("date", "Today's date (UTC)"),
+    ("model", "The model's name"),
+    ("os", "The operating system: Windows, Linux, ..."),
+    ("agent", "The subagent's name (empty in the main session)"),
+    ("window", "WINDOW kit instructions (empty until loaded)"),
+    ("agents", "AGENT kit instructions in main sessions (empty until loaded)"),
+    ("swarm", "SWARM kit instructions (empty until loaded)"),
+    ("mcp", "Loaded MCP server instructions (empty when none)"),
+    ("mode", "Active mode instructions (Code Mode, Mix, Skydive, Allowed tools notice)"),
+    ("memory", "Session memory (active goal, heartbeats, progress meters)"),
+];
+
+/// The placeholders (`{{name}}`) a prompt can use, with what Oak fills in,
+/// listed in the custom prompt editor.
+#[cfg(not(windows))]
 pub(crate) const VARIABLES: &[(&str, &str)] = &[
     ("folder", "The conversation's working folder"),
     ("scratch", "The session's scratchpad folder"),
@@ -48,6 +67,25 @@ pub(crate) const VARIABLES: &[(&str, &str)] = &[
 
 /// The conditional blocks (`{{#name}}...{{/name}}`) a prompt can use, with
 /// when Oak keeps them.
+#[cfg(windows)]
+pub(crate) const BLOCKS: &[(&str, &str)] = &[
+    ("windows", "Kept on Windows"),
+    ("unix", "Kept on Linux and other Unixes"),
+    ("main", "Kept in conversations the user started"),
+    ("agent", "Kept in subagents"),
+    ("full", "Kept for every model but one on the user's own server"),
+    ("local", "Kept for a model on the user's own server"),
+    ("goal", "Kept while the conversation has a goal"),
+    ("window", "Kept once the WINDOW kit is loaded"),
+    ("agents", "Kept once the AGENT kit is loaded"),
+    ("swarm", "Kept in swarms"),
+    ("member", "Kept for swarm members"),
+    ("solo", "Kept outside a swarm"),
+];
+
+/// The conditional blocks (`{{#name}}...{{/name}}`) a prompt can use, with
+/// when Oak keeps them.
+#[cfg(not(windows))]
 pub(crate) const BLOCKS: &[(&str, &str)] = &[
     ("windows", "Kept on Windows"),
     ("unix", "Kept on Linux and other Unixes"),
@@ -148,6 +186,14 @@ fn with_notes_limit(text: String, notes_limit: u64) -> String {
     text.replace("{{notes_limit}}", &crate::agent::with_commas(notes_limit))
 }
 
+/// Dynamic mode and session memory sections interpolated at `{{mode}}` and
+/// `{{memory}}` on Windows (`tools::LEAN`).
+#[derive(Default)]
+pub(crate) struct Extras<'a> {
+    pub(crate) mode: &'a str,
+    pub(crate) memory: &'a str,
+}
+
 /// Renders a built-in role around the shared tool instructions in tests.
 /// `agent` names a subagent; `model` is the conversation's
 /// model id, which the prompt names. A model on the user's own server
@@ -159,13 +205,17 @@ pub(crate) fn system_prompt(folder: &Path, scratch: &Path, model: &str, agent: O
     if goal {
         kits.push("GOAL".into());
     }
-    system_prompt_on(&crate::time::today_utc(), folder, scratch, model, agent, &kits, self::role(role).text, false, crate::agent::notes_limit())
+    system_prompt_on(&crate::time::today_utc(), folder, scratch, model, agent, &kits, self::role(role).text, false, crate::agent::notes_limit(), Extras::default())
 }
 
 /// `system_prompt` dated `day`, with `kits` loaded (LOAD; a local model's
 /// GOAL with a goal): a kit's block (`{{#window}}`, `{{#agents}}`,
 /// `{{#goal}}`) only once it is. A conversation keeps the date and kits its
 /// cache was written with (`prefix::Pin`), and the notes' limit it names.
+///
+/// On Windows (`tools::LEAN`), prompts are rendered verbatim: only the
+/// `{{variables}}` and `{{#blocks}}` written in the prompt are expanded, and
+/// nothing is appended behind the user's back.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn system_prompt_on(
     day: &str,
@@ -177,10 +227,47 @@ pub(crate) fn system_prompt_on(
     role_text: &str,
     custom: bool,
     notes_limit: u64,
+    extras: Extras<'_>,
 ) -> String {
     let has = |k: &str| kits.iter().any(|x| x == k);
     let local = crate::local::basic(model);
     let swarm = has("SWARM");
+    if crate::tools::LEAN {
+        // Built-in Windows roles already include harness instructions verbatim;
+        // expand {{tools}} only for non-custom plugin roles that still use it.
+        let text = if !custom && strip_comments(role_text).contains("{{tools}}") {
+            with_tools(role_text, TOOLS, false).unwrap()
+        } else {
+            strip_comments(role_text)
+        };
+        let text = keep_blocks(
+            &text,
+            &[
+                ("full", !local),
+                ("local", local),
+                ("goal", !local || has("GOAL")),
+                ("window", has("WINDOW")),
+                ("monitor", false),
+                ("agents", has("AGENT")),
+                ("swarm", swarm),
+                ("member", swarm),
+                ("solo", !swarm),
+            ],
+        );
+        let filled = fill_prompt(&text, folder, scratch, day, &crate::api::model_name(model), agent);
+        let window = if !local && has("WINDOW") { kit_prompt("WINDOW", agent) } else { String::new() };
+        let agents = if !local && agent.is_none() && has("AGENT") { kit_prompt("AGENT", agent) } else { String::new() };
+        let swarm_text = if swarm { kit_prompt("SWARM", agent) } else { String::new() };
+        let mcp = if local { String::new() } else { crate::mcp::prompt_section(kits) };
+        let out = filled
+            .replace("{{window}}", window.trim())
+            .replace("{{agents}}", agents.trim())
+            .replace("{{swarm}}", swarm_text.trim())
+            .replace("{{mcp}}", mcp.trim())
+            .replace("{{mode}}", extras.mode.trim())
+            .replace("{{memory}}", extras.memory.trim());
+        return collapse_blanks(&out);
+    }
     let text = with_tools(role_text, TOOLS, !custom).unwrap_or_else(|| {
         // A custom preset owns the base prompt. Only guidance for loaded kits
         // still joins the prefix, as it does for loaded MCP servers below.
@@ -199,6 +286,14 @@ pub(crate) fn system_prompt_on(
     // Loaded MCP servers' instructions, as Claude Code adds them.
     let mcp = if local { String::new() } else { crate::mcp::prompt_section(kits) };
     if mcp.is_empty() { out } else { format!("{}\n\n{mcp}", out.trim_end()) }
+}
+
+fn collapse_blanks(text: &str) -> String {
+    let mut out = text.replace("\r\n", "\n");
+    while out.contains("\n\n\n") {
+        out = out.replace("\n\n\n", "\n\n");
+    }
+    out.trim().to_string()
 }
 
 /// A kit's block of the prompt (`{{#window}}` for WINDOW, `{{#agents}}`
@@ -415,7 +510,7 @@ mod tests {
     /// it until then.
     #[test]
     fn kits_add_their_blocks() {
-        let p = |kits: &[&str]| system_prompt_on("2026-11-06", Path::new("F"), Path::new("S"), "claude-opus-5-5", None, &kits.iter().map(|k| k.to_string()).collect::<Vec<_>>(), role("normal").text, false, 2_000);
+        let p = |kits: &[&str]| system_prompt_on("2026-11-06", Path::new("F"), Path::new("S"), "claude-opus-5-5", None, &kits.iter().map(|k| k.to_string()).collect::<Vec<_>>(), role("normal").text, false, 2_000, Extras::default());
         let (none, all) = (p(&[]), p(&["WINDOW", "AGENT"]));
         assert!(!none.contains("GUI app") && !none.contains("Subagents (AGENT) suit") && none.contains("Goals: the user"));
         assert!(all.contains("GUI app") && all.contains("Subagents (AGENT) suit"));
@@ -427,15 +522,35 @@ mod tests {
 
     #[test]
     fn custom_preset_replaces_the_base_prompt() {
-        let render = |text: &str, kits: &[String]| system_prompt_on("2026-11-06", Path::new("F"), Path::new("S"), "claude-opus-5-5", None, kits, text, true, 2_000);
-        let own = "<!-- {{tools}} is optional -->\nWorking folder: {{folder}}\n{{#main}}My instructions.{{/main}}";
-        assert_eq!(render(own, &[]), "Working folder: F\nMy instructions.");
-        let explicit = render("Before.\n\n{{tools}}\n\nAfter.", &[]);
-        assert!(explicit.starts_with("Before.\n\nOak is the harness") && explicit.ends_with("After."));
-        assert_eq!(explicit.matches("Working folder: F").count(), 1);
-        let loaded = render(own, &["AGENT".into(), "SWARM".into()]);
-        assert!(loaded.contains("Subagents (AGENT) suit") && loaded.contains("# You are the swarm coordinator"));
-        assert!(!loaded.contains("Oak is the harness") && !loaded.contains("{{"));
+        let render = |text: &str, kits: &[String], extras: Extras<'_>| {
+            system_prompt_on("2026-11-06", Path::new("F"), Path::new("S"), "claude-opus-5-5", None, kits, text, true, 2_000, extras)
+        };
+        let own = "<!-- comment -->\nWorking folder: {{folder}}\n{{#main}}My instructions.{{/main}}";
+        assert_eq!(render(own, &[], Extras::default()), "Working folder: F\nMy instructions.");
+        if crate::tools::LEAN {
+            // Verbatim on Windows: nothing is appended unless its variable is written.
+            let kits = vec!["AGENT".into(), "WINDOW".into(), "SWARM".into()];
+            let extras = Extras { mode: "MODE_INFO", memory: "# Session memory\nGoal: ship" };
+            assert_eq!(render(own, &kits, extras), "Working folder: F\nMy instructions.");
+            // {{tools}} is not a variable on Windows.
+            assert_eq!(render("Before {{tools}} After", &[], Extras::default()), "Before {{tools}} After");
+            // Explicit kit, mode and memory variables expand where written.
+            let full = render(
+                "Base\n\n{{window}}\n\n{{agents}}\n\n{{swarm}}\n\n{{mode}}\n\n{{memory}}",
+                &kits,
+                Extras { mode: "MODE_INFO", memory: "# Session memory\nGoal: ship" },
+            );
+            assert!(full.contains("GUI app") && full.contains("Subagents (AGENT) suit") && full.contains("# You are the swarm coordinator"));
+            assert!(full.contains("MODE_INFO") && full.contains("# Session memory\nGoal: ship"));
+            assert!(!full.contains("Oak is the harness") && !full.contains("{{"));
+        } else {
+            let explicit = render("Before.\n\n{{tools}}\n\nAfter.", &[], Extras::default());
+            assert!(explicit.starts_with("Before.\n\nOak is the harness") && explicit.ends_with("After."));
+            assert_eq!(explicit.matches("Working folder: F").count(), 1);
+            let loaded = render(own, &["AGENT".into(), "SWARM".into()], Extras::default());
+            assert!(loaded.contains("Subagents (AGENT) suit") && loaded.contains("# You are the swarm coordinator"));
+            assert!(!loaded.contains("Oak is the harness") && !loaded.contains("{{"));
+        }
     }
 
     /// A role without `{{tools}}` gets them after its text.

@@ -4540,7 +4540,7 @@ fn lean_execute_and_task_lifecycle() {
     let paused = w
         .tool(
             "EXECUTE",
-            &json!({"command": "echo step1; sleep 2; echo step2", "summary": "slow", "timeout": 1}),
+            &json!({"command": "echo step1; sleep 1.4; echo step2", "summary": "slow", "timeout": 1}),
         )
         .0
         .unwrap();
@@ -4573,4 +4573,48 @@ fn lean_execute_and_task_lifecycle() {
     assert!(stopped.contains("Task 2 stopped") && stopped.contains("removed"), "{stopped}");
     let listed = w.tool("TASK_LIST", &json!({})).0.unwrap();
     assert!(!listed.contains("noisy"), "{listed}");
+}
+
+/// On Windows, a custom prompt is sent verbatim with only its written variables
+/// expanded: active goals, loaded kits and Allowed-tools notices are never
+/// silently appended unless their variables are present.
+#[cfg(windows)]
+#[test]
+fn windows_custom_prompt_is_verbatim_without_hidden_appends() {
+    let mut policy = tools::Policy::default();
+    policy.set("CD", false);
+    let conv = |text: &str| {
+        let mut c = Conversation {
+            model: "claude-opus-5-5".into(),
+            role: "custom:verbatim".into(),
+            custom_prompt: Some(prompt::CustomPrompt {
+                id: "custom:verbatim".into(),
+                name: "Minimal".into(),
+                text: text.into(),
+            }),
+            goal: "ship v1".into(),
+            tool_policy: policy.clone(),
+            messages: vec![json!({"role": "user", "content": [oak::text("go")]})].into(),
+            ..Default::default()
+        };
+        c.prefix.kits.push("AGENT".into());
+        c
+    };
+    let (w, _s) = idle_worker("verbatim-plain", conv("Just code in {{folder}}."));
+    let (r, ..) = w.request_body();
+    let expected = format!("Just code in {}.", w.conv.lock().unwrap().folder.display());
+    assert_eq!(r.system, expected);
+
+    let (w2, _s2) = idle_worker(
+        "verbatim-explicit",
+        conv("Base\n\n{{agents}}\n\n{{mode}}\n\n{{memory}}"),
+    );
+    let (r2, ..) = w2.request_body();
+    assert!(
+        r2.system.starts_with("Base\n\nSubagents (AGENT) suit")
+            && r2.system.contains("Allowed tools")
+            && r2.system.contains("ship v1"),
+        "{}",
+        r2.system
+    );
 }

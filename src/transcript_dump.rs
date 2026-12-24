@@ -389,7 +389,11 @@ fn stored(c: &Conversation, path: &Path, o: &Opts) -> String {
 /// What the latest request sent, as the agent builds it from this state.
 fn sent(c: &Conversation, o: &Opts) -> String {
     let pin = c.prefix.pin.as_ref();
-    let system = pin.map_or(String::new(), |p| p.system.clone()) + c.memory.as_ref().map_or("", |m| m.text.as_str());
+    let system = if crate::tools::LEAN {
+        pin.map_or(String::new(), |p| p.system.clone())
+    } else {
+        pin.map_or(String::new(), |p| p.system.clone()) + c.memory.as_ref().map_or("", |m| m.text.as_str())
+    };
     let tools = pin.map_or(vec![], |p| p.tools.clone());
     let messages = crate::oak::clean(crate::agent::sent_messages(c));
     let total = messages.len();
