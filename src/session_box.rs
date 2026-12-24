@@ -434,7 +434,8 @@ impl App {
             Some(Ok(list)) => list.clone(),
             _ => vec![],
         };
-        if let Some(s) = self.sessions.get(&key)
+        if !tools::LEAN
+            && let Some(s) = self.sessions.get(&key)
             && rewrites::notes_on()
         {
             // Rewrite notes (Unslop): new and changed notes go to be rewritten.
@@ -803,13 +804,15 @@ pub(crate) fn side_boxes(
     info: &SessionInfo,
     tasks: &tasks::Tasks,
 ) {
-    let notes_open = side_open(ui, "notes") && !info.notes.is_empty();
+    let show_notes = !tools::LEAN && info.provider != api::Provider::Local;
+    let notes_open = show_notes && side_open(ui, "notes") && !info.notes.is_empty();
     let summary = tasks.summary();
     let tasks_open = side_open(ui, "tasks") && summary.total > 0;
-    let left = bottom - ui.min_rect().bottom() - 2.0 * (SIDE_HEAD + 8.0 + 16.0);
+    let boxes = if show_notes { 2.0 } else { 1.0 };
+    let left = bottom - ui.min_rect().bottom() - boxes * (SIDE_HEAD + 8.0 + 16.0);
     let list_h = (left / (notes_open as u8 + tasks_open as u8).max(1) as f32).max(80.0);
-    // A local model has no notes (`tools::LOCAL_TOOLS`).
-    if info.provider != api::Provider::Local {
+    // A local model has no notes (`tools::LOCAL_TOOLS`), and Windows disables NOTE.
+    if show_notes {
         notes_box(ui, t, w, info, list_h);
     }
     tasks_box(ui, t, w, key, tasks, summary, list_h);

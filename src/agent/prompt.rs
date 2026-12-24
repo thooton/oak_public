@@ -386,13 +386,18 @@ mod tests {
         assert!(p.starts_with("You are a super agent") && p.contains("Load the AGENT kit"));
         let p = system_prompt(Path::new("F"), Path::new("S"), "claude-opus-5-5", Some("agent 1 (x)"), false, SUPER_ROLE);
         assert!(p.starts_with("You are Oak, a coding agent") && !p.contains("You are a super agent"));
+        let shell_line = if crate::tools::LEAN {
+            "Every EXECUTE command starts in a fresh shell"
+        } else {
+            "Every EXECUTE and TASK command starts in a fresh shell"
+        };
         let p = system_prompt(Path::new("F"), Path::new("S"), "claude-opus-5-5", None, false, "coordinator");
-        assert!(p.starts_with("You coordinate.") && p.contains("Every EXECUTE and TASK command starts in a fresh shell") && !p.contains("{{"));
+        assert!(p.starts_with("You coordinate.") && p.contains(shell_line) && !p.contains("{{"));
         for r in ROLES.iter() {
             for agent in [None, Some("agent 1 (x)")] {
                 for model in ["claude-opus-5-5", "local/qwen"] {
                     let p = system_prompt(Path::new("F"), Path::new("S"), model, agent, false, r.id);
-                    assert!(p.contains("Every EXECUTE and TASK command starts in a fresh shell"), "{}", r.id);
+                    assert!(p.contains(shell_line), "{}", r.id);
                     assert!(p.contains("Working folder: F"), "{}", r.id);
                     assert!(p.contains("never condescend or overexplain"), "{}", r.id);
                     assert!(p.contains("Never use bullets, middle dots, or em dashes as separators"), "{}", r.id);

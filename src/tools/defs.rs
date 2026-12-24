@@ -94,7 +94,7 @@ pub fn definitions_with_policy(agent: bool, spawner: bool, local: bool, kits: &[
             "LOAD" | "UNLOAD" => !loadable.is_empty() || !servers.is_empty(),
             // A swarm's member talks on the board only: no AGENT.
             _ if agent && has("SWARM") && name.starts_with("AGENT_") => false,
-            _ => kit_of(name, agent).is_none_or(has),
+            _ => local || kit_of(name, agent).is_none_or(has),
         }
     });
     if let Some(load) = all.iter_mut().find(|d| d["name"] == "LOAD") {
@@ -122,11 +122,22 @@ pub fn chat_definitions_for(policy: &Policy) -> Vec<Value> {
 }
 
 /// The kits a session can load: a subagent has AGENT always (to reach the
-/// main session) and no browser (WINDOW and MONITOR it has). BROWSER and WINDOW are protocols too
+/// main session) and no browser. BROWSER and WINDOW are protocols too
 /// (`crate::mcp`, this repository's `protocols/`): there only while
 /// switched on.
 pub fn kits_for(agent: bool) -> Vec<&'static str> {
-    KITS.iter().map(|(k, _)| *k).filter(|k| !agent || *k == "WINDOW" || *k == "MONITOR").filter(|k| !NATIVE.contains(k) || crate::mcp::enabled(&k.to_lowercase())).filter(|k| *k != "ADVISOR" || crate::agent::advisor::installed()).collect()
+    KITS.iter()
+        .map(|(k, _)| *k)
+        .filter(|k| {
+            if LEAN {
+                !agent || matches!(*k, "WEB" | "HEARTBEAT" | "ACCOUNTS" | "WINDOW")
+            } else {
+                !agent || *k == "WINDOW" || *k == "MONITOR"
+            }
+        })
+        .filter(|k| !NATIVE.contains(k) || crate::mcp::enabled(&k.to_lowercase()))
+        .filter(|k| *k != "ADVISOR" || crate::agent::advisor::installed())
+        .collect()
 }
 
 pub(crate) fn available_kits(agent: bool, policy: &Policy) -> Vec<&'static str> {
@@ -135,6 +146,20 @@ pub(crate) fn available_kits(agent: bool, policy: &Policy) -> Vec<&'static str> 
 
 /// The kits: what each is, as LOAD's description says (BROWSER's and
 /// WINDOW's from their protocol files).
+#[cfg(windows)]
+const KITS: &[(&str, &str)] = &[
+    ("WEB", "search the web (pages and images), fetch readable web pages, and screenshot URLs"),
+    ("HEARTBEAT", "reminders sent to you while idle (e.g. to check on a long job)"),
+    ("PROGRESS", "live progress meters shown to the user under the goal (only when the user asks for them)"),
+    ("ACCOUNTS", "check OpenRouter credit balance and spend"),
+    ("AGENT", "subagents (only when the user asks for them)"),
+    ("ADVISOR", "a persistent second-opinion agent (only when the user asks for Advisor)"),
+    ("BROWSER", ""),
+    ("WINDOW", ""),
+    ("SWARM", "coordinating a swarm of agents on a shared board (only once the user starts one with /swarm)"),
+];
+
+#[cfg(not(windows))]
 const KITS: &[(&str, &str)] = &[("AGENT", "subagents (only when the user asks for them)"), ("ADVISOR", "a persistent second-opinion agent (only when the user asks for Advisor)"), ("BROWSER", ""), ("WINDOW", ""), ("MONITOR", "watching a command's or task's output: each new line, or each matching a filter, comes to you as a notification as it appears, with no waiting or polling"), ("SWARM", "coordinating a swarm of agents on a shared board (only once the user starts one with /swarm)")];
 
 /// Oak's kits that are protocols as well.
@@ -147,6 +172,20 @@ pub fn kit_of(tool: &str, agent: bool) -> Option<&'static str> {
     if tool == crate::agent::advisor::SEND_TOOL {
         return Some(crate::agent::advisor::KIT);
     }
+    if LEAN {
+        if matches!(tool, "SEARCH" | "FETCH" | "SCREENSHOT") {
+            return Some("WEB");
+        }
+        if tool.starts_with("HEARTBEAT_") {
+            return Some("HEARTBEAT");
+        }
+        if tool.starts_with("PROGRESS_") {
+            return Some("PROGRESS");
+        }
+        if tool == "ACCOUNTS" {
+            return Some("ACCOUNTS");
+        }
+    }
     if tool.starts_with("SWARM_") {
         return Some("SWARM");
     }
@@ -156,7 +195,7 @@ pub fn kit_of(tool: &str, agent: bool) -> Option<&'static str> {
     if tool.starts_with("WINDOW_") {
         return Some("WINDOW");
     }
-    if tool.starts_with("MONITOR_") {
+    if !LEAN && tool.starts_with("MONITOR_") {
         return Some("MONITOR");
     }
     (!agent && tool.starts_with("AGENT_")).then_some("AGENT")
@@ -211,7 +250,9 @@ pub fn kit_help_for(kit: &str, agent: bool, policy: &Policy) -> String {
 /// What each family is, before its actions.
 fn family_intro(family: &str, agent: bool) -> String {
     match family {
+        "TASK" if LEAN => format!("Background commands ({}, working folder). Start background jobs with EXECUTE (`background: true`), or resume a timed-out EXECUTE with `continue`.", SHELL.1),
         "TASK" => format!("Background commands ({}, working folder).", SHELL.1),
+        "WEB" => "Web tools.".into(),
         "NOTE" => "Your notes, which stay in your system prompt.".into(),
         "HEARTBEAT" => "Reminders while you are idle.".into(),
         "PROGRESS" => "Only when the user asks for one.".into(),
@@ -360,19 +401,31 @@ fn definitions_with(agent: bool) -> Value {
         tool("EDIT", "Replace an exact string in a file. old_string must appear exactly once unless replace_all is true. Read the file first.",
             json!({"path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"},
                    "replace_all": {"type": "boolean"}}), &["path", "old_string", "new_string"]),
-        tool("EXECUTE", &format!("Run a command in {} in the working folder and wait up to `timeout` seconds ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}). If it is still running then, or the user sends a message, it keeps running as a background task and you get its task ID.", SHELL.0),
-            json!({"command": {"type": "string"},
-                   "summary": {"type": "string", "description": SUMMARY},
-                   "timeout": {"type": "integer", "description": "Seconds to wait; pick one that fits the command"}}), &["command", "summary", "timeout"]),
+        if LEAN {
+            tool("EXECUTE", &format!("Run a command in {} in the working folder. Waits up to `timeout` seconds of inactivity ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}, default {EXECUTE_TIMEOUT_DEFAULT}) and checks in at twice `timeout` elapsed, then lets you continue waiting, stop it, or leave it in the background. Set `background: true` for servers, watchers and long-running jobs: returns its task ID and log path immediately and notifies you with its output when it finishes.", SHELL.0),
+                json!({"command": {"type": "string"},
+                       "summary": {"type": "string", "description": SUMMARY},
+                       "timeout": {"type": "integer", "description": format!("Optional inactivity timeout in seconds ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}, default {EXECUTE_TIMEOUT_DEFAULT}); hard check-in at 2x timeout")},
+                       "background": {"type": "boolean", "description": "Start in the background immediately (returns task ID and log path; notifies you with output on exit)"}}), &["command", "summary"])
+        } else {
+            tool("EXECUTE", &format!("Run a command in {} in the working folder and wait up to `timeout` seconds ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}). If it is still running then, or the user sends a message, it keeps running as a background task and you get its task ID.", SHELL.0),
+                json!({"command": {"type": "string"},
+                       "summary": {"type": "string", "description": SUMMARY},
+                       "timeout": {"type": "integer", "description": "Seconds to wait; pick one that fits the command"}}), &["command", "summary", "timeout"])
+        },
         tool("CD", "Switch your working folder to `path`, an existing folder, for the rest of the session: relative paths, EXECUTE and new tasks use it from then on (running tasks keep theirs; your scratchpad stays where it is). Runs on its own, after the calls before it in the reply and before those after it. Returns the folder's project instructions (CLAUDE.md, AGENTS.md) if it has any.",
             json!({"path": {"type": "string", "description": "The folder: absolute, ~ for the home folder, or relative to the current working folder"}}), &["path"]),
+        tool("TASK_LIST", if LEAN { "the tasks: ID, running time, status, log path, start of the command" } else { "the tasks: ID, running time, status, start of the command" }, json!({}), &[]),
+        tool("TASK_STOP", "stop task `id` (SIGINT, then SIGKILL after 2 seconds) and remove it",
+            json!({"id": {"type": "integer"}}), &["id"]),
+        tool("TASK_CONTINUE", "keep waiting for task `id` to finish using its original inactivity timeout and 2x wall-clock check-in (cannot change timeout); the user can interrupt the wait",
+            json!({"id": {"type": "integer"}}), &["id"]),
         tool("TASK_NEW", "start `command` (for servers, watchers and other long-running commands); returns its task ID, and you are notified when it finishes",
             json!({"command": {"type": "string"}, "summary": {"type": "string", "description": SUMMARY}}), &["command", "summary"]),
         tool("TASK_GET_NEW_OUTPUT", "the lines task `id` printed since the last call, and whether it is still running",
             json!({"id": {"type": "integer"}}), &["id"]),
         tool("TASK_WAIT", "wait for task `id` to finish, up to `timeout` seconds; the user can interrupt the wait",
             json!({"id": {"type": "integer"}, "timeout": {"type": "integer", "description": format!("Seconds to wait (1 to {TASK_WAIT_MAX})")}}), &["id", "timeout"]),
-        tool("TASK_LIST", "the tasks: ID, running time, status, start of the command", json!({}), &[]),
         tool("TASK_DELETE", "stop task `id` (SIGINT, then SIGKILL after 2 seconds) and remove it",
             json!({"id": {"type": "integer"}}), &["id"]),
         search_tool(true),
@@ -455,10 +508,21 @@ fn definitions_with(agent: bool) -> Value {
     ]);
     let list = all.as_array_mut().expect("a list");
     list.extend(swarm_definitions().as_array().cloned().unwrap_or_default());
-    list.extend(monitor_definitions().as_array().cloned().unwrap_or_default());
+    if !LEAN {
+        list.extend(monitor_definitions().as_array().cloned().unwrap_or_default());
+    }
     // WINDOW's (Windows only: elsewhere WINDOW is instructions).
     if cfg!(windows) {
         list.extend(window_definitions().as_array().cloned().unwrap_or_default());
+    }
+    if LEAN {
+        list.retain(|d| {
+            let n = d["name"].as_str().unwrap_or("");
+            !n.starts_with("NOTE_")
+                && !matches!(n, "TASK_NEW" | "TASK_GET_NEW_OUTPUT" | "TASK_WAIT" | "TASK_DELETE")
+        });
+    } else {
+        list.retain(|d| !matches!(d["name"].as_str(), Some("TASK_STOP" | "TASK_CONTINUE")));
     }
     all
 }

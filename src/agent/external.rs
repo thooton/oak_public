@@ -64,6 +64,8 @@ fn file_and_shell(name: &str) -> bool {
             | "TASK_WAIT"
             | "TASK_LIST"
             | "TASK_DELETE"
+            | "TASK_STOP"
+            | "TASK_CONTINUE"
     )
 }
 

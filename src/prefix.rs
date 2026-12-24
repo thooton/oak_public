@@ -417,8 +417,8 @@ impl State {
             match (&p.tool_policy, &s.now.tool_policy) {
                 (Some(old), Some(now)) => old != now,
                 (None, Some(now)) => !now.is_empty() || p.tools.iter().any(|t| {
-                    // Restore TASK wait to catalogs pinned before it was brought back.
-                    t["name"] == "REPL" || (t["name"] == "TASK" && !t["input_schema"]["properties"]["action"]["enum"]
+                    // Restore TASK wait (Linux) / refresh legacy TASK pins.
+                    t["name"] == "REPL" || (!crate::tools::LEAN && t["name"] == "TASK" && !t["input_schema"]["properties"]["action"]["enum"]
                         .as_array().is_some_and(|a| a.contains(&json!("wait"))))
                 }),
                 (_, None) => false,

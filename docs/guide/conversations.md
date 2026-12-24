@@ -56,7 +56,7 @@ oak-worker run `
 
 ### Chat
 
-A chat is a conversation without a project. It has no working folder, role, goal or scratchpad. Its system prompt is `prompts/chat.md` whole, and its only tools are SEARCH, FETCH, ASK and NOTE. Every other tool, including file tools, EXECUTE, tasks, DISPLAY, SCREENSHOT, CD, goals, heartbeats, progress, LOAD, UNLOAD and kits such as subagents and the browser, is refused at run time, whatever the model calls. Goal commands are dropped. Chat does not accept Freebuff or plugin-provided models, and its tab has a speech-bubble icon. A side chat of a chat is also a chat. Home says `Chat` for it instead of a folder.
+A chat is a conversation without a project. It has no working folder, role, goal or scratchpad. Its system prompt is `prompts/chat.md` whole; on Windows its only tools are WEB (`search`, `fetch`) and ASK, and on Linux its only tools are SEARCH, FETCH, ASK and NOTE. Every other tool, including file tools, EXECUTE, tasks, DISPLAY, SCREENSHOT, CD, goals, heartbeats, progress, LOAD, UNLOAD and kits such as subagents and the browser, is refused at run time, whatever the model calls. Goal commands are dropped. Chat does not accept Freebuff or plugin-provided models, and its tab has a speech-bubble icon. A side chat of a chat is also a chat. Home says `Chat` for it instead of a folder.
 
 ### Super agent
 
@@ -167,7 +167,7 @@ While a goal is active (set, not paused, not finished), ASK returns at once and 
 
 ## Notes
 
-Notes are short pieces of memory the model keeps with NOTE for the rest of the session. They are sent with every request, so they outlive summaries. The `Notes` box under the session box shows the note count and their total size in tokens; opening it lists each note with its id. The size turns red once the model is told to tidy notes up (past 85% of the limit) or the notes are over their limit; hovering gives the size and limit.
+Notes are a Linux-only feature (disabled on Windows, where smart-context summaries carry durable session state instead). On Linux, notes are short pieces of memory the model keeps with NOTE for the rest of the session. They are sent with every request, so they outlive summaries. The `Notes` box under the session box shows the note count and their total size in tokens; opening it lists each note with its id. The size turns red once the model is told to tidy notes up (past 85% of the limit) or the notes are over their limit; hovering gives the size and limit.
 
 Settings → `Notes limit` caps all notes together, 2,000 tokens by default with choices of 1,000, 2,000, 4,000, 8,000 and 16,000. At the limit, NOTE refuses a new note or an update that makes a note longer; notes already over a lowered limit are kept but must be shortened or deleted first. A change mid-session reaches the model as a message. `Notes reminder` is on by default and reminds the model to prune notes past 85% of the limit or once they are over it; with it off, the model is never told to shrink notes unprompted, though the limit refusals still apply.
 

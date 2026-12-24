@@ -79,8 +79,8 @@ Settings opens from the gear in a conversation's bottom left corner or in Home's
 | **Connections** | Provider status; manage connections on Home. |
 | **Model requests** | Linux only: **Default route** (default), **Outside Mullvad** or a network interface. See [Model requests and VPNs](providers-and-accounts.md#model-requests-and-vpns). |
 | **Account rotation** | On (default): use the account with the most remaining usage at a limit; off: wait for a reset. |
-| **Notes limit** | **1,000**, **2,000** (default), **4,000**, **8,000** or **16,000** tokens; NOTE must shorten notes before growing past it. |
-| **Notes reminder** | On (default): remind the model to prune notes past 85% of the limit. |
+| **Notes limit** | (Linux only) **1,000**, **2,000** (default), **4,000**, **8,000** or **16,000** tokens; NOTE must shorten notes before growing past it. |
+| **Notes reminder** | (Linux only) On (default): remind the model to prune notes past 85% of the limit. |
 | **Scratchpads** | Total scratchpad size, clearing progress (percentage, bytes and files, current pad) while idle pads are being cleared, and **Clear when idle for**: **Never** (default), **1 hour**, **12 hours**, **1 day**, **7 days** or **1 month**. |
 | **Image zoom** | **Scroll** (default) or **Click**. |
 | **Touchpad scroll** | Linux only: 1× to 8× slider, default 3×. |
@@ -105,7 +105,7 @@ The session box sits at the top left and is hidden when the window is too narrow
 - **Fallback**: `none` or the fallback names, opening the **Fallbacks** dialog: an ordered list with move up, down and remove, **Add…**, and **Done**; changes save as made.
 - Any goal, progress meters, subagents, heartbeats, parent or swarm rows that apply, and an **Advisor Nudges** switch once the Advisor kit is loaded. Subagent rows open the subagent; a coordinator's swarm row shows how many members work, and a member's row opens its coordinator; **Stop heartbeat** stops a heartbeat; the goal row opens the editor with **Clear** and **Endless**. Switching model asks **Switch to <name>?** with **Switch** and **Cancel**.
 
-Below the session box, **Notes** shows the note count, size and limit and lists the notes; **Tasks** shows the task count, running count and tasks, with a click showing a task's command and output. See [conversations.md](conversations.md) and [agent-and-tools.md](agent-and-tools.md).
+Below the session box, **Notes** (Linux only) shows the note count, size and limit and lists the notes; **Tasks** shows the task count, running count and tasks, with a click showing a task's command and output. See [conversations.md](conversations.md) and [agent-and-tools.md](agent-and-tools.md).
 
 ### Message box and composer row
 

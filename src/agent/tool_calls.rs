@@ -63,13 +63,36 @@ impl Worker {
                 return; // deleted: the model already knows
             }
             let cmd: String = p.command.head(60);
-            let note = format!(
-                "{NOTE_TAG}Task {id} (`{}`) {} after running {} in all. It has {} unread output lines; read them with TASK action=output.</task-notification>",
-                cmd.replace('\n', " "),
-                p.status(),
-                tasks::fmt_took(p.elapsed()),
-                p.unread()
-            );
+            let note = if tools::LEAN {
+                const EXIT_NOTE_MAX: usize = 16_000;
+                let (tail, skipped) = p.peek_unread_tail(EXIT_NOTE_MAX);
+                let head = format!(
+                    "Task {id} (`{}`) {} after running {} in all. Log: {}",
+                    cmd.replace('\n', " "),
+                    p.status(),
+                    tasks::fmt_took(p.elapsed()),
+                    p.log_path().display()
+                );
+                let body = if tail.is_empty() {
+                    "(no output)".to_string()
+                } else if skipped > 0 {
+                    format!(
+                        "(... {skipped} earlier lines omitted; use READ on the log path for full output)\n{}",
+                        tail.trim_end()
+                    )
+                } else {
+                    tail.trim_end().to_string()
+                };
+                format!("{NOTE_TAG}{head}\n{body}</task-notification>")
+            } else {
+                format!(
+                    "{NOTE_TAG}Task {id} (`{}`) {} after running {} in all. It has {} unread output lines; read them with TASK action=output.</task-notification>",
+                    cmd.replace('\n', " "),
+                    p.status(),
+                    tasks::fmt_took(p.elapsed()),
+                    p.unread()
+                )
+            };
             let mut l = live.lock().unwrap();
             let current = !external || lease.as_ref().and_then(Weak::upgrade).is_some_and(|lease| {
                 l.external.as_ref().is_some_and(|r| Arc::ptr_eq(r, &lease)) && !lease.cancelled()
@@ -410,8 +433,14 @@ impl Worker {
     /// no call reaches the user's files or runs anything on the machine.
     fn chat_refuses(&self, name: &str) -> Option<String> {
         let chat = self.conv.lock().unwrap().chat;
-        (chat && !tools::chat_allows(name) && name != "NOTE").then(|| {
-            format!("{} isn't available in a chat: it has only web search, fetch, ASK and notes, no files, commands or other agents.", tools::call_name(name))
+        let family_ok = if tools::LEAN { name == "WEB" } else { name == "NOTE" };
+        (chat && !tools::chat_allows(name) && !family_ok).then(|| {
+            let what = if tools::LEAN {
+                "web search, fetch and ASK"
+            } else {
+                "web search, fetch, ASK and notes"
+            };
+            format!("{} isn't available in a chat: it has only {what}, no files, commands or other agents.", tools::call_name(name))
         })
     }
 
@@ -463,7 +492,7 @@ impl Worker {
             } else if name == "WINDOW_ACT" {
                 #[cfg(windows)]
                 crate::window_tool::cancel(call["id"].as_str().unwrap_or(""));
-            } else if name == "TASK_WAIT" {
+            } else if name == "TASK_WAIT" || name == "TASK_CONTINUE" {
                 self.end_wait(call["id"].as_str().unwrap_or(""));
             }
             return (result_block(call, json!(e), true), false);
@@ -480,7 +509,11 @@ impl Worker {
             return self.load(call, input, stop);
         } else if name == "UNLOAD" {
             return self.unload(call, input);
-        } else if let Some(e) = self.unloaded(name) {
+        } else if let Some(e) = (!(call["input"].get(crate::freebuff_tools::KEY).is_some()
+            && crate::freebuff_tools::shows_origin(&call["input"])))
+            .then(|| self.unloaded(name))
+            .flatten()
+        {
             (e, true, false)
         } else if name.starts_with("mcp__") || crate::mcp::split(name).is_some() {
             return self.mcp_call(call, name, input);
@@ -540,7 +573,7 @@ impl Worker {
         // A command's output too long to send goes to the scratchpad, with a
         // preview: running it again might not give it back. (Other tools'
         // output can be asked for again, or comes in pages.)
-        let out = if name == "EXECUTE" && tools::too_large(&out) {
+        let out = if matches!(name, "EXECUTE" | "TASK_CONTINUE") && tools::too_large(&out) {
             let dir = scratchpad(&mut self.conv.lock().unwrap());
             tools::persist(&out, &dir)
         } else {
@@ -579,6 +612,9 @@ impl Worker {
             });
         }
         let c = self.conv.lock().unwrap();
+        if c.chat || crate::local::basic(&c.model) {
+            return None;
+        }
         let agent = c.parent.is_some();
         let kit = tools::kit_of(name, agent).filter(|k| tools::kits_for(agent).contains(k))?;
         (!c.prefix.kits.iter().any(|k| k == kit) && !(c.skydive && kit == "WINDOW")).then(|| {
@@ -1170,7 +1206,11 @@ impl Worker {
             "READ" => tools::read(&folder, input),
             "WRITE" => tools::write(&folder, input),
             "EDIT" => tools::edit(&folder, input),
-            "TASK_LIST" => Ok(format!("id\ttime\tstatus\tcommand\n{}", self.tasks.list())),
+            "TASK_LIST" => Ok(if tools::LEAN {
+                format!("id\ttime\tstatus\tlog\tcommand\n{}", self.tasks.list())
+            } else {
+                format!("id\ttime\tstatus\tcommand\n{}", self.tasks.list())
+            }),
             "TASK_NEW" => crate::guard::check(input["command"].as_str().unwrap(), &folder)
                 .and_then(|_| tasks::spawn(input["command"].as_str().unwrap(), &folder))
                 .map(|p| {
@@ -1181,7 +1221,8 @@ impl Worker {
                 }),
             "TASK_GET_NEW_OUTPUT" => self.task(id).map(|p| self.task_output(id, &p, "", "")),
             "TASK_WAIT" => return self.task_wait(call_id, id, input),
-            "TASK_DELETE" => match self.tasks.remove(id) {
+            "TASK_CONTINUE" => return self.task_continue(call_id, id),
+            "TASK_DELETE" | "TASK_STOP" => match self.tasks.remove(id) {
                 None => Err(format!("No task {id}.")),
                 Some(p) => {
                     self.mark_reported(id);
@@ -1402,6 +1443,137 @@ impl Worker {
         (Ok(self.task_output(id, &p, &why, &after)), interrupted)
     }
 
+    /// TASK_CONTINUE (Windows / LEAN): resumes waiting on task `id` using its
+    /// original inactivity timeout and 2x wall-clock check-in (cannot change
+    /// timeout). Returns exit status + output when finished, or checks in
+    /// again if it hits inactivity or the 2x wall-clock limit.
+    fn task_continue(&self, call_id: &str, id: u64) -> (Result<String, String>, bool) {
+        let p = match self.task(id) {
+            Ok(p) => p,
+            Err(e) => return (Err(e), false),
+        };
+        let inactivity = p.timeout();
+        let wall = inactivity.saturating_mul(2);
+        let before = self.begin_wait(call_id);
+        let prior = Duration::from_millis(
+            (before.waited_ms + (api::now_ms() - before.since)).max(0) as u64,
+        );
+        let wait_start_ms = api::now_ms();
+        let t = Instant::now();
+        let waited = || prior + t.elapsed();
+        let _streaming = tasks::Streaming::new(call_id, &p);
+        let mut shown_lines = 0;
+        let waiting = Running::new(&self.live, true);
+        let (check_in, why, interrupted) = loop {
+            if p.exit().is_some() {
+                break (None, String::new(), false);
+            }
+            let (ultra, closing) = {
+                let l = self.live.lock().unwrap();
+                (l.ultra, l.closing)
+            };
+            if ultra && !closing {
+                p.wait_exit(Duration::from_secs(1));
+                break (
+                    None,
+                    "; the user stopped everything (ultrapause), which ended the wait".to_string(),
+                    true,
+                );
+            }
+            if self.interrupted() {
+                break (
+                    None,
+                    "; the user sent a message, which ended the wait".to_string(),
+                    true,
+                );
+            }
+            if self.live.lock().unwrap().ready_count() > 0 {
+                break (
+                    None,
+                    format!(
+                        "; the wait ended after {} because the user sent a message",
+                        fmt_duration(waited())
+                    ),
+                    false,
+                );
+            }
+            if !self.conv.lock().unwrap().inbox.is_empty() {
+                break (
+                    None,
+                    format!(
+                        "; the wait ended after {} because a message arrived (it follows)",
+                        fmt_duration(waited())
+                    ),
+                    false,
+                );
+            }
+            let silent = Duration::from_millis(
+                (api::now_ms() - p.last_output_ms().max(wait_start_ms)).max(0) as u64,
+            );
+            if silent >= inactivity {
+                break (Some(MovedWhy::Inactive(inactivity)), String::new(), false);
+            }
+            if waited() >= wall {
+                break (Some(MovedWhy::WallClock(wall)), String::new(), false);
+            }
+            if let Some(n) = tasks::streaming_len(call_id).filter(|&n| n != shown_lines) {
+                shown_lines = n;
+                self.ctx.request_repaint();
+            }
+            self.wait_a_bit(30);
+        };
+        drop(waiting);
+        let after = self.end_wait(call_id).filter(|w| w.closed_ms > 0).map_or(String::new(), |w| {
+            let closed = fmt_duration(Duration::from_millis(w.closed_ms as u64));
+            match p.exit() {
+                None => format!(" (Oak was closed for {closed} during this wait; the task kept running, and the wait carried on when Oak started again, the time Oak was closed not counting toward the timeout.)"),
+                Some(_) if p.status() == tasks::STOPPED_ON_CLOSE => format!(" (Oak was closed for {closed} during this wait.)"),
+                Some(_) => format!(" (Oak was closed for {closed} during this wait, which carried on when Oak started again.)"),
+            }
+        });
+        if let Some(code) = p.exit() {
+            self.mark_reported(id);
+            let (out, _) = p.take_new(usize::MAX);
+            let ran = tasks::fmt_took(p.elapsed());
+            let tail = if p.status().starts_with("exited with code ") {
+                format!("[exit code {code}, ran {ran}]")
+            } else {
+                format!("[{}, ran {ran}]", p.status())
+            };
+            let body = if out.trim().is_empty() {
+                format!("{tail}{after}")
+            } else {
+                format!("{}\n{tail}{after}", out.trim_end())
+            };
+            return (Ok(body), interrupted);
+        }
+        let (out, more) = p.take_new(MAX_OUTPUT);
+        if let Some(reason) = check_in {
+            let msg = format_checkin(
+                &out,
+                more,
+                id,
+                p.elapsed(),
+                p.log_path(),
+                reason,
+                &after,
+            );
+            return (Ok(msg), false);
+        }
+        let more_note = if more {
+            format!(" More output is in {}.", p.log_path().display())
+        } else {
+            String::new()
+        };
+        let msg = format!(
+            "Output so far:\n{}\n\nTask {id} is still running ({} so far{why}; log: {}).{more_note}{after} Call TASK action=continue (id: {id}) to resume waiting, TASK action=stop (id: {id}) to kill it, or leave it in the background.",
+            if out.trim().is_empty() { "(none)" } else { out.trim_end() },
+            tasks::fmt_took(p.elapsed()),
+            p.log_path().display()
+        );
+        (Ok(msg), interrupted)
+    }
+
     /// The record of the TASK wait of call `call` (`Conversation::task_waits`):
     /// the one kept from before Oak closed, or a new one (none for no call).
     fn begin_wait(&self, call: &str) -> store::TaskWait {
@@ -1439,21 +1611,32 @@ impl Worker {
         input: &Value,
         folder: &std::path::Path,
     ) -> (Result<String, String>, bool) {
-        // The model must give the timeout (the schema requires it); a bad
-        // one is refused before the command starts. A long sleep (`sleep 60;
-        // cat log`) is refused too: it ties the session up however soon
-        // what it waits for is ready.
         let command = input["command"].as_str().unwrap();
+        let summary = input["summary"].as_str().unwrap_or("");
+        let background = tools::LEAN && input["background"].as_bool() == Some(true);
         let started = execute_timeout(input).and_then(|timeout| {
-            crate::sleeps::check(command)?;
+            if !background {
+                crate::sleeps::check(command)?;
+            }
             crate::guard::check(command, folder)?;
-            Ok((timeout, tasks::spawn(command, folder)?))
+            let p = tasks::spawn(command, folder)?;
+            p.set_timeout(timeout);
+            Ok((timeout, p))
         });
         let (timeout, p) = match started {
             Ok(started) => started,
             Err(e) => return (Err(e), false),
         };
-        let summary = input["summary"].as_str().unwrap_or("");
+        if background {
+            let id = self.adopt(&p, summary);
+            return (
+                Ok(format!(
+                    "Started background task {id} (log: {}). You will be notified with its output when it finishes.",
+                    p.log_path().display()
+                )),
+                false,
+            );
+        }
         match self.run_command(call_id, &p, timeout, summary) {
             Ran::Exited { out, code } => {
                 // How long it ran, when that is worth knowing.
@@ -1487,7 +1670,26 @@ impl Worker {
                 id,
                 took,
                 interrupted,
+                why,
             } => {
+                if tools::LEAN {
+                    let msg = if interrupted {
+                        let more_note = if more {
+                            format!(" More output is in {}.", p.log_path().display())
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "Output so far:\n{}\n\nThe user sent a message after the command had run for {}, so it was moved to the background as task {id} (log: {}).{more_note} You will be notified with its output when it finishes, or call TASK action=continue (id: {id}) to resume waiting.",
+                            if out.is_empty() { "(none)" } else { out.trim_end() },
+                            tasks::fmt_took(took),
+                            p.log_path().display()
+                        )
+                    } else {
+                        format_checkin(&out, more, id, took, p.log_path(), why, "")
+                    };
+                    return (Ok(msg), interrupted);
+                }
                 let took = tasks::fmt_took(took);
                 let why = if interrupted {
                     format!(
@@ -1519,8 +1721,9 @@ impl Worker {
 
     /// Waits for a command started for call `call_id` (its output shows
     /// under the call's row meanwhile, unless the id is empty) to exit:
-    /// ultrapause kills it; an interrupt or `timeout` moves it to the
-    /// background, as a task (`summary` says what it is).
+    /// ultrapause kills it; an interrupt or timeout adopts it as a task
+    /// (`summary` says what it is). On Windows (`tools::LEAN`), `timeout` is
+    /// the inactivity timeout with a hard wall-clock check-in at `2 * timeout`.
     pub(super) fn run_command(
         &self,
         call_id: &str,
@@ -1531,6 +1734,8 @@ impl Worker {
         let _streaming = tasks::Streaming::new(call_id, p);
         let mut shown_lines = 0;
         let t = Instant::now();
+        let wait_start_ms = api::now_ms();
+        let wall = timeout.saturating_mul(2);
         loop {
             if let Some(code) = p.exit() {
                 let (out, _) = p.take_new(usize::MAX);
@@ -1546,7 +1751,25 @@ impl Worker {
                     took: t.elapsed(),
                 };
             }
-            if interrupted || t.elapsed() > timeout {
+            let moved_why = if interrupted {
+                Some(MovedWhy::Interrupted)
+            } else if tools::LEAN {
+                let silent = Duration::from_millis(
+                    (api::now_ms() - p.last_output_ms().max(wait_start_ms)).max(0) as u64,
+                );
+                if silent >= timeout {
+                    Some(MovedWhy::Inactive(timeout))
+                } else if t.elapsed() >= wall {
+                    Some(MovedWhy::WallClock(wall))
+                } else {
+                    None
+                }
+            } else if t.elapsed() > timeout {
+                Some(MovedWhy::Timeout(timeout))
+            } else {
+                None
+            };
+            if let Some(why) = moved_why {
                 let (out, more) = p.take_new(MAX_OUTPUT);
                 let id = self.adopt(p, summary);
                 return Ran::Moved {
@@ -1555,6 +1778,7 @@ impl Worker {
                     id,
                     took: t.elapsed(),
                     interrupted,
+                    why,
                 };
             }
             // New output: a frame for the row, unless the transcript isn't
@@ -1573,12 +1797,61 @@ impl Worker {
             // Until it exits (its result goes at once), or for at most a
             // tick: what else ends the wait (an interrupt, ultrapause, the
             // timeout) and new output for the row are looked at that often.
-            let left = timeout
-                .saturating_sub(t.elapsed())
-                .max(Duration::from_millis(1));
+            let left = if tools::LEAN {
+                let silent = Duration::from_millis(
+                    (api::now_ms() - p.last_output_ms().max(wait_start_ms)).max(0) as u64,
+                );
+                timeout
+                    .saturating_sub(silent)
+                    .min(wall.saturating_sub(t.elapsed()))
+                    .max(Duration::from_millis(1))
+            } else {
+                timeout
+                    .saturating_sub(t.elapsed())
+                    .max(Duration::from_millis(1))
+            };
             p.wait_exit(EXECUTE_TICK.min(left));
         }
     }
+}
+
+/// Why a foreground command hit a check-in or moved to the background.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum MovedWhy {
+    Interrupted,
+    Timeout(Duration),
+    Inactive(Duration),
+    WallClock(Duration),
+}
+
+/// Compact Windows check-in prompt when a foreground EXECUTE or TASK continue
+/// hits its inactivity timeout or 2x wall-clock check-in.
+fn format_checkin(
+    out: &str,
+    more: bool,
+    id: u64,
+    took: Duration,
+    log: &Path,
+    why: MovedWhy,
+    after: &str,
+) -> String {
+    let reason = match why {
+        MovedWhy::Inactive(d) => format!("no output for {}s", d.as_secs()),
+        MovedWhy::WallClock(d) => format!("reached {}s check-in (2x timeout)", d.as_secs()),
+        MovedWhy::Timeout(d) => format!("timeout {}s", d.as_secs()),
+        MovedWhy::Interrupted => "interrupted".to_string(),
+    };
+    let more_note = if more {
+        " More output is in the log."
+    } else {
+        ""
+    };
+    format!(
+        "Output so far:\n{}\n\nStill running after {} ({reason}; task {id}, log: {}).{more_note}{after}\nContinue waiting: TASK action=continue (id: {id}) | Stop: TASK action=stop (id: {id}) | Background: proceed or end your turn (notified with output on exit).",
+        if out.is_empty() { "(none)" } else { out.trim_end() },
+        tasks::fmt_took(took),
+        log.display()
+    )
 }
 
 /// How a command `Worker::run_command` waited for ended.
@@ -1587,7 +1860,7 @@ pub(super) enum Ran {
     Exited { out: String, code: i32 },
     /// Ultrapause killed it: its output so far.
     Killed { out: String, took: Duration },
-    /// It became task `id`, after an interrupt or its timeout: its output
+    /// It became task `id`, after an interrupt or timeout/check-in: its output
     /// so far (`more` waiting).
     Moved {
         out: String,
@@ -1595,6 +1868,7 @@ pub(super) enum Ran {
         id: u64,
         took: Duration,
         interrupted: bool,
+        why: MovedWhy,
     },
 }
 
@@ -1607,7 +1881,11 @@ const EXECUTE_TICK: Duration = Duration::from_millis(30);
 const FIRST_READING: Duration = Duration::from_secs(15);
 
 /// EXECUTE's `timeout`, if it is in range (EXECUTE_TIMEOUT_MIN to _MAX).
+/// On Windows (`tools::LEAN`), `timeout` is optional and defaults to 240s.
 pub(crate) fn execute_timeout(input: &Value) -> Result<Duration, String> {
+    if tools::LEAN && input.get("timeout").is_none_or(Value::is_null) {
+        return Ok(Duration::from_secs(tools::EXECUTE_TIMEOUT_DEFAULT));
+    }
     match input["timeout"].as_u64() {
         Some(s @ tools::EXECUTE_TIMEOUT_MIN..=tools::EXECUTE_TIMEOUT_MAX) => {
             Ok(Duration::from_secs(s))

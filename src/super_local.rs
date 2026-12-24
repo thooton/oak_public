@@ -261,7 +261,9 @@ impl App {
         rows.sort_by_key(|(r, _)| (!r.working, std::cmp::Reverse(r.n)));
         let convs: Vec<(i64, String)> = rows.iter().map(|(r, c)| (r.n, c.clone())).collect();
         b.agents = rows.into_iter().map(|(r, _)| r).collect();
-        crate::rewrites::start_notes(&s.conv, ctx);
+        if !crate::tools::LEAN {
+            crate::rewrites::start_notes(&s.conv, ctx);
+        }
         let mut info = crate::session_box::SessionInfo::new(Some(s), &self.settings, models, |m| self.model_name(m));
         for a in &mut info.agents {
             a.3 = self.sessions.get(&a.2).map_or(AgentState::Idle, AgentState::of);
@@ -362,7 +364,9 @@ impl App {
             // Its "for 2m" and "40s ago" count on.
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
-        crate::rewrites::start_notes(&s.conv, ctx);
+        if !crate::tools::LEAN {
+            crate::rewrites::start_notes(&s.conv, ctx);
+        }
         let mut info = crate::session_box::SessionInfo::new(Some(s), &self.settings, models, |m| self.model_name(m));
         for a in &mut info.agents {
             a.3 = self.sessions.get(&a.2).map_or(AgentState::Idle, AgentState::of);
@@ -410,7 +414,7 @@ fn local_controls(ui: &mut Ui, t: &Theme, w: f32, bottom: f32, key: &str, info: 
                 crate::session_box::session_rows(ui, t, info, editing, act);
             });
     });
-    if !info.notes.is_empty() || tasks.summary().total > 0 {
+    if (!crate::tools::LEAN && !info.notes.is_empty()) || tasks.summary().total > 0 {
         crate::session_box::side_boxes(ui, t, w, bottom, key, info, tasks);
     }
 }

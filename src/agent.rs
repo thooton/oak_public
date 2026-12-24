@@ -3262,7 +3262,7 @@ pub(crate) fn answer_lost_calls_but(
 /// carry on: the task is still there, running or not).
 fn waits_on_known_task(call: &Value, tasks: &Tasks) -> bool {
     matches!(tools::canonical(call["name"].as_str().unwrap_or(""), &call["input"]),
-        Ok((name, input)) if name == "TASK_WAIT" && input["id"].as_u64().is_some_and(|id| tasks.get(id).is_some()))
+        Ok((name, input)) if matches!(name.as_str(), "TASK_WAIT" | "TASK_CONTINUE") && input["id"].as_u64().is_some_and(|id| tasks.get(id).is_some()))
 }
 
 /// At start: the records of the TASK waits Oak closed on (`waits`, their

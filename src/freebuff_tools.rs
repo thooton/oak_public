@@ -22,8 +22,8 @@ pub fn early_name(name: &str) -> Option<&'static str> {
         "read_files" => "READ",
         "str_replace" => "EDIT",
         "write_file" => "WRITE",
-        "web_search" => "SEARCH",
-        "read_url" => "FETCH",
+        "web_search" => if crate::tools::LEAN { "WEB" } else { "SEARCH" },
+        "read_url" => if crate::tools::LEAN { "WEB" } else { "FETCH" },
         "ask_user" => "ASK",
         "code_search" | "glob" | "list_directory" | "read_tool_output" | "skill" | "write_todos" | "suggest_followups" | "render_ui" | "generate_image" | "report_project_profile" | "report_task_check" | "gravity_index" => "EXECUTE",
         _ => return None,
@@ -398,9 +398,19 @@ fn parts(id: &str, name: &str, v: &Value) -> (Vec<(String, Value)>, Option<Value
                     queries.push(q.to_string());
                 }
             }
-            one(("SEARCH".into(), json!({"objective": objective, "queries": queries})))
+            if crate::tools::LEAN {
+                one(("WEB".into(), json!({"action": "search", "objective": objective, "queries": queries})))
+            } else {
+                one(("SEARCH".into(), json!({"objective": objective, "queries": queries})))
+            }
         }
-        "read_url" => one(("FETCH".into(), json!({"url": s("url")}))),
+        "read_url" => {
+            if crate::tools::LEAN {
+                one(("WEB".into(), json!({"action": "fetch", "url": s("url")})))
+            } else {
+                one(("FETCH".into(), json!({"url": s("url")})))
+            }
+        }
         "ask_user" => {
             let questions: Vec<Value> = v["questions"]
                 .as_array()
@@ -507,6 +517,9 @@ fn terminal_part(id: &str, v: &Value, cwd: Option<&str>) -> (String, Value) {
     let command = v["command"].as_str().unwrap_or("");
     if v["process_type"] == "BACKGROUND" {
         let task = format!("{cd}{} 2>&1 | tee {}", quoted_script(command), background_log(id));
+        if crate::tools::LEAN {
+            return ("EXECUTE".into(), json!({"command": task, "summary": "Run a background command", "background": true}));
+        }
         return ("TASK".into(), json!({"action": "new", "command": task, "summary": "Run a background command"}));
     }
     match terminal_timeout(v) {
@@ -949,6 +962,8 @@ pub fn origin(b: &Value) -> Origin {
         "EXECUTE" => ("run_terminal_command", json!({"command": s("command")})),
         "SEARCH" => ("web_search", json!({"query": input["queries"][0].as_str().or(input["objective"].as_str()).unwrap_or("")})),
         "FETCH" => ("read_url", json!({"url": s("url")})),
+        "WEB" if input["action"] == "search" => ("web_search", json!({"query": input["queries"][0].as_str().or(input["objective"].as_str()).unwrap_or("")})),
+        "WEB" if input["action"] == "fetch" => ("read_url", json!({"url": s("url")})),
         // Oak's other tools as the model calls them itself: a command of
         // Oak calls (a protocol's `mcp__…` tools by their own name).
         other if oak_tool(other) => {
@@ -1485,14 +1500,14 @@ mod tests {
 
     #[test]
     fn freebuff_native_tools_rejects_snippets_but_runs_cli_tools() {
-        let calls = super::to_oak("n", "run_terminal_command", r#"{"command": "NOTE(action=\"list\")"}"#, true);
+        let calls = super::to_oak("n", "run_terminal_command", r#"{"command": "TASK(action=\"list\")"}"#, true);
         assert_eq!(calls.len(), 1);
         let (id, name, input) = &calls[0];
         assert_eq!(id, "n");
-        assert_ne!(name, "NOTE");
+        assert_ne!(name, "TASK");
         assert!(input[KEY]["local"]["errorMessage"].as_str().unwrap().contains("extra tools are disabled"));
-        let direct = super::to_oak("direct", "NOTE", r#"{"action": "list"}"#, true);
-        assert_ne!(direct[0].1, "NOTE");
+        let direct = super::to_oak("direct", "TASK", r#"{"action": "list"}"#, true);
+        assert_ne!(direct[0].1, "TASK");
         assert!(direct[0].2[KEY]["local"]["errorMessage"].is_string());
         let cmd = r#"{"command": "echo ok"}"#;
         let shell = super::to_oak("sh", "run_terminal_command", cmd, true);
@@ -1646,15 +1661,27 @@ mod tests {
     /// in the shell. Oak calls another model made go back as such commands.
     #[test]
     fn oak_calls_through_run_terminal_command() {
-        let cmd = "NOTE(action=\"new\", text=\"x\")\nTASK(action=\"list\")";
-        let calls = to_oak("c", "run_terminal_command", &json!({"command": cmd}).to_string());
-        let names: Vec<&str> = calls.iter().map(|c| c.1.as_str()).collect();
-        assert_eq!(names, ["NOTE", "TASK"]);
-        assert_eq!(calls[0].2["text"], "x");
-        assert!(!shows_origin(&calls[0].2) && !shows_origin(&calls[1].2));
-        let Origin::Call(c) = origin(&json!({"name": "NOTE", "input": calls[0].2})) else { panic!() };
-        let v: Value = serde_json::from_str(&result(&c, vec![part("Saved note 1", false), part("No tasks", true)])).unwrap();
-        assert_eq!(v["stdout"], "[1/2] NOTE(action=\"new\", text=\"x\")\nSaved note 1\n\n[2/2] TASK(action=\"list\")\nError: No tasks");
+        if crate::tools::LEAN {
+            let cmd = "TASK(action=\"stop\", id=1)\nTASK(action=\"list\")";
+            let calls = to_oak("c", "run_terminal_command", &json!({"command": cmd}).to_string());
+            let names: Vec<&str> = calls.iter().map(|c| c.1.as_str()).collect();
+            assert_eq!(names, ["TASK", "TASK"]);
+            assert_eq!(calls[0].2["id"], 1);
+            assert!(!shows_origin(&calls[0].2) && !shows_origin(&calls[1].2));
+            let Origin::Call(c) = origin(&json!({"name": "TASK", "input": calls[0].2})) else { panic!() };
+            let v: Value = serde_json::from_str(&result(&c, vec![part("Stopped task 1", false), part("No tasks", true)])).unwrap();
+            assert_eq!(v["stdout"], "[1/2] TASK(action=\"stop\", id=1)\nStopped task 1\n\n[2/2] TASK(action=\"list\")\nError: No tasks");
+        } else {
+            let cmd = "NOTE(action=\"new\", text=\"x\")\nTASK(action=\"list\")";
+            let calls = to_oak("c", "run_terminal_command", &json!({"command": cmd}).to_string());
+            let names: Vec<&str> = calls.iter().map(|c| c.1.as_str()).collect();
+            assert_eq!(names, ["NOTE", "TASK"]);
+            assert_eq!(calls[0].2["text"], "x");
+            assert!(!shows_origin(&calls[0].2) && !shows_origin(&calls[1].2));
+            let Origin::Call(c) = origin(&json!({"name": "NOTE", "input": calls[0].2})) else { panic!() };
+            let v: Value = serde_json::from_str(&result(&c, vec![part("Saved note 1", false), part("No tasks", true)])).unwrap();
+            assert_eq!(v["stdout"], "[1/2] NOTE(action=\"new\", text=\"x\")\nSaved note 1\n\n[2/2] TASK(action=\"list\")\nError: No tasks");
+        }
         // A call that isn't right is answered, and nothing runs.
         let bad = to_oak("c", "run_terminal_command", &json!({"command": "TASK(action=)"}).to_string());
         assert!(bad[0].2[KEY]["local"]["errorMessage"].as_str().unwrap().ends_with(HOW), "{}", bad[0].2);
@@ -1701,7 +1728,10 @@ mod tests {
         assert_eq!(t[0].1, "EXECUTE");
         assert_eq!(t[0].2["timeout"], 15);
         assert!(t[0].2["command"].as_str().unwrap().starts_with("cd -- 'sub' && timeout -k 5 5 bash -c"));
-        assert_eq!(to_oak("c", "run_terminal_command", r#"{"command": "srv", "process_type": "BACKGROUND"}"#)[0].1, "TASK");
+        assert_eq!(
+            to_oak("c", "run_terminal_command", r#"{"command": "srv", "process_type": "BACKGROUND"}"#)[0].1,
+            if crate::tools::LEAN { "EXECUTE" } else { "TASK" }
+        );
         let c = call("run_terminal_command", json!({"command": "x", "timeout_seconds": 5}));
         assert_eq!(serde_json::from_str::<Value>(&result(&c, vec![part("partial\n[exit code 124]", false)])).unwrap()["errorMessage"], "Command timed out after 5 seconds");
         let c = call("list_directory", json!({"path": "src"}));

@@ -348,13 +348,18 @@ impl Worker {
             },
             Ran::Moved { out, id, took, interrupted, .. } => {
                 let why = if interrupted { "the user sent a message".to_string() } else { format!("it was still running after {} (its timeout)", tasks::fmt_took(took)) };
+                let err = if tools::LEAN {
+                    format!("{why}, so it moved to the background as task {id} (log: {}): TASK({{action: \"continue\", id: {id}}}) resumes waiting, TASK({{action: \"stop\", id: {id}}}) stops it, or you are notified with its output when it ends", p.log_path().display())
+                } else {
+                    format!("{why}, so it moved to the background as task {id}: TASK({{action: \"output\", id: {id}}}) reads what it prints next, and you are told when it ends")
+                };
                 Answer {
                     ok: true,
                     value: json!({
                         "stdout": out,
                         "exitCode": null,
                         "running": {"taskId": id.to_string(), "outputPath": p.log_path().display().to_string()},
-                        "error": format!("{why}, so it moved to the background as task {id}: TASK({{action: \"output\", id: {id}}}) reads what it prints next, and you are told when it ends"),
+                        "error": err,
                     }),
                     interrupted,
                 }

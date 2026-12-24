@@ -169,7 +169,7 @@ A session's scratchpad is `.oak/tmp/tempN` in its working folder (`.oak\tmp\temp
 
 ## MONITOR
 
-MONITOR is a kit modelled on Claude Code's Monitor tool, usable by any session except a chat or basic local model, including subagents and swarm members (`src/monitor.rs`, `tool_calls::monitor_tool`). It watches output and sends new lines as task notifications.
+MONITOR (Linux only; disabled on Windows) is a kit modelled on Claude Code's Monitor tool, usable by any session except a chat or basic local model, including subagents and swarm members (`src/monitor.rs`, `tool_calls::monitor_tool`). It watches output and sends new lines as task notifications.
 
 - `start` takes `command` (a new task the watch owns and stops when it ends) or `task` (an existing task id, watched from its next line on), optional `filter` (`|`-separated alternatives; a line must contain any, case-insensitive), optional `summary` (shown in notices, defaulting to the command start), and a deadline: `timeout_minutes` from 1 to 30, default 5 (`DEFAULT_MINUTES`), or `persistent: true` for none. A thread per watch waits on `Proc::lines_since`, woken by the output reader, with no polling.
 - Lines arriving within 500 ms of the first go in one notification (`BATCH`); at most 50 lines and 8,000 characters are shown (`MAX_LINES`, `MAX_CHARS`), with the rest counted and the log path given. Notices arrive at the session's `Live::notes` through `monitor_deliver` and are wrapped as `<task-notification>` when sent. The watch has its own cursor, apart from `TASK action=output`.

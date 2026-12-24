@@ -882,7 +882,11 @@ fn kits_and_notes_wait_for_a_summary() {
     assert!(
         names(&r6).contains(&"AGENT".to_string()) && r6.system.contains("Subagents (AGENT) suit")
     );
-    assert!(r6.system.contains("[1] (~5 tokens) the db is postgres") && r6.effort.as_deref() == Some("low"));
+    if crate::tools::LEAN {
+        assert!(r6.effort.as_deref() == Some("low"));
+    } else {
+        assert!(r6.system.contains("[1] (~5 tokens) the db is postgres") && r6.effort.as_deref() == Some("low"));
+    }
     assert!(r6.messages.iter().all(|m| m["role"] != "system"));
     let flat = serde_json::to_string(&r6.messages).unwrap();
     assert!(
@@ -1364,7 +1368,13 @@ fn task_waits_left_open_to_carry_on() {
         tasks::spawn("echo hi", &crate::temp_dir()).unwrap(),
         "x",
     );
-    let wait = |id: &str, task: u64| json!({"type": "tool_call", "id": id, "name": "TASK", "input": {"action": "wait", "id": task, "timeout": 60}});
+    let wait = |id: &str, task: u64| {
+        if crate::tools::LEAN {
+            json!({"type": "tool_call", "id": id, "name": "TASK", "input": {"action": "continue", "id": task}})
+        } else {
+            json!({"type": "tool_call", "id": id, "name": "TASK", "input": {"action": "wait", "id": task, "timeout": 60}})
+        }
+    };
     let exec = |id: &str| json!({"type": "tool_call", "id": id, "name": "EXECUTE", "input": {}});
     let result = |id: &str| json!({"type": "tool_result", "call_id": id, "content": "ok"});
     let msg = |role: &str, content: Vec<Value>| json!({"role": role, "content": content});
@@ -1543,13 +1553,23 @@ fn task_wait_across_a_close() {
 #[test]
 fn open_waits_carry_on_first() {
     let (w, _s) = idle_worker("carry-on", Conversation::default());
-    w.tool("TASK_NEW", &json!({"command": "echo done", "summary": "x"}))
-        .0
-        .unwrap();
+    if crate::tools::LEAN {
+        w.tool("EXECUTE", &json!({"command": "echo done", "summary": "x", "background": true}))
+            .0
+            .unwrap();
+    } else {
+        w.tool("TASK_NEW", &json!({"command": "echo done", "summary": "x"}))
+            .0
+            .unwrap();
+    }
     wait_until("the notification", || {
         !w.live.lock().unwrap().notes.is_empty()
     });
-    let call = json!({"type": "tool_call", "id": "w", "name": "TASK", "input": {"action": "wait", "id": 0, "timeout": 60}});
+    let call = if crate::tools::LEAN {
+        json!({"type": "tool_call", "id": "w", "name": "TASK", "input": {"action": "continue", "id": 0}})
+    } else {
+        json!({"type": "tool_call", "id": "w", "name": "TASK", "input": {"action": "wait", "id": 0, "timeout": 60}})
+    };
     w.push(
         "assistant",
         vec![
@@ -1580,11 +1600,19 @@ fn open_waits_carry_on_first() {
         .collect();
     assert_eq!(results, ["w", "e"]);
     let text = last["content"][0]["content"].as_str().unwrap();
-    assert!(
-        text.starts_with("Task 0 exited with code 0")
-            && text.contains("Oak was closed for 5s during this wait"),
-        "{text}"
-    );
+    if crate::tools::LEAN {
+        assert!(
+            text.contains("[exit code 0")
+                && text.contains("Oak was closed for 5s during this wait"),
+            "{text}"
+        );
+    } else {
+        assert!(
+            text.starts_with("Task 0 exited with code 0")
+                && text.contains("Oak was closed for 5s during this wait"),
+            "{text}"
+        );
+    }
     assert!(c.task_waits.is_empty());
     drop(c);
     assert!(
@@ -2189,7 +2217,7 @@ fn memory_changes_only_with_a_summary() {
     assert!(
         m.contains("# Session memory")
             && m.contains("ship v2")
-            && m.contains("[1] (~5 tokens) the db is postgres"),
+            && (crate::tools::LEAN || m.contains("[1] (~5 tokens) the db is postgres")),
         "{m}"
     );
     memory_tool(&mut c, "NOTE_NEW", &json!({"text": "second note"}), 0).unwrap();
@@ -2648,22 +2676,34 @@ fn a_chat_runs_no_file_command_or_agent_tool() {
         let c = s.conv.lock().unwrap();
         let results = c.messages[2]["content"].as_array().unwrap();
         assert_eq!(results.len(), 6);
-        for r in &results[..5] {
+        if crate::tools::LEAN {
+            for r in results {
+                assert!(
+                    r["content"]
+                        .to_string()
+                        .contains("isn't available in a chat"),
+                    "{r}"
+                );
+            }
+            assert!(c.notes.is_empty());
+        } else {
+            for r in &results[..5] {
+                assert!(
+                    r["content"]
+                        .to_string()
+                        .contains("isn't available in a chat"),
+                    "{r}"
+                );
+            }
             assert!(
-                r["content"]
+                !results[5]["content"]
                     .to_string()
-                    .contains("isn't available in a chat"),
-                "{r}"
+                    .contains("isn't available"),
+                "{}",
+                results[5]
             );
+            assert_eq!(c.notes.len(), 1);
         }
-        assert!(
-            !results[5]["content"]
-                .to_string()
-                .contains("isn't available"),
-            "{}",
-            results[5]
-        );
-        assert_eq!(c.notes.len(), 1);
         assert!(c.agents.is_empty() && c.scratch.is_empty() && c.prefix.kits.is_empty());
     }
     assert!(!made.exists() && std::fs::read_to_string(dir.join("secret.txt")).unwrap() == "hidden");
@@ -2675,13 +2715,21 @@ fn a_chat_runs_no_file_command_or_agent_tool() {
         .map(|t| t["name"].as_str().unwrap_or("").to_string())
         .collect();
     names.sort();
-    assert_eq!(names, ["ASK", "FETCH", "NOTE", "SEARCH"]);
+    if crate::tools::LEAN {
+        assert_eq!(names, ["ASK", "WEB"]);
+    } else {
+        assert_eq!(names, ["ASK", "FETCH", "NOTE", "SEARCH"]);
+    }
     assert!(
         r.system.contains("This is a chat, not a coding session")
             && !r.system.contains("Working folder")
             && !r.system.contains("EXECUTE")
     );
-    assert!(r.system.contains("[1] (~2 tokens) likes tea"));
+    if crate::tools::LEAN {
+        assert!(!r.system.contains("likes tea"));
+    } else {
+        assert!(r.system.contains("[1] (~2 tokens) likes tea"));
+    }
     assert!(r.folder.is_none());
     assert!(s.conv.lock().unwrap().scratch.is_empty());
     // No goal, no Freebuff; effort and other models go through.
@@ -2778,7 +2826,7 @@ fn super_agents_coordinate_and_their_agents_work() {
     assert!(
         r.system.starts_with("You are a super agent")
             && r.system.contains("Load the AGENT kit")
-            && r.system.contains("Every EXECUTE and TASK command")
+            && r.system.contains("Every EXECUTE")
     );
     assert!(r.tools.iter().any(|t| t["name"] == "LOAD"));
     let (w, s) = idle_worker(
@@ -3254,7 +3302,7 @@ fn prefix_only_grows_once(
     );
     let system = serde_json::to_string(&summarized.0).unwrap();
     assert!(
-        system.contains("the db is postgres") && system.contains("ship v2"),
+        (crate::tools::LEAN || system.contains("the db is postgres")) && system.contains("ship v2"),
         "{system}"
     );
     assert!(
@@ -3287,13 +3335,17 @@ fn prefix_only_grows_once(
             .push(json!({"role": "assistant", "content": [oak::text("ok")]}));
         c.messages
             .push(json!({"role": "user", "content": [oak::text("later")]}));
-        memory_tool(
-            &mut c,
-            "NOTE_NEW",
-            &json!({"text": "the cache is redis"}),
-            0,
-        )
-        .unwrap();
+        if crate::tools::LEAN {
+            c.goal = "ship v3".into();
+        } else {
+            memory_tool(
+                &mut c,
+                "NOTE_NEW",
+                &json!({"text": "the cache is redis"}),
+                0,
+            )
+            .unwrap();
+        }
         let cut = c.messages.len() - 1;
         install_summary(
             &mut c,
@@ -3310,7 +3362,7 @@ fn prefix_only_grows_once(
     assert!(
         serde_json::to_string(&req(&w4).0)
             .unwrap()
-            .contains("the cache is redis")
+            .contains(if crate::tools::LEAN { "ship v3" } else { "the cache is redis" })
     );
     // The user reverts (or edits a message) to before both summaries' cuts:
     // what was sent then is sent again, exactly, from the state saved.
@@ -3478,6 +3530,7 @@ fn notes_fill_up_to_their_limit() {
 /// The limit lowered under notes already taken: they are all kept, the
 /// model told; only shortening or deleting goes through until they are
 /// under it again.
+#[cfg(not(windows))]
 #[test]
 fn notes_over_a_lowered_limit_must_shrink_first() {
     let tool = limited_notes(1_000);
@@ -3628,6 +3681,7 @@ fn the_notes_limit_setting_persists() {
 /// setting mid-session leaves it (and everything sent) as it was and adds
 /// a message, kept across a save and reload; a summary brings the system
 /// prompt up to date. NOTE goes by the limit now throughout.
+#[cfg(not(windows))]
 #[test]
 fn a_new_notes_limit_keeps_the_prefix() {
     let limit = |n| crate::agent::memory::set_test_notes_limit(Some(n));
@@ -4444,4 +4498,79 @@ fn monitor_lines_come_as_notifications() {
     assert!(w.tool("MONITOR_STOP", &json!({"id": 2})).0.unwrap().starts_with("Monitor 2 stopped"));
     assert!(w.tool("MONITOR_LIST", &json!({})).0.unwrap() == "No monitors.");
     w.tool("TASK_DELETE", &json!({"id": 1})).0.unwrap();
+}
+
+/// Windows lean EXECUTE and TASK lifecycle: background start with inline
+/// exit output + log path, inactivity check-in + TASK continue (keeping
+/// original timeout), and 2x wall-clock check-in + TASK stop.
+#[cfg(windows)]
+#[test]
+fn lean_execute_and_task_lifecycle() {
+    let (w, _s) = idle_worker("lean-exec", Conversation::default());
+    // 1. Background EXECUTE returns task ID + log path, and notifies with output on exit.
+    let bg = w
+        .tool(
+            "EXECUTE",
+            &json!({"command": "echo bg_hello; echo bg_world", "summary": "bg test", "background": true}),
+        )
+        .0
+        .unwrap();
+    assert!(bg.contains("Started background task 0") && bg.contains("log:"), "{bg}");
+    wait_until("background exit notification", || {
+        w.live
+            .lock()
+            .unwrap()
+            .notes
+            .iter()
+            .any(|(_, t)| t.contains("bg_world"))
+    });
+    let note = w.live.lock().unwrap().notes.pop().unwrap().1;
+    assert!(
+        note.contains("Task 0 (")
+            && note.contains("exited with code 0")
+            && note.contains("Log:")
+            && note.contains("bg_hello")
+            && note.contains("bg_world"),
+        "{note}"
+    );
+    let listed = w.tool("TASK_LIST", &json!({})).0.unwrap();
+    assert!(listed.contains("log") && listed.contains("bg_hello"), "{listed}");
+
+    // 2. Inactivity timeout triggers check-in; TASK continue resumes with original timeout.
+    let paused = w
+        .tool(
+            "EXECUTE",
+            &json!({"command": "echo step1; sleep 2; echo step2", "summary": "slow", "timeout": 1}),
+        )
+        .0
+        .unwrap();
+    assert!(
+        paused.contains("step1")
+            && paused.contains("no output for 1s")
+            && paused.contains("TASK action=continue (id: 1)")
+            && paused.contains("TASK action=stop (id: 1)"),
+        "{paused}"
+    );
+    let cont = w.tool("TASK_CONTINUE", &json!({"id": 1})).0.unwrap();
+    assert!(cont.contains("step2") && cont.contains("[exit code 0"), "{cont}");
+
+    // 3. Continuous output still hits 2x wall-clock check-in; TASK stop ends and removes it.
+    let wall = w
+        .tool(
+            "EXECUTE",
+            &json!({"command": "i=0; while true; do i=$((i+1)); echo tick_$i; sleep 0.25; done", "summary": "noisy", "timeout": 1}),
+        )
+        .0
+        .unwrap();
+    assert!(
+        wall.contains("tick_1")
+            && wall.contains("2x timeout")
+            && wall.contains("TASK action=continue (id: 2)")
+            && wall.contains("TASK action=stop (id: 2)"),
+        "{wall}"
+    );
+    let stopped = w.tool("TASK_STOP", &json!({"id": 2})).0.unwrap();
+    assert!(stopped.contains("Task 2 stopped") && stopped.contains("removed"), "{stopped}");
+    let listed = w.tool("TASK_LIST", &json!({})).0.unwrap();
+    assert!(!listed.contains("noisy"), "{listed}");
 }

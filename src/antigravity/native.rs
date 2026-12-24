@@ -129,8 +129,8 @@ pub fn to_native(b: &Value) -> (String, Value) {
         }
         "TASK_NEW" => ("run_command", json!({"CommandLine": v("command"), "toolSummary": v("summary"), "WaitMsBeforeAsync": 500, "IsDaemon": true})),
         "TASK_LIST" => ("manage_task", json!({"Action": "list"})),
-        "TASK_GET_NEW_OUTPUT" | "TASK_WAIT" => ("manage_task", json!({"Action": "status", "TaskId": i["id"].to_string()})),
-        "TASK_DELETE" => ("manage_task", json!({"Action": "kill", "TaskId": i["id"].to_string()})),
+        "TASK_GET_NEW_OUTPUT" | "TASK_WAIT" | "TASK_CONTINUE" => ("manage_task", json!({"Action": "status", "TaskId": i["id"].to_string()})),
+        "TASK_DELETE" | "TASK_STOP" => ("manage_task", json!({"Action": "kill", "TaskId": i["id"].to_string()})),
         "SEARCH" => {
             let q = i["queries"][0].as_str().or(i["objective"].as_str()).unwrap_or("");
             ("search_web", json!({"query": q}))

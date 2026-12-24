@@ -407,9 +407,10 @@ fn notes_alert(c: &Conversation) -> String {
     )
 }
 
-/// The goal, notes, heartbeats and meters, as a block for the system prompt.
+/// The goal, notes (Linux only), heartbeats and meters, as a block for the system prompt.
 pub(crate) fn render_memory(c: &Conversation) -> String {
-    if c.goal.is_empty() && c.notes.is_empty() && c.heartbeats.is_empty() && c.meters.is_empty() {
+    let show_notes = !tools::LEAN && !c.notes.is_empty();
+    if c.goal.is_empty() && !show_notes && c.heartbeats.is_empty() && c.meters.is_empty() {
         return String::new();
     }
     let mut s = String::from("\n\n# Session memory\n");
@@ -418,7 +419,7 @@ pub(crate) fn render_memory(c: &Conversation) -> String {
     } else if !c.goal.is_empty() {
         s += &format!("\nGoal, set by the user (when it is done: GOAL action=justify, then action=finish):\n{}\n", c.goal);
     }
-    if !c.notes.is_empty() {
+    if show_notes {
         s += &format!(
             "\nYour notes, about {} of {} tokens in all (NOTE; action=update keeps one current, action=list shows them and their sizes as they are now):\n",
             notes_tokens(&c.notes),
@@ -445,7 +446,11 @@ pub(crate) fn render_memory(c: &Conversation) -> String {
             s += &format!("[{}] {}, every {}: `{}`\n", m.id, m.label, every(m.every_min), m.command);
         }
     }
-    s += "\nThis block is brought up to date only when earlier context is summarized: goals, notes, heartbeats and progress meters changed in the conversation since then are the current ones.";
+    if tools::LEAN {
+        s += "\nThis block is brought up to date only when earlier context is summarized: goals, heartbeats and progress meters changed in the conversation since then are the current ones.";
+    } else {
+        s += "\nThis block is brought up to date only when earlier context is summarized: goals, notes, heartbeats and progress meters changed in the conversation since then are the current ones.";
+    }
     s
 }
 

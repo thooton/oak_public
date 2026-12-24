@@ -213,7 +213,7 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
                 format!("{provider}: {about}")
             }
         }
-        "TASK_GET_NEW_OUTPUT" | "TASK_DELETE" => format!("task {}", input["id"]),
+        "TASK_GET_NEW_OUTPUT" | "TASK_DELETE" | "TASK_STOP" | "TASK_CONTINUE" => format!("task {}", input["id"]),
         "TASK_WAIT" => format!("task {}, up to {}s", input["id"], input["timeout"]),
         "NOTE_NEW" => s("text"),
         "NOTE_UPDATE" => format!("note {}: {}", input["id"], s("text")),

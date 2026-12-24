@@ -16,7 +16,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 #[cfg(windows)]
 use std::sync::OnceLock;
 use std::sync::{Arc, Condvar, Mutex};
@@ -173,6 +173,10 @@ pub struct Proc {
     pub started: Instant,
     /// When it started (ms since 1970), for the records kept across restarts.
     started_ms: i64,
+    /// When the process last wrote output (ms since 1970), for inactivity timeouts.
+    last_output_ms: AtomicI64,
+    /// Original EXECUTE timeout in seconds, kept for `TASK action=continue`.
+    timeout_secs: AtomicU64,
     lines: Mutex<Vec<String>>,
     state: Mutex<State>,
     /// Signalled when `state.exit` is set, for those waiting on it.
@@ -380,6 +384,8 @@ pub fn spawn_with(command: &str, cwd: &Path, opts: Opts) -> Result<Arc<Proc>, St
         command: command.to_string(),
         started: Instant::now(),
         started_ms,
+        last_output_ms: AtomicI64::new(started_ms),
+        timeout_secs: AtomicU64::new(crate::tools::EXECUTE_TIMEOUT_DEFAULT),
         lines: Mutex::new(vec![]),
         state: Mutex::new(State { exit: None, ended_ms: None, ended: None, cursor: 0, notify: vec![], note: None }),
         exit_cv: Condvar::new(),
@@ -443,6 +449,7 @@ fn read_on(p: &Arc<Proc>, from: u64) -> std::thread::Thread {
             let done = p.exited.load(Ordering::SeqCst);
             match f.read(&mut buf) {
                 Ok(n) if n > 0 => {
+                    p.last_output_ms.store(now_ms(), Ordering::Relaxed);
                     pending.extend_from_slice(&buf[..n]);
                     if let Some(end) = pending.iter().rposition(|&b| b == b'\n') {
                         let rest = pending.split_off(end + 1);
@@ -551,6 +558,22 @@ impl Proc {
         Duration::from_millis((end - self.started_ms).max(0) as u64)
     }
 
+    /// When this command last produced output (ms since 1970).
+    pub fn last_output_ms(&self) -> i64 {
+        self.last_output_ms.load(Ordering::Relaxed)
+    }
+
+    /// Records the EXECUTE inactivity timeout for later `TASK action=continue`.
+    pub fn set_timeout(&self, d: Duration) {
+        self.timeout_secs.store(d.as_secs().max(1), Ordering::Relaxed);
+    }
+
+    /// The original EXECUTE inactivity timeout for this command.
+    pub fn timeout(&self) -> Duration {
+        let s = self.timeout_secs.load(Ordering::Relaxed);
+        Duration::from_secs(if s > 0 { s } else { crate::tools::EXECUTE_TIMEOUT_DEFAULT })
+    }
+
     /// The reader has the whole output: `finish` may go on at once.
     fn set_drained(&self) {
         *self.drained.lock().unwrap() = true;
@@ -622,6 +645,7 @@ impl Proc {
             files: self.files.clone(),
             removed,
             detached: self.detached.load(Ordering::SeqCst) && s.exit.is_none(),
+            timeout_secs: self.timeout_secs.load(Ordering::Relaxed),
         }
     }
 
@@ -647,6 +671,42 @@ impl Proc {
             s.cursor += 1;
         }
         (out, s.cursor < lines.len())
+    }
+
+    /// Returns the tail of unread output lines that fits within `max` bytes,
+    /// plus how many earlier unread lines were omitted, without advancing the
+    /// read cursor (so a concurrent `TASK action=continue` still receives them).
+    pub fn peek_unread_tail(&self, max: usize) -> (String, usize) {
+        let lines = self.lines.lock().unwrap();
+        let s = self.state.lock().unwrap();
+        let start = s.cursor.min(lines.len());
+        let slice = &lines[start..];
+        if slice.is_empty() {
+            return (String::new(), 0);
+        }
+        let mut kept: Vec<&str> = vec![];
+        let mut bytes = 0usize;
+        for line in slice.iter().rev() {
+            let add = line.len() + 1;
+            if !kept.is_empty() && bytes + add > max {
+                break;
+            }
+            kept.push(line.as_str());
+            bytes += add;
+        }
+        kept.reverse();
+        let skipped = slice.len() - kept.len();
+        let mut out = String::with_capacity(bytes.min(max + 32));
+        for line in kept {
+            if line.len() > max {
+                out.push_str(&line[..line.floor_char_boundary(max)]);
+                out.push_str(" [line truncated]");
+            } else {
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        (out, skipped)
     }
 
     /// How many output lines it has printed so far.
@@ -884,6 +944,8 @@ struct Record {
     removed: bool,
     /// Left running when Oak closed.
     detached: bool,
+    /// Original EXECUTE inactivity timeout in seconds (0: default).
+    timeout_secs: u64,
 }
 
 /// A conversation's task records.
@@ -1007,6 +1069,8 @@ fn revive(r: &Record, closed_ms: i64) -> Arc<Proc> {
         command: r.command.clone(),
         started: instant_at(r.started_ms),
         started_ms: r.started_ms,
+        last_output_ms: AtomicI64::new(now_ms()),
+        timeout_secs: AtomicU64::new(if r.timeout_secs > 0 { r.timeout_secs } else { crate::tools::EXECUTE_TIMEOUT_DEFAULT }),
         lines: Mutex::new(lines),
         state: Mutex::new(State { exit, ended_ms, ended: ended_ms.map(instant_at), cursor, notify: vec![], note }),
         exit_cv: Condvar::new(),
@@ -1532,7 +1596,11 @@ impl Tasks {
             .map(|(id, p)| {
                 let cmd: String = p.command.head(40);
                 let cmd = if cmd.len() < p.command.len() { format!("{cmd}…") } else { cmd };
-                format!("{id}\t{}\t{}\t{}", fmt_duration(p.elapsed()), p.status(), cmd.replace('\n', " "))
+                if crate::tools::LEAN {
+                    format!("{id}\t{}\t{}\t{}\t{}", fmt_duration(p.elapsed()), p.status(), p.log_path().display(), cmd.replace('\n', " "))
+                } else {
+                    format!("{id}\t{}\t{}\t{}", fmt_duration(p.elapsed()), p.status(), cmd.replace('\n', " "))
+                }
             })
             .collect::<Vec<_>>()
             .join("\n")

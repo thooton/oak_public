@@ -18,7 +18,18 @@ pub use search::{parse_results as search_results, search};
 pub const MAX_OUTPUT: usize = 30_000;
 const MAX_READ_OUTPUT: usize = 100_000;
 
-/// The longest TASK wait may wait, in seconds.
+/// Windows uses the lean toolset: NOTE and MONITOR are disabled,
+/// WEB/HEARTBEAT/PROGRESS/ACCOUNTS are kits, EXECUTE uses an optional
+/// inactivity timeout (default 240s, hard check-in at 2x) and
+/// `background: true`, and TASK offers `list`, `stop`, and `continue`.
+/// Linux keeps the classic toolset intact.
+pub const LEAN: bool = cfg!(windows);
+
+/// Default EXECUTE inactivity timeout in seconds on Windows (`LEAN`).
+pub const EXECUTE_TIMEOUT_DEFAULT: u64 = 240;
+
+/// The longest TASK wait may wait, in seconds (classic / Linux).
+#[allow(dead_code)]
 pub const TASK_WAIT_MAX: u64 = 180;
 
 /// The `summary` of EXECUTE and TASK new, which the user sees in place of
@@ -31,9 +42,9 @@ const SHELL: (&str, &str) = ("Git Bash (Windows)", "Git Bash");
 #[cfg(not(windows))]
 const SHELL: (&str, &str) = ("bash", "bash");
 
-/// The range of EXECUTE's `timeout`, in seconds (0 moves the command to
-/// the background at once, unless it is already done).
-pub const EXECUTE_TIMEOUT_MIN: u64 = 0;
+/// The range of EXECUTE's `timeout`, in seconds (on Linux, 0 moves the
+/// command to the background at once; on Windows, `background: true` does).
+pub const EXECUTE_TIMEOUT_MIN: u64 = if LEAN { 1 } else { 0 };
 pub const EXECUTE_TIMEOUT_MAX: u64 = 550;
 
 /// The longest AGENT wait may wait, in seconds.
@@ -59,7 +70,31 @@ pub fn allowed(name: &str, agent: bool, spawner: bool) -> bool {
 /// Tools the model gets as one, picked by its `action`: (the tool, its
 /// actions and the tool OAK runs for each). OAK runs, checks and shows
 /// the calls by those names (`canonical`), so a conversation from before
-/// the families (which called TASK_WAIT and so on) carries on as it was.
+/// the families carries on as it was.
+#[cfg(windows)]
+const FAMILIES: &[(&str, &[(&str, &str)])] = &[
+    ("TASK", &[("list", "TASK_LIST"), ("stop", "TASK_STOP"), ("continue", "TASK_CONTINUE")]),
+    ("WEB", &[("search", "SEARCH"), ("fetch", "FETCH"), ("screenshot", "SCREENSHOT")]),
+    ("HEARTBEAT", &[("start", "HEARTBEAT_START"), ("stop", "HEARTBEAT_STOP")]),
+    ("PROGRESS", &[("set", "PROGRESS_SET"), ("remove", "PROGRESS_REMOVE")]),
+    ("GOAL", &[("justify", "GOAL_JUSTIFICATION"), ("finish", "GOAL_FINISH")]),
+    ("SWARM", &[
+        ("status", "SWARM_STATUS"), ("models", "SWARM_MODELS"), ("add", "SWARM_ADD"), ("model", "SWARM_MODEL"), ("kill", "SWARM_KILL"), ("title", "SWARM_TITLE"),
+        ("post", "SWARM_POST"), ("read", "SWARM_READ"), ("wait", "SWARM_WAIT"),
+    ]),
+    ("AGENT", &[("new", "AGENT_NEW"), ("send", "AGENT_SEND"), ("wait", "AGENT_WAIT"), ("list", "AGENT_LIST"), ("set", "AGENT_SET"), ("pause", "AGENT_PAUSE"), ("resume", "AGENT_RESUME"), ("stop", "AGENT_STOP"), ("delete", "AGENT_DELETE")]),
+    ("BROWSER", &[
+        ("open", "BROWSER_OPEN"), ("close", "BROWSER_CLOSE"), ("attach", "BROWSER_ATTACH"),
+        ("screenshot", "BROWSER_SCREENSHOT"), ("act", "BROWSER_ACT"), ("help", "BROWSER_HELP"),
+    ]),
+    ("WINDOW", &[
+        ("launch", "WINDOW_LAUNCH"), ("list", "WINDOW_LIST"), ("shot", "WINDOW_SHOT"),
+        ("close", "WINDOW_CLOSE"), ("attach", "WINDOW_ATTACH"), ("detach", "WINDOW_DETACH"),
+        ("start", "WINDOW_START"), ("act", "WINDOW_ACT"), ("help", "WINDOW_HELP"),
+    ]),
+];
+
+#[cfg(not(windows))]
 const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ("TASK", &[("new", "TASK_NEW"), ("output", "TASK_GET_NEW_OUTPUT"), ("wait", "TASK_WAIT"), ("list", "TASK_LIST"), ("delete", "TASK_DELETE")]),
     ("NOTE", &[("new", "NOTE_NEW"), ("update", "NOTE_UPDATE"), ("edit", "NOTE_EDIT"), ("append", "NOTE_APPEND"), ("delete", "NOTE_DELETE"), ("list", "NOTE_LIST")]),
@@ -82,6 +117,33 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
         ("start", "WINDOW_START"), ("act", "WINDOW_ACT"), ("help", "WINDOW_HELP"),
     ]),
 ];
+
+/// Display fallback for tools disabled on Windows so older transcripts still
+/// show them cleanly as `FAMILY action`.
+#[cfg(windows)]
+fn legacy_family_of(tool: &str) -> Option<(&'static str, &'static str)> {
+    Some(match tool {
+        "TASK_NEW" => ("TASK", "new"),
+        "TASK_GET_NEW_OUTPUT" => ("TASK", "output"),
+        "TASK_WAIT" => ("TASK", "wait"),
+        "TASK_DELETE" => ("TASK", "delete"),
+        "NOTE_NEW" => ("NOTE", "new"),
+        "NOTE_UPDATE" => ("NOTE", "update"),
+        "NOTE_EDIT" => ("NOTE", "edit"),
+        "NOTE_APPEND" => ("NOTE", "append"),
+        "NOTE_DELETE" => ("NOTE", "delete"),
+        "NOTE_LIST" => ("NOTE", "list"),
+        "MONITOR_START" => ("MONITOR", "start"),
+        "MONITOR_STOP" => ("MONITOR", "stop"),
+        "MONITOR_LIST" => ("MONITOR", "list"),
+        _ => return None,
+    })
+}
+
+#[cfg(not(windows))]
+fn legacy_family_of(_tool: &str) -> Option<(&'static str, &'static str)> {
+    None
+}
 
 /// Tools individually switched off by the user. No entries means Oak's defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -208,6 +270,9 @@ fn through_load<'a>(name: &str, input: &'a Value) -> Option<(String, &'a Value)>
     if kit.eq_ignore_ascii_case(crate::agent::advisor::KIT) {
         return Some((crate::agent::advisor::SEND_TOOL.into(), inner));
     }
+    if LEAN && kit.eq_ignore_ascii_case("ACCOUNTS") {
+        return Some(("ACCOUNTS".into(), inner));
+    }
     if let Some(f) = FAMILIES.iter().map(|(f, _)| *f).find(|f| f.eq_ignore_ascii_case(kit) && defs::kits_for(false).contains(f)) {
         return Some((f.to_string(), inner));
     }
@@ -222,6 +287,9 @@ fn through_load<'a>(name: &str, input: &'a Value) -> Option<(String, &'a Value)>
 /// call without a known action) as it is named.
 pub fn canonical_name<'a>(name: &'a str, input: &Value) -> &'a str {
     if let Some((kit, inner)) = through_load(name, input) {
+        if kit == "ACCOUNTS" {
+            return "ACCOUNTS";
+        }
         // (A protocol's tool through LOAD stays LOAD here.)
         return FAMILIES.iter().find(|(f, _)| *f == kit).map_or(name, |(f, _)| canonical_name(f, inner));
     }
@@ -275,7 +343,7 @@ pub fn canonical_cow<'a>(name: &'a str, input: &'a Value) -> (std::borrow::Cow<'
 /// action ("TASK wait" for TASK_WAIT, also in conversations from before the
 /// families), any other as it is.
 pub fn shown_name(tool: &str) -> String {
-    match family_of(tool) {
+    match family_of(tool).or_else(|| legacy_family_of(tool)) {
         Some((family, action)) => format!("{family} {action}"),
         None => match crate::mcp::split(tool) {
             Some((family, action)) => format!("{family} {action}"),
@@ -285,9 +353,9 @@ pub fn shown_name(tool: &str) -> String {
 }
 
 /// How a call of a tool OAK runs is named to the model, e.g. `TASK
-/// action=wait` for TASK_WAIT, `READ` for READ.
+/// action=continue` for TASK_CONTINUE, `READ` for READ.
 pub fn call_name(tool: &str) -> String {
-    match family_of(tool) {
+    match family_of(tool).or_else(|| legacy_family_of(tool)) {
         Some((family, action)) => format!("{family} action={action}"),
         None => match crate::mcp::split(tool) {
             Some((family, action)) => format!("{family} action={action}"),
@@ -319,6 +387,11 @@ pub fn definitions(agent: bool) -> Value {
 /// to the main session and its siblings), no SCREENSHOT or SEARCH's images
 /// (it sees no images); GOAL only while a goal is set, so that one can be
 /// finished.
+#[cfg(windows)]
+pub const LOCAL_TOOLS: [&str; 12] = [
+    "READ", "WRITE", "EDIT", "EXECUTE", "CD", "TASK_LIST", "TASK_STOP", "TASK_CONTINUE", "SEARCH", "FETCH", "ASK", "DISPLAY",
+];
+#[cfg(not(windows))]
 pub const LOCAL_TOOLS: [&str; 13] = [
     "READ", "WRITE", "EDIT", "EXECUTE", "TASK_NEW", "TASK_GET_NEW_OUTPUT", "TASK_WAIT", "TASK_LIST", "TASK_DELETE", "SEARCH", "FETCH", "ASK", "DISPLAY",
 ];
@@ -329,6 +402,9 @@ pub const LOCAL_TOOLS: [&str; 13] = [
 /// directly nor through another tool or agent. The model is given only
 /// these (`defs::chat_definitions`) and any other call is refused
 /// (`chat_allows`).
+#[cfg(windows)]
+pub const CHAT_TOOLS: [&str; 3] = ["SEARCH", "FETCH", "ASK"];
+#[cfg(not(windows))]
 pub const CHAT_TOOLS: [&str; 9] = ["SEARCH", "FETCH", "ASK", "NOTE_NEW", "NOTE_UPDATE", "NOTE_EDIT", "NOTE_APPEND", "NOTE_DELETE", "NOTE_LIST"];
 
 /// Whether a chat may run the tool OAK runs as `name` (`CHAT_TOOLS`).
@@ -993,12 +1069,13 @@ mod tests {
         assert_eq!(image, json!({"image": "14"}));
         assert!(validate("SEARCH", &image).is_ok() && wants_images(&image));
         assert!(validate("SEARCH", &json!({"images": "yes"})).is_err());
-        let search = |local: bool| definitions_as(false, false, local, false).as_array().unwrap().iter().find(|d| d["name"] == "SEARCH").cloned().unwrap();
+        let name = if LEAN { "WEB" } else { "SEARCH" };
+        let search = |local: bool| definitions_as(false, false, local, false).as_array().unwrap().iter().find(|d| d["name"] == name).cloned().unwrap();
         let (full, local) = (search(false), search(true));
         assert!(full["input_schema"]["properties"]["image"].is_object() && full["description"].as_str().unwrap().contains("`images`"));
-        assert_eq!(full["input_schema"]["required"], json!([]));
+        assert_eq!(full["input_schema"]["required"], if LEAN { json!(["action"]) } else { json!([]) });
         assert!(local["input_schema"]["properties"]["images"].is_null() && local["input_schema"]["properties"]["image"].is_null());
-        assert_eq!(local["input_schema"]["required"], json!(["objective", "queries"]));
+        assert_eq!(local["input_schema"]["required"], if LEAN { json!(["action"]) } else { json!(["objective", "queries"]) });
         assert!(!local["description"].as_str().unwrap().contains("image"));
         assert!(definitions_as(false, false, false, false).as_array().unwrap().iter().all(|d| d["name"] != "IMAGES"));
     }
@@ -1006,9 +1083,15 @@ mod tests {
     /// Fields a model wrote as null are left out, at any depth.
     #[test]
     fn repair_drops_nulls() {
-        let task = repair("TASK", json!({"action": "new", "command": "npm run dev", "id": null, "summary": "Dev", "timeout": null}));
-        assert_eq!(task, json!({"action": "new", "command": "npm run dev", "summary": "Dev"}));
-        assert!(validate("TASK", &task).is_ok());
+        if LEAN {
+            let exec = repair("EXECUTE", json!({"command": "npm run dev", "summary": "Dev", "timeout": null, "background": null}));
+            assert_eq!(exec, json!({"command": "npm run dev", "summary": "Dev"}));
+            assert!(validate("EXECUTE", &exec).is_ok());
+        } else {
+            let task = repair("TASK", json!({"action": "new", "command": "npm run dev", "id": null, "summary": "Dev", "timeout": null}));
+            assert_eq!(task, json!({"action": "new", "command": "npm run dev", "summary": "Dev"}));
+            assert!(validate("TASK", &task).is_ok());
+        }
         let ask = repair("ASK", json!({"questions": [{"question": "Which?", "options": ["a", "b"], "multiple": null}]}));
         assert_eq!(ask, json!({"questions": [{"question": "Which?", "options": ["a", "b"]}]}));
         let load = repair("LOAD", json!({"name": "BROWSER", "input": null}));
@@ -1099,12 +1182,22 @@ mod tests {
         let mut policy = Policy::default();
         let actions = |p: &Policy| definitions_with_policy(false, false, false, &[], p).into_iter()
             .find(|d| d["name"] == "TASK").unwrap()["input_schema"]["properties"]["action"]["enum"].clone();
-        assert!(actions(&policy).as_array().unwrap().contains(&json!("wait")));
-        assert!(validate("TASK", &json!({"action": "wait", "id": 1, "timeout": 2})).is_ok());
-        policy.set("TASK_WAIT", false);
-        assert!(!actions(&policy).as_array().unwrap().contains(&json!("wait")));
-        assert!(actions(&policy).as_array().unwrap().contains(&json!("output")));
-        assert!(policy.refusal("TASK_WAIT").unwrap().contains("Blocked"));
+        if LEAN {
+            assert_eq!(actions(&policy), json!(["list", "stop", "continue"]));
+            assert!(validate("TASK", &json!({"action": "continue", "id": 1})).is_ok());
+            assert!(validate("TASK", &json!({"action": "wait", "id": 1})).is_err());
+            policy.set("TASK_CONTINUE", false);
+            assert!(!actions(&policy).as_array().unwrap().contains(&json!("continue")));
+            assert!(actions(&policy).as_array().unwrap().contains(&json!("stop")));
+            assert!(policy.refusal("TASK_CONTINUE").unwrap().contains("Blocked"));
+        } else {
+            assert!(actions(&policy).as_array().unwrap().contains(&json!("wait")));
+            assert!(validate("TASK", &json!({"action": "wait", "id": 1, "timeout": 2})).is_ok());
+            policy.set("TASK_WAIT", false);
+            assert!(!actions(&policy).as_array().unwrap().contains(&json!("wait")));
+            assert!(actions(&policy).as_array().unwrap().contains(&json!("output")));
+            assert!(policy.refusal("TASK_WAIT").unwrap().contains("Blocked"));
+        }
     }
 
     /// A kit's tools are there once it is loaded; LOAD offers the others.
@@ -1114,21 +1207,37 @@ mod tests {
         let kits = |k: &[&str]| k.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let main = names(definitions_with_kits(false, false, false, &[]));
         assert!(main.contains(&"LOAD".into()) && !main.contains(&"AGENT".into()) && !main.contains(&"BROWSER".into()) && main.contains(&"GOAL".into()));
+        if LEAN {
+            assert_eq!(
+                main,
+                ["READ", "WRITE", "EDIT", "EXECUTE", "CD", "TASK", "GOAL", "ASK", "DISPLAY", "LOAD", "UNLOAD"]
+            );
+            assert!(!kits_for(false).iter().any(|k| *k == "NOTE" || *k == "MONITOR"));
+        }
         let loaded = definitions_with_kits(false, false, false, &kits(&["AGENT", "BROWSER"]));
         assert!(names(loaded.clone()).contains(&"AGENT".into()) && names(loaded.clone()).contains(&"BROWSER".into()));
         let browser = loaded.iter().find(|d| d["name"] == "BROWSER").unwrap();
         assert!(browser["input_schema"]["properties"]["url"].is_object(), "the whole family once loaded");
-        // A subagent has AGENT, and only WINDOW to load (and MCP servers).
+        // A subagent has AGENT, and its allowed kits to load (and MCP servers).
         let sub = definitions_with_kits(true, false, false, &[]);
         let load = sub.iter().find(|d| d["name"] == "LOAD").unwrap();
         assert!(names(sub.clone()).contains(&"AGENT".into()));
         let offered = load["input_schema"]["properties"]["name"]["enum"].as_array().unwrap().clone();
-        assert_eq!(offered[0], "WINDOW");
-        assert!(!offered.iter().any(|k| k == "AGENT" || k == "BROWSER"));
+        if LEAN {
+            assert_eq!(offered[0], "WEB");
+            assert!(offered.iter().any(|k| k == "HEARTBEAT") && offered.iter().any(|k| k == "ACCOUNTS") && offered.iter().any(|k| k == "WINDOW"));
+            assert!(!offered.iter().any(|k| k == "AGENT" || k == "BROWSER" || k == "MONITOR"));
+        } else {
+            assert_eq!(offered[0], "WINDOW");
+            assert!(!offered.iter().any(|k| k == "AGENT" || k == "BROWSER"));
+        }
         // A local model: no LOAD; GOAL with a goal.
         assert!(!names(definitions_with_kits(false, false, true, &[])).iter().any(|n| n == "LOAD" || n == "GOAL"));
         assert!(names(definitions_with_kits(false, false, true, &kits(&["GOAL"]))).contains(&"GOAL".into()));
         assert_eq!((kit_of("BROWSER_ACT", false), kit_of("AGENT_NEW", false), kit_of("AGENT_SEND", true), kit_of("READ", false)), (Some("BROWSER"), Some("AGENT"), None, None));
+        if LEAN {
+            assert_eq!((kit_of("SEARCH", false), kit_of("HEARTBEAT_START", false), kit_of("PROGRESS_SET", false), kit_of("ACCOUNTS", false)), (Some("WEB"), Some("HEARTBEAT"), Some("PROGRESS"), Some("ACCOUNTS")));
+        }
         assert!(kit_help_for("AGENT", false, &Policy::default()).contains("- action: new|send"));
     }
 

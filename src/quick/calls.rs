@@ -742,10 +742,11 @@ mod tests {
 
     #[test]
     fn a_tool_loaded_since_passes_through_by_its_name() {
-        let calls = snippet("BROWSER(action='open')\nmcp__blender__run(code='x')\nnote(action='new')", &defs()).unwrap();
+        let extra = if crate::tools::LEAN { "web(action='search')" } else { "note(action='new')" };
+        let calls = snippet(&format!("BROWSER(action='open')\nmcp__blender__run(code='x')\n{extra}"), &defs()).unwrap();
         assert_eq!(calls[0].name, "BROWSER");
         assert_eq!(calls[1].name, "mcp__blender__run");
-        assert_eq!(calls[2].name, "NOTE");
+        assert_eq!(calls[2].name, if crate::tools::LEAN { "WEB" } else { "NOTE" });
     }
 
     #[test]

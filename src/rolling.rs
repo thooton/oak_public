@@ -576,7 +576,7 @@ pub const CLEARED: &str = "[Old tool output, cleared to save context. Run the to
 /// answers, other agents' messages, a task's output already read, a kit's
 /// instructions (LOAD's result: the kit joins the system prompt only once a
 /// summary covers its LOAD, `crate::prefix`).
-const KEPT_TOOLS: &[&str] = &["LOAD", "ASK", "AGENT_NEW", "AGENT_SEND", "AGENT_WAIT", "TASK_WAIT", "TASK_GET_NEW_OUTPUT"];
+const KEPT_TOOLS: &[&str] = &["LOAD", "ASK", "AGENT_NEW", "AGENT_SEND", "AGENT_WAIT", "TASK_WAIT", "TASK_CONTINUE", "TASK_GET_NEW_OUTPUT"];
 
 
 /// Which tool each call id in `messages` went to.
@@ -973,6 +973,33 @@ FORMAT:
 ## Key Details
 - Paths, settings and decisions that must not be forgotten";
 
+/// Strengthened compaction rules for Windows (`tools::LEAN`), where there is no
+/// NOTE tool and the summary carries all durable session state across cuts.
+const LEAN_RULES: &str = "\
+RULES:
+- This summary is the ONLY durable record of earlier work (there is no separate notes tool), so preserve every concrete fact needed to continue without re-reading or repeating work
+- Structure it as a TIMELINE: numbered steps showing what happened, in order
+- Keep ALL exact file paths, line ranges where relevant, symbol names (functions, types, variables, flags), and exact working commands (build, test, run, env vars)
+- Keep ALL technical decisions, their rationale, AND rejected approaches or dead ends (and why they failed) so they are not tried again
+- Keep ALL code changes: which file, what changed, what the new code does, and whether it is committed or still uncommitted
+- Keep ALL verification results: which checks/tests ran, what passed, what failed, exact error messages, and how errors were resolved
+- Keep ALL user requests, constraints, preferences (\"always use X\", \"never do Y\"), and unresolved questions
+- Keep ANY running or relevant background tasks (task ID, command, log file path) and loaded kits
+- Include short key code snippets or schemas where they are central
+- No commentary or filler; be as dense and concrete as possible
+
+FORMAT:
+## Active Goal
+- What the user is currently asking for and every constraint they gave (a goal set with /goal is kept verbatim in Session memory, so just name it and note progress)
+## Previous Goals
+- Earlier goals, finished or set aside (brief)
+## Timeline
+1. ...
+## Current State
+- What is done, what is verified vs unverified, what is in progress (including active background tasks and modified files), and the exact next steps
+## Key Details
+- Exact paths, working commands, decisions + rationale, rejected dead ends, user preferences, and pitfalls that must not be forgotten";
+
 /// The summary instruction. Phrased as the user's own housekeeping request
 /// (as the plugin found, a "you are a context compressor" framing gets
 /// refused by some models). The request holds only the part it replaces,
@@ -1001,6 +1028,18 @@ pub fn is_summary(text: &str) -> bool {
 
 pub fn prompt_for(model: &str) -> String {
     let local = crate::local::basic(model);
+    let rules = if crate::tools::LEAN { LEAN_RULES } else { RULES };
+    let memory = if local {
+        ""
+    } else if crate::tools::LEAN {
+        "Any active goal, running heartbeats, and progress meters in the Session memory part of your instructions stay in your context \
+         after this, as they are: don't restate them verbatim. Everything else — decisions, exact paths, commands, findings, progress, \
+         and constraints — must live in this summary.\n\n"
+    } else {
+        "The goal, your notes and your heartbeats in the Session memory part of your instructions stay in your context \
+         after this, as they are: don't restate them; where one matters, refer to it by its number (\"note 12\"). \
+         Put a fact in the summary only if it must outlive its note.\n\n"
+    };
     format!(
         "This is a housekeeping request from me, not part of the work: I'm trimming the older part of our conversation \
          to keep the context small, and the summary you write now will replace it.\n\n\
@@ -1008,16 +1047,9 @@ pub fn prompt_for(model: &str) -> String {
          {memory}\
          Write it so you can carry on exactly where we left off with nothing but the summary and the newer messages kept after it. \
          Don't use any tools and don't continue the task, just write the summary. Don't mention this request in it, \
-         and treat the work in progress as still in progress.\n\n{RULES}\n\n\
+         and treat the work in progress as still in progress.\n\n{rules}\n\n\
          If the conversation starts with an earlier summary, merge it in: keep its details and extend its timeline.\n\n\
          {length}Write only the summary.",
-        memory = if local {
-            ""
-        } else {
-            "The goal, your notes and your heartbeats in the Session memory part of your instructions stay in your context \
-             after this, as they are: don't restate them; where one matters, refer to it by its number (\"note 12\"). \
-             Put a fact in the summary only if it must outlive its note.\n\n"
-        },
         length = if local { "The context is small, so keep the whole summary under 600 words: drop what is done and no longer matters.\n\n" } else { "" },
     )
 }
@@ -1030,6 +1062,12 @@ pub fn prompt_for(model: &str) -> String {
 /// into the summary ("don't adopt the @camera persona" as its Active Goal),
 /// and the assistant resuming from it took them as its task.
 fn quick_summary_prompt() -> String {
+    let rules = if crate::tools::LEAN { LEAN_RULES } else { RULES };
+    let kept = if crate::tools::LEAN {
+        "Oak keeps the active goal separately."
+    } else {
+        "Oak keeps the goal and numbered notes separately; refer to them by number when needed."
+    };
     format!(
         "This is a housekeeping request from me, not part of the work: our conversation above is getting long, so Oak (the coding app \
          on my computer) is trimming its older part, and the summary you write now stands in for it. The coding assistant working with me \
@@ -1038,9 +1076,8 @@ fn quick_summary_prompt() -> String {
          The Active Goal is the work I'm asking for in the conversation, as it stands at its end, not this summary request. Keep the \
          assistant's role and name in the work as the conversation gives them (an agent on a team, its assignment, who it reports to) \
          and my instructions as instructions: the assistant goes on working under them. The tool calls are Oak's tools on my machine; \
-         you don't need them for this, so just write the summary. Oak keeps the goal and numbered notes separately; refer to them by \
-         number when needed.\n\n\
-         {RULES}\n\n\
+         you don't need them for this, so just write the summary. {kept}\n\n\
+         {rules}\n\n\
          Merge any earlier summary into the timeline. Return only the summary, starting with ## Active Goal, \
          with all five FORMAT headings exactly as shown, in order, and text under every heading (None if there is nothing to report)."
     )
@@ -1392,7 +1429,11 @@ mod tests {
         assert_eq!(config_for("local/qwen"), Config { trigger: 25_000, keep: 6_250 });
         let p = prompt_for("local/qwen");
         assert!(p.contains("under 600 words") && !p.contains("note 12"), "{p}");
-        assert!(!prompt().contains("600 words") && prompt().contains("note 12"));
+        if crate::tools::LEAN {
+            assert!(!prompt().contains("600 words") && !prompt().contains("note 12") && prompt().contains("ONLY durable record"));
+        } else {
+            assert!(!prompt().contains("600 words") && prompt().contains("note 12"));
+        }
         assert_eq!(Summarizer::from_id("haiku"), Summarizer::Haiku);
         assert_eq!(Summarizer::from_id("particle"), Summarizer::Particle);
         assert_eq!(Summarizer::from_id("nemotron"), Summarizer::Nemotron);
