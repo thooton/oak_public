@@ -658,7 +658,7 @@ impl Worker {
         }
         let agent = c.parent.is_some();
         let kit = tools::kit_of(name, agent).filter(|k| tools::kits_for(agent).contains(k))?;
-        (!c.prefix.kits.iter().any(|k| k == kit) && !(c.skydive && kit == "WINDOW")).then(|| {
+        (!tools::kit_loaded(&c.prefix.kits, kit) && !(c.skydive && kit == "WINDOW")).then(|| {
             format!(
                 "{} needs the {kit} kit: call LOAD with name={kit} first.",
                 tools::call_name(name)
@@ -692,7 +692,7 @@ impl Worker {
                 agent,
                 label,
                 crate::prefix::mode(c.provider(), &c.model),
-                c.prefix.kits.contains(&kit),
+                tools::kit_loaded(&c.prefix.kits, &kit),
                 c.swarm.is_some(),
                 c.tool_policy.clone(),
             )
@@ -1287,9 +1287,16 @@ impl Worker {
             }
             "ASK" => return self.ask_user(input),
             "CD" => self.edit(|c| change_folder(c, input, &instructions::home())),
-            "NOTE_NEW" | "NOTE_UPDATE" | "NOTE_EDIT" | "NOTE_APPEND" | "NOTE_DELETE" | "NOTE_LIST" | "HEARTBEAT_START" | "HEARTBEAT_STOP"
+            "NOTE_NEW" | "NOTE_UPDATE" | "NOTE_EDIT" | "NOTE_APPEND" | "NOTE_DELETE" | "NOTE_LIST" | "HEARTBEAT_START" | "HEARTBEAT_STOP" | "TIMER_START"
             | "GOAL_JUSTIFICATION" | "GOAL_FINISH" => {
                 self.edit(|c| memory_tool(c, name, input, api::now_ms()))
+            }
+            "SCHEDULE_ADD" | "SCHEDULE_REMOVE" | "TIME_LIST" => {
+                // (The schedule isn't touched while the conversation is locked.)
+                let me = crate::schedule::Me::of(&self.conv.lock().unwrap());
+                let r = crate::schedule::tool(&me, name, input, api::now_ms());
+                self.ctx.request_repaint();
+                r
             }
             "PROGRESS_SET" => {
                 let r = match self.edit(|c| memory_tool(c, name, input, api::now_ms())) {

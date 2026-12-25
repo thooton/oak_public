@@ -530,7 +530,7 @@ mod tests {
         let mut info = crate::session_box::SessionInfo::new(None, &crate::store::Settings::default(), vec![], str::to_string);
         info.new = false;
         info.goal = "Ship the release".into();
-        info.heartbeats = vec![crate::store::Heartbeat { id: 4, message: "Check the build".into(), every_min: 10, next_at: 0 }];
+        info.heartbeats = vec![crate::store::Heartbeat { id: 4, message: "Check the build".into(), every_min: 10, next_at: 0, once: false }];
         info.parent = Some((1, "boss".into(), "Release train".into()));
         let tasks = crate::tasks::Tasks::default();
         let mut edit = crate::session_box::GoalEdit { key: "a".into(), text: info.goal.clone(), focus: false, endless: false };

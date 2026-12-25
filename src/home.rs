@@ -332,11 +332,7 @@ impl App {
     /// list once there is something to search, and the list.
     fn local_list(&mut self, ui: &mut Ui, t: &Theme, mut area: Rect, external: bool) {
         let mut rows = self.chat_rows_in(external);
-        // (Only the Workbench look has archived conversations apart.)
         let bench = crate::workbench::is(t);
-        if bench {
-            rows.retain(|r| external || r.archived == self.bench.archived);
-        }
         if external && rows.is_empty() {
             crate::widgets::center_note(ui, t, area, "No External conversations yet. Start one with oak-worker run.");
             return;
@@ -360,6 +356,20 @@ impl App {
             ChatSort::Folder => sort_by_folder(&mut rows),
             ChatSort::Recent => {}
         }
+        // The Workbench look narrows the list to a model too. (One whose
+        // last conversation went is let go.)
+        let mut models: Vec<(String, usize)> = vec![];
+        if bench {
+            for r in rows.iter().filter(|r| !r.model.is_empty()) {
+                match models.iter_mut().find(|m| m.0 == r.model) {
+                    Some(m) => m.1 += 1,
+                    None => models.push((r.model.clone(), 1)),
+                }
+            }
+            if !models.iter().any(|m| m.0 == self.bench.model) {
+                self.bench.model.clear();
+            }
+        }
         let mut enter = false;
         if !rows.is_empty() || !self.chat_filter.is_empty() {
             let (top, right) = (area.top() + 8.0, area.right() - BAR_ROOM - 8.0);
@@ -367,12 +377,17 @@ impl App {
                 egui::pos2((right - SORT_W).max(area.left() + 8.0), top),
                 egui::pos2(right, top + SEARCH_H),
             );
+            let mut end = sort_rect.left() - 6.0;
+            if models.len() > 1 {
+                let rect = Rect::from_min_max(egui::pos2((end - MODEL_W).max(area.left() + 8.0), top), egui::pos2(end, top + SEARCH_H));
+                if let Some(pick) = model_button(ui, t, rect, &models, &self.bench.model) {
+                    self.bench.model = pick;
+                }
+                end = rect.left() - 6.0;
+            }
             let field = Rect::from_min_max(
                 egui::pos2(area.left() + 8.0, top),
-                egui::pos2(
-                    (sort_rect.left() - 6.0).max(area.left() + 8.0),
-                    top + SEARCH_H,
-                ),
+                egui::pos2(end.max(area.left() + 8.0), top + SEARCH_H),
             );
             enter = search_field(ui, t, field, &mut self.chat_filter);
             if let Some(pick) = sort_button(ui, t, sort_rect, sort).filter(|s| *s != sort) {
@@ -393,6 +408,9 @@ impl App {
                 t.ink3,
             );
             area.min.y += 20.0;
+        }
+        if bench && !self.bench.model.is_empty() {
+            rows.retain(|r| r.model == self.bench.model);
         }
         let rows = filter_rows(rows, &self.chat_filter);
         let pick = if rows.is_empty() && !self.chat_filter.trim().is_empty() {
@@ -547,7 +565,6 @@ impl App {
                     paused: c.paused,
                     renamable: c.parent.is_none(),
                     scratch: None,
-                    archived: c.archived,
                 })
             })
             .collect();
@@ -1773,8 +1790,6 @@ pub(crate) struct ChatRow {
     /// Its scratchpad's size, when the list is sorted by it (shown in
     /// place of the date).
     pub(crate) scratch: Option<u64>,
-    /// The user archived it (`Conversation::archived`).
-    pub(crate) archived: bool,
 }
 
 /// How Home lists this machine's conversations (`Settings::chat_sort`).
@@ -1883,7 +1898,53 @@ pub(crate) fn sort_by_scratch(rows: &mut [ChatRow], size: impl Fn(&str) -> Optio
 /// The sort picker right of the search field, in `rect`: the current
 /// order, and a menu of the orders. Gives the one picked.
 fn sort_button(ui: &mut Ui, t: &Theme, rect: Rect, now: ChatSort) -> Option<ChatSort> {
-    let resp = ui.interact(rect, Id::unique("home-chat-sort"), Sense::click());
+    let resp = drop_button(ui, t, rect, "home-chat-sort", now.label(), "Sort conversations");
+    egui::Popup::menu(&resp)
+        .width(rect.width())
+        .show(|ui| {
+            caption(ui, "Sort by", t.ink3);
+            let mut pick = None;
+            for s in ChatSort::ALL {
+                if ui
+                    .selectable_label(
+                        s == now,
+                        RichText::new(s.label()).color(if s == now { t.accent } else { t.ink }),
+                    )
+                    .clicked()
+                {
+                    pick = Some(s);
+                }
+            }
+            pick
+        })
+        .and_then(|r| r.inner)
+}
+
+/// The model picker left of the order (the Workbench look): the models of
+/// the conversations listed, each with how many it has. Gives the one
+/// picked ("" for every model).
+fn model_button(ui: &mut Ui, t: &Theme, rect: Rect, models: &[(String, usize)], now: &str) -> Option<String> {
+    let resp = drop_button(ui, t, rect, "home-chat-model", if now.is_empty() { "All models" } else { now }, "Only the conversations on one model");
+    egui::Popup::menu(&resp)
+        .width(rect.width())
+        .show(|ui| {
+            let mut pick = None;
+            if ui.selectable_label(now.is_empty(), "All models").clicked() {
+                pick = Some(String::new());
+            }
+            for (m, n) in models {
+                if ui.selectable_label(m == now, format!("{m}  {n}")).clicked() {
+                    pick = Some(m.clone());
+                }
+            }
+            pick
+        })
+        .and_then(|r| r.inner)
+}
+
+/// A button in `rect` whose menu picks what it says.
+fn drop_button(ui: &mut Ui, t: &Theme, rect: Rect, id: &str, label: &str, tip: &str) -> egui::Response {
+    let resp = ui.interact(rect, Id::unique(id), Sense::click());
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let lit = resp.hovered() || open;
     let p = ui.painter();
@@ -1904,7 +1965,7 @@ fn sort_button(ui: &mut Ui, t: &Theme, rect: Rect, now: ChatSort) -> Option<Chat
     );
     let color = if lit { t.ink } else { t.ink2 };
     let font = FontId::proportional(12.5);
-    let text = clip_width(ui, now.label(), &font, rect.width() - 30.0);
+    let text = clip_width(ui, label, &font, rect.width() - 30.0);
     p.text(
         egui::pos2(rect.left() + 9.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -1919,30 +1980,7 @@ fn sort_button(ui: &mut Ui, t: &Theme, rect: Rect, now: ChatSort) -> Option<Chat
         color,
     );
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let resp = if open {
-        resp
-    } else {
-        resp.on_hover_text("Sort conversations")
-    };
-    egui::Popup::menu(&resp)
-        .width(rect.width())
-        .show(|ui| {
-            caption(ui, "Sort by", t.ink3);
-            let mut pick = None;
-            for s in ChatSort::ALL {
-                if ui
-                    .selectable_label(
-                        s == now,
-                        RichText::new(s.label()).color(if s == now { t.accent } else { t.ink }),
-                    )
-                    .clicked()
-                {
-                    pick = Some(s);
-                }
-            }
-            pick
-        })
-        .and_then(|r| r.inner)
+    if open { resp } else { resp.on_hover_text(tip) }
 }
 
 /// What a click or right-click in the list asked for.
@@ -2099,6 +2137,8 @@ pub(crate) fn chat_list(
 const SEARCH_H: f32 = 28.0;
 /// The sort picker's width, right of the search field.
 const SORT_W: f32 = 140.0;
+/// The model picker's, left of it.
+const MODEL_W: f32 = 170.0;
 /// Nerd Font: a magnifying glass.
 const SEARCH_ICON: &str = "\u{f002}";
 
@@ -2821,7 +2861,6 @@ mod search_tests {
             busy: false,
             paused: false,
             renamable: true,
-            archived: false,
             scratch: None,
         }
     }

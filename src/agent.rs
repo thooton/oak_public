@@ -4195,19 +4195,27 @@ fn after_turn(c: &mut Conversation, interrupted: bool, now: i64) -> Option<Value
 }
 
 /// Heartbeats that are due, as messages for the model; each is next due one
-/// interval from now (beats missed while busy are skipped, not queued).
+/// interval from now (beats missed while busy are skipped, not queued), and
+/// a timer is gone.
 fn due_beats(c: &mut Conversation, now: i64) -> Vec<String> {
     let mut out = vec![];
     for h in c.heartbeats.iter_mut().filter(|h| h.next_at <= now) {
+        if h.once {
+            out.push(format!("{BEAT_TAG}Timer {}, set {} ago: {}</heartbeat>", h.id, every(h.every_min), h.message));
+            continue;
+        }
         out.push(format!(
-            "{BEAT_TAG}Heartbeat {} (every {}): {}\nStop it with HEARTBEAT_STOP id {} when it is no longer needed.</heartbeat>",
+            "{BEAT_TAG}Heartbeat {} (every {}): {}\nStop it with {} id {} when it is no longer needed.</heartbeat>",
             h.id,
             every(h.every_min),
             h.message,
+            tools::call_name("HEARTBEAT_STOP"),
             h.id
         ));
         h.next_at = now + h.every_min as i64 * 60_000;
     }
+    // (A timer comes once.)
+    c.heartbeats.retain(|h| !h.once || h.next_at > now);
     if !out.is_empty() {
         c.save();
     }

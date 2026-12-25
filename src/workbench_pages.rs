@@ -1,7 +1,7 @@
 //! The Workbench look's Conversations and Plugins pages (`workbench.rs`).
 //!
-//! Conversations is the whole list, full width, with its search and order,
-//! the archived ones apart, and the external and cloud ones. Plugins is a
+//! Conversations is the whole list, full width, with its search, model and
+//! order, and the external and cloud ones. Plugins is a
 //! search over what plugins add (each a page under this one) and over the
 //! plugins themselves, with their switches (`plugins_view`). The accounts
 //! aren't here: they are Home's (`App::bench_providers`).
@@ -18,22 +18,17 @@ impl App {
         let area = ui.max_rect();
         let (body, _) = wb::page_head(ui, t, area, 1100.0, None, "Conversations");
         let external = self.sessions.values().any(|s| s.conv.lock().unwrap().external.is_some());
-        // The lists: this machine's, the archived ones, oak-worker's (when
-        // there are any) and the cloud's.
-        let mut lists = vec![("All", home::LOCAL_TAB, false), ("Archived", home::LOCAL_TAB, true)];
+        // The lists: this machine's, oak-worker's (when there are any) and
+        // the cloud's.
+        let mut lists = vec![("All", home::LOCAL_TAB)];
         if external {
-            lists.push(("External", home::EXTERNAL_TAB, false));
+            lists.push(("External", home::EXTERNAL_TAB));
         }
-        lists.push(("Cloud", home::CLOUD_TAB, false));
-        let on = lists.iter().position(|l| l.1 == self.home_list && l.2 == self.bench.archived).unwrap_or(0);
+        lists.push(("Cloud", home::CLOUD_TAB));
+        let on = lists.iter().position(|l| l.1 == self.home_list).unwrap_or(0);
         let names: Vec<&str> = lists.iter().map(|l| l.0).collect();
-        if let Some(i) = wb::words(ui, t, body.left_top(), "bench-chat-lists", &names, on) {
-            self.home_list = lists[i].1.into();
-            self.bench.archived = lists[i].2;
-        } else {
-            self.home_list = lists[on].1.into();
-            self.bench.archived = lists[on].2;
-        }
+        let i = wb::words(ui, t, body.left_top(), "bench-chat-lists", &names, on).unwrap_or(on);
+        self.home_list = lists[i].1.into();
         let list = Rect::from_min_max(egui::pos2(body.left() - 8.0, body.top() + 32.0), egui::pos2(body.right() + 12.0, body.bottom() - 8.0));
         self.chats_cell(ui, t, list);
     }

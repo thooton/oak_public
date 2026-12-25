@@ -242,9 +242,18 @@ impl App {
     }
 
     /// Starts a conversation a plugin names the folder, model, effort and
-    /// role of (`NewConversation`), opens its tab, and sends its message.
-    /// Ok is its id.
+    /// role of (`make_conversation`), and opens its tab. Ok is its id.
     fn start_conversation_with(&mut self, new: NewConversation, role: String, ctx: &egui::Context) -> Result<String, String> {
+        let id = self.make_conversation(new, role, ctx)?;
+        self.open(id.clone());
+        self.hint = None;
+        Ok(id)
+    }
+
+    /// Makes the conversation `new` names (what it leaves empty is the New
+    /// screen's) in `role` and sends its message, without showing it. Ok is
+    /// its id.
+    pub(crate) fn make_conversation(&mut self, new: NewConversation, role: String, ctx: &egui::Context) -> Result<String, String> {
         let folder = if new.chat {
             std::path::PathBuf::new()
         } else {
@@ -273,8 +282,10 @@ impl App {
         }
         let effort = if new.effort.trim().is_empty() { self.settings.effort.clone() } else { new.effort.trim().to_string() };
         let now = api::now_ms();
+        // (Two made in one millisecond, as two tasks due together are.)
+        let id = (now..).map(|n| n.to_string()).find(|id| !self.sessions.contains_key(id)).unwrap_or_default();
         let mut conv = Conversation {
-            id: now.to_string(),
+            id: id.clone(),
             title: String::new(),
             folder,
             provider: Some(provider),
@@ -292,14 +303,11 @@ impl App {
             conv.title = new.title.head(60);
             conv.titled = true;
         }
-        let id = conv.id.clone();
         let s = Session::start(conv, ctx.clone());
         if !new.text.is_empty() || !new.files.is_empty() {
             s.send(new.text, new.files);
         }
         self.sessions.insert(id.clone(), s);
-        self.open(id.clone());
-        self.hint = None;
         Ok(id)
     }
 

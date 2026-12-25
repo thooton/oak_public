@@ -203,9 +203,13 @@ A fork carries none of the running work: no tasks, subagents, goal, heartbeats, 
 
 `Fork from here` in the right-click menu on a message or a model item copies the conversation up to just before that item, the same point `Revert to before this` goes back to, and leaves the source as it is.
 
-### Archive
+### Schedule
 
-In the Windows look, `Archive` in a conversation's right-click menu takes it out of Home, the sidebar and the main list, into **Conversations** → **Archived**. Nothing is deleted, and `Unarchive` brings it back.
+In the Windows look, Oak can send a message by itself at a set time: once, every so many minutes, hours or days, or at a time on chosen days of the week. **New schedule** on Home / Schedule sets one up, and **Schedule a message…** in a conversation's right-click menu starts one for that conversation. The message goes to a new conversation each time, with the folder, model and effort chosen, or to one that is there. Right-click a schedule for **Run now**, **Turn off** and **Delete**; a click edits it.
+
+A model can do the same with the [`TIME` kit](agent-and-tools.md#conversation-aids). What it schedules is in the same list, marked "set by an agent", and its message says that it comes from a schedule and not from the user.
+
+Schedules run only while Oak is open, minimized too. What came due while it was closed runs once, a little after Oak starts. A schedule whose last message is still being worked on skips a turn, and one whose conversation was deleted turns itself off. **Activity** says how each went.
 
 ### Delete and open folder
 
@@ -219,7 +223,7 @@ Conversations, cloud sessions and plugin tabs open as tabs that are remembered a
 
 ## Side chats
 
-The speech-bubble button in the title bar, left of the window buttons, opens the conversation's side chat in a resizable pane on the right. The pane shows only the side chat's transcript and message box, with attachment, pause and ultrapause controls. The side chat is an ordinary saved conversation linked to its source, not a subagent and not a Home row; it never reports back to the source.
+The speech-bubble button in the title bar, left of the window buttons (in the Windows look, at the right end of the tab strip), opens the conversation's side chat in a resizable pane on the right. The pane shows only the side chat's transcript and message box, with attachment, pause and ultrapause controls. The side chat is an ordinary saved conversation linked to its source, not a subagent and not a Home row; it never reports back to the source.
 
 The first opening snapshots the saved conversation, including Smart context state, notes, the prefix as sent and the scratchpad it names, and adds an instruction message: the session was forked into a side chat for questions or small changes, and the model should not continue the earlier work unless the user asks. A chat's side chat gets a matching chat version. The snapshot is made off the window thread as a fork is, and the pane shows the side chat once it exists; clicks while it is being made do not create a second one.
 

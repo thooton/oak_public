@@ -63,6 +63,7 @@ mod rewrites;
 mod rolling;
 mod rotation;
 mod route;
+mod schedule;
 mod scratch;
 mod monitor;
 mod sleeps;
@@ -144,6 +145,8 @@ mod window;
 mod workbench;
 mod workbench_composer;
 mod workbench_home;
+mod workbench_icons;
+mod workbench_schedule;
 mod workbench_pages;
 mod workbench_side;
 
@@ -473,6 +476,8 @@ struct App {
     /// The name the New screen gives a super agent (its title).
     new_super_name: String,
     new_provider: cloud::Provider,
+    /// What Oak does by itself at set times.
+    schedule: schedule::State,
     /// The Workbench look's own state: its place, lists and searches.
     bench: workbench::State,
     /// The New screen starts what a plugin adds (`oak_sdk::NewKind`): its id.
@@ -598,6 +603,7 @@ impl App {
                 Err(e) => log_crash(&format!("Could not start the External worker bridge: {e}")),
             }
             app.take_resume_offer();
+            schedule::load();
         }
         update::start(&cc.egui_ctx);
         if app.signed_in {
@@ -737,6 +743,7 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.external_requests(ctx);
+        self.run_schedule(ctx);
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -820,7 +827,9 @@ impl eframe::App for App {
                 if bench {
                     self.bench_title(ui, &t);
                 }
-                self.side_chat_toggle(ui, &t);
+                if !bench {
+                    self.side_chat_toggle(ui, &t);
+                }
             });
         window_edges(ui.ctx());
         geometry::track(ui.ctx());
@@ -979,6 +988,7 @@ impl App {
         let central = egui::CentralPanel::default()
             .frame(plain)
             .show(ui, |ui| self.screen_view(ui, t));
+        self.split_drop(&ctx, t);
         find::keyboard_target(ui.ctx(), None);
         self.session_box(&ctx, t, central.response.rect);
         let browser = self.browser_preview(&ctx, t, central.response.rect);

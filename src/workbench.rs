@@ -100,25 +100,7 @@ pub(crate) fn visuals(v: &mut egui::Visuals, t: &Theme) {
 
 // ---------------------------------------------------------------- pictures
 
-/// A picture of 9 by 9 pixels, a row a string.
-type Bits = [&'static str; 9];
-
-/// The oak of the logo.
-const OAK: Bits = ["...111...", "..11111..", ".1111111.", "111111111", ".1111111.", "..1.1.1..", "....1....", "...111...", "..11.11.."];
-
-/// The pictures a conversation can have: name, color, pixels.
-pub(crate) const SPRITES: [(&str, u32, Bits); 10] = [
-    ("Fern", 0xa9c691, [".....11..", "....111..", "....11...", ".11.1.11.", ".1111111.", "..11111..", "....1....", "...111...", "..11.11.."]),
-    ("Beetle", 0xa4bdda, ["..1...1..", "...111...", "..11111..", ".111.111.", "111111111", ".111.111.", "..11111..", "..1...1..", "........."]),
-    ("Watch", 0xd5b37f, ["....1....", ".........", "..11111..", ".11...11.", "11..1..11", ".11...11.", "..11111..", ".........", "....1...."]),
-    ("Render", 0xbaaad4, ["....1....", "...111...", "..1.1.1..", ".1..1..1.", "11..1..11", "111.1.111", "..11111..", "....1....", "........."]),
-    ("Text", 0xb8b6a7, [".1111111.", ".11.1.11.", "....1....", "....1....", "....1....", "....1....", "...111...", ".........", "..11111.."]),
-    ("Plug", 0xd5a18f, ["...1.1...", "...1.1...", "..11111..", "..11111..", "..11111..", "...111...", "....1....", "....111..", "......1.."]),
-    ("Bolt", 0xe0bd77, [".....11..", "....11...", "...11....", "..11111..", ".111111..", "...11....", "..11.....", "..1......", "........."]),
-    ("Archive", 0xaebfa7, [".........", ".1111111.", ".1111111.", "..1...1..", "..11111..", "..1...1..", "..11111..", ".........", "........."]),
-    ("Hill", 0xaaaacb, [".........", ".....1...", "....111..", "...11.11.", ".111..111", "11...1111", "111111111", ".........", "........."]),
-    ("Chat", 0x9bbcb3, [".........", ".1111111.", "11.....11", "1.1.1.1.1", "11.....11", ".1111111.", "..11.....", "..1......", "........."]),
-];
+use crate::workbench_icons::{self as icons, Bits, OAK, SPRITES};
 
 /// Paints `bits` in `rect` (square), each pixel whole on the screen's grid.
 fn paint_bits(p: &Painter, rect: Rect, bits: &Bits, color: Color32) {
@@ -144,12 +126,11 @@ pub(crate) fn paint_logo(p: &Painter, rect: Rect) {
     paint_bits(p, rect.shrink(1.0), &OAK, hex(ACCENT_INK));
 }
 
-/// The picture of conversation `id` in `rect`: the one picked for it, else
-/// one of its own by its id.
-pub(crate) fn paint_sprite(p: &Painter, rect: Rect, id: &str, picked: Option<&String>) {
-    let of_id = || id.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) % SPRITES.len();
-    let i = picked.and_then(|n| SPRITES.iter().position(|s| s.0 == n)).unwrap_or_else(of_id);
-    paint_bits(p, rect, &SPRITES[i].2, hex(SPRITES[i].1));
+/// The picture of conversation `id`, titled `title`, in `rect`: the one
+/// picked for it, else its title's (`workbench_icons::of`).
+pub(crate) fn paint_sprite(p: &Painter, rect: Rect, id: &str, title: &str, picked: Option<&String>) {
+    let s = icons::of(id, title, picked.map(String::as_str));
+    paint_bits(p, rect, &s.bits, hex(s.color));
 }
 
 // ------------------------------------------------------------------ parts
@@ -157,7 +138,6 @@ pub(crate) fn paint_sprite(p: &Painter, rect: Rect, id: &str, picked: Option<&St
 pub(crate) const HOME_ICON: &str = "\u{f015}";
 pub(crate) const CHATS_ICON: &str = "\u{f086}";
 pub(crate) const PLUGINS_ICON: &str = "\u{f12e}";
-pub(crate) const ARCHIVE_ICON: &str = "\u{f187}";
 
 /// A joined box in `rect`: the page's color, one line round it.
 pub(crate) fn frame(p: &Painter, t: &Theme, rect: Rect) {
@@ -259,37 +239,21 @@ pub(crate) enum Place {
     Home,
     /// The accounts, opened from Home's Usage.
     Providers,
+    /// What Oak does by itself, opened from Home's Schedule.
+    Schedule,
     Conversations,
     Plugins,
     /// A page under Plugins: a plugin's Home tab, or Protocols, by its id.
     Under(String),
 }
 
-/// Something a conversation will do by itself: a heartbeat.
+/// Something a conversation will do by itself: a heartbeat or a timer.
 pub(crate) struct Due {
     pub(crate) conv: String,
     pub(crate) what: String,
     pub(crate) title: String,
-    pub(crate) every_min: u64,
-    pub(crate) at: i64,
-}
-
-/// What a conversation is doing or did last.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Doing {
-    Asking,
-    Working,
-    Waiting,
-    Paused,
-    Done,
-}
-
-pub(crate) struct Act {
-    pub(crate) conv: String,
-    pub(crate) title: String,
-    pub(crate) doing: Doing,
-    /// Its last progress, in the conversation's words.
-    pub(crate) note: String,
+    /// "every hour", or "once".
+    pub(crate) often: String,
     pub(crate) at: i64,
 }
 
@@ -299,20 +263,33 @@ pub(crate) struct Act {
 pub(crate) struct Seen {
     pub(crate) rows: Vec<home::ChatRow>,
     pub(crate) due: Vec<Due>,
-    pub(crate) acts: Vec<Act>,
 }
 
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) place: Place,
-    /// The Conversations page shows the archived ones.
-    pub(crate) archived: bool,
+    /// The model the Conversations page is narrowed to ("": every one).
+    pub(crate) model: String,
     /// The searches of Home's recents and the Plugins page.
     pub(crate) home_filter: String,
     pub(crate) plugin_filter: String,
     /// Folders shut in the sidebar's list.
     pub(crate) shut: std::collections::HashSet<String>,
+    /// The message box being drawn is the right-hand pane's (side chat or
+    /// split view), so its parts have ids of their own.
+    pub(crate) pane: bool,
+    /// A tab is held where letting go opens split view.
+    pub(crate) drop: bool,
+    /// The scheduled task being made or changed.
+    pub(crate) draft: Option<crate::workbench_schedule::Draft>,
     seen: Option<(std::time::Instant, Rc<Seen>)>,
+}
+
+impl State {
+    /// The conversations changed: they are looked at again.
+    pub(crate) fn forget_seen(&mut self) {
+        self.seen = None;
+    }
 }
 
 impl App {
@@ -325,33 +302,15 @@ impl App {
             return s.clone();
         }
         let rows = self.chat_rows();
-        let (mut due, mut acts) = (vec![], vec![]);
+        let mut due = vec![];
         for row in rows.iter().filter(|r| r.renamable) {
             let Some(s) = self.sessions.get(&row.id) else { continue };
-            // (Never both locks at once.)
-            let asking = s.live.lock().unwrap().waits_for_answers();
-            let c = s.conv.lock().unwrap();
-            for h in &c.heartbeats {
-                due.push(Due { conv: row.id.clone(), what: crate::look::one_line(&h.message), title: row.title.clone(), every_min: h.every_min, at: h.next_at });
+            for h in &s.conv.lock().unwrap().heartbeats {
+                due.push(Due { conv: row.id.clone(), what: crate::look::one_line(&h.message), title: row.title.clone(), often: h.words(), at: h.next_at });
             }
-            let doing = match () {
-                _ if asking || !c.pending_ask.is_null() => Doing::Asking,
-                _ if c.paused => Doing::Paused,
-                _ if row.busy => Doing::Working,
-                _ if c.limit_wait.is_some() => Doing::Waiting,
-                _ => Doing::Done,
-            };
-            // (An archived one's heartbeats still come: they stay listed. It
-            // is in Activity only while there is something to it.)
-            if row.archived && matches!(doing, Doing::Done | Doing::Paused) {
-                continue;
-            }
-            acts.push(Act { conv: row.id.clone(), title: row.title.clone(), doing, note: crate::look::one_line(&c.progress), at: c.progress_at.max(row.at) });
         }
         due.sort_by_key(|d| d.at);
-        // What needs the user first, then what is at work, then the latest.
-        acts.sort_by_key(|a| (match a.doing { Doing::Asking => 0, Doing::Working => 1, _ => 2 }, std::cmp::Reverse(a.at)));
-        let seen = Rc::new(Seen { rows, due, acts });
+        let seen = Rc::new(Seen { rows, due });
         self.bench.seen = Some((std::time::Instant::now(), seen.clone()));
         ctx.request_repaint_after(if seen.rows.iter().any(|r| r.busy) { EVERY } else { Duration::from_secs(5) });
         seen
@@ -362,25 +321,6 @@ impl App {
         self.page = Page::Home;
         self.home_menu = false;
         self.bench.place = place;
-    }
-
-    /// Archives conversation `id`, or brings it back: archived, its tab
-    /// closes and it leaves Home. Its files, notes and running work stay.
-    pub(crate) fn set_archived(&mut self, id: &str, archived: bool) {
-        let Some(s) = self.sessions.get(id) else { return };
-        {
-            let mut c = s.conv.lock().unwrap();
-            c.archived = archived;
-            c.save();
-        }
-        if archived {
-            if let Some(i) = self.settings.tabs.iter().position(|t| t == id) {
-                self.close_tabs(i, tabs::TabClose::One);
-            }
-            self.settings.pins.retain(|p| p != id);
-            store::save_settings(&self.settings);
-        }
-        self.bench.seen = None;
     }
 
     /// Pins conversation `id` to Home, or takes it off.
@@ -398,7 +338,7 @@ impl App {
     pub(crate) fn conversation_menu(&mut self, ui: &mut Ui, row: &home::ChatRow) {
         let id = &row.id;
         let mut done = false;
-        if row.renamable && !row.archived {
+        if row.renamable {
             let pinned = self.settings.pins.contains(id);
             let room = pinned || self.settings.pins.len() < crate::workbench_home::PINS;
             let label = if pinned { "Unpin from Home" } else { "Pin to Home" };
@@ -410,24 +350,43 @@ impl App {
         if row.renamable {
             let mut pick = None;
             ui.menu_button("Icon", |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (name, color, bits) in &SPRITES {
-                        let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
-                        if resp.hovered() {
-                            ui.painter().rect_filled(r, R, selected());
+                ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                for row in SPRITES.chunks(8) {
+                    ui.horizontal(|ui| {
+                        for s in row {
+                            let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                            if resp.hovered() {
+                                ui.painter().rect_filled(r, R, selected());
+                            }
+                            paint_bits(ui.painter(), r.shrink(5.0), &s.bits, hex(s.color));
+                            if resp.on_hover_text(s.name).clicked() {
+                                pick = Some(s.name.to_string());
+                                ui.close();
+                            }
                         }
-                        paint_bits(ui.painter(), r.shrink(5.0), bits, hex(*color));
-                        if resp.on_hover_text(*name).clicked() {
-                            pick = Some(name.to_string());
-                            ui.close();
-                        }
-                    }
-                });
+                    });
+                }
+                if ui.add_enabled(self.settings.chat_icons.contains_key(id), Button::new("From its title")).clicked() {
+                    pick = Some(String::new());
+                    ui.close();
+                }
             });
             if let Some(name) = pick {
-                self.settings.chat_icons.insert(id.clone(), name);
+                if name.is_empty() {
+                    self.settings.chat_icons.remove(id);
+                } else {
+                    self.settings.chat_icons.insert(id.clone(), name);
+                }
                 store::save_settings(&self.settings);
+                done = true;
+            }
+            let beside = matches!(&self.screen, Screen::Chat(shown) if shown != id && self.sessions.contains_key(shown));
+            if beside && self.page == Page::Chats && ui.button("Open beside").on_hover_text("Shows it at the right of the conversation shown").clicked() {
+                self.split_with(id);
+                done = true;
+            }
+            if ui.button("Schedule a message…").on_hover_text("Oak sends it here at the time you set").clicked() {
+                self.new_task(Some(id));
                 done = true;
             }
             if ui.button("Rename…").clicked() {
@@ -436,10 +395,6 @@ impl App {
             }
             if ui.button("Fork conversation").on_hover_text("A new conversation with this one's transcript and notes, and no running work. Files are shared.").clicked() {
                 self.fork_conversation(id, None, ui.ctx());
-                done = true;
-            }
-            if ui.button(if row.archived { "Unarchive" } else { "Archive" }).on_hover_text("Archived conversations are kept on the Conversations page.").clicked() {
-                self.set_archived(id, !row.archived);
                 done = true;
             }
             ui.separator();
@@ -530,6 +485,7 @@ impl App {
         match self.bench.place.clone() {
             Place::Home => self.bench_home(ui, t),
             Place::Providers => self.bench_providers(ui, t),
+            Place::Schedule => self.bench_schedule(ui, t),
             Place::Conversations => self.bench_conversations(ui, t),
             Place::Plugins => self.bench_plugins(ui, t),
             Place::Under(id) => self.bench_under(ui, t, &id),

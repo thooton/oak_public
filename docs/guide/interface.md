@@ -61,18 +61,21 @@ Ctrl+Plus (or Ctrl+=), Ctrl+Minus and Ctrl+0 zoom the whole window; Settings →
 
 On Windows the **Oak** theme has its own layout. A settings file from an earlier Oak on its own theme moves to it once, with the `sunset-lake-2.webp` wallpaper when that file is in the wallpapers folder. **Oak Classic** in Settings → Theme goes back.
 
-- **Sidebar**: **Home**, **Conversations** and **Plugins**, then the conversations as **Recent** (the folder under each title) or by **Folders**, **Archived** with its count, plugin rows such as the song playing, and Settings. Drag its edge to resize it; the button in the title bar hides it.
-- **Tabs** are only for conversations and plugin tabs. On Home, Conversations and Plugins no tab is lit; the sidebar shows where you are.
-- **Home**: the wallpaper across the top; **Pinned**, six spots; **Recents** with a search over titles, folders and models, each row with its folder, model and time. At the right, **Usage** has a row for each provider with accounts (a click opens **Home / Providers**, where accounts are added and managed; **Charts** opens the Usage page), **Schedule** lists the conversations' heartbeats by when they are due, and **Activity** who needs an answer, who is working, waiting or paused, and who finished.
-- **Conversations**: the whole list with search and order, as **All**, **Archived**, **External** (when there are any) and **Cloud**.
+- **Sidebar**: **Home**, **Conversations** and **Plugins**, then the conversations as **Recent** (the folder under each title) or by **Folders**, plugin rows such as the song playing, an update when there is one, and **Settings**. Drag its edge to resize it; the button in the title bar hides it.
+- **Tabs** are only for conversations and plugin tabs. On Home, Conversations, Plugins and Settings no tab is lit; the sidebar shows where you are. At the strip's right end are the side chat, split view and session info.
+- **Home**: the wallpaper across the top; **Pinned**, six spots; **Recents** with a search over titles, folders and models, each row with its folder, model and time. At the right, **Usage** has a row for each provider with accounts (a click opens **Home / Providers**, where accounts are added and managed; **Charts** opens the Usage page), **Schedule** lists what Oak will send by itself, by when it is due, and **Activity**, shown only when there is some, what became of scheduled messages.
+- **Home / Schedule** (**Open** beside Schedule): the scheduled messages, the reminders conversations set for themselves, and Activity. See [Schedule](conversations.md#schedule).
+- **Icons**: each conversation has a small picture picked from the words of its title (a bug for a fix, notes for music). **Icon** in its right-click menu picks another, or goes back with **From its title**.
+- **Conversations**: the whole list with a search, a model to keep to and an order (**Scratchpad size** among them), as **All**, **External** (when there are any) and **Cloud**.
 - **Plugins**: a search over the installed plugins and what they add. What a plugin adds to Home opens as a page here, as does **Protocols**.
 - **A conversation**: your messages sit at the right. When a turn ends, its steps fold into one line, "Worked for 41s", which opens them in place; the final reply stays below. The minimap shows while the pointer is at the right edge. Attach, pause, ultrapause and send are inside the message box. Under it are the model and the effort (a click changes them), the context, the share of input read from the provider's cache (`95% cached`) and the cost. A click on the context opens [compaction](conversations.md#smart-context-and-compaction) and the account's usage.
+- **Split view** shows two conversations side by side: drag a tab onto the page, pick one from the split button's menu, or use **Open beside** in a conversation's right-click menu. Each side has its own message box and draft. The X in its bar, or Ctrl+W while it has the focus, closes the right side; the conversation stays.
 - **Session info** is a panel at the right, opened from the button at the end of the tab strip: folder, goal, meters, agents, allowed tools and tasks.
-- A right-click on a conversation offers **Pin to Home**, **Icon**, **Rename…**, **Fork conversation**, **Archive** and **Delete conversation**.
+- A right-click on a conversation offers **Pin to Home**, **Icon**, **Open beside**, **Schedule a message…**, **Rename…**, **Fork conversation** and **Delete conversation**.
 
 ## Settings
 
-Settings opens from the gear in a conversation's bottom left corner or in Home's bottom right corner: one box in the conversation's colors under a **Settings** heading. X or Esc returns to the page it was opened from. Each control saves its change to `settings.json` as it is made.
+Settings opens from the gear in a conversation's bottom left corner or in Home's bottom right corner: one box in the conversation's colors under a **Settings** heading. X or Esc returns to the page it was opened from. In the Windows look it is a page of its own, opened from the foot of the sidebar, with its rows under **Look**, **Conversations**, **Models** and **Prompt cache**. Each control saves its change to `settings.json` as it is made.
 
 | Row | What it does |
 | --- | --- |

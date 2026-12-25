@@ -296,6 +296,7 @@ mod tests {
                 id: 1,
                 message: "Continue".into(),
                 every_min: 1,
+                once: false,
                 next_at: 0,
             }],
             agents: vec![store::AgentRef {

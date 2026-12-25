@@ -15,6 +15,9 @@ impl App {
     /// corner or in Home's bottom right one: one box in the conversation's own colors, under a heading
     /// with an X (or Escape) that goes back to where it was opened.
     pub(crate) fn settings_page(&mut self, ui: &mut Ui, t: &Theme) {
+        if crate::workbench::is(t) {
+            return self.bench_settings(ui, t);
+        }
         let (card, head, closed) = page_card(ui, t, 780.0, None, "settings-close");
         let p = ui.painter();
         p.text(
@@ -65,6 +68,34 @@ impl App {
         });
     }
 
+    /// Settings as a page of its own, like Conversations and Plugins: its
+    /// name, then the groups down the page, with no box round them. Esc
+    /// closes a picker, else goes back to where it was opened.
+    fn bench_settings(&mut self, ui: &mut Ui, t: &Theme) {
+        let area = ui.max_rect();
+        let (body, _) = crate::workbench::page_head(ui, t, area, 860.0, None, "Settings");
+        if ui.memory(|m| m.focused().is_none()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if self.wallpaper_picker || self.or_picker.is_some() {
+                self.wallpaper_picker = false;
+                self.wallpaper_hover = None;
+                self.or_picker = None;
+            } else {
+                self.page = self.settings_from.take().filter(|p| *p != Page::Settings).unwrap_or(Page::Home);
+            }
+        }
+        let list = Rect::from_min_max(body.min + vec2(0.0, 10.0), body.max);
+        ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+            // Rows as tall as their buttons from the start, so that names
+            // and values sit on one line with them; names a size up.
+            ui.spacing_mut().interact_size.y = 28.0;
+            ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
+            ScrollArea::vertical().id_salt("settings-scroll").auto_shrink([false, false]).show(ui, |ui| {
+                egui::Grid::new("settings-grid").num_columns(2).spacing(vec2(36.0, 14.0)).min_col_width(70.0).show(ui, |ui| self.settings_rows(ui, t));
+                ui.add_space(28.0);
+            });
+        });
+    }
+
     /// Opens the settings page of the plugin `id` (what it registered as
     /// `SettingsSection`s); its X comes back to what was shown.
     pub(crate) fn open_plugin_settings(&mut self, id: &str) {
@@ -87,7 +118,16 @@ impl App {
             .filter_map(|f| f.info.as_ref())
             .find(|i| i.id == id)
             .map(crate::plugins::name_of);
-        let (card, head, closed) = page_card(ui, t, 640.0, None, "plugin-settings-close");
+        // (Workbench: a page under Plugins, with no box round it.)
+        let bench = crate::workbench::is(t);
+        let (card, head, closed) = if bench {
+            let shown = name.clone().unwrap_or_else(|| id.clone());
+            let area = ui.max_rect();
+            let (body, back) = crate::workbench::page_head(ui, t, area, 760.0, Some("Plugins"), &shown);
+            (body, Rect::from_min_size(body.min, vec2(body.width(), 0.0)), back)
+        } else {
+            page_card(ui, t, 640.0, None, "plugin-settings-close")
+        };
         // (Its plugin stopped, or never had any.)
         if closed || sections.is_empty() {
             self.page = self
@@ -98,22 +138,24 @@ impl App {
             return;
         }
         let name = name.unwrap_or_else(|| id.clone());
-        let p = ui.painter();
-        p.text(
-            egui::pos2(head.left() + 14.0, head.center().y),
-            Align2::LEFT_CENTER,
-            crate::plugins_view::ICON,
-            markdown::icon_font(13.0),
-            t.ink3,
-        );
-        let title = clip_width(ui, &name, &FontId::proportional(13.0), head.width() - 80.0);
-        p.text(
-            egui::pos2(head.left() + 34.0, head.center().y),
-            Align2::LEFT_CENTER,
-            title,
-            FontId::proportional(13.0),
-            t.ink,
-        );
+        if !bench {
+            let p = ui.painter();
+            p.text(
+                egui::pos2(head.left() + 14.0, head.center().y),
+                Align2::LEFT_CENTER,
+                crate::plugins_view::ICON,
+                markdown::icon_font(13.0),
+                t.ink3,
+            );
+            let title = clip_width(ui, &name, &FontId::proportional(13.0), head.width() - 80.0);
+            p.text(
+                egui::pos2(head.left() + 34.0, head.center().y),
+                Align2::LEFT_CENTER,
+                title,
+                FontId::proportional(13.0),
+                t.ink,
+            );
+        }
         let body = Rect::from_min_max(
             egui::pos2(card.left() + 1.0, head.bottom() + 1.0),
             card.max - vec2(1.0, 1.0),
@@ -125,9 +167,9 @@ impl App {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     egui::Frame::new()
-                        .inner_margin(Margin::symmetric(16, 16))
+                        .inner_margin(Margin::symmetric(if bench { 0 } else { 16 }, 16))
                         .show(ui, |ui| {
-                            ui.set_max_width(560.0);
+                            ui.set_max_width(if bench { 740.0 } else { 560.0 });
                             for (i, section) in sections.iter().enumerate() {
                                 if i > 0 {
                                     ui.add_space(18.0);
@@ -143,8 +185,39 @@ impl App {
         });
     }
 
-    /// The settings grid's rows, top to bottom.
+    /// The settings grid's rows, top to bottom: in the Workbench look in
+    /// groups, each under its name.
     fn settings_rows(&mut self, ui: &mut Ui, t: &Theme) {
+        if !crate::workbench::is(t) {
+            self.look_rows(ui, t);
+            self.cache_rows(ui, t);
+            self.approve_row(ui, t);
+            self.model_settings(ui, t);
+            self.memory_rows(ui, t);
+            self.pointer_rows(ui, t);
+            return;
+        }
+        let group = |ui: &mut Ui, name: &str, first: bool| {
+            ui.vertical(|ui| {
+                ui.add_space(if first { 0.0 } else { 12.0 });
+                ui.label(RichText::new(name).font(FontId::new(15.0, egui::FontFamily::Name(markdown::BOLD_FAMILY.into()))).color(t.ink));
+            });
+            ui.end_row();
+        };
+        group(ui, "Look", true);
+        self.look_rows(ui, t);
+        self.pointer_rows(ui, t);
+        group(ui, "Conversations", false);
+        self.approve_row(ui, t);
+        self.memory_rows(ui, t);
+        group(ui, "Models", false);
+        self.model_settings(ui, t);
+        group(ui, "Prompt cache", false);
+        self.cache_rows(ui, t);
+    }
+
+    /// Theme, font, wallpaper and zoom.
+    fn look_rows(&mut self, ui: &mut Ui, t: &Theme) {
         self.theme_row(ui, t);
         self.font_row(ui, t);
         self.wallpaper_row(ui, t);
@@ -152,7 +225,10 @@ impl App {
         caption(ui, "Zoom", t.ink3);
         zoom_row(ui, self.settings.zoom);
         ui.end_row();
+    }
 
+    /// How the provider's prompt cache is used.
+    fn cache_rows(&mut self, ui: &mut Ui, t: &Theme) {
         let tip = "Cache writes: 5 minutes 1.25× input price; 1 hour 2×. Reads: 0.1×. Auto uses conversation timing.";
         if option_row(
             ui,
@@ -172,8 +248,14 @@ impl App {
         self.on_off_row(ui, t, "Server threads", |s| &mut s.threads, api::set_threads, "Experimental API. Sends only new messages; the server retains the conversation. Falls back to a full request if needed.");
         self.on_off_row(ui, t, "Keep cache warm", |s| &mut s.keep_alive, api::set_keep_alive, "Claude: rereads an idle conversation's 5-minute cache just before it expires (0.05× input each time), up to 30 minutes. With Auto, the cache is then always 5 minutes.");
         self.on_off_row(ui, t, "Cache diagnostics", |s| &mut s.cache_diagnostics, api::set_diagnostics, "Claude: each request names the previous one, and the API says why a request missed the cache (system, tools or messages changed). Logged in usage.jsonl.");
-        self.on_off_row(ui, t, "Auto-approve attachments", |s| &mut s.auto_approve_attachments, crate::approval::set_auto_approve, "Automatically approve WINDOW (windows and desktop monitors) and BROWSER tab attachment requests without asking each time.");
+    }
 
+    fn approve_row(&mut self, ui: &mut Ui, t: &Theme) {
+        self.on_off_row(ui, t, "Auto-approve attachments", |s| &mut s.auto_approve_attachments, crate::approval::set_auto_approve, "Automatically approve WINDOW (windows and desktop monitors) and BROWSER tab attachment requests without asking each time.");
+    }
+
+    /// The small models Oak uses, OpenRouter, the connections and rotation.
+    fn model_settings(&mut self, ui: &mut Ui, t: &Theme) {
         if option_row(
             ui,
             t,
@@ -243,6 +325,10 @@ impl App {
         #[cfg(target_os = "linux")]
         self.route_row(ui, t);
         self.on_off_row(ui, t, "Account rotation", |s| &mut s.rotation, api::set_rotation, "Switches to the account with the most remaining usage at a limit. Off: waits for the selected account to reset.");
+    }
+
+    /// Notes (Linux only) and the scratchpads.
+    fn memory_rows(&mut self, ui: &mut Ui, t: &Theme) {
         if !crate::tools::LEAN {
             let tip = "Hard limit on a session's notes, all together. At it, the model must shorten or delete notes before adding or lengthening one; \
                        notes already over it are kept. Running sessions are told of a change in a message.";
@@ -263,7 +349,10 @@ impl App {
         caption(ui, "Scratchpads", t.ink3);
         ui.horizontal(|ui| self.scratch_row(ui, t));
         ui.end_row();
+    }
 
+    /// Zooming images, and the touchpad's speed (Linux only).
+    fn pointer_rows(&mut self, ui: &mut Ui, t: &Theme) {
         if option_row(
             ui,
             t,

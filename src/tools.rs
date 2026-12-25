@@ -19,7 +19,7 @@ pub const MAX_OUTPUT: usize = 30_000;
 const MAX_READ_OUTPUT: usize = 100_000;
 
 /// Windows uses the lean toolset: NOTE and MONITOR are disabled,
-/// WEB/HEARTBEAT/PROGRESS/ACCOUNTS are kits, EXECUTE uses an optional
+/// WEB/TIME/PROGRESS/ACCOUNTS are kits, EXECUTE uses an optional
 /// inactivity timeout (default 240s, hard check-in at 2x) and
 /// `background: true`, and TASK offers `list`, `stop`, and `continue`.
 /// Linux keeps the classic toolset intact.
@@ -51,10 +51,10 @@ pub const EXECUTE_TIMEOUT_MAX: u64 = 550;
 pub const AGENT_WAIT_MAX: u64 = 900;
 
 /// Tools only a session the user started has: a subagent can't ask the
-/// user, name itself, start (stop, delete) agents of its own or set up
-/// progress meters.
-pub const MAIN_ONLY: [&str; 9] =
-    ["ASK", "AGENT_NEW", "AGENT_SET", "AGENT_PAUSE", "AGENT_RESUME", "AGENT_STOP", "AGENT_DELETE", "PROGRESS_SET", "PROGRESS_REMOVE"];
+/// user, name itself, start (stop, delete) agents of its own, schedule
+/// conversations or set up progress meters.
+pub const MAIN_ONLY: [&str; 11] =
+    ["ASK", "SCHEDULE_ADD", "SCHEDULE_REMOVE", "AGENT_NEW", "AGENT_SET", "AGENT_PAUSE", "AGENT_RESUME", "AGENT_STOP", "AGENT_DELETE", "PROGRESS_SET", "PROGRESS_REMOVE"];
 
 /// Of MAIN_ONLY, what a sub-orchestrator (a subagent started with
 /// `can_spawn`) has too: managing agents of its own.
@@ -75,7 +75,10 @@ pub fn allowed(name: &str, agent: bool, spawner: bool) -> bool {
 const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ("TASK", &[("list", "TASK_LIST"), ("stop", "TASK_STOP")]),
     ("WEB", &[("search", "SEARCH"), ("fetch", "FETCH"), ("screenshot", "SCREENSHOT")]),
-    ("HEARTBEAT", &[("start", "HEARTBEAT_START"), ("stop", "HEARTBEAT_STOP")]),
+    ("TIME", &[
+        ("heartbeat", "HEARTBEAT_START"), ("timer", "TIMER_START"), ("stop", "HEARTBEAT_STOP"),
+        ("schedule", "SCHEDULE_ADD"), ("unschedule", "SCHEDULE_REMOVE"), ("list", "TIME_LIST"),
+    ]),
     ("PROGRESS", &[("set", "PROGRESS_SET"), ("remove", "PROGRESS_REMOVE")]),
     ("GOAL", &[("justify", "GOAL_JUSTIFICATION"), ("finish", "GOAL_FINISH")]),
     ("SWARM", &[
@@ -117,6 +120,18 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
         ("start", "WINDOW_START"), ("act", "WINDOW_ACT"), ("help", "WINDOW_HELP"),
     ]),
 ];
+
+/// The actions of the family called `name`. On Windows HEARTBEAT is part of
+/// TIME; a conversation that loaded it as a kit of its own still calls it.
+fn actions_of(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    const HEARTBEAT: &[(&str, &str)] = &[("start", "HEARTBEAT_START"), ("stop", "HEARTBEAT_STOP")];
+    FAMILIES.iter().find(|(f, _)| *f == name).map(|(_, a)| *a).or_else(|| (name == "HEARTBEAT").then_some(HEARTBEAT))
+}
+
+/// Whether `kit` is among the kits loaded: TIME is by its older name too.
+pub(crate) fn kit_loaded(kits: &[String], kit: &str) -> bool {
+    kits.iter().any(|k| k == kit || (kit == "TIME" && k == "HEARTBEAT"))
+}
 
 /// Display fallback for tools disabled on Windows so older transcripts still
 /// show them cleanly as `FAMILY action`.
@@ -239,7 +254,7 @@ pub fn canonical(name: &str, input: &Value) -> Result<(String, Value), String> {
     if let Some(r) = crate::mcp::canonical(name, input) {
         return r;
     }
-    let Some((_, actions)) = FAMILIES.iter().find(|(f, _)| *f == name) else {
+    let Some(actions) = actions_of(name) else {
         return Ok((name.to_string(), input.clone()));
     };
     let list = actions.iter().map(|(a, _)| *a).collect::<Vec<_>>().join(", ");
@@ -294,7 +309,7 @@ pub fn canonical_name<'a>(name: &'a str, input: &Value) -> &'a str {
         // (A protocol's tool through LOAD stays LOAD here.)
         return FAMILIES.iter().find(|(f, _)| *f == kit).map_or(name, |(f, _)| canonical_name(f, inner));
     }
-    let Some((_, actions)) = FAMILIES.iter().find(|(f, _)| *f == name) else { return name };
+    let Some(actions) = actions_of(name) else { return name };
     let action = input["action"].as_str().map(|a| a.trim().to_lowercase());
     action.and_then(|action| actions.iter().find(|(a, _)| *a == action)).map_or(name, |(_, tool)| tool)
 }
@@ -1249,7 +1264,7 @@ mod tests {
         let offered = load["input_schema"]["properties"]["name"]["enum"].as_array().unwrap().clone();
         if LEAN {
             assert_eq!(offered[0], "WEB");
-            assert!(offered.iter().any(|k| k == "HEARTBEAT") && offered.iter().any(|k| k == "ACCOUNTS") && offered.iter().any(|k| k == "WINDOW"));
+            assert!(offered.iter().any(|k| k == "TIME") && offered.iter().any(|k| k == "ACCOUNTS") && offered.iter().any(|k| k == "WINDOW"));
             assert!(!offered.iter().any(|k| k == "AGENT" || k == "BROWSER" || k == "MONITOR"));
         } else {
             assert_eq!(offered[0], "WINDOW");
@@ -1260,9 +1275,33 @@ mod tests {
         assert!(names(definitions_with_kits(false, false, true, &kits(&["GOAL"]))).contains(&"GOAL".into()));
         assert_eq!((kit_of("BROWSER_ACT", false), kit_of("AGENT_NEW", false), kit_of("AGENT_SEND", true), kit_of("READ", false)), (Some("BROWSER"), Some("AGENT"), None, None));
         if LEAN {
-            assert_eq!((kit_of("SEARCH", false), kit_of("HEARTBEAT_START", false), kit_of("PROGRESS_SET", false), kit_of("ACCOUNTS", false)), (Some("WEB"), Some("HEARTBEAT"), Some("PROGRESS"), Some("ACCOUNTS")));
+            assert_eq!((kit_of("SEARCH", false), kit_of("HEARTBEAT_START", false), kit_of("PROGRESS_SET", false), kit_of("ACCOUNTS", false)), (Some("WEB"), Some("TIME"), Some("PROGRESS"), Some("ACCOUNTS")));
         }
         assert!(kit_help_for("AGENT", false, &Policy::default()).contains("- action: new|send"));
+    }
+
+    /// TIME has the heartbeats, timers and schedules (a subagent no
+    /// schedules), and a conversation from when HEARTBEAT was a kit of its
+    /// own has it by that name, calls included.
+    #[test]
+    fn time_is_a_kit_with_heartbeats() {
+        let kits = |k: &str| vec![k.to_string()];
+        let actions = |agent: bool, kit: &str| {
+            let d = definitions_with_kits(agent, false, false, &kits(kit)).into_iter().find(|d| d["name"] == "TIME");
+            d.map(|d| d["input_schema"]["properties"]["action"]["enum"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect::<Vec<_>>().join(" "))
+        };
+        if LEAN {
+            assert_eq!(actions(false, "TIME").unwrap(), "heartbeat timer stop schedule unschedule list");
+            assert_eq!(actions(true, "TIME").unwrap(), "heartbeat timer stop list");
+            assert_eq!(actions(false, "HEARTBEAT"), actions(false, "TIME"));
+            assert_eq!(actions(false, "WEB"), None);
+            assert_eq!(canonical("TIME", &json!({"action": "timer", "minutes": 5})).unwrap(), ("TIMER_START".into(), json!({"minutes": 5})));
+        } else {
+            assert_eq!(actions(false, "TIME"), None);
+            assert!(!definitions_with_kits(false, false, false, &[]).iter().any(|d| d["name"].as_str().unwrap().starts_with("SCHEDULE") || d["name"] == "TIME_LIST"));
+        }
+        assert_eq!(canonical("HEARTBEAT", &json!({"action": "stop", "id": 2})).unwrap(), ("HEARTBEAT_STOP".into(), json!({"id": 2})));
+        assert_eq!(canonical_name("HEARTBEAT", &json!({"action": "start"})), "HEARTBEAT_START");
     }
 
     /// A sub-orchestrator manages agents of its own, but still can't ask

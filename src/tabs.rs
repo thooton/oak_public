@@ -131,7 +131,7 @@ impl App {
             };
             let to = match k {
                 TabKey::Close if self.side_chat_focused() => {
-                    self.close_side_chat();
+                    self.close_pane();
                     continue;
                 }
                 TabKey::Close => {
@@ -263,16 +263,25 @@ impl App {
         // at the strip's right end.)
         let bench = crate::workbench::is(t);
         let (forest, room) = if bench {
-            let info = self.info_key().is_some();
-            if info {
-                let b = Rect::from_center_size(egui::pos2(r.right() - 22.0, r.center().y), vec2(28.0, 28.0));
+            let mut x = r.right() - 22.0;
+            let mut cell = || {
+                let b = Rect::from_center_size(egui::pos2(x, r.center().y), vec2(28.0, 28.0));
+                x -= 32.0;
+                b
+            };
+            if self.info_key().is_some() {
                 let on = self.settings.session_info;
-                if crate::workbench::panel_btn(ui, t, b, "info", true, on, if on { "Hide session info" } else { "Show session info" }) {
+                if crate::workbench::panel_btn(ui, t, cell(), "info", true, on, if on { "Hide session info" } else { "Show session info" }) {
                     self.settings.session_info = !on;
                     store::save_settings(&self.settings);
                 }
+                self.split_button(ui, t, cell());
             }
-            (Rect::from_min_size(r.min, vec2(0.0, r.height())), Rect::from_min_max(r.min, r.max - vec2(if info { 44.0 } else { 0.0 }, 0.0)))
+            if self.browser_conv().is_some() {
+                self.side_chat_button(ui, t, cell());
+            }
+            let end = if x < r.right() - 23.0 { x + 12.0 } else { r.right() };
+            (Rect::from_min_size(r.min, vec2(0.0, r.height())), Rect::from_min_max(r.min, egui::pos2(end, r.bottom())))
         } else {
             (self.forest_tab(ui, &p, t, r), r)
         };
@@ -399,11 +408,18 @@ impl App {
                     self.settings.tabs.insert(to, id);
                 }
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                // (Workbench: held over the page's right half, letting go
+                // puts it beside the conversation shown.)
+                let shown = matches!(&self.screen, Screen::Chat(c) if *c != id && self.sessions.contains_key(c));
+                self.bench.drop = crate::workbench::on() && shown && self.page == Page::Chats && self.sessions.contains_key(&id) && pointer.y > s.r.bottom() + 40.0;
                 Some((to, Rect::from_min_size(egui::pos2(left, s.r.top()), vec2(w, s.r.height() - 1.0))))
             }
-            (Some(_), _) => {
+            (Some((id, _)), _) => {
                 self.tab_drag = None;
                 store::save_settings(&self.settings);
+                if std::mem::take(&mut self.bench.drop) {
+                    self.split_with(&id);
+                }
                 None
             }
             (None, _) => None,
@@ -428,6 +444,8 @@ impl App {
         let (can_reopen, mut reopen) = (!self.closed_tabs.is_empty(), false);
         let mut rename = None;
         let mut fork = None;
+        let mut beside = None;
+        let bench = crate::workbench::is(t);
         for i in order {
             let id = &self.settings.tabs[i];
             let lifted = dragged.is_some_and(|d| d.0 == i);
@@ -444,6 +462,10 @@ impl App {
                         ui.close();
                     }
                     ui.separator();
+                }
+                if bench && !on && current.is_some() && self.sessions.contains_key(id) && ui.button("Open beside").on_hover_text("Shows it at the right of this conversation").clicked() {
+                    beside = Some(id.clone());
+                    ui.close();
                 }
                 // A fork is a conversation of its own: Oak's, not a cloud
                 // session's or a plugin's tab.
@@ -523,7 +545,53 @@ impl App {
         if let Some(id) = fork {
             self.fork_conversation(&id, None, ui.ctx());
         }
+        if let Some(id) = beside {
+            self.split_with(&id);
+        }
         (show, close, reopen)
+    }
+
+    /// Split view's button: closes it, or picks the conversation to put at
+    /// the right of this one.
+    fn split_button(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) {
+        use crate::workbench as wb;
+        let on = self.shown_split().is_some() && self.shown_side_chat().is_none();
+        let resp = ui.interact(rect, Id::unique("bench-split"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+        if resp.hovered() || open {
+            ui.painter().rect_filled(rect, wb::R, wb::hover());
+        }
+        // Two pages side by side.
+        let c = if on { t.accent } else if resp.hovered() || open { t.ink } else { t.ink2 };
+        let r = Rect::from_center_size(rect.center(), vec2(16.0, 12.0));
+        for half in [Rect::from_min_max(r.min, egui::pos2(r.center().x - 1.0, r.bottom())), Rect::from_min_max(egui::pos2(r.center().x + 1.0, r.top()), r.max)] {
+            ui.painter().rect_stroke(half, 1.0, Stroke::new(1.3, c), egui::StrokeKind::Inside);
+        }
+        let resp = resp.on_hover_text(if on { "Close split view" } else { "Split view: another conversation beside this one" });
+        if on {
+            if resp.clicked() {
+                self.close_split();
+            }
+            return;
+        }
+        let seen = self.seen(ui.ctx());
+        let Screen::Chat(shown) = &self.screen else { return };
+        let pick = egui::Popup::menu(&resp).width(300.0).show(|ui| {
+            let mut pick = None;
+            caption(ui, "Beside this one", t.ink3);
+            ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                for row in seen.rows.iter().filter(|c| c.renamable && c.id != *shown).take(40) {
+                    let title = clip_width(ui, &row.title, &FontId::proportional(13.5), 280.0);
+                    if ui.button(title).on_hover_text(&row.folder).clicked() {
+                        pick = Some(row.id.clone());
+                    }
+                }
+            });
+            pick
+        });
+        if let Some(id) = pick.and_then(|p| p.inner) {
+            self.split_with(&id);
+        }
     }
 
     /// The + tab: a new conversation, after the tabs (at the right end when

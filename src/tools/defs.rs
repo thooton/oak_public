@@ -82,7 +82,7 @@ pub fn definitions_with_kits(agent: bool, spawner: bool, local: bool, kits: &[St
 }
 
 pub fn definitions_with_policy(agent: bool, spawner: bool, local: bool, kits: &[String], policy: &Policy) -> Vec<Value> {
-    let has = |k: &str| kits.iter().any(|x| x == k);
+    let has = |k: &str| kit_loaded(kits, k);
     let mut all = run_definitions(agent, spawner, local, has("GOAL"));
     let loadable = available_kits(agent, policy);
     // MCP servers are kits too (`crate::mcp`), not for a local model.
@@ -130,7 +130,7 @@ pub fn kits_for(agent: bool) -> Vec<&'static str> {
         .map(|(k, _)| *k)
         .filter(|k| {
             if LEAN {
-                !agent || matches!(*k, "WEB" | "HEARTBEAT" | "ACCOUNTS" | "WINDOW")
+                !agent || matches!(*k, "WEB" | "TIME" | "ACCOUNTS" | "WINDOW")
             } else {
                 !agent || *k == "WINDOW" || *k == "MONITOR"
             }
@@ -149,7 +149,7 @@ pub(crate) fn available_kits(agent: bool, policy: &Policy) -> Vec<&'static str> 
 #[cfg(windows)]
 const KITS: &[(&str, &str)] = &[
     ("WEB", "search the web (pages and images), fetch readable web pages, and screenshot URLs"),
-    ("HEARTBEAT", "reminders sent to you while idle (e.g. to check on a long job)"),
+    ("TIME", "timers and repeating reminders for yourself (e.g. to check on a long job), and schedules that run at set times of day, here or in a new conversation"),
     ("PROGRESS", "live progress meters shown to the user under the goal"),
     ("ACCOUNTS", "check OpenRouter credit balance and spend"),
     ("AGENT", "subagents (only when the user asks for them)"),
@@ -176,8 +176,8 @@ pub fn kit_of(tool: &str, agent: bool) -> Option<&'static str> {
         if matches!(tool, "SEARCH" | "FETCH" | "SCREENSHOT") {
             return Some("WEB");
         }
-        if tool.starts_with("HEARTBEAT_") {
-            return Some("HEARTBEAT");
+        if tool.starts_with("HEARTBEAT_") || tool.starts_with("SCHEDULE_") || matches!(tool, "TIMER_START" | "TIME_LIST") {
+            return Some("TIME");
         }
         if tool.starts_with("PROGRESS_") {
             return Some("PROGRESS");
@@ -265,6 +265,8 @@ fn family_intro(family: &str, agent: bool) -> String {
         "WEB" => "Web tools.".into(),
         "NOTE" => "Your notes, which stay in your system prompt.".into(),
         "HEARTBEAT" => "Reminders while you are idle.".into(),
+        "TIME" if agent => "Reminders to yourself. They come while you are idle.".into(),
+        "TIME" => "Reminders to yourself, which come while you are idle, and schedules, which the user sees and can change on Home. Everything here runs only while Oak is open.".into(),
         "PROGRESS" if LEAN => "Live progress meters shown to the user under the goal.".into(),
         "PROGRESS" => "Only when the user asks for one.".into(),
         "GOAL" => "Only while a goal is set. A goal is separate from the user's ordinary requests: the user sets it explicitly, it arrives in a <goal> message and stays listed under \"Goal\" in your system prompt until finished. With no goal listed there, there is none: don't use this tool, even for a big task.".into(),
@@ -461,7 +463,19 @@ fn definitions_with(agent: bool) -> Value {
         tool("HEARTBEAT_START", "have Oak send you `message` every `interval_minutes` minutes, e.g. to check on a long job; returns its ID",
             json!({"message": {"type": "string", "description": "What to tell you each time, e.g. what to check"},
                    "interval_minutes": {"type": "integer", "description": "1 to 10080"}}), &["message", "interval_minutes"]),
-        tool("HEARTBEAT_STOP", "stop heartbeat `id`, as soon as it is no longer needed", json!({"id": {"type": "integer"}}), &["id"]),
+        tool("TIMER_START", "have Oak send you `message` once, `minutes` from now; returns its ID",
+            json!({"message": {"type": "string"}, "minutes": {"type": "integer", "description": "For timer: 1 to 10080"}}), &["message", "minutes"]),
+        tool("HEARTBEAT_STOP", if LEAN { "stop heartbeat or timer `id`, as soon as it is no longer needed" } else { "stop heartbeat `id`, as soon as it is no longer needed" }, json!({"id": {"type": "integer"}}), &["id"]),
+        tool("SCHEDULE_ADD", "have Oak send `message` at set times until it is removed, only when the user asked for something recurring or for later: at `time` on `days`, or once on `date`, or every `interval_minutes`. It goes to this conversation, or with `where` \"new\" to a new one each time, in this folder and on this model, which knows only what `message` says; returns its ID",
+            json!({"name": {"type": "string", "description": "A few words the user sees, e.g. \"Morning check\""},
+                   "message": {"type": "string"},
+                   "time": {"type": "string", "description": "Local time of day, e.g. \"09:00\""},
+                   "days": {"type": "array", "items": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}, "description": "Every day if left out"},
+                   "date": {"type": "string", "description": "For once: YYYY-MM-DD"},
+                   "interval_minutes": {"type": "integer"},
+                   "where": {"type": "string", "enum": ["here", "new"], "description": "here if left out"}}), &["name", "message"]),
+        tool("SCHEDULE_REMOVE", "remove schedule `id`, one set in this conversation", json!({"id": {"type": "integer"}}), &["id"]),
+        tool("TIME_LIST", "the local time, and your heartbeats, timers and schedules", json!({}), &[]),
         tool("PROGRESS_SET", &format!("a meter under the goal showing `label` and a value: the last line `command` prints ({}, at most {}s; run now and every `interval_minutes`), starting with `x/y`, `N%` or a number. The same label replaces one; returns its ID and the first reading", SHELL.1, crate::progress::RUN_TIMEOUT.as_secs()),
             json!({"label": {"type": "string", "description": "A few words, e.g. \"Tests passing\""},
                    "command": {"type": "string"},
@@ -539,7 +553,7 @@ fn definitions_with(agent: bool) -> Value {
                 && !matches!(n, "TASK_NEW" | "TASK_GET_NEW_OUTPUT" | "TASK_WAIT" | "TASK_CONTINUE" | "TASK_DELETE")
         });
     } else {
-        list.retain(|d| !matches!(d["name"].as_str(), Some("TASK_STOP" | "TASK_CONTINUE")));
+        list.retain(|d| !matches!(d["name"].as_str(), Some("TASK_STOP" | "TASK_CONTINUE" | "TIMER_START" | "SCHEDULE_ADD" | "SCHEDULE_REMOVE" | "TIME_LIST")));
     }
     all
 }

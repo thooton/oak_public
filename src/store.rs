@@ -1367,10 +1367,6 @@ pub struct Conversation {
     /// (`tool_calls::run_call`). Unset, a coding conversation.
     #[serde(default, skip_serializing_if = "is_default")]
     pub chat: bool,
-    /// Archived by the user: out of Home's and the sidebar's lists, in the
-    /// Conversations page's Archived (`workbench_pages`).
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub archived: bool,
     /// Code Mode (experimental, `crate::code_mode`): a coding conversation
     /// whose one tool is REPL, JavaScript in a persistent context that
     /// calls the other tools as functions. Other calls are refused at run
@@ -1796,6 +1792,16 @@ pub struct Heartbeat {
     pub every_min: u64,
     /// When it is next due (ms since 1970).
     pub next_at: i64,
+    /// A timer: it comes once, `every_min` minutes after it was set.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub once: bool,
+}
+
+impl Heartbeat {
+    /// "every hour", or "once" for a timer.
+    pub fn words(&self) -> String {
+        if self.once { "once".into() } else { format!("every {}", crate::agent::every(self.every_min)) }
+    }
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -2944,8 +2950,10 @@ pub struct Settings {
     pub look: u32,
     /// The conversations pinned to Home, in order (`crate::workbench_home`).
     pub pins: Vec<String>,
+    /// Split view: the conversation shown beside another, by that other's id.
+    pub splits: std::collections::BTreeMap<String, String>,
     /// The pixel icons picked for conversations, by id
-    /// (`crate::workbench::SPRITES`); one without has its own by its id.
+    /// (`crate::workbench_icons`); one without has its title's.
     pub chat_icons: std::collections::BTreeMap<String, String>,
     /// The sidebar's width, whether it is shut, and whether it lists the
     /// conversations by folder (`crate::workbench_side`).
@@ -3005,6 +3013,7 @@ impl Default for Settings {
             mix_max_help: 3,
             look: 0,
             pins: vec![],
+            splits: Default::default(),
             chat_icons: Default::default(),
             side_width: 240.0,
             side_shut: false,

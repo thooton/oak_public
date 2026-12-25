@@ -2,13 +2,13 @@
 //! top, then the conversations pinned (six spots, two rows of three) and
 //! the latest ones with a search, and right of them what the accounts have
 //! left (a click opens their page, `App::bench_providers`), what is
-//! scheduled and what the conversations are doing.
+//! scheduled and what became of it (`workbench_schedule.rs`).
 
 use super::*;
 use crate::home::ChatRow;
 use crate::providers_view::{self, Shown};
 use crate::widgets::state_dot;
-use crate::workbench::{self as wb, Doing, Place, Seen};
+use crate::workbench::{self as wb, Place, Seen};
 
 /// The spots for pinned conversations.
 pub(crate) const PINS: usize = 6;
@@ -24,17 +24,6 @@ const MATCHES: usize = 40;
 /// The right column's width, and the narrowest page it fits beside.
 const RIGHT_W: f32 = 320.0;
 const TWO_COLUMNS: f32 = 860.0;
-
-/// When something due at `at` comes: "in 4m", "in 2h", else its day.
-fn due_in(at: i64) -> String {
-    let s = (at - api::now_ms()) / 1000;
-    match s {
-        ..60 => "now".into(),
-        60..3600 => format!("in {}m", s / 60),
-        3600..172_800 => format!("in {}h", s / 3600),
-        _ => format!("in {}d", s / 86_400),
-    }
-}
 
 /// What a provider's accounts have used, in a line, and the bar under it
 /// (the window closest to full).
@@ -133,7 +122,7 @@ impl App {
         y += 38.0;
         let words: Vec<String> = self.bench.home_filter.split_whitespace().map(str::to_lowercase).collect();
         let most = if words.is_empty() { RECENTS } else { MATCHES };
-        let all: Vec<&ChatRow> = seen.rows.iter().filter(|r| r.renamable && !r.archived && home::row_matches(r, &words)).collect();
+        let all: Vec<&ChatRow> = seen.rows.iter().filter(|r| r.renamable && home::row_matches(r, &words)).collect();
         let list = &all[..all.len().min(most)];
         if enter && !words.is_empty()
             && let Some(first) = list.first()
@@ -161,7 +150,6 @@ impl App {
             y += 24.0;
             if wb::link(ui, t, egui::pos2(x.max, y), &format!("All {} conversations", all.len())) {
                 self.home_list = home::LOCAL_TAB.into();
-                self.bench.archived = false;
                 self.chat_filter = self.bench.home_filter.clone();
                 self.go(Place::Conversations);
             }
@@ -177,8 +165,8 @@ impl App {
         let resp = ui.interact(r, Id::unique(("bench-pin", &row.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let lit = resp.hovered();
         ui.painter().rect(r, wb::R, if lit { wb::hover() } else { t.bg }, Stroke::new(1.0, if lit { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
-        let pic = Rect::from_center_size(egui::pos2(r.left() + 28.0, r.center().y), vec2(27.0, 27.0));
-        wb::paint_sprite(ui.painter(), pic, &row.id, self.settings.chat_icons.get(&row.id));
+        let pic = Rect::from_center_size(egui::pos2(r.left() + 25.0, r.center().y), vec2(18.0, 18.0));
+        wb::paint_sprite(ui.painter(), pic, &row.id, &row.title, self.settings.chat_icons.get(&row.id));
         let x = pic.right() + 12.0;
         let mut right = r.right() - 12.0;
         if row.busy || row.paused {
@@ -210,7 +198,7 @@ impl App {
         let pick = egui::Popup::menu(&resp).width(r.width().max(260.0)).show(|ui| {
             let mut pick = None;
             let mut any = false;
-            for row in seen.rows.iter().filter(|c| c.renamable && !c.archived && !self.settings.pins.contains(&c.id)).take(12) {
+            for row in seen.rows.iter().filter(|c| c.renamable && !self.settings.pins.contains(&c.id)).take(12) {
                 any = true;
                 let title = clip_width(ui, &row.title, &FontId::proportional(13.5), 300.0);
                 if ui.button(title).on_hover_text(&row.folder).clicked() {
@@ -232,7 +220,7 @@ impl App {
     fn recent_row(&mut self, ui: &mut Ui, t: &Theme, r: Rect, row: &ChatRow, first: bool, last: bool) -> bool {
         let resp = wb::joined_row(ui, t, Id::unique(("bench-recent", &row.id)), r, first, last);
         let pic = Rect::from_center_size(egui::pos2(r.left() + 25.0, r.center().y), vec2(18.0, 18.0));
-        wb::paint_sprite(ui.painter(), pic, &row.id, self.settings.chat_icons.get(&row.id));
+        wb::paint_sprite(ui.painter(), pic, &row.id, &row.title, self.settings.chat_icons.get(&row.id));
         let y = r.center().y;
         let time = wb::text_right(ui, egui::pos2(r.right() - 14.0, y - 9.0), &wb::short_ago(row.at), 12.5, t.ink3);
         let state = match () {
@@ -253,7 +241,8 @@ impl App {
         clicked
     }
 
-    /// Usage, Schedule and Activity, across `x` from `y`.
+    /// Usage, then Schedule and its Activity (`workbench_schedule.rs`),
+    /// across `x` from `y`.
     fn home_right(&mut self, ui: &mut Ui, t: &Theme, x: Rangef, y: f32, seen: &Seen) -> f32 {
         let mut y = y;
         // Usage: each provider with accounts, a row.
@@ -300,58 +289,7 @@ impl App {
         }
         y = r.bottom() + 26.0;
 
-        let mut open = None;
-        // Schedule: the heartbeats of every conversation, the next first.
-        wb::bold(ui, egui::pos2(x.min, y + 10.0), "Schedule", 17.0, x.span(), t.ink);
-        y += 30.0;
-        let due = &seen.due[..seen.due.len().min(5)];
-        let n = due.len().max(1);
-        let r = Rect::from_x_y_ranges(x, y..=y + LINE_H * n as f32);
-        wb::frame(ui.painter(), t, r);
-        if due.is_empty() {
-            wb::text(ui, egui::pos2(r.left() + 14.0, r.center().y), "Nothing scheduled", 13.5, r.width() - 28.0, t.ink3);
-        }
-        for (i, d) in due.iter().enumerate() {
-            let at = Rect::from_x_y_ranges(x, r.top() + i as f32 * LINE_H..=r.top() + (i + 1) as f32 * LINE_H);
-            let resp = wb::joined_row(ui, t, Id::unique(("bench-due", i, &d.conv)), at, i == 0, i + 1 == n);
-            let sub = format!("{}, every {}", d.title, agent::every(d.every_min));
-            two_lines(ui, t, at, "\u{f017}", t.ink3, &d.what, &sub, &due_in(d.at));
-            if resp.on_hover_text(&d.what).clicked() {
-                open = Some(d.conv.clone());
-            }
-        }
-        y = r.bottom() + 26.0;
-
-        // Activity: who needs an answer, who is at work, then who finished.
-        wb::bold(ui, egui::pos2(x.min, y + 10.0), "Activity", 17.0, x.span(), t.ink);
-        y += 30.0;
-        let acts = &seen.acts[..seen.acts.len().min(6)];
-        let n = acts.len().max(1);
-        let r = Rect::from_x_y_ranges(x, y..=y + LINE_H * n as f32);
-        wb::frame(ui.painter(), t, r);
-        if acts.is_empty() {
-            wb::text(ui, egui::pos2(r.left() + 14.0, r.center().y), "Nothing yet", 13.5, r.width() - 28.0, t.ink3);
-        }
-        for (i, a) in acts.iter().enumerate() {
-            let at = Rect::from_x_y_ranges(x, r.top() + i as f32 * LINE_H..=r.top() + (i + 1) as f32 * LINE_H);
-            let resp = wb::joined_row(ui, t, Id::unique(("bench-act", &a.conv)), at, i == 0, i + 1 == n);
-            let (icon, color, word) = match a.doing {
-                Doing::Asking => ("\u{f059}", t.accent, "Needs an answer"),
-                Doing::Working => ("\u{f110}", t.accent, "Working"),
-                Doing::Waiting => ("\u{f252}", t.ink3, "Waiting for its usage limit"),
-                Doing::Paused => ("\u{f04c}", t.ink3, "Paused"),
-                Doing::Done => ("\u{f00c}", t.ink3, "Finished"),
-            };
-            two_lines(ui, t, at, icon, color, &a.title, word, &wb::short_ago(a.at));
-            let tip = if a.note.is_empty() { a.title.clone() } else { format!("{}\n{}", a.title, a.note) };
-            if resp.on_hover_text(tip).clicked() {
-                open = Some(a.conv.clone());
-            }
-        }
-        if let Some(id) = open {
-            self.open(id);
-        }
-        r.bottom()
+        self.home_schedule(ui, t, x, y, seen)
     }
 
     /// The accounts, each provider's under it (`account_column`), a page
@@ -365,18 +303,6 @@ impl App {
         let col = Rect::from_min_max(body.min + vec2(0.0, 8.0), egui::pos2(body.right() + 8.0, body.bottom() - 20.0));
         ui.scope_builder(UiBuilder::new().max_rect(col), |ui| self.account_column(ui, t));
     }
-}
-
-/// A row of Schedule or Activity: an icon, a title over a line about it,
-/// and a time at the right.
-#[allow(clippy::too_many_arguments)]
-fn two_lines(ui: &Ui, t: &Theme, r: Rect, icon: &str, color: Color32, title: &str, sub: &str, time: &str) {
-    let y = r.center().y;
-    ui.painter().text(egui::pos2(r.left() + 22.0, y), Align2::CENTER_CENTER, icon, markdown::icon_font(13.0), color);
-    let right = wb::text_right(ui, egui::pos2(r.right() - 14.0, y - 8.0), time, 12.5, t.ink3);
-    let x = r.left() + 42.0;
-    wb::text(ui, egui::pos2(x, y - 8.0), title, 14.0, right.left() - 10.0 - x, t.ink);
-    wb::text(ui, egui::pos2(x, y + 10.0), sub, 12.5, r.right() - 14.0 - x, t.ink3);
 }
 
 use crate::widgets::clip_width;

@@ -1008,7 +1008,7 @@ pub(crate) fn model_tip(m: &api::Model) -> Option<String> {
 }
 
 /// A picker entry for model `m` (`choice`, with its `model_tip`).
-fn model_choice(ui: &mut Ui, t: &Theme, on: bool, m: &api::Model) -> bool {
+pub(crate) fn model_choice(ui: &mut Ui, t: &Theme, on: bool, m: &api::Model) -> bool {
     let resp = ui.selectable_label(
         on,
         RichText::new(model_label(m)).color(if on { t.accent } else { t.ink }),
@@ -1341,8 +1341,8 @@ fn link_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, font: &FontId, act: &mu
 
     for h in &info.heartbeats {
         let text = format!(
-            "every {}, {}",
-            agent::every(h.every_min),
+            "{}, {}",
+            h.words(),
             one_line(&h.message)
         );
         let resp = ui.add(
@@ -1351,13 +1351,14 @@ fn link_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, font: &FontId, act: &mu
                 .sense(Sense::click()),
         );
         let tip = format!(
-            "Heartbeat {}: {}\nNext in {}\nRight-click to stop it",
+            "{} {}: {}\nNext in {}\nRight-click to stop it",
+            if h.once { "Timer" } else { "Heartbeat" },
             h.id,
             h.message,
             until(h.next_at)
         );
         resp.on_hover_text(tip).context_menu(|ui| {
-            if ui.button("Stop heartbeat").clicked() {
+            if ui.button(if h.once { "Stop timer" } else { "Stop heartbeat" }).clicked() {
                 act.stop_beat = Some(h.id);
                 ui.close();
             }

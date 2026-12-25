@@ -73,16 +73,21 @@ impl App {
         if r.response.rect.height() > 0.5 {
             y = r.response.rect.bottom() + 6.0;
         }
-        let id = Id::unique("composer");
+        // (In the right-hand pane it is the pane's conversation's.)
+        let pane = self.bench.pane;
+        let id = match &self.screen {
+            Screen::Chat(key) if pane => Id::unique(("side-composer", key.as_str())),
+            _ => Id::unique("composer"),
+        };
         let enter = enter_pressed(ui, id);
         self.recall(ui, id);
-        if !self.side_chat_focused() {
+        if if pane { self.side_active } else { !self.side_chat_focused() } {
             take_drops(ui.ctx(), &mut self.attachments, &mut self.hint);
         }
         if !self.attachments.is_empty() {
             y = ui
                 .scope_builder(UiBuilder::new().max_rect(at(y)), |ui| {
-                    crate::composer::attachment_strip(ui, t, &mut self.attachments, "attachment-x", true);
+                    crate::composer::attachment_strip(ui, t, &mut self.attachments, if pane { "side-attachments" } else { "attachment-x" }, true);
                     ui.add_space(4.0);
                 })
                 .response
@@ -91,8 +96,11 @@ impl App {
                 + 2.0;
         }
         let (resp, rect) = self.message_box(ui, t, col, y, MIN_H, id);
+        if pane && std::mem::take(&mut self.side_focus) {
+            resp.request_focus();
+        }
         if resp.has_focus() {
-            self.side_active = false;
+            self.side_active = pane;
         }
         let ready = !self.input.trim().is_empty() || !self.attachments.is_empty();
         let send = self.box_buttons(ui, t, rect, ready);
@@ -114,9 +122,11 @@ impl App {
     /// send was clicked.
     fn box_buttons(&mut self, ui: &mut Ui, t: &Theme, rect: Rect, ready: bool) -> bool {
         let y = rect.bottom() - FOOT_H / 2.0 - 1.0;
+        let pane = self.bench.pane;
+        let name = |s: &str| if pane { format!("pane-{s}") } else { s.to_string() };
         let cell = |x: f32| Rect::from_center_size(egui::pos2(x, y), vec2(28.0, 28.0));
         let mut x = rect.left() + 21.0;
-        if wb::icon_btn(ui, t, cell(x), "attach", "\u{f067}", false, "Attach files") {
+        if wb::icon_btn(ui, t, cell(x), &name("attach"), "\u{f067}", false, "Attach files") {
             self.pick_files();
         }
         if let Screen::Chat(id) = &self.screen
@@ -129,26 +139,26 @@ impl App {
             if spinning {
                 let r = cell(x);
                 crate::composer::paint_spinner(ui.painter(), Rect::from_center_size(r.center(), vec2(14.0, 14.0)), t.accent);
-                if ui.interact(r, Id::unique("bench-resume"), Sense::click()).on_hover_text("Resume").clicked() {
+                if ui.interact(r, Id::unique(("bench-resume", pane)), Sense::click()).on_hover_text("Resume").clicked() {
                     self.resume_group(&id);
                 }
             } else if on {
-                if wb::icon_btn(ui, t, cell(x), "resume", "\u{f04b}", true, "Resume") {
+                if wb::icon_btn(ui, t, cell(x), &name("resume"), "\u{f04b}", true, "Resume") {
                     self.resume_group(&id);
                 }
-            } else if wb::icon_btn(ui, t, cell(x), "pause", "\u{f04c}", false, "Pause after the current request and running commands finish. Keeps the reply.") {
+            } else if wb::icon_btn(ui, t, cell(x), &name("pause"), "\u{f04c}", false, "Pause after the current request and running commands finish. Keeps the reply.") {
                 self.pause_group(&id);
             }
             if !paused {
                 x += 32.0;
                 let tip = "Ultrapause: kills running commands and tasks, discards the current reply, and pauses. Resume retries the reply.";
-                if wb::icon_btn(ui, t, cell(x), "ultrapause", "\u{f04d}", false, tip) {
+                if wb::icon_btn(ui, t, cell(x), &name("ultrapause"), "\u{f04d}", false, tip) {
                     self.ultrapause_group(&id);
                 }
             }
         }
         let r = cell(rect.right() - 21.0);
-        let resp = ui.interact(r, Id::unique("bench-send"), if ready { Sense::click() } else { Sense::hover() });
+        let resp = ui.interact(r, Id::unique(("bench-send", pane)), if ready { Sense::click() } else { Sense::hover() });
         let p = ui.painter();
         if ready {
             p.rect_filled(r, wb::R, if resp.hovered() { t.accent.gamma_multiply(0.85) } else { t.accent });
@@ -164,6 +174,7 @@ impl App {
             Screen::Chat(id) => id.clone(),
             Screen::New => return,
         };
+        let pane = self.bench.pane;
         let info = self.session_info(&key, ui.ctx());
         let mut act = BoxActions::default();
         let mut x = r.left() + 6.0;
@@ -172,7 +183,7 @@ impl App {
             let s = crate::widgets::clip_width(ui, s, &font, max);
             let w = crate::widgets::text_width(ui, &s, &font);
             let b = Rect::from_min_size(egui::pos2(x, r.top() + 3.0), vec2(w + 16.0, r.height() - 6.0));
-            let resp = ui.interact(b, Id::unique(("bench-status", salt)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let resp = ui.interact(b, Id::unique(("bench-status", salt, pane)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.hovered() {
                 ui.painter().rect_filled(b, 4.0, wb::hover());
             }
@@ -205,12 +216,12 @@ impl App {
         let mut right = r.right() - 6.0;
         if m.spent > 0.0 {
             let g = wb::text_right(ui, egui::pos2(right, y), &openrouter::dollars(m.spent), 12.5, t.ink3);
-            ui.interact(g, Id::unique("bench-spent"), Sense::hover()).on_hover_text("Spent by this conversation");
+            ui.interact(g, Id::unique(("bench-spent", pane)), Sense::hover()).on_hover_text("Spent by this conversation");
             right = g.left() - 16.0;
         }
         if let Some(c) = m.cached {
             let g = wb::text_right(ui, egui::pos2(right, y), &format!("{}% cached", (c * 100.0).round()), 12.5, t.ink3);
-            ui.interact(g, Id::unique("bench-cached"), Sense::hover())
+            ui.interact(g, Id::unique(("bench-cached", pane)), Sense::hover())
                 .on_hover_text("Cache hit rate: how much of the input so far was read from the provider's cache, which is faster and costs a fraction of new input.");
             right = g.left() - 16.0;
         }
@@ -222,7 +233,7 @@ impl App {
         if b.left() < x + 8.0 {
             return;
         }
-        let resp = ui.interact(b, Id::unique("bench-context"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = ui.interact(b, Id::unique(("bench-context", pane)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let lit = resp.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
         if lit {
             ui.painter().rect_filled(b, 4.0, wb::hover());

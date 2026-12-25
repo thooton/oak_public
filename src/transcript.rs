@@ -247,6 +247,12 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
             s("message")
         ),
         "HEARTBEAT_STOP" => format!("heartbeat {}", input["id"]),
+        "TIMER_START" => format!("in {} min: {}", input["minutes"], s("message")),
+        "SCHEDULE_ADD" => match crate::schedule::when_of(input) {
+            Ok(when) => format!("{}, {}: {}", s("name"), crate::schedule::lower(&when.words()), s("message")),
+            Err(_) => format!("{}: {}", s("name"), s("message")),
+        },
+        "SCHEDULE_REMOVE" => format!("schedule {}", input["id"]),
         "PROGRESS_SET" => format!(
             "{}, every {}",
             s("label"),
@@ -2129,7 +2135,7 @@ fn tool_color(name: &str) -> Color32 {
         "DISPLAY" => 0x99bdd3,
         "CD" => 0xd8c38a,
         n if n.starts_with("NOTE_") => 0xb8bc88,
-        n if n.starts_with("HEARTBEAT_") => 0xe6a3a7,
+        n if n.starts_with("HEARTBEAT_") || n.starts_with("SCHEDULE_") || matches!(n, "TIMER_START" | "TIME_LIST") => 0xe6a3a7,
         n if n.starts_with("PROGRESS_") => 0x9dc8c0,
         n if n.starts_with("GOAL_") => 0xa3c38b,
         n if n.starts_with("AGENT_") => 0xa9b2f1,

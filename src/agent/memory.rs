@@ -159,17 +159,29 @@ pub(crate) fn memory_tool(c: &mut Conversation, name: &str, input: &Value, now: 
             }
             c.next_heartbeat_id += 1;
             let id = c.next_heartbeat_id;
-            c.heartbeats.push(Heartbeat { id, message, every_min: min, next_at: now + min as i64 * 60_000 });
+            c.heartbeats.push(Heartbeat { id, message, every_min: min, next_at: now + min as i64 * 60_000, once: false });
             Ok(format!(
                 "Started heartbeat {id}: every {} you will get its message, the first in {min} min. \
-                 It arrives when you are idle (beats missed while busy are skipped). Stop it with HEARTBEAT action=stop id {id}.",
-                every(min)
+                 It arrives when you are idle (beats missed while busy are skipped). Stop it with {} id {id}.",
+                every(min),
+                tools::call_name("HEARTBEAT_STOP")
             ))
+        }
+        "TIMER_START" => {
+            let message = input["message"].as_str().unwrap_or("").trim().to_string();
+            let min = input["minutes"].as_u64().filter(|m| (1..=10_080).contains(m)).ok_or("minutes must be from 1 to 10080 (a week).")?;
+            if message.is_empty() {
+                return Err("The message is empty.".into());
+            }
+            c.next_heartbeat_id += 1;
+            let id = c.next_heartbeat_id;
+            c.heartbeats.push(Heartbeat { id, message, every_min: min, next_at: now + min as i64 * 60_000, once: true });
+            Ok(format!("Set timer {id}: you will get its message in {min} min, once you are idle. Stop it with {} id {id}.", tools::call_name("HEARTBEAT_STOP")))
         }
         "HEARTBEAT_STOP" => {
             let before = c.heartbeats.len();
             c.heartbeats.retain(|h| h.id != id);
-            if c.heartbeats.len() == before { Err(format!("No heartbeat {id}.")) } else { Ok(format!("Stopped heartbeat {id}.")) }
+            if c.heartbeats.len() == before { Err(format!("No heartbeat or timer {id}.")) } else { Ok(format!("Stopped {id}.")) }
         }
         "PROGRESS_SET" => set_meter(c, input, now),
         "PROGRESS_REMOVE" => {
@@ -437,7 +449,7 @@ pub(crate) fn render_memory(c: &Conversation) -> String {
     if !c.heartbeats.is_empty() {
         s += "\nYour running heartbeats:\n";
         for h in &c.heartbeats {
-            s += &format!("[{}] every {}: {}\n", h.id, every(h.every_min), h.message);
+            s += &format!("[{}] {}: {}\n", h.id, h.words(), h.message);
         }
     }
     if !c.meters.is_empty() {

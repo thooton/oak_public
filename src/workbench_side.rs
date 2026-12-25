@@ -46,6 +46,18 @@ fn by_folder(rows: &[ChatRow], shown: &[usize], shut: &std::collections::HashSet
     out
 }
 
+/// A row that goes somewhere: a place at the top, Settings at the foot.
+fn nav_row(ui: &mut Ui, t: &Theme, row: Rect, icon: &str, label: &str, on: bool) -> egui::Response {
+    let resp = ui.interact(row, Id::unique(("bench-nav", label)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if on || resp.hovered() {
+        ui.painter().rect_filled(row, 4.0, if on { wb::selected() } else { wb::hover() });
+    }
+    let ink = if on || resp.hovered() { t.ink } else { t.ink2 };
+    ui.painter().text(egui::pos2(row.left() + 22.0, row.center().y), Align2::CENTER_CENTER, icon, markdown::icon_font(14.0), if on { t.accent } else { ink });
+    wb::text(ui, egui::pos2(row.left() + 42.0, row.center().y), label, 15.0, row.width() - 46.0, ink);
+    resp
+}
+
 impl App {
     pub(crate) fn bench_side(&mut self, ui: &mut Ui, t: &Theme) {
         let r = ui.max_rect();
@@ -58,20 +70,15 @@ impl App {
             let row = Rect::from_min_size(egui::pos2(r.left() + PAD, y), vec2(r.width() - 2.0 * PAD, NAV_H));
             // (A page under a place lights the place.)
             let on = self.page == Page::Home && match (&self.bench.place, &place) {
-                (Place::Providers, Place::Home) | (Place::Under(_), Place::Plugins) => true,
+                (Place::Providers | Place::Schedule, Place::Home) | (Place::Under(_), Place::Plugins) => true,
                 (a, b) => a == b,
             };
-            let resp = ui.interact(row, Id::unique(("bench-nav", label)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            if on || resp.hovered() {
-                ui.painter().rect_filled(row, 4.0, if on { wb::selected() } else { wb::hover() });
-            }
-            let ink = if on || resp.hovered() { t.ink } else { t.ink2 };
-            ui.painter().text(egui::pos2(row.left() + 22.0, row.center().y), Align2::CENTER_CENTER, icon, markdown::icon_font(14.0), if on { t.accent } else { ink });
-            wb::text(ui, egui::pos2(row.left() + 42.0, row.center().y), label, 15.0, row.width() - 46.0, ink);
-            if resp.on_hover_text(tip).clicked() {
+            if nav_row(ui, t, row, icon, label, on).on_hover_text(tip).clicked() {
                 if place == Place::Conversations {
                     self.home_list = home::LOCAL_TAB.into();
-                    self.bench.archived = false;
+                }
+                if place == Place::Plugins {
+                    ui.memory_mut(|m| m.request_focus(Id::unique("bench-plugin-search")));
                 }
                 self.go(place);
             }
@@ -84,7 +91,9 @@ impl App {
             store::save_settings(&self.settings);
         }
         y += 36.0;
-        let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - FOOT_H), r.max);
+        // (An update has a row of its own over Settings.)
+        let update = if matches!(crate::update::status().phase, crate::update::Phase::None) { 0.0 } else { NAV_H + 4.0 };
+        let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - FOOT_H - update), r.max);
         // The plugins' rows right above the foot, as tall as they were last
         // drawn.
         let rows_id = Id::unique("bench-corner-h");
@@ -103,9 +112,10 @@ impl App {
 
     fn side_foot(&mut self, ui: &mut Ui, t: &Theme, foot: Rect) {
         ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, t.line));
-        let gear = Rect::from_center_size(egui::pos2(foot.left() + 30.0, foot.center().y), vec2(28.0, 28.0));
+        // A row like the places' at the top, under them in line.
+        let row = Rect::from_min_size(egui::pos2(foot.left() + PAD, foot.bottom() - (FOOT_H + NAV_H) / 2.0), vec2(foot.width() - 2.0 * PAD, NAV_H));
         let on = self.page == Page::Settings;
-        if wb::icon_btn(ui, t, gear, "settings", crate::composer::GEAR_ICON, on, "Settings") {
+        if nav_row(ui, t, row, crate::composer::GEAR_ICON, "Settings", on).clicked() {
             if on {
                 self.page = self.settings_from.take().unwrap_or(Page::Home);
             } else {
@@ -113,7 +123,9 @@ impl App {
                 self.page = Page::Settings;
             }
         }
-        home::update_tab(ui, t, Rect::from_min_max(egui::pos2(gear.right() + 6.0, foot.top() + 5.0), foot.max - vec2(6.0, 5.0)));
+        if foot.height() > FOOT_H + 1.0 {
+            home::update_tab(ui, t, Rect::from_min_max(foot.min + vec2(PAD, 5.0), egui::pos2(foot.right() - PAD, row.top() - 1.0)));
+        }
     }
 
     /// The conversations, scrolling: a click opens one, a right click has
@@ -121,7 +133,7 @@ impl App {
     fn side_list(&mut self, ui: &mut Ui, t: &Theme, area: Rect) {
         let seen = self.seen(ui.ctx());
         // (A subagent is found from the conversation that started it.)
-        let shown: Vec<usize> = (0..seen.rows.len()).filter(|&i| seen.rows[i].renamable && !seen.rows[i].archived).collect();
+        let shown: Vec<usize> = (0..seen.rows.len()).filter(|&i| seen.rows[i].renamable).collect();
         let lines: Vec<Line> = if self.settings.side_folders {
             by_folder(&seen.rows, &shown, &self.bench.shut)
         } else {
@@ -131,13 +143,12 @@ impl App {
             (Screen::Chat(id), Page::Chats) => Some(id.clone()),
             _ => None,
         };
-        let archived = seen.rows.iter().filter(|r| r.renamable && r.archived).count();
         let mut open = None;
         ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ScrollArea::vertical().id_salt("bench-side-list").auto_shrink([false, false]).show_viewport(ui, |ui, view| {
                 let h = |l: &Line| if matches!(l, Line::Chat(_, true)) { ROW_H } else { SHORT_H };
-                let total: f32 = lines.iter().map(h).sum::<f32>() + if archived > 0 { NAV_H + 6.0 } else { 0.0 };
+                let total: f32 = lines.iter().map(h).sum();
                 let top = ui.max_rect().top();
                 ui.set_height(total);
                 let mut y = 0.0;
@@ -168,19 +179,6 @@ impl App {
                 }
                 if lines.is_empty() {
                     wb::text(ui, egui::pos2(area.left() + 20.0, top + 12.0), "No conversations yet", 13.0, area.width() - 30.0, t.ink4);
-                }
-                if archived > 0 {
-                    let row = Rect::from_min_size(egui::pos2(area.left() + PAD, top + y + 6.0), vec2(area.width() - 2.0 * PAD, NAV_H));
-                    let resp = ui.interact(row, Id::unique("bench-archive"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    let ink = if resp.hovered() { t.ink } else { t.ink3 };
-                    ui.painter().text(egui::pos2(row.left() + 20.0, row.center().y), Align2::CENTER_CENTER, wb::ARCHIVE_ICON, markdown::icon_font(12.0), ink);
-                    wb::text(ui, egui::pos2(row.left() + 36.0, row.center().y), "Archived", 13.5, 120.0, ink);
-                    wb::text_right(ui, egui::pos2(row.right() - 8.0, row.center().y), &archived.to_string(), 12.0, t.ink4);
-                    if resp.clicked() {
-                        self.home_list = home::LOCAL_TAB.into();
-                        self.go(Place::Conversations);
-                        self.bench.archived = true;
-                    }
                 }
             });
         });

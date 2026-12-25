@@ -37,6 +37,7 @@ At start Oak reads only each conversation's metadata and the positions of its me
 ### Settings, state and small files
 
 - `settings.json`: all user settings (theme, font, wallpaper, zoom, provider, model, effort, role, custom prompts, Allowed tools defaults, smart context settings, prompt cache, title model, OpenRouter routing and added models, notes limit and reminder, scratchpad clearing age, tabs and more). Each setting saves as it changes.
+- `schedule.json`: scheduled messages, with their text, folder and model, and how the last ones went (`src/schedule.rs`).
 - `window.json`: the window's size, place and maximized state (`src/geometry.rs`).
 - `seats.json`: the account each conversation is on, by provider, with its cache time (`src/rotation.rs`).
 - `models.json`: the last model list seen per provider.

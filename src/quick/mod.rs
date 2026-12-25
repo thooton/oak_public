@@ -1805,8 +1805,8 @@ fn briefing(r: &Request) -> String {
         tips.push("ASK isn't available this way. To ask me something, put a decision card in your reply: Oak shows it to me as its own question prompt, and my answers come back as the next message.".to_string());
     }
     let mut auto = vec!["<task-notification> (a background task finished or printed something)"];
-    if has("HEARTBEAT") {
-        auto.push("<heartbeat> (a reminder you set with HEARTBEAT)");
+    if has("HEARTBEAT") || has("TIME") {
+        auto.push(if has("TIME") { "<heartbeat> (a reminder you set with TIME)" } else { "<heartbeat> (a reminder you set with HEARTBEAT)" });
     }
     if has("GOAL") {
         auto.push("<goal> (a goal I set for the session)");

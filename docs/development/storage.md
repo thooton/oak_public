@@ -38,6 +38,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `images/` | Content-addressed image blobs, named `<sha256>.<ext>` with `png`, `jpg`, `gif` or `webp`. |
 | `image-temp/` | Temporary copies of images the user sends in a message; deleted after one minute. |
 | `settings.json` | Application settings (`store::Settings`). An unreadable file is renamed `settings.json.unreadable`. |
+| `schedule.json` | The schedule (`schedule::Book`): `next_id`, `tasks` and the last 40 `runs`. Windows look only. |
 | `plugins.json` | Plugins switched off: `{"disabled": ["id", ...]}`. |
 | `plugin-prefs.json` | Plugin preferences from `prefs_set`: an object keyed by plugin id, then key, with JSON values. |
 | `plugins/` | Plugin libraries to load. `OAK_PLUGINS` adds folders, and the folder beside the executable is also searched. |
@@ -86,6 +87,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `look` | `0` | The Windows look the file was moved to (`Settings::take_look`); `1` once moved, so picking Oak Classic later sticks. |
 | `pins` | `[]` | Conversations pinned to Home, in order. |
 | `chat_icons` | `{}` | Pixel icons picked for conversations, by id. |
+| `splits` | `{}` | The conversation shown beside each in split view, by id. |
 | `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Windows look's sidebar: width, hidden, listed by folder. |
 | `session_info` | `false` | Session info is open beside conversations. |
 | `normal_compaction` | `false` | Compaction waits until the context is nearly full (`rolling::normal`). |
@@ -128,7 +130,7 @@ Each conversation is a JSON object serialized from `store::Conversation`. The fi
 
 Top-level fields include:
 
-- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `archived`, `code_mode`, `mini_swe`, `mix`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name.
+- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mini_swe`, `mix`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name.
 - Transcript and prefix: `messages`, `format`, `prefix`, `rolling`, `cache`, `memory`, `earlier`.
 - Goals, notes and progress: `goal`, `goal_justification`, `goal_finished`, `goal_endless`, `goal_paused`, `pending_ask`, `notes`, `next_note_id`, `heartbeats`, `next_heartbeat_id`, `meters`, `next_meter_id`, `progress_at`, `progress`, `marks`.
 - Relations and orchestration: `parent`, `agent_id`, `side_chat_of`, `spawner`, `swarm`, `agents`, `next_agent_id`, `advisor`, `is_advisor`, `inbox`, `held`, `task_waits`.
