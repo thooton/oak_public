@@ -16,15 +16,21 @@ pub(crate) const GLASS: &str = crate::glass::ID;
 /// layout too).
 pub(crate) const GRAVITY: &str = crate::gravity::ID;
 
+/// The id of the Workbench look (`workbench`: Windows only, its default).
+pub(crate) const WORKBENCH: &str = crate::workbench::ID;
+
 /// The themes Settings offers: Oak's own, Liquid Glass, Antigravity, then
 /// the plugins', as (id, name).
 pub(crate) fn themes() -> Vec<(String, String)> {
     let mut list = vec![
-        (OAK.to_string(), "Oak".to_string()),
+        (OAK.to_string(), if cfg!(windows) { "Oak Classic" } else { "Oak" }.to_string()),
         (GLASS.to_string(), crate::glass::NAME.to_string()),
         (GRAVITY.to_string(), crate::gravity::NAME.to_string()),
     ];
-    list.extend(crate::plugins::parts().themes.iter().map(|d| (d.id(), d.name())).filter(|(id, _)| id != OAK && id != GLASS && id != GRAVITY));
+    if cfg!(windows) {
+        list.insert(0, (WORKBENCH.to_string(), crate::workbench::NAME.to_string()));
+    }
+    list.extend(crate::plugins::parts().themes.iter().map(|d| (d.id(), d.name())).filter(|(id, _)| id != OAK && id != GLASS && id != GRAVITY && id != WORKBENCH));
     list
 }
 
@@ -37,6 +43,9 @@ pub(crate) fn theme(id: &str) -> Theme {
     }
     if id == GRAVITY {
         return crate::gravity::theme();
+    }
+    if cfg!(windows) && id == WORKBENCH {
+        return crate::workbench::theme();
     }
     crate::plugins::parts().themes.iter().find(|d| id != OAK && d.id() == id).map_or_else(Theme::oak, |d| d.theme())
 }
@@ -110,6 +119,9 @@ pub(crate) fn visuals(t: &Theme) -> egui::Visuals {
         v.widgets.hovered.bg_fill = mix(t.bg, t.ink, 0.12);
         v.widgets.hovered.weak_bg_fill = v.widgets.hovered.bg_fill;
         v.widgets.hovered.bg_stroke = Stroke::new(1.0, t.line);
+    }
+    if crate::workbench::is(t) {
+        crate::workbench::visuals(&mut v, t);
     }
     v
 }

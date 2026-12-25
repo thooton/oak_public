@@ -66,9 +66,10 @@ fn outcome(c: &plugins::Changes) -> String {
     }
 }
 
-/// The manager, in `area` (the left cell of Home). Gives the id of the
+/// The manager, in `area` (the left cell of Home), with the plugins whose
+/// name, id or description has every word of `filter`. Gives the id of the
 /// plugin whose settings page was asked for.
-pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect) -> Option<String> {
+pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect, filter: &str) -> Option<String> {
     // (Changes on disk show without the pointer moving.)
     if !plugins::none_loaded() {
         ui.ctx().request_repaint_after(plugins::DISK_EVERY);
@@ -87,9 +88,18 @@ pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect) -> Option<String> {
             return;
         }
         let changed = plugins::on_disk().changed;
-        list_rows(ui, t, "home-plugins", found.len(), "", |ui, i, rect, resp| {
-            if row(ui, t, &found[i], changed.contains(&found[i].path), rect, resp) {
-                configure = id_of(&found[i]).map(str::to_string);
+        let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+        let shown: Vec<&Found> = found
+            .iter()
+            .filter(|f| {
+                let about = f.info.as_ref().map(|i| format!("{} {} {}", plugins::name_of(i), i.id, i.about)).unwrap_or_default();
+                let hay = format!("{about} {}", f.path.file_name().unwrap_or_default().to_string_lossy()).to_lowercase();
+                words.iter().all(|w| hay.contains(w.as_str()))
+            })
+            .collect();
+        list_rows(ui, t, "home-plugins", shown.len(), "No matching plugins", |ui, i, rect, resp| {
+            if row(ui, t, shown[i], changed.contains(&shown[i].path), rect, resp) {
+                configure = id_of(shown[i]).map(str::to_string);
             }
         });
     });

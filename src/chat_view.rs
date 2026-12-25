@@ -74,7 +74,7 @@ impl Frame {
         let track = Rect::from_min_max(egui::pos2(view.right() - vlist::BAR_W_HOVER - 2.0, view.top() + 2.0), egui::pos2(view.right() - 2.0, view.bottom() - 2.0));
         let mut col = chat_column(view.x_range());
         let map_on = view.width() >= 640.0;
-        let limit = track.left() - if map_on { vlist::MINIMAP_W + 16.0 } else { 4.0 };
+        let limit = track.left() - if map_on && !crate::workbench::on() { vlist::MINIMAP_W + 16.0 } else { 4.0 };
         if col.max > limit {
             col = Rangef::new(col.min.min((limit - 100.0).max(view.left())), limit);
         }
@@ -158,7 +158,19 @@ impl Frame {
         list.scene_view = Rect::from_min_max(view.min, egui::pos2(map.map_or(track.left(), |m| m.left()), view.bottom()));
         list.bar_paint(ui, t, track);
         if let Some(map) = map {
-            list.map_paint(ui, t, map, col.span(), cut);
+            // (Workbench: it shows while the pointer is over it or the bar.)
+            let near = Rect::from_min_max(map.min, track.max).expand(6.0);
+            let shown = if crate::workbench::is(t) {
+                ui.ctx().animate_bool_with_time(room_id.with("map"), ui.rect_contains_pointer(near), 0.15)
+            } else {
+                1.0
+            };
+            if shown > 0.0 {
+                ui.scope(|ui| {
+                    ui.multiply_opacity(shown);
+                    list.map_paint(ui, t, map, col.span(), cut);
+                });
+            }
         }
         if list.far_from_end() && jump_bar(ui, t, Rect::from_x_y_ranges(col, view.bottom() - 40.0..=view.bottom() - 10.0)) {
             list.jump_to_end();
@@ -369,6 +381,8 @@ thread_local! {
 /// before it, rewrites under way and commands running (`volatile`).
 struct Built {
     rev: u64,
+    /// In the Workbench look, whose units are others (`transcript::steps_end`).
+    bench: bool,
     /// The pass it was last drawn in: the one drawn longest ago goes first.
     used: u64,
     /// Borrowed from the conversation, as it was at `rev` and still is
@@ -398,7 +412,7 @@ impl Built {
     /// The items kept for `conv` when it hasn't changed since, else new ones.
     fn take(id: &str, conv: &store::SharedGuard) -> Built {
         let rev = conv.rev();
-        BUILT.with(|m| m.borrow_mut().remove(id)).filter(|b| b.rev == rev).unwrap_or_else(|| Built::new(conv, rev))
+        BUILT.with(|m| m.borrow_mut().remove(id)).filter(|b| b.rev == rev && b.bench == crate::workbench::on()).unwrap_or_else(|| Built::new(conv, rev))
     }
 
     fn new(conv: &Conversation, rev: u64) -> Built {
@@ -421,7 +435,7 @@ impl Built {
         // the same place (in the `Arc` its revision belongs to), so they are
         // as good as borrowed from it then (`frame`).
         let (items, results) = unsafe { (std::mem::transmute::<Vec<Item<'_>>, Vec<Item<'static>>>(items), std::mem::transmute::<transcript::Results<'_>, transcript::Results<'static>>(results)) };
-        Built { rev, used: 0, items, msgs, results, len, tail, units, sigs, volatile, split }
+        Built { rev, bench: crate::workbench::on(), used: 0, items, msgs, results, len, tail, units, sigs, volatile, split }
     }
 
     /// This frame's items (with `live`'s reply streaming in), each one's

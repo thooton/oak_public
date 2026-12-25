@@ -501,7 +501,32 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
             .collect::<Vec<_>>()
             .join(" \u{2192} "),
         "message_react" | "ephemeral_react" => s("emoji"),
-        _ => String::new(),
+        // The WINDOW kit: the app or window, and what is done in it.
+        "WINDOW_LAUNCH" => {
+            let args = field_text(&input["args"]);
+            if args.is_empty() || args == "null" { s("program") } else { format!("{} {args}", s("program")) }
+        }
+        "WINDOW_ATTACH" => {
+            let desktop = matches!(s("target").as_str(), "desktop" | "monitor" | "screen");
+            let what = match (desktop, s("title")) {
+                (true, _) => format!("monitor {}", input["monitor"].as_u64().unwrap_or(0)),
+                (false, title) if title.is_empty() => "a window the user picks".into(),
+                (false, title) => title,
+            };
+            if s("why").is_empty() { what } else { format!("{what}: {}", crate::tools::one_line(&s("why"))) }
+        }
+        "WINDOW_ACT" => {
+            let commands = s("commands");
+            let mut lines = commands.lines().map(str::trim).filter(|l| !l.is_empty());
+            let first = lines.next().unwrap_or("").to_string();
+            let more = lines.count();
+            let on = field_text(&input["window"]);
+            let on = if on.is_empty() || on == "null" { String::new() } else { format!("{on}: ") };
+            if more > 0 { format!("{on}{first} (+{more} more)") } else { format!("{on}{first}") }
+        }
+        "WINDOW_SHOT" | "WINDOW_CLOSE" | "WINDOW_DETACH" if input["window"].is_null() => "the current window".into(),
+        // Any other tool (a protocol's, a plugin's, a new one): its input.
+        _ => input_line(input),
     }
 }
 
@@ -596,6 +621,77 @@ fn search_view(ui: &mut Ui, t: &Theme, hits: &[(String, String, String)]) {
 /// Removed and added lines' backgrounds in a diff, and their signs.
 const DIFF_RED: u32 = 0xe5534b;
 const DIFF_GREEN: u32 = 0x57ab5a;
+
+/// Past this many lines on a side, a change is compared by how it starts and
+/// ends only (`diff_lines`).
+const DIFF_LINES: usize = 400;
+
+/// An edit's lines in order: those it keeps (None), removes (false) and adds
+/// (true), a removed run before what replaces it. While its new text still
+/// streams in, the old lines it hasn't come to yet read as removed, and turn
+/// back as it writes them again.
+fn diff_lines<'a>(old: &'a str, new: &'a str) -> Vec<(Option<bool>, &'a str)> {
+    let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let room = a.len().min(b.len()) - start;
+    let end = a.iter().rev().zip(b.iter().rev()).take(room).take_while(|(x, y)| x == y).count();
+    let (ma, mb) = (&a[start..a.len() - end], &b[start..b.len() - end]);
+    let mut out: Vec<(Option<bool>, &str)> = a[..start].iter().map(|l| (None, *l)).collect();
+    if ma.len() > DIFF_LINES || mb.len() > DIFF_LINES {
+        out.extend(ma.iter().map(|l| (Some(false), *l)));
+        out.extend(mb.iter().map(|l| (Some(true), *l)));
+    } else {
+        // The longest run of lines both have, from each pair of places on.
+        let w = mb.len() + 1;
+        let mut long = vec![0u16; (ma.len() + 1) * w];
+        for i in (0..ma.len()).rev() {
+            for j in (0..mb.len()).rev() {
+                long[i * w + j] = if ma[i] == mb[j] { long[(i + 1) * w + j + 1] + 1 } else { long[(i + 1) * w + j].max(long[i * w + j + 1]) };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < ma.len() || j < mb.len() {
+            if i < ma.len() && j < mb.len() && ma[i] == mb[j] {
+                out.push((None, ma[i]));
+                (i, j) = (i + 1, j + 1);
+            } else if i < ma.len() && (j == mb.len() || long[(i + 1) * w + j] >= long[i * w + j + 1]) {
+                out.push((Some(false), ma[i]));
+                i += 1;
+            } else {
+                out.push((Some(true), mb[j]));
+                j += 1;
+            }
+        }
+    }
+    out.extend(a[a.len() - end..].iter().map(|l| (None, *l)));
+    out
+}
+
+/// `lines` (`diff_lines`) as `code_view` takes them: runs of a kind joined,
+/// the kept ones indented as far as a sign takes.
+fn diff_parts(lines: &[(Option<bool>, &str)]) -> Vec<(Option<bool>, String)> {
+    let mut parts: Vec<(Option<bool>, String)> = vec![];
+    for (kind, line) in lines {
+        let line = if kind.is_none() { format!("  {line}") } else { line.to_string() };
+        match parts.last_mut() {
+            Some((k, text)) if k == kind => {
+                text.push('\n');
+                text.push_str(&line);
+            }
+            _ => parts.push((*kind, line)),
+        }
+    }
+    parts
+}
+
+/// An edit's change, colored for `path`; `copy` is what its copy button
+/// copies.
+fn diff_view(ui: &mut Ui, t: &Theme, path: &str, lines: &[(Option<bool>, &str)], copy: &str) {
+    let parts = diff_parts(lines);
+    let parts: Vec<highlight::Part> = parts.iter().map(|(k, s)| (*k, s.as_str())).collect();
+    // (Its copy button's id apart from the result's under it.)
+    ui.push_id("diff", |ui| code_view(ui, t, highlight::for_path(path), &parts, Some(copy)));
+}
 
 /// The language of a command's output, when it is clearly code: a file
 /// printed whole (`cat`, `head`, `tail`, `type`, `sed -n` of one file,
@@ -2333,10 +2429,10 @@ fn line_counts(
 /// command (as shell code), SEARCH's queries, an agent's prompt or message,
 /// ASK's questions.
 fn tool_input_view(ui: &mut Ui, t: &Theme, name: &str, input: &Value) {
-    let path = input["path"].as_str().unwrap_or("");
+    let path = input["path"].as_str().or(input["file_path"].as_str()).unwrap_or("");
     let cut = |k: &str| -> String { input[k].as_str().unwrap_or("").head(6000) };
     match name {
-        "WRITE" => {
+        "WRITE" | "Write" => {
             // The new file as it is (no diff), colored as code when it is.
             let content: String = input["content"].as_str().unwrap_or("").head(4000);
             code_view(
@@ -2347,14 +2443,9 @@ fn tool_input_view(ui: &mut Ui, t: &Theme, name: &str, input: &Value) {
                 None,
             );
         }
-        "EDIT" => {
+        "EDIT" | "Edit" => {
             let (old, new) = (cut("old_string"), cut("new_string"));
-            let parts: Vec<highlight::Part> =
-                [(Some(false), old.as_str()), (Some(true), new.as_str())]
-                    .into_iter()
-                    .filter(|(_, s)| !s.is_empty())
-                    .collect();
-            code_view(ui, t, highlight::for_path(path), &parts, None);
+            diff_view(ui, t, path, &diff_lines(&old, &new), &new);
         }
         // Code Mode's script, as JavaScript.
         "REPL" => {
@@ -2428,6 +2519,73 @@ fn tool_input_view(ui: &mut Ui, t: &Theme, name: &str, input: &Value) {
         );
     } else if !detail.is_empty() {
         code_block(ui, t, &detail, t.ink2);
+    }
+    // Then whatever else it was given, field by field.
+    let rest = input_fields(input, said(name));
+    if !rest.is_empty() {
+        ui.push_id("input-fields", |ui| code_block(ui, t, &rest, t.ink2));
+    }
+}
+
+/// The fields of `name`'s input its row and what opens under it already show
+/// whole. The others are listed (`input_fields`): an open row leaves out
+/// nothing the model gave.
+fn said(name: &str) -> &'static [&'static str] {
+    match name {
+        "READ" => &["path", "offset", "limit"],
+        "CD" | "LOAD" | "UNLOAD" => &["path", "name", "input"],
+        "WRITE" | "Write" => &["path", "file_path", "content"],
+        "EDIT" | "Edit" => &["path", "file_path", "old_string", "new_string"],
+        "EXECUTE" => &["command", "summary", "timeout"],
+        "TASK_NEW" | "BASH" | "Bash" => &["command", "summary", "description"],
+        "SEARCH" => &["queries"],
+        "AGENT_NEW" => &["name", "prompt"],
+        "AGENT_SEND" => &["message"],
+        "ASK" => &["questions"],
+        "REPL" => &["code"],
+        n if is_python(n) => &["code", "explanation"],
+        _ => &[],
+    }
+}
+
+/// A field's value as text: a string as it is, a list of plain values one
+/// after another, anything nested as JSON.
+fn field_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Array(a) if a.iter().all(|x| !x.is_array() && !x.is_object()) => a.iter().map(field_text).collect::<Vec<_>>().join(", "),
+        v => v.to_string(),
+    }
+}
+
+/// `input`'s fields but those in `skip`, a line each ("name: value", a text
+/// of several lines under its name). Oak's own marks and empty fields are
+/// left out.
+fn input_fields(input: &Value, skip: &[&str]) -> String {
+    let mut out = vec![];
+    for (k, v) in input.as_object().into_iter().flatten() {
+        if k.starts_with("_oak") || k == "action" || skip.contains(&k.as_str()) || v.is_null() || v.as_str() == Some("") {
+            continue;
+        }
+        let text = field_text(v).trim_end().head(6000);
+        out.push(if text.contains('\n') { format!("{k}:\n{text}") } else { format!("{k}: {text}") });
+    }
+    out.join("\n")
+}
+
+/// The row of a tool with no line of its own: what it was given, the value
+/// alone when that is one field, else each with its name.
+fn input_line(input: &Value) -> String {
+    let fields: Vec<(&String, &Value)> = input
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, v)| !k.starts_with("_oak") && *k != "action" && !v.is_null() && v.as_str() != Some(""))
+        .collect();
+    let one = |v: &Value| crate::tools::one_line(&field_text(v)).head(200);
+    match fields.as_slice() {
+        [(_, v)] => one(v),
+        list => list.iter().map(|(k, v)| format!("{k}: {}", one(v))).collect::<Vec<_>>().join(", "),
     }
 }
 
@@ -2511,9 +2669,9 @@ fn tool_output_view(ui: &mut Ui, t: &Theme, name: &str, input: &Value, r: &ToolO
     }
 }
 
-/// An EDIT's lines added and removed, for its row: old_string's and
-/// new_string's lines past the ones they start and end with alike, times
-/// the replacements its result counts. None for a failed edit.
+/// An EDIT's lines added and removed, for its row: those its change shows
+/// (`diff_lines`), times the replacements its result counts. None for a
+/// failed edit.
 pub(crate) fn edit_stats(
     name: &str,
     input: &Value,
@@ -2522,29 +2680,14 @@ pub(crate) fn edit_stats(
     if !matches!(name, "EDIT" | "Edit") || result.is_some_and(|r| r.error) {
         return None;
     }
-    let lines = |k: &str| input[k].as_str().map(|s| s.lines().collect::<Vec<_>>());
-    let (old, new) = (
-        lines("old_string")?,
-        lines("new_string").unwrap_or_default(),
-    );
-    let same_start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
-    let room = old.len().min(new.len()) - same_start;
-    let same_end = old
-        .iter()
-        .rev()
-        .zip(new.iter().rev())
-        .take(room)
-        .take_while(|(a, b)| a == b)
-        .count();
+    let lines = diff_lines(input["old_string"].as_str()?, input["new_string"].as_str().unwrap_or(""));
+    let count = |added: bool| lines.iter().filter(|(k, _)| *k == Some(added)).count();
     // "(3 replacements; …)" with replace_all.
     let times = result
         .and_then(|r| r.text.split_once(" replacements;"))
         .and_then(|(before, _)| before.rsplit('(').next()?.parse::<usize>().ok())
         .unwrap_or(1);
-    Some((
-        (new.len() - same_start - same_end) * times,
-        (old.len() - same_start - same_end) * times,
-    ))
+    Some((count(true) * times, count(false) * times))
 }
 
 /// The lines a READ covers, for its row: from its result (the numbered
@@ -2594,20 +2737,47 @@ pub(crate) fn line_span(name: &str, input: &Value, result: Option<&ToolOut>) -> 
     }
 }
 
-/// Lines of a WRITE or EDIT shown while it comes in.
+/// Lines of a WRITE shown while it comes in, and of an EDIT's change.
 const PROGRESS_LINES: usize = 8;
+const PROGRESS_DIFF: usize = 14;
 /// The most lines of a running command's output its open row shows.
 const OPEN_COMMAND_LINES: usize = 200;
 
-/// Under a WRITE or EDIT that is still streaming in: how much of it has
-/// come (lines and size) and its last few lines.
+/// The lines of a change being written that are shown: `PROGRESS_DIFF` of
+/// them, following where it is being written (its last new or kept line
+/// before the old ones it hasn't come to yet).
+fn diff_window<'l, 'a>(lines: &'l [(Option<bool>, &'a str)], writing: bool) -> &'l [(Option<bool>, &'a str)] {
+    let at = if writing {
+        lines.iter().rposition(|(k, _)| *k == Some(true)).or_else(|| lines.iter().position(|(k, _)| *k == Some(false))).unwrap_or(0)
+    } else {
+        lines.len()
+    };
+    let end = (at + PROGRESS_DIFF / 3).max(PROGRESS_DIFF).min(lines.len());
+    &lines[end.saturating_sub(PROGRESS_DIFF)..end]
+}
+
+/// Under an EDIT that is still streaming in: its change so far, the lines
+/// it removes in red and those it adds in green.
+fn edit_progress(ui: &mut Ui, t: &Theme, input: &Value) {
+    let Some(old) = input["old_string"].as_str() else { return };
+    let new = input["new_string"].as_str();
+    let lines = diff_lines(old, new.unwrap_or(""));
+    if lines.is_empty() {
+        return;
+    }
+    row_details(ui, NAME_X, |ui| {
+        let path = input["path"].as_str().or(input["file_path"].as_str()).unwrap_or("");
+        caption(ui, if new.is_some() { "Editing…" } else { "Selecting the lines to change…" }, t.ink3);
+        diff_view(ui, t, path, diff_window(&lines, new.is_some()), new.unwrap_or(old));
+    });
+}
+
+/// Under a WRITE or EDIT that is still streaming in: how much of a WRITE has
+/// come (lines and size) with its last few lines, or an EDIT's change.
 fn write_progress(ui: &mut Ui, t: &Theme, name: &str, input: &Value) {
     let (verb, text) = match name {
         "WRITE" => ("Writing", input["content"].as_str()),
-        "EDIT" => match input["new_string"].as_str() {
-            Some(s) => ("Writing the replacement", Some(s)),
-            None => ("Finding the text to replace", input["old_string"].as_str()),
-        },
+        "EDIT" | "Edit" => return edit_progress(ui, t, input),
         _ => return,
     };
     let text = text.unwrap_or("");
@@ -3035,7 +3205,7 @@ pub(crate) fn units_split(items: &[Item], split: Option<usize>) -> Vec<std::ops:
 fn units_of(items: &[Item], split: Option<usize>, groups: bool) -> Vec<std::ops::Range<usize>> {
     let work = |x: &Item| matches!(x, Item::Thinking(..) | Item::Tool(..));
     let group = |i: usize| {
-        catch_up_end(items, i).filter(|&e| groups && split.is_none_or(|s| s <= i || s >= e))
+        catch_up_end(items, i).or_else(|| steps_end(items, i)).filter(|&e| groups && split.is_none_or(|s| s <= i || s >= e))
     };
     let mut out = vec![];
     let mut i = 0;
@@ -3145,6 +3315,75 @@ fn catch_up_view(
             }
         },
     );
+}
+
+/// In the Workbench look, where the steps of a finished turn end, when they
+/// start at item `i`: its tool calls, its thinking and what it wrote between
+/// them, up to its last text (which ends the turn, `mark_turn_ends`) or a
+/// file it displayed. The transcript shows them as one closed line
+/// (`steps_view`). None while the turn is under way.
+pub(crate) fn steps_end(items: &[Item], i: usize) -> Option<usize> {
+    if !crate::workbench::on() {
+        return None;
+    }
+    let step = |x: &Item| match x {
+        Item::Tool(b, _) => !crate::quick::reads_handoff(b),
+        Item::Thinking(_, _, streaming, _) => !streaming,
+        Item::Text(.., end) => !end,
+        _ => false,
+    };
+    let end = (i..items.len()).find(|&j| !step(&items[j])).unwrap_or(items.len());
+    let worked = items[i..end].iter().any(|x| matches!(x, Item::Tool(..) | Item::Thinking(..)));
+    let ended = || {
+        items[end..]
+            .iter()
+            .take_while(|x| !matches!(x, Item::UserText(..)))
+            .any(|x| matches!(x, Item::Text(.., true)))
+    };
+    (worked && ended()).then_some(end)
+}
+
+/// A finished turn's steps (`steps_end`, unit `u`): "Worked for 5s", which
+/// opens them in place, as rows. Open too while Ctrl+F searches.
+fn steps_view(
+    ui: &mut Ui,
+    t: &Theme,
+    items: &[Item],
+    u: std::ops::Range<usize>,
+    results: &Results,
+    revert: Option<&[Value]>,
+) {
+    let run = &items[u.clone()];
+    // From the user's message (or the first step) to what came after.
+    let from = u.start.checked_sub(1).and_then(|i| item_at(&items[i])).or_else(|| run.iter().find_map(item_at));
+    let to = items.get(u.end).and_then(item_at).or_else(|| run.iter().rev().find_map(item_at));
+    let label = match (from, to) {
+        (Some(a), Some(b)) if b > a => format!("Worked for {}", crate::tasks::fmt_duration(std::time::Duration::from_millis((b - a) as u64))),
+        _ => "Worked".to_string(),
+    };
+    let failed = run.iter().filter(|x| matches!(x, Item::Tool(b, _) if b["id"].as_str().and_then(|id| results.get(id)).is_some_and(|r| r.error))).count();
+    let id = Id::unique(("steps-open", SALT.with(|c| c.get()), run.iter().find_map(model_key)));
+    let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    ui.add_space(4.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    let color = if resp.hovered() { t.ink } else { t.ink3 };
+    let y = mid_y(ui, rect);
+    let g = ui.painter().text(egui::pos2(rect.left(), y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), color);
+    chevron(ui.painter(), egui::pos2(g.right() + 13.0, y), open, color);
+    if failed > 0 {
+        let note = format!("{failed} failed");
+        ui.painter().text(egui::pos2(g.right() + 28.0, y), Align2::LEFT_CENTER, note, FontId::proportional(12.5), t.ink4);
+    }
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, !open));
+    }
+    if open || crate::find::active() {
+        for s in units_of(run, None, false) {
+            unit_view(ui, t, items, s.start + u.start..s.end + u.start, results, revert);
+        }
+    }
+    ui.add_space(4.0);
 }
 
 /// What a unit's height depends on, hashed: when it changes, the unit is
@@ -3264,6 +3503,9 @@ pub(crate) fn transcript_unit(
     if catch_up_end(items, u.start) == Some(u.end) {
         return catch_up_view(ui, t, items, u, results, revert);
     }
+    if steps_end(items, u.start) == Some(u.end) {
+        return steps_view(ui, t, items, u, results, revert);
+    }
     unit_view(ui, t, items, u, results, revert);
 }
 
@@ -3380,10 +3622,24 @@ fn unit_view(
                     select_id,
                     || text.to_string(),
                     |ui| {
-                        egui::Frame::new()
+                        // (Workbench: at the right, as wide as its text, with
+                        // no line round it.)
+                        let bench = crate::workbench::is(t);
+                        let pad = if bench {
+                            let most = (ui.available_width() * 0.8).max(120.0);
+                            let font = egui::TextStyle::Body.resolve(ui.style());
+                            let w = ui.painter().layout(text.to_string(), font, t.ink, most - (12 + right) as f32).size().x;
+                            ui.available_width() - (w.ceil() + 1.0 + (12 + right) as f32).min(most)
+                        } else {
+                            0.0
+                        };
+                        // (Not a margin of the frame's: those stop at 127.)
+                        let mut at = ui.available_rect_before_wrap();
+                        at.min.x += pad.max(0.0);
+                        ui.scope_builder(UiBuilder::new().max_rect(at), |ui| egui::Frame::new()
                             .fill(t.panel)
                             .corner_radius(crate::gravity::radius(t, 10.0))
-                            .stroke(Stroke::new(1.0, t.line))
+                            .stroke(if bench { Stroke::NONE } else { Stroke::new(1.0, t.line) })
                             .inner_margin(Margin {
                                 left: 12,
                                 right,
@@ -3404,7 +3660,8 @@ fn unit_view(
                                 } else {
                                     ui.label(*text);
                                 }
-                            })
+                            }))
+                            .inner
                     },
                 );
                 let r = frame.response.rect;
@@ -4426,6 +4683,34 @@ pub(crate) fn queue_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_lines_pairs_what_an_edit_keeps() {
+        use serde_json::json;
+        let of = |old, new| diff_lines(old, new).iter().map(|(k, l)| format!("{}{l}", match k { None => ' ', Some(true) => '+', Some(false) => '-' })).collect::<Vec<_>>();
+        assert_eq!(of("a\nb\nc", "a\nB\nc\nd"), [" a", "-b", "+B", " c", "+d"]);
+        // A line kept between two changes stays kept.
+        assert_eq!(of("x\nkeep\ny", "1\nkeep\n2"), ["-x", "+1", " keep", "-y", "+2"]);
+        // Nothing written yet: all of it reads as removed.
+        assert_eq!(of("a\nb", ""), ["-a", "-b"]);
+        assert_eq!(edit_stats("EDIT", &json!({"old_string": "a\nb\nc", "new_string": "a\nB\nc\nd"}), None), Some((2, 1)));
+        // The window follows the line being written.
+        let old = (0..60).map(|i| format!("old {i}")).collect::<Vec<_>>().join("\n");
+        let lines = diff_lines(&old, "new 0\nnew 1");
+        let w = diff_window(&lines, true);
+        assert_eq!(w.len(), PROGRESS_DIFF);
+        assert!(w.contains(&(Some(true), "new 1")));
+    }
+
+    #[test]
+    fn rows_say_what_a_tool_was_given() {
+        use serde_json::json;
+        let of = |name: &str, input: Value| tool_summary(name, &input);
+        assert_eq!(of("WINDOW_LAUNCH", json!({"action": "launch", "program": "a.exe", "args": ["-x", "1"]})), "a.exe -x, 1");
+        assert_eq!(of("WINDOW_SHOT", json!({"action": "shot"})), "the current window");
+        assert_eq!(of("SOMETHING_NEW", json!({"_oak_x": 1, "action": "go", "path": "p", "n": 2})), "n: 2, path: p");
+        assert_eq!(input_fields(&json!({"a": "x", "b": "", "c": "l1\nl2"}), &["a"]), "c:\nl1\nl2");
+    }
     use crate::app_hover_test::{click, painted, rect_of, run_frame, test_ctx};
 
     /// The members' list under a coordinator's transcript: each row its

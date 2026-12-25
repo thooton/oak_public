@@ -81,8 +81,14 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `theme` | `"oak"` | Theme id (`"oak"`, `"antigravity"`, `"glass"` or a plugin's). |
-| `font` | `"plex"` | Interface font id. |
+| `theme` | `"oak"` | Theme id (`"oak"`, `"workbench"`, `"antigravity"`, `"glass"` or a plugin's). |
+| `font` | `"plex"` | Interface font id (`"plex"`, `"niphra"` or a plugin's). |
+| `look` | `0` | The Windows look the file was moved to (`Settings::take_look`); `1` once moved, so picking Oak Classic later sticks. |
+| `pins` | `[]` | Conversations pinned to Home, in order. |
+| `chat_icons` | `{}` | Pixel icons picked for conversations, by id. |
+| `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Windows look's sidebar: width, hidden, listed by folder. |
+| `session_info` | `false` | Session info is open beside conversations. |
+| `normal_compaction` | `false` | Compaction waits until the context is nearly full (`rolling::normal`). |
 | `folder` | `""` | Last chosen working folder. |
 | `provider`, `model`, `effort` | unset / `""` / `"high"` | Model choices for new conversations. |
 | `role` | `""` | System prompt role id for new conversations. |
@@ -122,7 +128,7 @@ Each conversation is a JSON object serialized from `store::Conversation`. The fi
 
 Top-level fields include:
 
-- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mini_swe`, `mix`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name.
+- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `archived`, `code_mode`, `mini_swe`, `mix`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name.
 - Transcript and prefix: `messages`, `format`, `prefix`, `rolling`, `cache`, `memory`, `earlier`.
 - Goals, notes and progress: `goal`, `goal_justification`, `goal_finished`, `goal_endless`, `goal_paused`, `pending_ask`, `notes`, `next_note_id`, `heartbeats`, `next_heartbeat_id`, `meters`, `next_meter_id`, `progress_at`, `progress`, `marks`.
 - Relations and orchestration: `parent`, `agent_id`, `side_chat_of`, `spawner`, `swarm`, `agents`, `next_agent_id`, `advisor`, `is_advisor`, `inbox`, `held`, `task_waits`.

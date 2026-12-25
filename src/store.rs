@@ -1367,6 +1367,10 @@ pub struct Conversation {
     /// (`tool_calls::run_call`). Unset, a coding conversation.
     #[serde(default, skip_serializing_if = "is_default")]
     pub chat: bool,
+    /// Archived by the user: out of Home's and the sidebar's lists, in the
+    /// Conversations page's Archived (`workbench_pages`).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub archived: bool,
     /// Code Mode (experimental, `crate::code_mode`): a coding conversation
     /// whose one tool is REPL, JavaScript in a persistent context that
     /// calls the other tools as functions. Other calls are refused at run
@@ -2935,6 +2939,24 @@ pub struct Settings {
     pub mix_model: String,
     pub mix_effort: String,
     pub mix_max_help: u32,
+    /// The Windows look this file has been moved to (`Settings::take_look`):
+    /// 0 from before there was one.
+    pub look: u32,
+    /// The conversations pinned to Home, in order (`crate::workbench_home`).
+    pub pins: Vec<String>,
+    /// The pixel icons picked for conversations, by id
+    /// (`crate::workbench::SPRITES`); one without has its own by its id.
+    pub chat_icons: std::collections::BTreeMap<String, String>,
+    /// The sidebar's width, whether it is shut, and whether it lists the
+    /// conversations by folder (`crate::workbench_side`).
+    pub side_width: f32,
+    pub side_shut: bool,
+    pub side_folders: bool,
+    /// Session info is pulled out beside a conversation.
+    pub session_info: bool,
+    /// Compaction waits until the context is nearly full
+    /// (`crate::rolling::normal`), instead of smart context's sizes.
+    pub normal_compaction: bool,
 }
 
 impl Default for Settings {
@@ -2981,6 +3003,14 @@ impl Default for Settings {
             mix_model: String::new(),
             mix_effort: "medium".into(),
             mix_max_help: 3,
+            look: 0,
+            pins: vec![],
+            chat_icons: Default::default(),
+            side_width: 240.0,
+            side_shut: false,
+            side_folders: false,
+            session_info: false,
+            normal_compaction: false,
         }
     }
 }
@@ -2988,7 +3018,9 @@ impl Default for Settings {
 pub fn load_settings() -> Settings {
     let path = dir().join("settings.json");
     let Ok(data) = std::fs::read(&path) else {
-        return Settings::default();
+        let mut s = Settings::default();
+        s.take_look();
+        return s;
     };
     let mut s: Settings = serde_json::from_slice(&data).unwrap_or_else(|_| {
         // Keep what was unreadable, instead of the next save overwriting it.
@@ -2996,10 +3028,35 @@ pub fn load_settings() -> Settings {
         Settings::default()
     });
     s.name_theme();
+    s.take_look();
     s
 }
 
+/// The wallpaper the Windows look starts with, when the folder has it.
+const LOOK_WALLPAPER: &str = "sunset-lake-2.webp";
+
 impl Settings {
+    /// Windows: moves a file from before the Workbench look to it, once: from
+    /// Oak's own theme and font (another theme or font picked stays), with
+    /// its wallpaper when that file is in the wallpapers folder. Picking
+    /// Oak Classic in Settings afterwards sticks.
+    fn take_look(&mut self) {
+        if !cfg!(windows) || self.look > 0 {
+            return;
+        }
+        self.look = 1;
+        if self.theme != "oak" {
+            return;
+        }
+        self.theme = crate::workbench::ID.into();
+        if self.font == "plex" {
+            self.font = crate::workbench::FONT.into();
+        }
+        if dir().join("wallpapers").join(LOOK_WALLPAPER).is_file() {
+            self.wallpaper = LOOK_WALLPAPER.into();
+        }
+    }
+
     /// A file from before themes had ids says only whether the theme is
     /// Oak's: the other was Claude's (which a plugin brings now).
     fn name_theme(&mut self) {

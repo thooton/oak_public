@@ -74,13 +74,14 @@ fn chat_list_delete_menu() {
             busy: false,
             paused: false,
             renamable: true,
+            archived: false,
             scratch: None,
         })
         .collect();
     let mut time = 0.0;
     let mut run = |can_delete: bool, events: Vec<egui::Event>| {
         let mut action = ChatListAction::default();
-        let out = run_frame(&ctx, vec2(900.0, 500.0), &mut time, 1.0 / 60.0, events, |ui| action = chat_list(ui, &t, &rows, can_delete));
+        let out = run_frame(&ctx, vec2(900.0, 500.0), &mut time, 1.0 / 60.0, events, |ui| action = chat_list(ui, &t, &rows, can_delete, None));
         let menu = painted(&out).into_iter().rfind(|(s, _)| s == "Delete conversation").map(|(_, r)| r.center());
         (action, menu)
     };

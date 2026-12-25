@@ -50,7 +50,8 @@ pub fn transcript_x(area: Rangef) -> Rangef {
 pub fn chat_column(area: Rangef) -> Rangef {
     let col = transcript_x(area);
     let x = area.min + GAP + INFO_MIN_W + 8.0;
-    if col.min >= x {
+    // (Workbench: session info is a panel of its own, not a box here.)
+    if col.min >= x || crate::workbench::on() {
         return col;
     }
     let w = (col.max - col.min).min(area.max - 16.0 - x);

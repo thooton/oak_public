@@ -85,8 +85,15 @@ pub(crate) fn is(t: &Theme) -> bool {
 
 /// `r` in this theme, square (0) in the others: the radius of a box Oak
 /// paints itself.
+/// (The Workbench look's corners are small and all alike.)
 pub(crate) fn round(t: &Theme, r: f32) -> f32 {
-    if is(t) { r } else { 0.0 }
+    if is(t) {
+        r
+    } else if crate::workbench::is(t) {
+        r.min(crate::workbench::R)
+    } else {
+        0.0
+    }
 }
 
 /// `round` as egui's corner radius.

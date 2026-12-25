@@ -428,35 +428,11 @@ impl App {
         match kind {
             Some((true, _)) => return self.local_super_box(ctx, t, area, &key),
             Some((_, true)) => return self.local_agent_box(ctx, t, area, &key),
+            // (Workbench: pulled out at the right, `App::bench_info`.)
+            _ if crate::workbench::is(t) => return,
             _ => {}
         }
-        let models = match &*self.models.lock().unwrap() {
-            Some(Ok(list)) => list.clone(),
-            _ => vec![],
-        };
-        if !tools::LEAN
-            && let Some(s) = self.sessions.get(&key)
-            && rewrites::notes_on()
-        {
-            // Rewrite notes (Unslop): new and changed notes go to be rewritten.
-            rewrites::start_notes(&s.conv, ctx);
-        }
-        let mut info = SessionInfo::new(self.sessions.get(&key), &self.settings, models, |m| {
-            self.model_name(m)
-        });
-        for a in &mut info.agents {
-            a.3 = self
-                .sessions
-                .get(&a.2)
-                .map_or(AgentState::Idle, AgentState::of);
-        }
-        if let Some((_, conv, title)) = &mut info.parent {
-            *title = self
-                .sessions
-                .get(conv.as_str())
-                .map(|s| s.conv.lock().unwrap().title.clone())
-                .unwrap_or_default();
-        }
+        let info = self.session_info(&key, ctx);
         let mut act = BoxActions::default();
         let editing = self.goal_edit.as_mut().filter(|g| g.key == key);
         let tasks = self.sessions.get(&key).map(|s| s.tasks.clone());
@@ -474,6 +450,38 @@ impl App {
             });
         });
         self.box_actions(ctx, t, &key, &info, act);
+    }
+
+    /// What there is to show about conversation `key`, or the new one.
+    pub(crate) fn session_info(&self, key: &str, ctx: &egui::Context) -> SessionInfo {
+        let models = match &*self.models.lock().unwrap() {
+            Some(Ok(list)) => list.clone(),
+            _ => vec![],
+        };
+        if !tools::LEAN
+            && let Some(s) = self.sessions.get(key)
+            && rewrites::notes_on()
+        {
+            // Rewrite notes (Unslop): new and changed notes go to be rewritten.
+            rewrites::start_notes(&s.conv, ctx);
+        }
+        let mut info = SessionInfo::new(self.sessions.get(key), &self.settings, models, |m| {
+            self.model_name(m)
+        });
+        for a in &mut info.agents {
+            a.3 = self
+                .sessions
+                .get(&a.2)
+                .map_or(AgentState::Idle, AgentState::of);
+        }
+        if let Some((_, conv, title)) = &mut info.parent {
+            *title = self
+                .sessions
+                .get(conv.as_str())
+                .map(|s| s.conv.lock().unwrap().title.clone())
+                .unwrap_or_default();
+        }
+        info
     }
 
     /// Does what the session box of conversation `key` (or of the new
@@ -1051,7 +1059,10 @@ pub(crate) fn session_rows(
     title_row(ui, t, info, act);
     folder_row(ui, info, RichText::new(&info.folder).small().color(t.ink3));
     let font = egui::TextStyle::Small.resolve(ui.style());
-    model_rows(ui, t, info, act);
+    // (Workbench: under the message box.)
+    if !crate::workbench::is(t) {
+        model_rows(ui, t, info, act);
+    }
     let notes = [
         // Freebuff (and the cloud sessions) run their own agent and system
         // prompt: Oak is only the pipe to them.
@@ -1136,42 +1147,7 @@ fn model_picker(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions
     } else {
         resp.on_hover_text("Switching provider resets the prompt cache")
     };
-    egui::Popup::menu(&resp).width(160.0).show(|ui| {
-        for provider in api::Provider::ALL {
-            let group: Vec<&api::Model> = info
-                .models
-                .iter()
-                .filter(|m| m.provider == provider)
-                .collect();
-            if group.is_empty() {
-                continue;
-            }
-            let label = RichText::new(provider.name()).color(if provider == info.provider {
-                t.accent
-            } else {
-                t.ink
-            });
-            ui.menu_image_text_button(
-                crate::providers_view::logo_image(ui.ctx(), provider, 14.0),
-                label,
-                |ui| {
-                    for m in group {
-                        if model_choice(
-                            ui,
-                            t,
-                            info.provider == provider && info.model_id == m.id,
-                            m,
-                        ) {
-                            act.model = Some((provider, m.id.clone()));
-                        }
-                    }
-                },
-            );
-        }
-        if info.models.is_empty() {
-            caption(ui, "Loading models…", t.ink3);
-        }
-    });
+    egui::Popup::menu(&resp).width(160.0).show(|ui| provider_menu(ui, t, info, act));
 
     // The model: a click opens the provider's models.
     let model = if info.model.is_empty() {
@@ -1210,6 +1186,68 @@ fn model_picker(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions
 
 }
 
+/// The providers, each with its models to the right.
+pub(crate) fn provider_menu(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
+    for provider in api::Provider::ALL {
+        let group: Vec<&api::Model> = info
+            .models
+            .iter()
+            .filter(|m| m.provider == provider)
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        let label = RichText::new(provider.name()).color(if provider == info.provider {
+            t.accent
+        } else {
+            t.ink
+        });
+        ui.menu_image_text_button(
+            crate::providers_view::logo_image(ui.ctx(), provider, 14.0),
+            label,
+            |ui| {
+                for m in group {
+                    if model_choice(
+                        ui,
+                        t,
+                        info.provider == provider && info.model_id == m.id,
+                        m,
+                    ) {
+                        act.model = Some((provider, m.id.clone()));
+                    }
+                }
+            },
+        );
+    }
+    if info.models.is_empty() {
+        caption(ui, "Loading models…", t.ink3);
+    }
+}
+
+/// The model's effort levels.
+pub(crate) fn effort_menu(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
+    for &e in &info.efforts {
+        if choice(ui, t, info.effort == e, e) {
+            act.effort = Some(e.to_string());
+        }
+    }
+    if info.efforts.is_empty() {
+        caption(ui, "Not supported by this model", t.ink3);
+    }
+}
+
+/// The fallbacks' item of a model menu: opens their dialog.
+pub(crate) fn fallback_item(ui: &mut Ui, info: &SessionInfo, act: &mut BoxActions) {
+    let shown = match info.fallbacks.as_slice() {
+        [] => "Fallbacks…".to_string(),
+        list => format!("Fallbacks ({})…", list.len()),
+    };
+    if ui.button(shown).on_hover_text("Models to move to when this one fails").clicked() {
+        act.fallbacks = true;
+        ui.close();
+    }
+}
+
 fn effort_and_fallbacks(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
     // The effort: a click opens the levels.
     let shown = if info.efforts.is_empty() {
@@ -1223,16 +1261,7 @@ fn effort_and_fallbacks(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut Bo
     } else {
         resp
     };
-    egui::Popup::menu(&resp).width(120.0).show(|ui| {
-        for &e in &info.efforts {
-            if choice(ui, t, info.effort == e, e) {
-                act.effort = Some(e.to_string());
-            }
-        }
-        if info.efforts.is_empty() {
-            caption(ui, "Not supported by this model", t.ink3);
-        }
-    });
+    egui::Popup::menu(&resp).width(120.0).show(|ui| effort_menu(ui, t, info, act));
 
     // The fallbacks: a click opens their dialog (`fallback_dialog`).
     if !info.new && !info.external {

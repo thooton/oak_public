@@ -44,7 +44,7 @@ pub(crate) fn dock(ui: &mut Ui, id: &'static str, t: &Theme, contents: impl FnOn
     let room = ui.available_rect_before_wrap();
     let visible_top = room.top().max(ui.clip_rect().top());
     let mut clip_top = visible_top;
-    let rect = egui::Panel::bottom(id).frame(egui::Frame::new().fill(t.bg)).show(ui, |ui| {
+    let rect = egui::Panel::bottom(id).frame(egui::Frame::new().fill(t.bg)).show_separator_line(!crate::workbench::is(t)).show(ui, |ui| {
         clip_top = ui.clip_rect().top();
         contents(ui);
     }).response.rect;
@@ -167,7 +167,10 @@ impl App {
         // text keeps clear of them (as wide as they were last drawn; a
         // change is laid out again).
         let buttons_id = Id::unique(("composer-buttons", id));
-        let buttons_w = ui.data(|d| d.get_temp::<f32>(buttons_id)).unwrap_or(0.0);
+        // (Workbench: along its foot, under the text.)
+        let bench = crate::workbench::is(t);
+        let foot = if bench { crate::workbench_composer::FOOT_H } else { 0.0 };
+        let buttons_w = if bench { 0.0 } else { ui.data(|d| d.get_temp::<f32>(buttons_id)).unwrap_or(0.0) };
         let margin = Margin { right: (10.0 + buttons_w).min(127.0) as i8, ..Margin::same(10) };
         let r = ui.scope_builder(UiBuilder::new().max_rect(Rect::from_x_y_ranges(x, top..=top + max_h)), |ui| {
             let v = ui.visuals();
@@ -182,26 +185,33 @@ impl App {
             };
             egui::Frame::new().fill(t.panel).stroke(stroke).corner_radius(crate::gravity::radius(t, 16.0)).show(ui, |ui| {
                 let w = ui.available_width();
-                ScrollArea::vertical()
+                let resp = ScrollArea::vertical()
                     .id_salt("composer-scroll")
-                    .max_height(max_h - 2.0)
+                    .max_height(max_h - 2.0 - foot)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         crate::text_menu::add(
                             ui,
                             sending_edit(&mut self.input, id)
                                 .frame(egui::Frame::NONE.inner_margin(margin))
-                                .min_size(vec2(w, min_h - 2.0))
+                                .min_size(vec2(w, min_h - 2.0 - foot))
                                 .desired_width(w)
-                                .hint_text("Type message"),
+                                .desired_rows(if bench { 2 } else { 4 })
+                                .hint_text(if bench { "Message Oak…" } else { "Type message" }),
                         )
                     })
-                    .inner
+                    .inner;
+                if foot > 0.0 {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.allocate_exact_size(vec2(w, foot - 4.0), Sense::hover());
+                }
+                resp
             })
         });
         let rect = r.inner.response.rect;
-        let drawn = plugins::composer_buttons(ui, self, id, rect.right() - 6.0, rect.top() + 6.0);
-        if (drawn - buttons_w).abs() > 0.5 {
+        let (right, top) = if bench { (rect.right() - 40.0, rect.bottom() - foot + 5.0) } else { (rect.right() - 6.0, rect.top() + 6.0) };
+        let drawn = plugins::composer_buttons(ui, self, id, right, top);
+        if !bench && (drawn - buttons_w).abs() > 0.5 {
             ui.data_mut(|d| d.insert_temp(buttons_id, drawn));
             ui.ctx().request_repaint();
         }
@@ -571,7 +581,7 @@ pub(crate) fn last_user_text(messages: &[Value]) -> Option<String> {
 
 /// Who serves the composer row's conversation: the open one's provider,
 /// or before one starts, the one picked.
-fn row_provider(session: Option<&Session>, settings: &Settings) -> api::Provider {
+pub(crate) fn row_provider(session: Option<&Session>, settings: &Settings) -> api::Provider {
     match session {
         Some(s) => s.conv.lock().unwrap().provider(),
         None => settings.provider.unwrap_or_else(|| api::Provider::of(&settings.model)),
@@ -579,7 +589,7 @@ fn row_provider(session: Option<&Session>, settings: &Settings) -> api::Provider
 }
 
 /// The open conversation (None on a new one).
-fn chat_session<'a>(screen: &Screen, sessions: &'a HashMap<String, Session>) -> Option<&'a Session> {
+pub(crate) fn chat_session<'a>(screen: &Screen, sessions: &'a HashMap<String, Session>) -> Option<&'a Session> {
     match screen {
         Screen::Chat(id) => sessions.get(id),
         Screen::New => None,
@@ -607,7 +617,7 @@ pub(crate) const BTN: f32 = 30.0;
 
 /// Over the message box: the messages queued (with Interrupt), the
 /// session's error, and why the last message couldn't go.
-fn composer_notices(ui: &mut Ui, t: &Theme, session: Option<&Session>, hint: Option<&str>) {
+pub(crate) fn composer_notices(ui: &mut Ui, t: &Theme, session: Option<&Session>, hint: Option<&str>) {
     if let Some(s) = session {
         let (skydive_id, is_skydive) = {
             let c = s.conv.lock().unwrap();
@@ -893,7 +903,7 @@ fn square_button_as(ui: &mut Ui, t: &Theme, small: bool, look: Look, tip: &str, 
 /// last request went through), shown as its provider has it. A model
 /// through OpenRouter uses no Claude account: its box shows the
 /// OpenRouter account, and what this session spent.
-fn account_box(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: &Settings, w: f32) -> egui::Response {
+pub(crate) fn account_box(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: &Settings, w: f32) -> egui::Response {
     let conv_id = session.map(|s| s.conv.lock().unwrap().id.clone()).unwrap_or_default();
     let seat = |p: api::Provider| crate::rotation::seat(p, &conv_id);
     let (provider, model, spent, via) = match session {
@@ -1710,6 +1720,10 @@ fn failure_mark(ui: &mut Ui, t: &Theme, e: &str) {
 /// Smart context's switch: this conversation's, or before one starts the
 /// default for new ones.
 fn rolling_switch(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: &mut Settings, on: bool) {
+    // (Workbench: picked above the box, `App::context_menu`.)
+    if crate::workbench::is(t) {
+        return;
+    }
     let quick = session.map_or_else(|| crate::quick::serves(&settings.model), |s| crate::quick::serves(&s.conv.lock().unwrap().model));
     let tip = match (on, quick) {
         (true, true) => "Turn compaction off",

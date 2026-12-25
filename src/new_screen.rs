@@ -63,7 +63,7 @@ impl App {
         let top = height * if gravity { 0.08 } else { 0.14 };
         ScrollArea::vertical().id_salt("new-screen").auto_shrink([false, false]).show(ui, |ui| column(ui, 640.0, |ui| {
             ui.add_space(top);
-            let title = self.new_kind().map_or_else(|| "New conversation".to_string(), |k| k.heading());
+            let title = self.new_kind().map_or_else(|| if crate::workbench::is(t) { "What do you want to do?" } else { "New conversation" }.to_string(), |k| k.heading());
             if gravity {
                 ui.horizontal(|ui| {
                     let (logo, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());

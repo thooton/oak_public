@@ -47,15 +47,28 @@ A plugin tab has a maximize button at the right end of the tabs' row when the ro
 
 ## Themes, fonts and zoom
 
-Settings → Theme offers the built-in and plugin themes; a click applies and saves one. Switching themes leaves tabs, conversations and the wallpaper alone.
+Settings → Theme offers the built-in and plugin themes; a click applies and saves one. Switching themes leaves tabs, conversations and the wallpaper alone. On Windows **Oak** is the look described under [The Windows look](#the-windows-look) and the first theme below is called **Oak Classic**; elsewhere the first theme below is **Oak**.
 
 - **Oak**: jet black, white and oak green, square corners.
 - **Liquid Glass** (`src/glass.rs`): Antigravity's Hub dark Onyx colors with the iOS 27 dark Liquid Glass material. Glass covers what floats: the session box and chat corner boxes, menus, popups, tooltips, dialogs, toasts, the message box row and areas over Home's wallpaper; page cards stay flat Onyx. A selected item is the clear indicator lens, and a held switch lifts a lens over its knob. It casts no shadows, changes no layout or shapes, keeps square corners square, and shows what was painted under the glass.
 - **Antigravity** (`src/gravity.rs`): the Google Antigravity desktop Hub's dark Onyx palette moved toward blue, with the logo's gradient colors as accents. Corners are rounded on controls, menus, dialogs and Oak's boxes. The page sits in an inset rounded pane inside a shell, and a left sidebar replaces the tab strip. Boxes get a crisp one-pixel white hairline and a faint shadow instead of their stroke; the body stays flat and focus rings are unchanged. Home becomes a desktop (`src/gravity_home.rs`) over the dimmed wallpaper: a clock (its ring shows seconds), a calendar marking days of conversation activity, an overview of counts, recent conversations, running and paused work, and usage, with a dock at the bottom instead of the corner buttons.
 
-Oak uses IBM Plex Sans. Settings → Font appears only when a plugin adds a font choice; a plugin font downloads if absent, showing **downloading the font…** and any error.
+Oak uses IBM Plex Sans, and the Windows look Niphra Sans. Settings → Font appears on Windows, or when a plugin adds a font choice; a plugin font downloads if absent, showing **downloading the font…** and any error.
 
 Ctrl+Plus (or Ctrl+=), Ctrl+Minus and Ctrl+0 zoom the whole window; Settings → Zoom has `−`, the percentage, `+` and **Reset** with the shortcuts on hover. The range is 20% to 500%, saved in `settings.json` across launches. On Linux, Settings → Touchpad scroll sets touchpad sensitivity from 1× to 8× (default 3×); the wheel is unchanged.
+
+## The Windows look
+
+On Windows the **Oak** theme has its own layout. A settings file from an earlier Oak on its own theme moves to it once, with the `sunset-lake-2.webp` wallpaper when that file is in the wallpapers folder. **Oak Classic** in Settings → Theme goes back.
+
+- **Sidebar**: **Home**, **Conversations** and **Plugins**, then the conversations as **Recent** (the folder under each title) or by **Folders**, **Archived** with its count, plugin rows such as the song playing, and Settings. Drag its edge to resize it; the button in the title bar hides it.
+- **Tabs** are only for conversations and plugin tabs. On Home, Conversations and Plugins no tab is lit; the sidebar shows where you are.
+- **Home**: the wallpaper across the top; **Pinned**, six spots; **Recents** with a search over titles, folders and models, each row with its folder, model and time. At the right, **Usage** has a row for each provider with accounts (a click opens **Home / Providers**, where accounts are added and managed; **Charts** opens the Usage page), **Schedule** lists the conversations' heartbeats by when they are due, and **Activity** who needs an answer, who is working, waiting or paused, and who finished.
+- **Conversations**: the whole list with search and order, as **All**, **Archived**, **External** (when there are any) and **Cloud**.
+- **Plugins**: a search over the installed plugins and what they add. What a plugin adds to Home opens as a page here, as does **Protocols**.
+- **A conversation**: your messages sit at the right. When a turn ends, its steps fold into one line, "Worked for 41s", which opens them in place; the final reply stays below. The minimap shows while the pointer is at the right edge. Attach, pause, ultrapause and send are inside the message box. Under it are the model and the effort (a click changes them), the context, the share of input read from the provider's cache (`95% cached`) and the cost. A click on the context opens [compaction](conversations.md#smart-context-and-compaction) and the account's usage.
+- **Session info** is a panel at the right, opened from the button at the end of the tab strip: folder, goal, meters, agents, allowed tools and tasks.
+- A right-click on a conversation offers **Pin to Home**, **Icon**, **Rename…**, **Fork conversation**, **Archive** and **Delete conversation**.
 
 ## Settings
 
@@ -63,8 +76,8 @@ Settings opens from the gear in a conversation's bottom left corner or in Home's
 
 | Row | What it does |
 | --- | --- |
-| **Theme** | Oak, Liquid Glass, Antigravity and plugin themes. |
-| **Font** | Shown only when a plugin adds a font choice. |
+| **Theme** | Oak, Oak Classic (Windows), Liquid Glass, Antigravity and plugin themes. |
+| **Font** | Niphra Sans or IBM Plex Sans on Windows, and plugin fonts. Elsewhere shown only when a plugin adds a font choice. |
 | **Wallpaper** | Opens the wallpaper grid. |
 | **Zoom** | `−`, percentage, `+`, **Reset**. |
 | **Prompt cache** | **Auto** (default), **5 minutes** or **1 hour**; Auto uses conversation timing. |

@@ -141,6 +141,11 @@ mod vlist;
 mod wallpaper;
 mod widgets;
 mod window;
+mod workbench;
+mod workbench_composer;
+mod workbench_home;
+mod workbench_pages;
+mod workbench_side;
 
 use crate::tools::Head;
 use agent::{BEAT_TAG, Command, Live, NOTE_TAG, Session};
@@ -172,7 +177,7 @@ use transcript::{
 use widgets::{caption, column};
 #[cfg(target_os = "linux")]
 use window::install_desktop_entry;
-use window::{ICON_PNG, TITLE_H, title_bar, window_edges};
+use window::{ICON_PNG, title_bar, window_edges};
 
 /// Points scrolled per mouse-wheel notch, as Chrome and Edge scroll on
 /// Windows: 100/3 points for each line the system's wheel setting scrolls
@@ -468,6 +473,8 @@ struct App {
     /// The name the New screen gives a super agent (its title).
     new_super_name: String,
     new_provider: cloud::Provider,
+    /// The Workbench look's own state: its place, lists and searches.
+    bench: workbench::State,
     /// The New screen starts what a plugin adds (`oak_sdk::NewKind`): its id.
     new_kind: Option<String>,
     /// A cloud session being started or moved: whose draft it was, and the
@@ -511,6 +518,7 @@ impl App {
             trigger: settings.roll_trigger,
             keep: settings.roll_keep,
         });
+        rolling::set_normal(settings.normal_compaction);
         rolling::set_recent(settings.roll_recent);
         rolling::set_quick_trigger(if settings.quick_trigger > 0 { settings.quick_trigger } else { settings.roll_trigger });
         rolling::set_summarizer(rolling::Summarizer::from_id(&settings.local_summarizer));
@@ -759,13 +767,20 @@ impl eframe::App for App {
         let _glass = glass::Frame::begin(ui.ctx(), &t, frame.wgpu_render_state());
         plugins::begin_frame(ui.ctx(), &t);
         // Toasts (`view::toast`), over everything at the top right.
-        view::show_toasts(ui.ctx(), &t, TITLE_H + TABS_H + 10.0);
+        let bench = workbench::is(&t);
+        workbench::set_on(bench);
+        let title_h = window::title_h();
+        view::show_toasts(ui.ctx(), &t, title_h + TABS_H + 10.0);
         view::begin_frame();
         let plain = egui::Frame::new().fill(t.bg);
         // Antigravity: the title bar and the sidebar are the shell the
         // page's pane sits in.
         let round = gravity::is(&t);
-        let chrome = egui::Frame::new().fill(if round { gravity::shell() } else { t.bg });
+        let chrome = egui::Frame::new().fill(match () {
+            _ if round => gravity::shell(),
+            _ if bench => workbench::band(),
+            _ => t.bg,
+        });
         // A clicked image, over everything but the title bar.
         let style = images::ViewerStyle {
             ink: t.ink,
@@ -778,7 +793,7 @@ impl eframe::App for App {
         } else {
             images::ZoomMode::Scroll
         };
-        images::viewer(ui.ctx(), TITLE_H, &style, mode);
+        images::viewer(ui.ctx(), title_h, &style, mode);
         images::forget_unseen(ui.ctx());
         // Messages nothing needs are let go every few seconds.
         if self
@@ -797,11 +812,14 @@ impl eframe::App for App {
             markdown::install_face(ui.ctx(), &self.settings.font);
         }
         egui::Panel::top("title-bar")
-            .exact_size(TITLE_H)
+            .exact_size(title_h)
             .frame(chrome)
             .show_separator_line(false)
             .show(ui, |ui| {
                 title_bar(ui, &t);
+                if bench {
+                    self.bench_title(ui, &t);
+                }
                 self.side_chat_toggle(ui, &t);
             });
         window_edges(ui.ctx());
@@ -841,6 +859,8 @@ impl eframe::App for App {
                 .frame(chrome)
                 .show_separator_line(false)
                 .show(ui, |ui| self.side_bar(ui, &t));
+        } else if bench {
+            self.bench_shell(ui, &t);
         } else {
             egui::Panel::top("tabs")
                 .exact_size(TABS_H)
@@ -890,6 +910,9 @@ impl App {
                 .show(ui, |ui| f(ui))
         };
         match self.page {
+            Page::Home if workbench::is(t) => {
+                central(&mut |ui| self.bench_page(ui, t));
+            }
             Page::Home => {
                 central(&mut |ui| self.home(ui, t));
             }
@@ -939,11 +962,18 @@ impl App {
         let ctx = ui.ctx().clone();
         self.browser_lightbox(&ctx, t);
         self.conversation_pane(ui, t);
+        if workbench::is(t) {
+            self.bench_info(ui, t);
+        }
         // A plugin's tab may be a dashboard: no message box.
         if !matches!(&self.screen, Screen::Chat(id) if plugins::tab_kind(id).is_some_and(|k| !k.composer(id)))
         {
             composer::dock(ui, "composer", t, |ui| {
-                self.composer(ui, t, &plugins::parts().hooks)
+                if workbench::is(t) {
+                    self.bench_composer(ui, t);
+                } else {
+                    self.composer(ui, t, &plugins::parts().hooks);
+                }
             });
         }
         let central = egui::CentralPanel::default()

@@ -95,7 +95,7 @@ impl App {
 
     /// The wallpaper Settings picks, over all of `rect`; the forest while
     /// a file's first frame is decoded, and when it can't be read.
-    fn paint_wallpaper(&mut self, ui: &Ui, rect: Rect) {
+    pub(crate) fn paint_wallpaper(&mut self, ui: &Ui, rect: Rect) {
         let file = &self.settings.wallpaper;
         if file.is_empty() {
             self.wallpaper = None;
@@ -237,7 +237,7 @@ impl App {
             return;
         };
         let area = Rect::from_min_max(
-            egui::pos2(ctx.content_rect().left(), ctx.content_rect().top() + TITLE_H),
+            egui::pos2(ctx.content_rect().left(), ctx.content_rect().top() + crate::window::title_h()),
             ctx.content_rect().max,
         );
         let (label, icon, icon_is_text) = (tab.label(), tab.icon(), tab.icon_is_text());
@@ -282,7 +282,7 @@ impl App {
     }
 
     /// The left cell, in `chats`: the list its tab picks.
-    fn chats_cell(&mut self, ui: &mut Ui, t: &Theme, chats: Rect) {
+    pub(crate) fn chats_cell(&mut self, ui: &mut Ui, t: &Theme, chats: Rect) {
         let key = match self.home_list.as_str() {
             EXTERNAL_TAB => {
                 self.local_list(ui, t, chats, true);
@@ -297,7 +297,7 @@ impl App {
             crate::plugins_view::TAB => {
                 if let Some(id) = ui
                     .scope_builder(UiBuilder::new().max_rect(chats), |ui| {
-                        crate::plugins_view::show(ui, t, chats)
+                        crate::plugins_view::show(ui, t, chats, "")
                     })
                     .inner
                 {
@@ -332,6 +332,11 @@ impl App {
     /// list once there is something to search, and the list.
     fn local_list(&mut self, ui: &mut Ui, t: &Theme, mut area: Rect, external: bool) {
         let mut rows = self.chat_rows_in(external);
+        // (Only the Workbench look has archived conversations apart.)
+        let bench = crate::workbench::is(t);
+        if bench {
+            rows.retain(|r| external || r.archived == self.bench.archived);
+        }
         if external && rows.is_empty() {
             crate::widgets::center_note(ui, t, area, "No External conversations yet. Start one with oak-worker run.");
             return;
@@ -400,8 +405,9 @@ impl App {
             );
             ChatListAction::default()
         } else {
+            let mut menu = |ui: &mut Ui, row: &ChatRow| self.conversation_menu(ui, row);
             ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-                chat_list(ui, t, &rows, true)
+                chat_list(ui, t, &rows, true, if bench { Some(&mut menu) } else { None })
             })
             .inner
         };
@@ -431,7 +437,7 @@ impl App {
     }
 
     /// Asks before deleting a conversation, which can't be undone.
-    fn delete_chat_dialog(&mut self, ctx: &egui::Context, t: &Theme) {
+    pub(crate) fn delete_chat_dialog(&mut self, ctx: &egui::Context, t: &Theme) {
         let Some(id) = self.deleting_chat.clone() else {
             return;
         };
@@ -468,7 +474,7 @@ impl App {
 
     /// The dialog about an account's usage-limit reset, the only place
     /// one is used (`resets_view`).
-    fn reset_dialog(&mut self, ctx: &egui::Context, t: &Theme) {
+    pub(crate) fn reset_dialog(&mut self, ctx: &egui::Context, t: &Theme) {
         let Some(d) = &mut self.reset_dialog else {
             return;
         };
@@ -541,6 +547,7 @@ impl App {
                     paused: c.paused,
                     renamable: c.parent.is_none(),
                     scratch: None,
+                    archived: c.archived,
                 })
             })
             .collect();
@@ -553,7 +560,7 @@ impl App {
     /// can be done with it: no picking, conversations keep to theirs, see
     /// `crate::rotation`). Pinned under them, the button to add another
     /// (or the form adding one), the list fading out above it.
-    fn account_column(&mut self, ui: &mut Ui, t: &Theme) {
+    pub(crate) fn account_column(&mut self, ui: &mut Ui, t: &Theme) {
         // A removal or move done in the background.
         if let Some(rx) = &self.account_job
             && let Ok(r) = rx.try_recv()
@@ -676,7 +683,7 @@ impl App {
                 egui::pos2(list.left(), list.bottom() - 22.0),
                 egui::pos2(list.right() - 8.0, list.bottom() + 1.0),
             ),
-            t.panel,
+            if crate::workbench::is(t) { t.bg } else { t.panel },
         );
         ui.scope_builder(UiBuilder::new().max_rect(foot), |ui| {
             self.add_account_box(ui, t)
@@ -1744,7 +1751,11 @@ pub(crate) fn paint_cover(p: &egui::Painter, rect: Rect, tex: &egui::TextureHand
     p.image(tex.id(), rect, uv, tint)
 }
 
+/// What draws a row's right-click menu.
+pub(crate) type RowMenu<'a> = &'a mut dyn FnMut(&mut Ui, &ChatRow);
+
 /// A conversation in Home's list.
+#[derive(Default)]
 pub(crate) struct ChatRow {
     pub(crate) id: String,
     pub(crate) title: String,
@@ -1762,6 +1773,8 @@ pub(crate) struct ChatRow {
     /// Its scratchpad's size, when the list is sorted by it (shown in
     /// place of the date).
     pub(crate) scratch: Option<u64>,
+    /// The user archived it (`Conversation::archived`).
+    pub(crate) archived: bool,
 }
 
 /// How Home lists this machine's conversations (`Settings::chat_sort`).
@@ -1953,12 +1966,14 @@ pub(crate) struct ChatListAction {
 /// under the pointer. A dot before the title shows OAK working (hollow:
 /// paused). The rows stop short of the scroll bar. A click opens a
 /// conversation; with `can_delete`, a right-click offers to rename it, clear
-/// its scratchpad or delete it.
+/// its scratchpad or delete it (or `menu`, the Workbench look's, before
+/// clearing it).
 pub(crate) fn chat_list(
     ui: &mut Ui,
     t: &Theme,
     rows: &[ChatRow],
     can_delete: bool,
+    mut menu: Option<RowMenu>,
 ) -> ChatListAction {
     let mut action = ChatListAction::default();
     list_rows(
@@ -2023,11 +2038,15 @@ pub(crate) fn chat_list(
             };
             if can_delete {
                 resp.context_menu(|ui| {
-                if row.renamable && ui.button("Rename…").clicked() {
+                let own = menu.is_some();
+                if let Some(menu) = &mut menu {
+                    menu(ui, row);
+                }
+                if !own && row.renamable && ui.button("Rename…").clicked() {
                     action.rename = Some(row.id.clone());
                     ui.close();
                 }
-                if row.renamable && ui.button("Fork conversation").on_hover_text("A new conversation with this one's transcript and notes, and no running work. Files are shared.").clicked() {
+                if !own && row.renamable && ui.button("Fork conversation").on_hover_text("A new conversation with this one's transcript and notes, and no running work. Files are shared.").clicked() {
                     action.fork = Some(row.id.clone());
                     ui.close();
                 }
@@ -2062,7 +2081,7 @@ pub(crate) fn chat_list(
                     action.clear_scratch = Some(row.id.clone());
                     ui.close();
                 }
-                if ui.button("Delete conversation").on_hover_text("Removes the conversation and its transcript file.").clicked() {
+                if !own && ui.button("Delete conversation").on_hover_text("Removes the conversation and its transcript file.").clicked() {
                     action.delete = Some(row.id.clone());
                     ui.close();
                 }
@@ -2087,10 +2106,16 @@ const SEARCH_ICON: &str = "\u{f002}";
 /// and an X clearing it. Ctrl+F focuses it, Esc clears it. True when
 /// Enter was pressed in it.
 fn search_field(ui: &mut Ui, t: &Theme, rect: Rect, query: &mut String) -> bool {
-    let id = Id::unique("home-chat-search");
     if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
-        ui.memory_mut(|m| m.request_focus(id));
+        ui.memory_mut(|m| m.request_focus(Id::unique("home-chat-search")));
     }
+    search_field_as(ui, t, rect, query, "home-chat-search", "Search conversations")
+}
+
+/// A search field of its own `id`, saying `hint` while it is empty.
+pub(crate) fn search_field_as(ui: &mut Ui, t: &Theme, rect: Rect, query: &mut String, id: &str, hint: &str) -> bool {
+    let id = Id::unique(id);
+    let pad = ((rect.height() - 16.0) / 2.0).round() as i8;
     let clear = Rect::from_center_size(
         egui::pos2(rect.right() - 13.0, rect.center().y),
         vec2(18.0, 18.0),
@@ -2098,12 +2123,12 @@ fn search_field(ui: &mut Ui, t: &Theme, rect: Rect, query: &mut String) -> bool 
     let edit = TextEdit::singleline(query)
         .id(id)
         .font(FontId::proportional(12.5))
-        .hint_text("Search conversations")
+        .hint_text(hint)
         .margin(Margin {
             left: 26,
             right: 24,
-            top: 6,
-            bottom: 6,
+            top: pad,
+            bottom: pad,
         })
         .desired_width(rect.width());
     let resp = crate::text_menu::put(ui, rect, edit);
@@ -2146,19 +2171,24 @@ pub(crate) fn filter_rows(rows: Vec<ChatRow>, query: &str) -> Vec<ChatRow> {
     if words.is_empty() {
         return rows;
     }
-    rows.into_iter()
-        .filter(|r| {
-            let hay = [
-                r.title.to_lowercase(),
-                r.folder.to_lowercase(),
-                r.model.to_lowercase(),
-                r.model_id.to_lowercase(),
-            ];
-            words
-                .iter()
-                .all(|w| hay.iter().any(|h| h.contains(w.as_str())))
-        })
-        .collect()
+    rows.into_iter().filter(|r| row_matches(r, &words)).collect()
+}
+
+/// Whether `r`'s title, folder, model name or model id has every one of
+/// `words` (in lower case) in it.
+pub(crate) fn row_matches(r: &ChatRow, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let hay = [
+        r.title.to_lowercase(),
+        r.folder.to_lowercase(),
+        r.model.to_lowercase(),
+        r.model_id.to_lowercase(),
+    ];
+    words
+        .iter()
+        .all(|w| hay.iter().any(|h| h.contains(w.as_str())))
 }
 
 /// Sessions for testing the Home list: title, folder, and minutes since
@@ -2550,7 +2580,7 @@ const RESTART_ICON: &str = "\u{f01e}";
 /// progress; then "Restart to update", which restarts into it. Nothing
 /// when Oak is up to date, or when the row is too narrow. Returns the width
 /// it took.
-fn update_tab(ui: &mut Ui, t: &Theme, head: Rect) -> f32 {
+pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect) -> f32 {
     use crate::update::{self, Phase};
     let s = update::status();
     let current = update::VERSION;
@@ -2791,6 +2821,7 @@ mod search_tests {
             busy: false,
             paused: false,
             renamable: true,
+            archived: false,
             scratch: None,
         }
     }

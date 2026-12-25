@@ -25,6 +25,11 @@ impl Headless {
         let dir = crate::temp_dir().join(format!("oak-{name}-test-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("conversations")).unwrap();
         std::fs::write(dir.join("auth.json"), r#"{"type":"api_key","key":"not-a-real-key"}"#).unwrap();
+        // (On Windows a fresh folder starts in the Workbench look; these tests
+        // are the other one's unless they write settings of their own.)
+        if !dir.join("settings.json").exists() {
+            std::fs::write(dir.join("settings.json"), r#"{"look": 1, "theme": "oak"}"#).unwrap();
+        }
         for c in convs {
             std::fs::write(store::conversations_dir().join(format!("{}.json", c["id"].as_str().unwrap())), c.to_string()).unwrap();
         }

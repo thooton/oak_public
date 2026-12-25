@@ -101,12 +101,31 @@ pub fn applies(provider: crate::api::Provider) -> bool {
 /// A model on the user's own server (a short window, and slow to reread)
 /// summarizes at the cap, keeping at most a quarter of it verbatim, so a
 /// summary leaves room for real work.
+///
+/// Normal compaction (`normal`) waits for the cap, whatever the sizes set,
+/// and keeps only the latest exchange or so.
 pub fn config_for(model: &str) -> Config {
-    let c = capped(config(), max_trigger(crate::api::context_window(model)));
+    let max = max_trigger(crate::api::context_window(model));
+    let c = if normal() { capped(Config { trigger: max, keep: NORMAL_KEEP }, max) } else { capped(config(), max) };
     if crate::local::basic(model) {
         return Config { trigger: c.trigger, keep: c.keep.min(c.trigger / 4).max(2_000) };
     }
     c
+}
+
+/// What normal compaction keeps word for word.
+const NORMAL_KEEP: u64 = 20_000;
+
+static NORMAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Conversations are compacted the ordinary way: once, when the context is
+/// nearly full. Else by the trigger and keep sizes (smart context).
+pub fn normal() -> bool {
+    NORMAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_normal(on: bool) {
+    NORMAL.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Who writes a local model's summaries (a setting).

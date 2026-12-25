@@ -122,7 +122,7 @@ impl App {
         };
         let r = ui.max_rect();
         let rect = Rect::from_min_size(
-            egui::pos2(r.right() - 3.0 * 36.0 - 40.0, r.top()),
+            egui::pos2(r.right() - 3.0 * if crate::workbench::is(t) { 46.0 } else { 36.0 } - 40.0, r.top()),
             vec2(36.0, r.height()),
         );
         let resp = ui.interact(rect, Id::unique("side-chat-toggle"), Sense::click());

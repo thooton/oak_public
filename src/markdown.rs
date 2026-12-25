@@ -393,7 +393,7 @@ fn parse_cached(text: &str) -> Rc<Parsed> {
 
 // ---------------------------------------------------------------- fonts
 
-const BOLD_FAMILY: &str = "bold";
+pub(crate) const BOLD_FAMILY: &str = "bold";
 const ITALIC_FAMILY: &str = "italic";
 const BOLD_ITALIC_FAMILY: &str = "bold-italic";
 
@@ -403,13 +403,33 @@ pub const PLEX: &str = "plex";
 /// The faces Settings offers: IBM Plex Sans, then the plugins', as (id, name).
 pub fn faces() -> Vec<(String, String)> {
     let mut list = vec![(PLEX.to_string(), "IBM Plex Sans".to_string())];
-    list.extend(crate::plugins::parts().fonts.iter().map(|f| (f.id(), f.name())).filter(|(id, _)| id != PLEX));
+    if cfg!(windows) {
+        list.insert(0, (NIPHRA.to_string(), "Niphra Sans".to_string()));
+    }
+    list.extend(crate::plugins::parts().fonts.iter().map(|f| (f.id(), f.name())).filter(|(id, _)| id != PLEX && id != NIPHRA));
     list
 }
 
+/// Niphra Sans, the Workbench look's face (Windows).
+pub const NIPHRA: &str = crate::workbench::FONT;
+
+/// Niphra Sans' four faces and Niphra Mono, for code.
+#[cfg(windows)]
+const NIPHRA_FACES: Option<([&[u8]; 4], &[u8])> = Some((
+    [
+        include_bytes!("../assets/NiphraSans-Regular.ttf"),
+        include_bytes!("../assets/NiphraSans-Bold.ttf"),
+        include_bytes!("../assets/NiphraSans-Italic.ttf"),
+        include_bytes!("../assets/NiphraSans-BoldItalic.ttf"),
+    ],
+    include_bytes!("../assets/NiphraMono-Regular.ttf"),
+));
+#[cfg(not(windows))]
+const NIPHRA_FACES: Option<([&[u8]; 4], &[u8])> = None;
+
 /// The plugin font with this id, when its plugin is loaded.
 pub fn plugin_face(id: &str) -> Option<&'static std::sync::Arc<crate::plugins::FontDef>> {
-    crate::plugins::parts().fonts.iter().find(|f| id != PLEX && f.id() == id)
+    crate::plugins::parts().fonts.iter().find(|f| id != PLEX && id != NIPHRA && f.id() == id)
 }
 
 /// The fonts, with IBM Plex Sans for text. See `install_face`.
@@ -440,7 +460,9 @@ pub fn install_face(ctx: &egui::Context, face: &str) -> bool {
     let font = plugin_face(face);
     // A plugin's four faces, each a font egui can read.
     let files = font.and_then(|f| f.faces()).filter(|f| f.len() == 4 && f.iter().all(|b| b.starts_with(b"OTTO") || b.starts_with(&[0, 1, 0, 0]) || b.starts_with(b"true")));
+    let niphra = NIPHRA_FACES.filter(|_| face == NIPHRA);
     let (prefix, faces, ok): (&str, Vec<FontData>, bool) = match files {
+        _ if niphra.is_some() => ("niphra", niphra.iter().flat_map(|n| n.0).map(FontData::from_static).collect(), true),
         Some(files) => ("face", files.into_iter().map(FontData::from_owned).collect(), true),
         None => ("plex", plex.into_iter().map(FontData::from_static).collect(), font.is_none()),
     };
@@ -450,8 +472,15 @@ pub fn install_face(ctx: &egui::Context, face: &str) -> bool {
     }
     defs.font_data.insert("nerd-symbols".into(), Arc::new(FontData::from_static(include_bytes!("../assets/SymbolsNerdFontMono-Regular.ttf"))));
     // Egui's own fonts after these, for emoji and other symbols.
-    let fallback = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let code = defs.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    let mut fallback = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let mut code = defs.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    if let Some((_, mono)) = niphra {
+        // Niphra has Latin letters only: Plex has the rest.
+        defs.font_data.insert("plex".into(), Arc::new(FontData::from_static(PLEX_REGULAR)));
+        defs.font_data.insert("niphra-mono".into(), Arc::new(FontData::from_static(mono)));
+        fallback.insert(0, "plex".into());
+        code.insert(0, "niphra-mono".into());
+    }
     let family = |first: &str| [vec![first.to_string(), "nerd-symbols".to_string()], fallback.clone()].concat();
     defs.families.insert(FontFamily::Proportional, family(&names[0]));
     // The Monospace family is the text face too, so nothing but code is monospace.

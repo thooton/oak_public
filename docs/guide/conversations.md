@@ -183,6 +183,8 @@ The smart context box sits beside the message box, except on Quick conversations
 
 Past the trigger, Smart context summarizes the older part in the background and keeps the newest `Keep` tokens verbatim. The transcript itself only grows: a banner marks where a summary was made and a line marks where its part ends. A summary takes out at least 10,000 tokens, or for a local or plugin model a quarter of its trigger when that is less. When a request is refused as too long, the conversation is summarized at once. Old tool output is cleared from requests only when a summary is made: output older than the newest `Tool output kept` tokens becomes the cleared placeholder, while results under 600 characters stay. `0` clears all but the latest.
 
+In the [Windows look](interface.md#the-windows-look) this opens from the context under the message box, with `Compaction` above it: `Smart` is the above, `Normal` waits until the context reaches 90% of the model's window, then summarizes once and keeps about 20,000 tokens, with no sizes or suggestions, and `Off` stops new summaries in this conversation. `Smart` or `Normal` applies to every conversation. Quick has only `Smart` and `Off`.
+
 `Compaction` on a Quick conversation is Quick's own `/compact`. The box has only the switch, `Context` (Quick's count of its thread, with a running estimate while a reply streams) and `Trigger`; the trigger is its own setting, defaulting to the smart context trigger and capped at 90% of the window. Quick's thread starts near 75k tokens, so a lower trigger compacts in vain. Past the trigger, after a reply, Oak asks Quick to compact the thread, and the same thread carries on from Quick's summary; the transcript gets a compaction line, and the next message repeats Oak's briefing for the tools. A compaction that fails, is skipped, or leaves the thread past the trigger is not tried again for 5 minutes unless the thread grows a tenth; a red mark shows why. A reply that passes the trigger yields after its next tool result so compaction can run between replies. When a summary was made on another model, Quick gets a fresh thread opened with the summary, the kept part and the briefing; a request Quick refuses as too long is summarized at once. See [quick.md](../development/quick.md) and [agent-runtime.md](../development/agent-runtime.md).
 
 ## Managing conversations
@@ -200,6 +202,10 @@ A conversation's menu has `Fork conversation` (on the tab or Home row). A fork i
 A fork carries none of the running work: no tasks, subagents, goal, heartbeats, meters, inbox, seat, swarm (nor the `SWARM` kit) or usage totals. Its prefix pin is let go, so its first request renders the system prompt for the fork, naming its own scratchpad. Nothing links a fork to its source, so deleting either leaves the other. Forking runs off the window thread from a snapshot, so a long conversation does not block the window; a failed fork shows a toast and can be tried again.
 
 `Fork from here` in the right-click menu on a message or a model item copies the conversation up to just before that item, the same point `Revert to before this` goes back to, and leaves the source as it is.
+
+### Archive
+
+In the Windows look, `Archive` in a conversation's right-click menu takes it out of Home, the sidebar and the main list, into **Conversations** → **Archived**. Nothing is deleted, and `Unarchive` brings it back.
 
 ### Delete and open folder
 

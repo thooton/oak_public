@@ -1,0 +1,130 @@
+//! The Workbench look's Conversations and Plugins pages (`workbench.rs`).
+//!
+//! Conversations is the whole list, full width, with its search and order,
+//! the archived ones apart, and the external and cloud ones. Plugins is a
+//! search over what plugins add (each a page under this one) and over the
+//! plugins themselves, with their switches (`plugins_view`). The accounts
+//! aren't here: they are Home's (`App::bench_providers`).
+
+use super::*;
+use crate::workbench::{self as wb, Place};
+
+/// A plugin's tile: what it adds to Home.
+const TILE_W: f32 = 230.0;
+const TILE_H: f32 = 66.0;
+
+impl App {
+    pub(crate) fn bench_conversations(&mut self, ui: &mut Ui, t: &Theme) {
+        let area = ui.max_rect();
+        let (body, _) = wb::page_head(ui, t, area, 1100.0, None, "Conversations");
+        let external = self.sessions.values().any(|s| s.conv.lock().unwrap().external.is_some());
+        // The lists: this machine's, the archived ones, oak-worker's (when
+        // there are any) and the cloud's.
+        let mut lists = vec![("All", home::LOCAL_TAB, false), ("Archived", home::LOCAL_TAB, true)];
+        if external {
+            lists.push(("External", home::EXTERNAL_TAB, false));
+        }
+        lists.push(("Cloud", home::CLOUD_TAB, false));
+        let on = lists.iter().position(|l| l.1 == self.home_list && l.2 == self.bench.archived).unwrap_or(0);
+        let names: Vec<&str> = lists.iter().map(|l| l.0).collect();
+        if let Some(i) = wb::words(ui, t, body.left_top(), "bench-chat-lists", &names, on) {
+            self.home_list = lists[i].1.into();
+            self.bench.archived = lists[i].2;
+        } else {
+            self.home_list = lists[on].1.into();
+            self.bench.archived = lists[on].2;
+        }
+        let list = Rect::from_min_max(egui::pos2(body.left() - 8.0, body.top() + 32.0), egui::pos2(body.right() + 12.0, body.bottom() - 8.0));
+        self.chats_cell(ui, t, list);
+    }
+
+    pub(crate) fn bench_plugins(&mut self, ui: &mut Ui, t: &Theme) {
+        let area = ui.max_rect();
+        let (body, _) = wb::page_head(ui, t, area, 860.0, None, "Plugins");
+        let field = Rect::from_min_size(body.left_top() + vec2(0.0, 6.0), vec2(body.width(), 36.0));
+        home::search_field_as(ui, t, field, &mut self.bench.plugin_filter, "bench-plugin-search", "Search plugins and what they add");
+        let words: Vec<String> = self.bench.plugin_filter.split_whitespace().map(str::to_lowercase).collect();
+        let has = |texts: &[&str]| {
+            let hay = texts.join(" ").to_lowercase();
+            words.iter().all(|w| hay.contains(w.as_str()))
+        };
+        // What they add: each opens as a page under this one (or, for a
+        // link, what it opens).
+        let mut tiles: Vec<(String, String, bool, String, String, bool)> = vec![(
+            crate::mcp_view::TAB.into(),
+            crate::mcp_view::ICON.into(),
+            false,
+            "Protocols".into(),
+            "Programs your conversations can work in, such as Blender and the browser".into(),
+            false,
+        )];
+        for tab in plugins::parts().home_tabs.iter().filter(|x| x.shown() && !x.id().is_empty()) {
+            tiles.push((tab.id(), tab.icon(), tab.icon_is_text(), tab.label(), tab.tip(), tab.link()));
+        }
+        tiles.retain(|x| has(&[&x.3, &x.4]));
+        let mut y = field.bottom() + 22.0;
+        if !tiles.is_empty() {
+            let gap = 8.0;
+            let cols = ((body.width() + gap) / (TILE_W + gap)).floor().max(1.0) as usize;
+            let w = (body.width() - gap * (cols - 1) as f32) / cols as f32;
+            for (i, (id, icon, icon_is_text, label, tip, link)) in tiles.iter().enumerate() {
+                let r = Rect::from_min_size(egui::pos2(body.left() + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (TILE_H + gap)), vec2(w, TILE_H));
+                let resp = ui.interact(r, Id::unique(("bench-tile", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let lit = resp.hovered();
+                ui.painter().rect(r, wb::R, if lit { wb::hover() } else { t.bg }, Stroke::new(1.0, if lit { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
+                let font = if *icon_is_text { FontId::proportional(17.0) } else { markdown::icon_font(17.0) };
+                ui.painter().text(egui::pos2(r.left() + 26.0, r.center().y), Align2::CENTER_CENTER, icon, font, t.accent);
+                let x = r.left() + 50.0;
+                wb::bold(ui, egui::pos2(x, r.center().y - 10.0), label, 14.5, r.right() - 12.0 - x, t.ink);
+                wb::text(ui, egui::pos2(x, r.center().y + 10.0), tip, 12.5, r.right() - 12.0 - x, t.ink3);
+                if resp.on_hover_text(tip).clicked() {
+                    self.open_tile(id, *link);
+                }
+            }
+            y += tiles.len().div_ceil(cols) as f32 * (TILE_H + gap) + 16.0;
+        }
+        wb::bold(ui, egui::pos2(body.left(), y + 8.0), "Installed", 17.0, body.width(), t.ink);
+        y += 20.0;
+        // (At least a few rows, in a window short for all the tiles.)
+        let list = Rect::from_min_max(egui::pos2(body.left() - 12.0, y.min(body.bottom() - 190.0)), egui::pos2(body.right() + 20.0, body.bottom() - 8.0));
+        let filter = self.bench.plugin_filter.clone();
+        let configure = ui.scope_builder(UiBuilder::new().max_rect(list), |ui| crate::plugins_view::show(ui, t, list, &filter)).inner;
+        if let Some(id) = configure {
+            self.open_plugin_settings(&id);
+        }
+    }
+
+    /// Opens what a tile stands for: a page under Plugins, a page of its
+    /// own, or a tab.
+    fn open_tile(&mut self, id: &str, link: bool) {
+        if !link {
+            self.bench.place = Place::Under(id.to_string());
+            return;
+        }
+        let Some(tab) = plugins::parts().home_tabs.iter().find(|x| x.link() && x.id() == id).cloned() else { return };
+        if tab.page() {
+            self.plugin_go_page(id);
+        } else {
+            self.open(id.to_string());
+        }
+    }
+
+    /// A plugin's Home tab, or Protocols, as a page under Plugins.
+    pub(crate) fn bench_under(&mut self, ui: &mut Ui, t: &Theme, id: &str) {
+        let area = ui.max_rect();
+        let name = plugins::parts().home_tabs.iter().find(|x| x.id() == id && !x.link()).map(|x| x.label());
+        if name.is_none() && id != crate::mcp_view::TAB {
+            // (Its plugin is gone.)
+            self.bench.place = Place::Plugins;
+            return;
+        }
+        let (body, back) = wb::page_head(ui, t, area, 1400.0, Some("Plugins"), &name.unwrap_or_else(|| "Protocols".into()));
+        if back {
+            self.bench.place = Place::Plugins;
+            return;
+        }
+        self.home_list = id.to_string();
+        let cell = Rect::from_min_max(body.min + vec2(0.0, 6.0), body.max - vec2(0.0, 8.0));
+        self.chats_cell(ui, t, cell);
+    }
+}

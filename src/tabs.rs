@@ -259,8 +259,24 @@ impl App {
             (Screen::Chat(id), Page::Chats) => Some(id.clone()),
             _ => None,
         };
-        let forest = self.forest_tab(ui, &p, t, r);
-        let s = Strip::new(r, forest, self.settings.tabs.len());
+        // (Workbench: Home is in the sidebar, and session info's button is
+        // at the strip's right end.)
+        let bench = crate::workbench::is(t);
+        let (forest, room) = if bench {
+            let info = self.info_key().is_some();
+            if info {
+                let b = Rect::from_center_size(egui::pos2(r.right() - 22.0, r.center().y), vec2(28.0, 28.0));
+                let on = self.settings.session_info;
+                if crate::workbench::panel_btn(ui, t, b, "info", true, on, if on { "Hide session info" } else { "Show session info" }) {
+                    self.settings.session_info = !on;
+                    store::save_settings(&self.settings);
+                }
+            }
+            (Rect::from_min_size(r.min, vec2(0.0, r.height())), Rect::from_min_max(r.min, r.max - vec2(if info { 44.0 } else { 0.0 }, 0.0)))
+        } else {
+            (self.forest_tab(ui, &p, t, r), r)
+        };
+        let s = Strip::new(room, forest, self.settings.tabs.len());
         let pointer = ui.input(|i| if i.pointer.primary_down() { i.pointer.interact_pos() } else { None });
         self.scroll_tabs(ui, &s, pointer, &current);
         let dragged = self.drag_tab(ui, &s, pointer);
@@ -280,7 +296,9 @@ impl App {
 
     /// Shows Home; on Home already, opens or closes its menu.
     pub(crate) fn go_home_or_toggle_menu(&mut self) {
-        if self.page == Page::Home {
+        if crate::workbench::on() {
+            self.go(crate::workbench::Place::Home);
+        } else if self.page == Page::Home {
             if self.home_max {
                 self.home_max = false;
             } else {
@@ -398,7 +416,8 @@ impl App {
     #[allow(clippy::type_complexity)]
     fn tabs(&mut self, ui: &Ui, p: &Painter, t: &Theme, s: &Strip, dragged: Option<(usize, Rect)>, current: &Option<String>) -> (Option<String>, Option<(usize, TabClose)>, bool) {
         let (area, n) = (s.area, s.n);
-        let font = FontId::proportional(12.0);
+        let font = FontId::proportional(if crate::workbench::is(t) { 13.5 } else { 12.0 });
+        let strip = if crate::workbench::is(t) { crate::workbench::band() } else { t.bg };
         let (mut show, mut close) = (None, None);
         // The tabs in view; the dragged one is drawn last, over the others.
         let order: Vec<usize> = (0..n)
@@ -448,6 +467,10 @@ impl App {
                 // Solid, so the tabs under it don't show through.
                 p.rect_filled(tab, 0.0, t.bg);
                 p.vline(tab.left(), tab.y_range(), Stroke::new(1.0, t.line));
+            } else if on && crate::workbench::is(t) {
+                // One with the page under it, an accent line along its top.
+                p.rect_filled(Rect::from_min_max(tab.min, tab.max + vec2(0.0, 1.0)), 0.0, t.bg);
+                p.hline(tab.x_range(), tab.top() + 1.0, Stroke::new(2.0, t.accent));
             } else if on {
                 p.rect_filled(tab, 0.0, t.panel);
                 p.hline(tab.x_range(), tab.bottom() - 1.0, Stroke::new(2.0, t.accent));
@@ -485,10 +508,10 @@ impl App {
         // Faded ends where there are more tabs to scroll to.
         let ends = s.r.top()..=s.r.bottom() - 1.0;
         if self.tab_scroll > 0.5 {
-            fade(p, Rect::from_x_y_ranges(area.left()..=area.left() + FADE, ends.clone()), t.bg, true);
+            fade(p, Rect::from_x_y_ranges(area.left()..=area.left() + FADE, ends.clone()), strip, true);
         }
         if self.tab_scroll < s.max_scroll - 0.5 {
-            fade(p, Rect::from_x_y_ranges(area.right() - FADE..=area.right(), ends), t.bg, false);
+            fade(p, Rect::from_x_y_ranges(area.right() - FADE..=area.right(), ends), strip, false);
         }
         if dragged.is_some() {
             // No closing or switching mid-drag.
@@ -514,7 +537,7 @@ impl App {
             p.rect_filled(plus, 0.0, if on { t.panel } else { t.tool_hover });
         }
         if on {
-            p.hline(plus.x_range(), plus.bottom() - 1.0, Stroke::new(2.0, t.accent));
+            p.hline(plus.x_range(), if crate::workbench::is(t) { plus.top() + 1.0 } else { plus.bottom() - 1.0 }, Stroke::new(2.0, t.accent));
         }
         p.text(plus.center(), Align2::CENTER_CENTER, "+", FontId::proportional(15.0), if on || resp.hovered() { t.ink } else { t.ink3 });
         if s.max_scroll > 0.0 {

@@ -189,7 +189,7 @@ fn set_expanded(ctx: &egui::Context, conv: &str, s: &mut ViewState, on: bool) {
 /// The window below the title bar: what the lightbox covers.
 fn lightbox_area(ctx: &egui::Context) -> Rect {
     let screen = ctx.content_rect();
-    Rect::from_min_max(egui::pos2(screen.left(), screen.top() + TITLE_H), screen.max)
+    Rect::from_min_max(egui::pos2(screen.left(), screen.top() + crate::window::title_h()), screen.max)
 }
 
 /// Where the lightbox puts a `size` viewport (CSS pixels) in `area`: the
@@ -1269,7 +1269,7 @@ mod tests {
     #[test]
     fn lightbox_fits_the_window() {
         for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (800.0, 600.0), (3840.0, 2160.0), (600.0, 1000.0)] {
-            let area = Rect::from_min_max(egui::pos2(0.0, TITLE_H), egui::pos2(w, h));
+            let area = Rect::from_min_max(egui::pos2(0.0, crate::window::TITLE_H), egui::pos2(w, h));
             for size in [(1920, 1080), (390, 844), (1280, 800), (4096, 200)] {
                 let (frame, page, k) = lightbox_layout(area, size);
                 assert!(area.contains_rect(frame), "{w}x{h} {size:?}: {frame:?}");

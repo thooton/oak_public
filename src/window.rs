@@ -50,6 +50,11 @@ pub(crate) fn install_desktop_entry() {
 pub(crate) const TITLE_H: f32 = 32.0;
 const CAPTION_W: f32 = 36.0;
 
+/// The title bar's height: the Workbench look's is taller.
+pub(crate) fn title_h() -> f32 {
+    if crate::workbench::on() { crate::workbench::TITLE_H } else { TITLE_H }
+}
+
 /// The window's own title bar (the system's is turned off): drag it to
 /// move the window, double-click to maximize, and minimize, maximize and
 /// close at the right.
@@ -58,16 +63,22 @@ pub(crate) fn title_bar(ui: &mut Ui, t: &Theme) {
     let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
     let p = ui.painter().clone();
     let round = crate::gravity::is(t);
-    if round {
+    let bench = crate::workbench::is(t);
+    let caption_w = if bench { 46.0 } else { CAPTION_W };
+    if bench {
+        // Workbench: its band; the logo and the sidebar's button are the app's (`App::bench_title`).
+        p.rect_filled(r, 0.0, crate::workbench::band());
+        p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, t.line));
+    } else if round {
         // Antigravity: the shell, no line under it, and the arch before the name.
         p.rect_filled(r, 0.0, crate::gravity::shell());
     } else {
         p.rect_filled(r, 0.0, t.bg);
         p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, t.line));
     }
-    let close = Rect::from_min_max(egui::pos2(r.right() - CAPTION_W, r.top()), r.max);
-    let max = close.translate(vec2(-CAPTION_W, 0.0));
-    let min = max.translate(vec2(-CAPTION_W, 0.0));
+    let close = Rect::from_min_max(egui::pos2(r.right() - caption_w, r.top()), r.max - vec2(0.0, if bench { 1.0 } else { 0.0 }));
+    let max = close.translate(vec2(-caption_w, 0.0));
+    let min = max.translate(vec2(-caption_w, 0.0));
     let drag = Rect::from_min_max(r.min, egui::pos2(min.left(), r.bottom()));
     let resp = ui.interact(drag, Id::unique("title-drag"), Sense::click_and_drag());
     if resp.double_clicked() {
@@ -75,7 +86,8 @@ pub(crate) fn title_bar(ui: &mut Ui, t: &Theme) {
     } else if resp.drag_started_by(egui::PointerButton::Primary) {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
-    if round {
+    if bench {
+    } else if round {
         let logo = Rect::from_center_size(egui::pos2(r.left() + 24.0, r.center().y), vec2(20.0, 20.0));
         crate::gravity::paint_logo(&p, logo, None);
         p.text(egui::pos2(logo.right() + 8.0, r.center().y), Align2::LEFT_CENTER, "Oak", FontId::proportional(13.0), t.ink2);
