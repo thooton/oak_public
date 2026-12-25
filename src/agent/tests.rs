@@ -2000,6 +2000,60 @@ fn calls_start_while_the_reply_streams() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A task started and waited for in one reply: the wait starts once the
+/// task has, and without an ID means that task, never one from an earlier
+/// reply or the one before a TASK new that failed. (Windows starts its
+/// tasks with EXECUTE, and has no TASK wait.)
+#[cfg(not(windows))]
+#[test]
+fn a_task_started_and_waited_for_in_one_reply() {
+    let dir = crate::temp_dir().join(format!("oak-new-then-wait-{}", api::now_ms()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (w, s) = idle_worker(
+        "new-then-wait",
+        Conversation {
+            folder: dir.clone(),
+            ..Default::default()
+        },
+    );
+    s.conv
+        .lock()
+        .unwrap()
+        .messages
+        .push(json!({"role": "user", "content": [oak::text("go")]}));
+    let turn = |inputs: &[Value]| -> Vec<String> {
+        let at = s.conv.lock().unwrap().messages.len();
+        let calls: Vec<Value> = inputs
+            .iter()
+            .enumerate()
+            .map(|(i, input)| json!({"type": "tool_call", "id": format!("m{at}-{i}"), "name": "TASK", "input": input}))
+            .collect();
+        w.push("assistant", calls.clone());
+        std::thread::scope(|scope| {
+            Batch::new(&w, scope).finish(&calls, oak::stop::TOOL_CALLS);
+        });
+        let c = s.conv.lock().unwrap();
+        c.messages[c.messages.len() - 1]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["content"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let new = |command: &str| json!({"action": "new", "command": command, "summary": "Run"});
+    let wait = json!({"action": "wait", "timeout": 20});
+    let r = turn(&[new("sleep 1; echo first"), wait.clone(), new("sleep 1; echo second"), wait.clone()]);
+    assert!(r[1].starts_with("Task 0 exited with code 0") && r[1].contains("first"), "{r:?}");
+    assert!(r[3].starts_with("Task 1 exited with code 0") && r[3].contains("second"), "{r:?}");
+    // The next reply started none.
+    let r = turn(&[wait.clone(), json!({"action": "output"})]);
+    assert!(r.iter().all(|r| r.starts_with("No task was started")), "{r:?}");
+    // One the command guard refuses starts nothing to wait for.
+    let r = turn(&[new("echo third"), new("rm -rf /"), wait]);
+    assert!(r[0].starts_with("Started task 2") && r[2].starts_with("No task was started"), "{r:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A file the model read and then changed with a command (sed, a Python
 /// rewrite) isn't reported back to it as changed on disk; a change made
 /// outside Oak afterwards is.

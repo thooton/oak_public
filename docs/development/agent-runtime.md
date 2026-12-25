@@ -134,6 +134,7 @@ Quick steering (`steer_quick`, `settle_steers`): while a Quick reply streams, te
 
 - Read-only calls (`tools::read_only`: `READ`, `SEARCH`, `FETCH`, `DISPLAY`, `ACCOUNTS`, `TASK_LIST`, `AGENT_LIST`, `NOTE_LIST`, `SWARM_STATUS`, `SWARM_MODELS`, `SWARM_READ`, `MONITOR_LIST`, `BROWSER_HELP`) may run together, never crossing a call that changes something.
 - Every other call runs alone: it waits for all earlier calls, and all later calls wait for it.
+- A call can't know an ID that an earlier call of its reply returns, so `TASK wait` and `TASK output` without an `id` use `Worker::newest_task`: the task started last in the batch (a command moved to the background counts). `Batch::new` and each `TASK new` clear it, so it is never an older task's.
 - Calls start as they stream in once their dependencies finish: `Batch::pump` starts ready calls as each call parses and reaps finished ones. `early_ok` holds back ASK (except a Quick decision card that runs alongside, `asks_alongside`) and calls whose input did not parse until the reply ends.
 - A user message sets `stopped`: no more calls start, and unstarted calls get "Not run" results. `finish` reaps started calls, puts results into the transcript in call order, prepends them to the last user message, saves, and refreshes tracked files after commands.
 

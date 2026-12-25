@@ -26,6 +26,7 @@ impl Worker {
     fn adopt_with_id(&self, id: u64, p: &Arc<Proc>, summary: &str) -> u64 {
         self.tasks.add(id, p.clone(), summary);
         self.tell_exit(id, p);
+        *self.newest_task.lock().unwrap() = Some(id);
         id
     }
 
@@ -198,6 +199,18 @@ impl Worker {
     /// there is none.
     fn task(&self, id: u64) -> Result<Arc<Proc>, String> {
         self.tasks.get(id).ok_or(format!("No task {id}."))
+    }
+
+    /// The task a TASK wait or output is about: its `id`, or without one
+    /// the task started last in the same reply (never an older one).
+    fn task_id(&self, input: &Value) -> Result<u64, String> {
+        match input["id"].as_u64() {
+            Some(id) => Ok(id),
+            None if input.get("id").is_some() => Err(format!("No task {}.", input["id"])),
+            None => self.newest_task.lock().unwrap().ok_or(
+                "No task was started before this call in the same reply, so give the task's `id` (TASK action=list shows them).".into(),
+            ),
+        }
     }
 
     /// READ on an image file, SCREENSHOT, or SEARCH for images: calls whose result is an image.
@@ -1239,16 +1252,29 @@ impl Worker {
             } else {
                 format!("id\ttime\tstatus\tcommand\n{}", self.tasks.list())
             }),
-            "TASK_NEW" => crate::guard::check(input["command"].as_str().unwrap(), &folder)
-                .and_then(|_| tasks::spawn(input["command"].as_str().unwrap(), &folder))
-                .map(|p| {
-                    format!(
-                        "Started task {}.",
-                        self.adopt(&p, input["summary"].as_str().unwrap_or(""))
-                    )
-                }),
-            "TASK_GET_NEW_OUTPUT" => self.task(id).map(|p| self.task_output(id, &p, "", "")),
-            "TASK_WAIT" => return self.task_wait(call_id, id, input),
+            "TASK_NEW" => {
+                // If it doesn't start, a wait after it mustn't take the
+                // task before it for this one.
+                *self.newest_task.lock().unwrap() = None;
+                crate::guard::check(input["command"].as_str().unwrap(), &folder)
+                    .and_then(|_| tasks::spawn(input["command"].as_str().unwrap(), &folder))
+                    .map(|p| {
+                        format!(
+                            "Started task {}.",
+                            self.adopt(&p, input["summary"].as_str().unwrap_or(""))
+                        )
+                    })
+            }
+            "TASK_GET_NEW_OUTPUT" => self
+                .task_id(input)
+                .and_then(|id| Ok((id, self.task(id)?)))
+                .map(|(id, p)| self.task_output(id, &p, "", "")),
+            "TASK_WAIT" => {
+                return match self.task_id(input) {
+                    Ok(id) => self.task_wait(call_id, id, input),
+                    Err(e) => (Err(e), false),
+                };
+            }
             "TASK_CONTINUE" => return self.task_continue(call_id, id),
             "TASK_DELETE" | "TASK_STOP" => self.stop_task(id),
             "SEARCH" => {
@@ -2039,8 +2065,8 @@ pub(crate) fn change_folder(
 /// the last of them.
 pub(crate) const CUT_SHORT: &str = "cut_short";
 
-/// A reply's tool calls, as many at once as can be (see `waits_for`), each
-/// on its own thread of the turn's scope. Each starts as soon as it has
+/// A reply's tool calls, in order, the read-only ones together (see
+/// `waits_for`), each on its own thread of the turn's scope. Each starts as soon as it has
 /// streamed in and the calls it waits for are done, while the rest of the
 /// reply still comes in
 /// (ASK and a call whose input didn't parse wait for the reply's end);
@@ -2070,6 +2096,7 @@ impl<'scope, 'env> Batch<'scope, 'env> {
     pub(crate) fn new(w: &'env Worker, scope: &'scope std::thread::Scope<'scope, 'env>) -> Self {
         let (done_tx, done_rx) = channel();
         w.live.lock().unwrap().early = Some(vec![]);
+        *w.newest_task.lock().unwrap() = None;
         Batch {
             w,
             scope,

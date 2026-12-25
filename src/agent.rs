@@ -974,6 +974,7 @@ impl Session {
             marks: Mutex::default(),
             files: Mutex::default(),
             open_waits: Mutex::default(),
+            newest_task: Mutex::default(),
         };
         (s, w)
     }
@@ -1393,6 +1394,10 @@ struct Worker {
     /// TASK calls whose wait Oak closed on: they run again first thing, for
     /// what was left of their timeout (`carry_on_waits`).
     open_waits: Mutex<Vec<Value>>,
+    /// The task started last in the reply whose calls run now (`Batch`):
+    /// the one TASK wait and output mean without an `id`, which a call made
+    /// in the same reply as the TASK new can't know.
+    newest_task: Mutex<Option<u64>>,
 }
 
 enum Reply {

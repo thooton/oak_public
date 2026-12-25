@@ -221,6 +221,9 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
                 format!("{provider}: {about}")
             }
         }
+        // (Without an ID: the task started last in the same reply.)
+        "TASK_GET_NEW_OUTPUT" if input["id"].is_null() => "the new task".into(),
+        "TASK_WAIT" if input["id"].is_null() => format!("the new task, up to {}s", input["timeout"]),
         "TASK_GET_NEW_OUTPUT" | "TASK_DELETE" | "TASK_STOP" | "TASK_CONTINUE" => format!("task {}", input["id"]),
         "TASK_WAIT" => format!("task {}, up to {}s", input["id"], input["timeout"]),
         "NOTE_NEW" => s("text"),
