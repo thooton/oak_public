@@ -103,10 +103,12 @@ pub fn applies(provider: crate::api::Provider) -> bool {
 /// summary leaves room for real work.
 ///
 /// Normal compaction (`normal`) waits for the cap, whatever the sizes set,
-/// and keeps only the latest exchange or so.
+/// and keeps only the latest exchange or so. A window not known (yet) has no
+/// cap to wait for: the trigger set stands, or it would never compact.
 pub fn config_for(model: &str) -> Config {
-    let max = max_trigger(crate::api::context_window(model));
-    let c = if normal() { capped(Config { trigger: max, keep: NORMAL_KEEP }, max) } else { capped(config(), max) };
+    let window = crate::api::context_window(model);
+    let max = max_trigger(window);
+    let c = if normal() { capped(normal_config(window, config()), max) } else { capped(config(), max) };
     if crate::local::basic(model) {
         return Config { trigger: c.trigger, keep: c.keep.min(c.trigger / 4).max(2_000) };
     }
@@ -115,6 +117,11 @@ pub fn config_for(model: &str) -> Config {
 
 /// What normal compaction keeps word for word.
 const NORMAL_KEEP: u64 = 20_000;
+
+/// Normal compaction's sizes for a model with a `window`-token context.
+fn normal_config(window: Option<u64>, set: Config) -> Config {
+    Config { trigger: window.map_or(set.trigger, |w| max_trigger(Some(w))), keep: NORMAL_KEEP }
+}
 
 static NORMAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1512,6 +1519,11 @@ mod tests {
         assert_eq!(max_trigger(Some(20_000)), 18_000);
         assert_eq!(max_trigger(Some(23_000)), 20_000);
         assert_eq!(max_trigger(None), 2_000_000);
+        // Normal compaction: near the window's end, or the trigger set when
+        // the window isn't known.
+        let set = Config { trigger: 120_000, keep: 40_000 };
+        assert_eq!(normal_config(Some(1_000_000), set).trigger, 900_000);
+        assert_eq!(normal_config(None, set).trigger, 120_000);
         let c = Config { trigger: 1_500_000, keep: 1_000_000 };
         assert_eq!(capped(c, 180_000), Config { trigger: 180_000, keep: 135_000 });
         assert_eq!(capped(DEFAULT, 900_000), DEFAULT);

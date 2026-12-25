@@ -326,7 +326,7 @@ impl App {
         }
         let rows = self.chat_rows();
         let (mut due, mut acts) = (vec![], vec![]);
-        for row in rows.iter().filter(|r| r.renamable && !r.archived) {
+        for row in rows.iter().filter(|r| r.renamable) {
             let Some(s) = self.sessions.get(&row.id) else { continue };
             // (Never both locks at once.)
             let asking = s.live.lock().unwrap().waits_for_answers();
@@ -341,6 +341,11 @@ impl App {
                 _ if c.limit_wait.is_some() => Doing::Waiting,
                 _ => Doing::Done,
             };
+            // (An archived one's heartbeats still come: they stay listed. It
+            // is in Activity only while there is something to it.)
+            if row.archived && matches!(doing, Doing::Done | Doing::Paused) {
+                continue;
+            }
             acts.push(Act { conv: row.id.clone(), title: row.title.clone(), doing, note: crate::look::one_line(&c.progress), at: c.progress_at.max(row.at) });
         }
         due.sort_by_key(|d| d.at);
