@@ -46,6 +46,12 @@ impl App {
         #[cfg(windows)]
         crate::window_tool::end(id);
         crate::mcp::blender_run::end(id);
+        // The folder Oak made for it goes when nothing was left in it.
+        if let Some(folder) = self.sessions.get(id).map(|s| s.conv.lock().unwrap().folder.clone())
+            && crate::workbench_new::is_own_folder(&folder)
+        {
+            let _ = std::fs::remove_dir(&folder);
+        }
         match self.sessions.get(id) {
             Some(s) => s.delete(),
             None => store::remove_conversation(id),
@@ -132,10 +138,8 @@ impl App {
     /// Each tab keeps its own draft: when the tab shown changes, what was
     /// being written is put away and the new tab's comes back.
     pub(crate) fn switch_draft(&mut self) {
-        let key = match &self.screen {
-            Screen::Chat(id) => id.clone(),
-            Screen::New => String::new(),
-        };
+        self.keep_new_tab();
+        let key = self.current_tab().unwrap_or_default().to_string();
         if key == self.draft_key {
             return;
         }

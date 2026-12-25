@@ -53,7 +53,7 @@ fn nav_row(ui: &mut Ui, t: &Theme, row: Rect, icon: &str, label: &str, on: bool)
         ui.painter().rect_filled(row, 4.0, if on { wb::selected() } else { wb::hover() });
     }
     let ink = if on || resp.hovered() { t.ink } else { t.ink2 };
-    ui.painter().text(egui::pos2(row.left() + 22.0, row.center().y), Align2::CENTER_CENTER, icon, markdown::icon_font(14.0), if on { t.accent } else { ink });
+    wb::icon(ui.painter(), egui::pos2(row.left() + 22.0, row.center().y), icon, 14.0, if on { t.accent } else { ink });
     wb::text(ui, egui::pos2(row.left() + 42.0, row.center().y), label, 15.0, row.width() - 46.0, ink);
     resp
 }
@@ -63,9 +63,9 @@ impl App {
         let r = ui.max_rect();
         let mut y = r.top() + 8.0;
         for (icon, label, tip, place) in [
-            (wb::HOME_ICON, "Home", "Alt+H", Place::Home),
-            (wb::CHATS_ICON, "Conversations", "Every conversation, with search", Place::Conversations),
-            (wb::PLUGINS_ICON, "Plugins", "What plugins add, and which are on", Place::Plugins),
+            (wb::glyph::HOME, "Home", "Alt+H", Place::Home),
+            (wb::glyph::FORUM, "Conversations", "Every conversation, with search", Place::Conversations),
+            (wb::glyph::EXTENSION, "Plugins", "What plugins add, and which are on", Place::Plugins),
         ] {
             let row = Rect::from_min_size(egui::pos2(r.left() + PAD, y), vec2(r.width() - 2.0 * PAD, NAV_H));
             // (A page under a place lights the place.)
@@ -99,7 +99,7 @@ impl App {
         let rows_id = Id::unique("bench-corner-h");
         let was = ui.data(|d| d.get_temp::<f32>(rows_id)).unwrap_or(0.0);
         let hooks = &plugins::parts().hooks;
-        let x = Rangef::new(r.left() + 20.0, r.right() - 14.0);
+        let x = Rangef::new(r.left() + PAD + 12.0, r.right() - PAD - 12.0);
         let drawn = plugins::composer_corner(ui, self, hooks, x, foot.top() - was - 2.0);
         if (drawn - was).abs() > 0.5 {
             ui.data_mut(|d| d.insert_temp(rows_id, drawn));
@@ -113,9 +113,15 @@ impl App {
     fn side_foot(&mut self, ui: &mut Ui, t: &Theme, foot: Rect) {
         ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, t.line));
         // A row like the places' at the top, under them in line.
-        let row = Rect::from_min_size(egui::pos2(foot.left() + PAD, foot.bottom() - (FOOT_H + NAV_H) / 2.0), vec2(foot.width() - 2.0 * PAD, NAV_H));
+        let row = Rect::from_min_size(egui::pos2(foot.left() + PAD, foot.bottom() - (FOOT_H + NAV_H) / 2.0), vec2(foot.width() - 2.0 * PAD - 36.0, NAV_H));
+        // The temporary chat, at the row's end.
+        let temporary = Rect::from_center_size(egui::pos2(foot.right() - PAD - 16.0, row.center().y), vec2(32.0, NAV_H));
+        let shown = self.page == Page::Chats && self.current_tab().is_some_and(crate::workbench_new::is_temporary);
+        if wb::icon_btn(ui, t, temporary, "temporary", wb::glyph::CHAT_DASHED, shown, "Temporary chat: stays out of your conversations") {
+            self.open_temporary(ui.ctx());
+        }
         let on = self.page == Page::Settings;
-        if nav_row(ui, t, row, crate::composer::GEAR_ICON, "Settings", on).clicked() {
+        if nav_row(ui, t, row, wb::glyph::SETTINGS, "Settings", on).clicked() {
             if on {
                 self.page = self.settings_from.take().unwrap_or(Page::Home);
             } else {

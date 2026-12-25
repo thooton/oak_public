@@ -79,7 +79,9 @@ impl App {
             Screen::Chat(key) if pane => Id::unique(("side-composer", key.as_str())),
             _ => Id::unique("composer"),
         };
-        let enter = enter_pressed(ui, id);
+        self.dictation_keys(ui, id);
+        let send_words = self.take_dictation(ui.ctx(), id);
+        let enter = enter_pressed(ui, id) || send_words;
         self.recall(ui, id);
         if if pane { self.side_active } else { !self.side_chat_focused() } {
             take_drops(ui.ctx(), &mut self.attachments, &mut self.hint);
@@ -103,13 +105,21 @@ impl App {
             self.side_active = pane;
         }
         let ready = !self.input.trim().is_empty() || !self.attachments.is_empty();
-        let send = self.box_buttons(ui, t, rect, ready);
+        let send = if self.dictating_here() {
+            self.dictation_foot(ui, t, rect);
+            false
+        } else {
+            self.mic_button(ui, t, Rect::from_center_size(egui::pos2(rect.right() - 53.0, rect.bottom() - FOOT_H / 2.0 - 1.0), vec2(28.0, 28.0)), id);
+            self.box_buttons(ui, t, rect, ready)
+        };
         let status = Rect::from_x_y_ranges(col, rect.bottom() + 2.0..=rect.bottom() + 2.0 + STATUS_H);
-        if !self.cloud_screen() && !self.plugin_screen() && matches!(self.screen, Screen::Chat(_)) {
+        if matches!(self.screen, Screen::New) {
+            self.new_row(ui, t, status);
+        } else if !self.cloud_screen() && !self.plugin_screen() {
             self.status_row(ui, t, status);
         }
         ui.expand_to_include_rect(Rect::from_x_y_ranges(area.x_range(), area.top()..=status.bottom() + 4.0));
-        if matches!(self.screen, Screen::New) && ui.memory(|m| m.focused().is_none()) && self.input.is_empty() && self.goal_edit.is_none() {
+        if matches!(self.screen, Screen::New) && !self.dictating_here() && ui.memory(|m| m.focused().is_none()) && self.input.is_empty() && self.goal_edit.is_none() {
             resp.request_focus();
         }
         if (enter || send) && ready {
@@ -125,8 +135,8 @@ impl App {
         let pane = self.bench.pane;
         let name = |s: &str| if pane { format!("pane-{s}") } else { s.to_string() };
         let cell = |x: f32| Rect::from_center_size(egui::pos2(x, y), vec2(28.0, 28.0));
-        let mut x = rect.left() + 21.0;
-        if wb::icon_btn(ui, t, cell(x), &name("attach"), "\u{f067}", false, "Attach files") {
+        let mut x = rect.left() + 23.0;
+        if wb::icon_btn(ui, t, cell(x), &name("attach"), wb::glyph::ADD, false, "Attach files") {
             self.pick_files();
         }
         if let Screen::Chat(id) = &self.screen
@@ -143,16 +153,16 @@ impl App {
                     self.resume_group(&id);
                 }
             } else if on {
-                if wb::icon_btn(ui, t, cell(x), &name("resume"), "\u{f04b}", true, "Resume") {
+                if wb::icon_btn(ui, t, cell(x), &name("resume"), wb::glyph::PLAY_ARROW, true, "Resume") {
                     self.resume_group(&id);
                 }
-            } else if wb::icon_btn(ui, t, cell(x), &name("pause"), "\u{f04c}", false, "Pause after the current request and running commands finish. Keeps the reply.") {
+            } else if wb::icon_btn(ui, t, cell(x), &name("pause"), wb::glyph::PAUSE, false, "Pause after the current request and running commands finish. Keeps the reply.") {
                 self.pause_group(&id);
             }
             if !paused {
                 x += 32.0;
-                let tip = "Ultrapause: kills running commands and tasks, discards the current reply, and pauses. Resume retries the reply.";
-                if wb::icon_btn(ui, t, cell(x), &name("ultrapause"), "\u{f04d}", false, tip) {
+                let tip = "Stop: ends running commands and tasks, drops the reply being written, and pauses. Resume asks for it again.";
+                if wb::icon_btn(ui, t, cell(x), &name("stop"), wb::glyph::STOP, false, tip) {
                     self.ultrapause_group(&id);
                 }
             }
@@ -163,7 +173,7 @@ impl App {
         if ready {
             p.rect_filled(r, wb::R, if resp.hovered() { t.accent.gamma_multiply(0.85) } else { t.accent });
         }
-        p.text(r.center(), Align2::CENTER_CENTER, "\u{f062}", markdown::icon_font(14.0), if ready { t.bg } else { t.ink4 });
+        wb::icon(p, r.center(), wb::glyph::ARROW_UPWARD, 14.0, if ready { t.bg } else { t.ink4 });
         resp.on_hover_text("Send (Enter)").clicked()
     }
 
@@ -179,17 +189,7 @@ impl App {
         let mut act = BoxActions::default();
         let mut x = r.left() + 6.0;
         let mut word = |ui: &mut Ui, s: &str, salt: &str, max: f32, color: Color32| {
-            let font = FontId::proportional(13.5);
-            let s = crate::widgets::clip_width(ui, s, &font, max);
-            let w = crate::widgets::text_width(ui, &s, &font);
-            let b = Rect::from_min_size(egui::pos2(x, r.top() + 3.0), vec2(w + 16.0, r.height() - 6.0));
-            let resp = ui.interact(b, Id::unique(("bench-status", salt, pane)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            if resp.hovered() {
-                ui.painter().rect_filled(b, 4.0, wb::hover());
-            }
-            wb::text(ui, egui::pos2(b.left() + 8.0, b.center().y), &s, 13.5, w + 2.0, if resp.hovered() { t.ink } else { color });
-            x = b.right() + 4.0;
-            resp
+            wb::status_word(ui, t, &mut x, r, s, &if pane { format!("pane-{salt}") } else { salt.to_string() }, max, color)
         };
         let name = if info.model.is_empty() { "no model".to_string() } else { info.model.clone() };
         let model = word(ui, &name, "model", r.width() * 0.36, t.ink);

@@ -30,7 +30,7 @@ pub(crate) fn is_super_agent(c: &Conversation) -> bool {
 /// as its transcript's status line has them; empty when idle.
 fn activity(conv: &Conversation, live: &Live) -> (bool, String) {
     if live.pause_settled(conv.paused) {
-        return (false, if live.ultra { "Stopped (ultrapause)".into() } else { "Paused".into() });
+        return (false, if live.ultra { "Stopped".into() } else { "Paused".into() });
     }
     if !(live.busy || conv.paused || live.pause_queued) {
         return (false, String::new());

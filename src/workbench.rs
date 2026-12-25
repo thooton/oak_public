@@ -135,9 +135,21 @@ pub(crate) fn paint_sprite(p: &Painter, rect: Rect, id: &str, title: &str, picke
 
 // ------------------------------------------------------------------ parts
 
-pub(crate) const HOME_ICON: &str = "\u{f015}";
-pub(crate) const CHATS_ICON: &str = "\u{f086}";
-pub(crate) const PLUGINS_ICON: &str = "\u{f12e}";
+pub(crate) use crate::workbench_glyphs as glyph;
+
+/// The font of `icon` at `size`: this look's own (`glyph`), whose drawings
+/// have air round them and so are set larger, or the icon font.
+pub(crate) fn icon_font(icon: &str, size: f32) -> FontId {
+    match icon.chars().next() {
+        Some('\u{100000}'..) => FontId::new((size * 1.3).round(), egui::FontFamily::Name(markdown::GLYPHS.into())),
+        _ => markdown::icon_font(size),
+    }
+}
+
+/// Paints `icon` with its middle at `at`.
+pub(crate) fn icon(p: &Painter, at: egui::Pos2, icon: &str, size: f32, color: Color32) {
+    p.text(at, Align2::CENTER_CENTER, icon, icon_font(icon, size), color);
+}
 
 /// A joined box in `rect`: the page's color, one line round it.
 pub(crate) fn frame(p: &Painter, t: &Theme, rect: Rect) {
@@ -192,8 +204,25 @@ pub(crate) fn icon_btn(ui: &mut Ui, t: &Theme, rect: Rect, id: &str, icon: &str,
     if on || resp.hovered() {
         p.rect_filled(rect, R, if on { selected() } else { hover() });
     }
-    p.text(rect.center(), Align2::CENTER_CENTER, icon, markdown::icon_font(14.0), if on || resp.hovered() { t.ink } else { t.ink2 });
+    self::icon(p, rect.center(), icon, 14.0, if on || resp.hovered() { t.ink } else { t.ink2 });
     resp.on_hover_text(tip).clicked()
+}
+
+/// A word under the message box (`r`: its row) that opens something, at
+/// `x`, which moves past it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn status_word(ui: &mut Ui, t: &Theme, x: &mut f32, r: Rect, s: &str, salt: &str, max: f32, color: Color32) -> egui::Response {
+    let s = clip_width(ui, s, &FontId::proportional(13.5), max);
+    let w = crate::widgets::text_width(ui, &s, &FontId::proportional(13.5));
+    let b = Rect::from_min_size(egui::pos2(*x, r.top() + 3.0), vec2(w + 16.0, r.height() - 6.0));
+    let resp = ui.interact(b, Id::unique(("bench-status", salt)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let lit = resp.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    if lit {
+        ui.painter().rect_filled(b, 4.0, hover());
+    }
+    text(ui, egui::pos2(b.left() + 8.0, b.center().y), &s, 13.5, w + 2.0, if lit { t.ink } else { color });
+    *x = b.right() + 4.0;
+    resp
 }
 
 /// A panel with a bar down one side: the sidebar's and session info's sign.
@@ -213,6 +242,56 @@ pub(crate) fn panel_btn(ui: &mut Ui, t: &Theme, rect: Rect, id: &str, right: boo
         p.vline(if right { bar.left() } else { bar.right() }, r.y_range(), Stroke::new(1.3, c));
     }
     resp.on_hover_text(tip).clicked()
+}
+
+/// Picks one of `rows` in a popup that closes on a click outside
+/// (`PopupCloseBehavior::CloseOnClickOutside`): a search field, ready to
+/// type in, over every conversation. Enter takes the first found. `on` is
+/// marked, `without` left out.
+pub(crate) fn pick_chat(ui: &mut Ui, t: &Theme, id: &str, rows: &[home::ChatRow], on: &str, without: &str) -> Option<String> {
+    const ROW: f32 = 30.0;
+    let w = 340.0;
+    ui.set_width(w);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // (Drawn last in the pass before unless it was just opened.)
+    let key = Id::unique(("pick-chat", id));
+    let pass = ui.ctx().cumulative_pass_nr();
+    let (last, mut query) = ui.data(|d| d.get_temp::<(u64, String)>(key)).unwrap_or_default();
+    let field_id = format!("pick-chat-{id}");
+    if last + 1 < pass {
+        query.clear();
+        ui.memory_mut(|m| m.request_focus(Id::unique(field_id.as_str())));
+    }
+    let (field, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
+    let enter = home::search_field_as(ui, t, field, &mut query, &field_id, "Search conversations");
+    ui.add_space(6.0);
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let found: Vec<&home::ChatRow> = rows.iter().filter(|r| r.renamable && r.id != without && home::row_matches(r, &words)).collect();
+    let mut pick = found.first().filter(|_| enter).map(|r| r.id.clone());
+    if found.is_empty() {
+        ui.add_space(6.0);
+        caption(ui, "None found", t.ink3);
+    }
+    ScrollArea::vertical().id_salt(field_id.as_str()).max_height(ROW * 11.0).auto_shrink([false, true]).show_rows(ui, ROW, found.len(), |ui, range| {
+        for row in &found[range] {
+            let (r, resp) = ui.allocate_exact_size(vec2(w - 8.0, ROW), Sense::click());
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if row.id == on || resp.hovered() {
+                ui.painter().rect_filled(r, 4.0, if row.id == on { selected() } else { t.tool_hover });
+            }
+            let folder = crate::widgets::clip_width(ui, &row.folder, &FontId::proportional(12.0), 110.0);
+            let side = text_right(ui, egui::pos2(r.right() - 10.0, r.center().y), &folder, 12.0, t.ink4);
+            text(ui, egui::pos2(r.left() + 10.0, r.center().y), &row.title, 13.5, side.left() - r.left() - 22.0, t.ink);
+            if resp.on_hover_text(format!("{}\n{}", row.title, row.folder_path)).clicked() {
+                pick = Some(row.id.clone());
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(key, (pass, query)));
+    if pick.is_some() {
+        ui.close();
+    }
+    pick
 }
 
 /// How long ago `at` (ms since 1970) was, short: "now", "4m", "2h",
@@ -280,6 +359,13 @@ pub(crate) struct State {
     pub(crate) pane: bool,
     /// A tab is held where letting go opens split view.
     pub(crate) drop: bool,
+    /// The New tab `Screen::New` shows, the one the settings hold the
+    /// choices of, and the others' choices (`workbench_new.rs`).
+    pub(crate) new_tab: String,
+    pub(crate) choice_of: String,
+    pub(crate) choices: HashMap<String, crate::workbench_new::Choice>,
+    /// Dictation (`workbench_voice.rs`).
+    pub(crate) voice: crate::workbench_voice::Voice,
     /// The scheduled task being made or changed.
     pub(crate) draft: Option<crate::workbench_schedule::Draft>,
     seen: Option<(std::time::Instant, Rc<Seen>)>,

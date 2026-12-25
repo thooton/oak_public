@@ -113,6 +113,7 @@ mod highlight;
 mod home;
 mod markdown;
 mod mcp_view;
+mod dictation;
 mod new_screen;
 mod agent_options;
 mod pausing;
@@ -144,6 +145,9 @@ mod widgets;
 mod window;
 mod workbench;
 mod workbench_composer;
+mod workbench_glyphs;
+mod workbench_new;
+mod workbench_voice;
 mod workbench_home;
 mod workbench_icons;
 mod workbench_schedule;
@@ -654,10 +658,17 @@ impl App {
         }
     }
 
-    /// Shows conversation `id`, in its tab (added if it has none).
+    /// Shows conversation `id`, in its tab (added if it has none, in the
+    /// place of the New tab shown when that is blank), or New tab `id`.
     fn open(&mut self, id: String) {
+        if workbench_new::is_new(&id) {
+            return self.show_new(id);
+        }
         if !self.settings.tabs.contains(&id) {
-            self.settings.tabs.push(id.clone());
+            match self.blank_new_tab() {
+                Some(i) => self.settings.tabs[i] = id.clone(),
+                None => self.settings.tabs.push(id.clone()),
+            }
             store::save_settings(&self.settings);
         }
         self.screen = Screen::Chat(id);
@@ -884,6 +895,7 @@ impl eframe::App for App {
         self.open_made(ui.ctx());
         self.refresh_account(ui.ctx());
         self.switch_draft();
+        self.dictation_tick(ui.ctx());
         self.rename_dialog(ui.ctx(), &t);
         if let Some(r) = cloud::take_started() {
             self.cloud_started(r);
@@ -973,9 +985,12 @@ impl App {
         self.conversation_pane(ui, t);
         if workbench::is(t) {
             self.bench_info(ui, t);
+            self.temporary_bar(ui, t);
         }
-        // A plugin's tab may be a dashboard: no message box.
-        if !matches!(&self.screen, Screen::Chat(id) if plugins::tab_kind(id).is_some_and(|k| !k.composer(id)))
+        // A plugin's tab may be a dashboard: no message box. (The new
+        // look's New tab has it in the page's middle.)
+        if !(workbench::is(t) && matches!(self.screen, Screen::New))
+            && !matches!(&self.screen, Screen::Chat(id) if plugins::tab_kind(id).is_some_and(|k| !k.composer(id)))
         {
             composer::dock(ui, "composer", t, |ui| {
                 if workbench::is(t) {

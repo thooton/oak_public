@@ -1544,7 +1544,7 @@ fn task_wait_across_a_close() {
         .tool_for("u", "TASK_WAIT", &json!({"id": 0, "timeout": 60}))
         .0
         .unwrap();
-    assert!(out.contains("ultrapause"), "{out}");
+    assert!(out.contains("stopped everything"), "{out}");
 }
 
 /// At start, a wait Oak closed on runs again first thing: its result joins

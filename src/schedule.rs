@@ -454,10 +454,19 @@ impl App {
             format!("[Oak, not the user: the schedule \"{}\", {}, which {whose}]\n{}", task.name, lower(&task.when.words()), task.prompt)
         };
         let sent = if task.conv.is_empty() {
+            // (One without a folder works in one of its own, not in the
+            // New tab's.)
+            let folder = if task.folder.is_empty() {
+                let own = crate::workbench_new::work_folder(&format!("{now}-{}", task.id));
+                let _ = std::fs::create_dir_all(&own);
+                own.display().to_string()
+            } else {
+                task.folder.clone()
+            };
             let new = NewConversation {
                 title: task.name.clone(),
                 text,
-                folder: task.folder.clone(),
+                folder,
                 provider: task.provider.clone(),
                 model: task.model.clone(),
                 effort: task.effort.clone(),

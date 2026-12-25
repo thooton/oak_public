@@ -665,6 +665,9 @@ fn apply(first: bool) -> Changes {
             crate::startup::step(format!("plugin {} started", info.id));
         }
         let mut parts = REGISTERING.lock().unwrap().take().unwrap_or_default();
+        for h in parts.hooks.iter_mut().filter_map(Arc::get_mut) {
+            h.dictation = info.id == "dictation";
+        }
         for (of, _) in &mut parts.settings {
             of.clone_from(&info.id);
         }
@@ -912,7 +915,7 @@ pub(crate) fn composer_buttons(ui: &mut eframe::egui::Ui, app: &mut App, id: efr
     let mut width = 0.0;
     let layer = ui.layer_id();
     INPUT_BOX.with(|b| b.set(Some(id)));
-    for (i, hook) in parts().hooks.iter().enumerate().filter(|(_, h)| h.has_composer_button()) {
+    for (i, hook) in parts().hooks.iter().enumerate().filter(|(_, h)| h.has_composer_button() && !(h.dictation && crate::workbench::on())) {
         let x = right - width - BOX_BUTTON;
         let area = Rect::from_min_size(pos2(x, top), vec2(BOX_BUTTON, BOX_BUTTON));
         let mut cell = ui.new_child(UiBuilder::new().id_salt(("composer-button", id, i)).max_rect(area).layout(Layout::centered_and_justified(eframe::egui::Direction::LeftToRight)));
@@ -946,7 +949,9 @@ pub(crate) fn composer_corner(ui: &mut eframe::egui::Ui, app: &mut App, hooks: &
         // into the parent: otherwise it can move the panel's top edge.
         let mut row = ui.new_child(UiBuilder::new().id_salt(("composer-corner", i))
             .max_rect(area).layout(Layout::bottom_up(Align::LEFT)));
-        row.shrink_clip_rect(area);
+        // (The new look's sidebar lights its rows past their words: a
+        // plugin's row can be lit as wide.)
+        row.shrink_clip_rect(if crate::workbench::on() { area.expand2(eframe::egui::vec2(12.0, ROW_GAP / 2.0 + 2.0)) } else { area });
         let before = row.ctx().graphics(|g| g.get(layer).map_or(0, |p| p.next_idx().0));
         hook.composer_corner(&mut row, app);
         // The Rust SDK registers a callback even for the default no-op.

@@ -97,7 +97,7 @@ impl App {
     /// Whether `id` can have a tab: its conversation or cloud session is
     /// still there, or the plugin whose tab it is says so.
     fn tab_exists(&self, id: &str) -> bool {
-        self.sessions.get(id).is_some_and(|s| s.conv.lock().unwrap().side_chat_of.is_none()) || cloud::is_key(id) || crate::plugins::tab_kind(id).is_some_and(|k| k.exists(id))
+        (crate::workbench_new::is_new(id) && crate::workbench::on()) || self.sessions.get(id).is_some_and(|s| s.conv.lock().unwrap().side_chat_of.is_none()) || cloud::is_key(id) || crate::plugins::tab_kind(id).is_some_and(|k| k.exists(id))
     }
 
     /// Takes this frame's tab shortcuts out of the input (so the text boxes
@@ -124,9 +124,9 @@ impl App {
             let n = self.settings.tabs.len();
             // Where we are: Home (and the pages under it) is 0, a tab its
             // place after Home, the New screen past the last tab.
-            let at = match (&self.screen, self.page) {
-                (Screen::Chat(id), Page::Chats) => self.settings.tabs.iter().position(|t| t == id).map_or(0, |i| i + 1),
-                (Screen::New, Page::Chats) => n + 1,
+            let at = match (self.current_tab(), self.page) {
+                (Some(id), Page::Chats) => self.settings.tabs.iter().position(|t| t == id).map_or(0, |i| i + 1),
+                (None, Page::Chats) => n + 1,
                 _ => 0,
             };
             let to = match k {
@@ -182,16 +182,13 @@ impl App {
         // As if closed from right to left, so each place counts only the
         // tabs left of it, and reopening (newest first) puts each back.
         for (i, id) in self.settings.tabs.iter().enumerate().rev() {
-            if closes[i] {
+            if closes[i] && (!crate::workbench_new::is_new(id) || self.new_tab_written(id)) {
                 self.closed_tabs.push((i, id.clone()));
             }
         }
         let extra = self.closed_tabs.len().saturating_sub(CLOSED_KEPT);
         self.closed_tabs.drain(..extra);
-        let selected = match &self.screen {
-            Screen::Chat(id) => self.settings.tabs.iter().position(|tab| tab == id),
-            Screen::New => None,
-        };
+        let selected = self.current_tab().and_then(|id| self.settings.tabs.iter().position(|tab| tab == id));
         // If the selected tab closes, prefer its nearest surviving tab on
         // the right, then the left. Count its new position before removal.
         let next = selected.filter(|&i| closes[i]).map(|i| (0..i).filter(|&j| !closes[j]).count());
@@ -204,6 +201,11 @@ impl App {
         self.tab_drag = None;
         if let Some(next) = next {
             match self.settings.tabs.get(next.min(self.settings.tabs.len().saturating_sub(1))) {
+                Some(id) if crate::workbench_new::is_new(id) => {
+                    let (id, page) = (id.clone(), self.page);
+                    self.show_new(id);
+                    self.page = page;
+                }
                 Some(id) => self.screen = Screen::Chat(id.clone()),
                 None => {
                     self.screen = Screen::New;
@@ -219,20 +221,29 @@ impl App {
     /// neither running nor paused. "Close inactive tabs" closes these.
     pub(crate) fn tab_inactive(&self, id: &str) -> bool {
         let (_, paused, busy, _) = self.tab_look(id);
-        !paused && !busy && !matches!(&self.screen, Screen::Chat(shown) if shown == id)
+        !paused && !busy && self.current_tab() != Some(id)
     }
 
     /// What `id`'s tab shows: its title, whether it is paused and whether
     /// at work, and the icon before its title (with its font): a cloud
     /// session's provider, a plugin tab's, or its role's.
     pub(crate) fn tab_look(&self, id: &str) -> (String, bool, bool, Option<(String, FontId)>) {
+        if crate::workbench_new::is_new(id) {
+            return ("New tab".into(), false, false, None);
+        }
         if let Some(s) = self.sessions.get(id) {
             let c = s.conv.lock().unwrap();
             let title = if c.title.is_empty() { "Untitled".to_string() } else { c.title.clone() };
             // (A plugin's role may mark its conversations' tabs.)
             // (A chat's tab has speech bubbles: Font Awesome's comments.)
             let icon = if c.chat { CHAT_ICON } else { crate::agent::prompt::role(&c.role).icon };
-            let icon = Some(icon).filter(|i| !i.is_empty()).map(|i| (i.to_string(), markdown::icon_font(13.0)));
+            let icon = match () {
+                _ if !crate::workbench::on() => icon,
+                _ if crate::workbench_new::is_temporary(id) => crate::workbench::glyph::CHAT_DASHED,
+                _ if c.chat => crate::workbench::glyph::CHAT_BUBBLE,
+                _ => icon,
+            };
+            let icon = Some(icon).filter(|i| !i.is_empty()).map(|i| (i.to_string(), crate::workbench::icon_font(i, 12.0 + !crate::workbench::on() as u8 as f32)));
             return (title, c.paused, s.live.lock().unwrap().busy, icon);
         }
         if let Some(kind) = crate::plugins::tab_kind(id) {
@@ -255,10 +266,7 @@ impl App {
         let r = ui.max_rect();
         let p = ui.painter().clone();
         p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, t.line));
-        let current = match (&self.screen, self.page) {
-            (Screen::Chat(id), Page::Chats) => Some(id.clone()),
-            _ => None,
-        };
+        let current = self.current_tab().filter(|_| self.page == Page::Chats).map(str::to_string);
         // (Workbench: Home is in the sidebar, and session info's button is
         // at the strip's right end.)
         let bench = crate::workbench::is(t);
@@ -331,6 +339,9 @@ impl App {
         self.tab_keys(ui);
         // Ctrl+T: a new conversation, as + does, with the message box focused.
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::T)) {
+            if crate::workbench::on() {
+                self.add_new_tab();
+            }
             self.screen = Screen::New;
             self.page = Page::Chats;
             ui.memory_mut(|m| m.request_focus(Id::unique("composer")));
@@ -493,6 +504,9 @@ impl App {
                 // One with the page under it, an accent line along its top.
                 p.rect_filled(Rect::from_min_max(tab.min, tab.max + vec2(0.0, 1.0)), 0.0, t.bg);
                 p.hline(tab.x_range(), tab.top() + 1.0, Stroke::new(2.0, t.accent));
+                if i > 0 {
+                    p.vline(tab.left(), tab.y_range(), Stroke::new(1.0, t.line));
+                }
             } else if on {
                 p.rect_filled(tab, 0.0, t.panel);
                 p.hline(tab.x_range(), tab.bottom() - 1.0, Stroke::new(2.0, t.accent));
@@ -576,36 +590,42 @@ impl App {
         }
         let seen = self.seen(ui.ctx());
         let Screen::Chat(shown) = &self.screen else { return };
-        let pick = egui::Popup::menu(&resp).width(300.0).show(|ui| {
-            let mut pick = None;
-            caption(ui, "Beside this one", t.ink3);
-            ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                for row in seen.rows.iter().filter(|c| c.renamable && c.id != *shown).take(40) {
-                    let title = clip_width(ui, &row.title, &FontId::proportional(13.5), 280.0);
-                    if ui.button(title).on_hover_text(&row.folder).clicked() {
-                        pick = Some(row.id.clone());
-                    }
-                }
-            });
-            pick
-        });
+        let pick = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| wb::pick_chat(ui, t, "split", &seen.rows, "", shown));
         if let Some(id) = pick.and_then(|p| p.inner) {
             self.split_with(&id);
         }
     }
 
     /// The + tab: a new conversation, after the tabs (at the right end when
-    /// they scroll).
+    /// they scroll). In the new look it is only a button: each click makes
+    /// a New tab.
     fn plus_tab(&mut self, ui: &Ui, p: &Painter, t: &Theme, s: &Strip) {
         let (r, area) = (s.r, s.area);
         let plus = Rect::from_min_size(egui::pos2((area.left() + s.n as f32 * s.w).min(area.right()), r.top()), vec2(PLUS_W, r.height() - 1.0));
+        if crate::workbench::is(t) {
+            let resp = ui.interact(plus, Id::unique("tab-new"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("New tab (Ctrl+T)");
+            // (Square, and as far from the strip's top as from its foot.)
+            let b = Rect::from_center_size(plus.center(), vec2(26.0, 26.0));
+            if resp.hovered() {
+                p.rect_filled(b, crate::workbench::R, crate::workbench::hover());
+            }
+            crate::workbench::icon(p, b.center(), crate::workbench::glyph::ADD, 14.0, if resp.hovered() { t.ink } else { t.ink2 });
+            if s.max_scroll > 0.0 {
+                p.vline(plus.left(), plus.y_range(), Stroke::new(1.0, t.line));
+            }
+            if resp.clicked() {
+                self.add_new_tab();
+                ui.memory_mut(|m| m.request_focus(Id::unique("composer")));
+            }
+            return;
+        }
         let resp = ui.interact(plus, Id::unique("tab-new"), Sense::click()).on_hover_text("New conversation (Ctrl+T)");
         let on = self.page == Page::Chats && matches!(self.screen, Screen::New);
         if on || resp.hovered() {
             p.rect_filled(plus, 0.0, if on { t.panel } else { t.tool_hover });
         }
         if on {
-            p.hline(plus.x_range(), if crate::workbench::is(t) { plus.top() + 1.0 } else { plus.bottom() - 1.0 }, Stroke::new(2.0, t.accent));
+            p.hline(plus.x_range(), plus.bottom() - 1.0, Stroke::new(2.0, t.accent));
         }
         p.text(plus.center(), Align2::CENTER_CENTER, "+", FontId::proportional(15.0), if on || resp.hovered() { t.ink } else { t.ink3 });
         if s.max_scroll > 0.0 {

@@ -1443,7 +1443,7 @@ impl Worker {
                 // (The task was killed with the rest: its end, if it shows.)
                 p.wait_exit(Duration::from_secs(1));
                 break (
-                    "; the user stopped everything (ultrapause), which ended the wait".to_string(),
+                    "; the user stopped everything, which ended the wait".to_string(),
                     true,
                 );
             }
@@ -1526,7 +1526,7 @@ impl Worker {
                 p.wait_exit(Duration::from_secs(1));
                 break (
                     None,
-                    "; the user stopped everything (ultrapause), which ended the wait".to_string(),
+                    "; the user stopped everything, which ended the wait".to_string(),
                     true,
                 );
             }

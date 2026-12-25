@@ -111,7 +111,11 @@ impl App {
 
     /// Shows the New screen with `kind` picked.
     pub(crate) fn plugin_go_new(&mut self, kind: &str) {
-        self.screen = Screen::New;
+        if !crate::workbench::on() {
+            self.screen = Screen::New;
+        } else if self.blank_new_tab().is_none() {
+            self.add_new_tab();
+        }
         self.page = Page::Chats;
         self.hint = None;
         use crate::new_screen::Here;
@@ -138,7 +142,7 @@ impl App {
             .iter()
             .filter_map(|(id, s)| {
                 let c = s.conv.lock().unwrap();
-                if c.side_chat_of.is_some() || c.parent.is_some() || c.external.is_some() {
+                if c.side_chat_of.is_some() || c.parent.is_some() || c.external.is_some() || crate::workbench_new::is_temporary(id) {
                     return None;
                 }
                 Some(oak_sdk::host::Conversation {
@@ -254,10 +258,18 @@ impl App {
     /// screen's) in `role` and sends its message, without showing it. Ok is
     /// its id.
     pub(crate) fn make_conversation(&mut self, new: NewConversation, role: String, ctx: &egui::Context) -> Result<String, String> {
+        let now = api::now_ms();
+        // (Two made in one millisecond, as two tasks due together are.)
+        let id = (now..).map(|n| n.to_string()).find(|id| !self.sessions.contains_key(id)).unwrap_or_default();
+        let typed = if new.folder.trim().is_empty() { self.settings.folder.trim() } else { new.folder.trim() };
         let folder = if new.chat {
             std::path::PathBuf::new()
+        } else if typed.is_empty() && crate::workbench::on() {
+            // ("No folder": it works in one of its own.)
+            let folder = crate::workbench_new::work_folder(&id);
+            std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't make a folder for it: {e}"))?;
+            folder
         } else {
-            let typed = if new.folder.trim().is_empty() { self.settings.folder.trim() } else { new.folder.trim() };
             if typed.is_empty() {
                 return Err("Folder required".into());
             }
@@ -281,9 +293,6 @@ impl App {
             return Err(why);
         }
         let effort = if new.effort.trim().is_empty() { self.settings.effort.clone() } else { new.effort.trim().to_string() };
-        let now = api::now_ms();
-        // (Two made in one millisecond, as two tasks due together are.)
-        let id = (now..).map(|n| n.to_string()).find(|id| !self.sessions.contains_key(id)).unwrap_or_default();
         let mut conv = Conversation {
             id: id.clone(),
             title: String::new(),

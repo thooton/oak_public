@@ -4434,7 +4434,7 @@ fn status_line(ui: &mut Ui, t: &Theme, conv: &Conversation, live: &Live, agents_
             let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
             paint_pause(ui.painter(), r, t.accent);
             let what = if live.ultra {
-                "Stopped (ultrapause)"
+                "Stopped"
             } else {
                 "Paused"
             };

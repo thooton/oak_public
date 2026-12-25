@@ -601,12 +601,15 @@ pub(crate) struct Hooks {
     home_scene: Option<OakBody>,
     chat_scene: Option<OakBody>,
     composer_button: Option<OakBody>,
+    /// The Dictation plugin's: its microphone stays out of the look that
+    /// has one of its own (`workbench_voice.rs`).
+    pub(crate) dictation: bool,
     user: User,
 }
 
 impl Hooks {
     pub(crate) fn new(d: &OakHooks) -> Hooks {
-        Hooks { started: d.started, frame: d.frame, providers_top: d.providers_top, exiting: d.exiting, composer_corner: d.composer_corner, home_scene: d.home_scene, chat_scene: d.chat_scene, composer_button: d.composer_button, user: User(d.user) }
+        Hooks { started: d.started, frame: d.frame, providers_top: d.providers_top, exiting: d.exiting, composer_corner: d.composer_corner, home_scene: d.home_scene, chat_scene: d.chat_scene, composer_button: d.composer_button, dictation: false, user: User(d.user) }
     }
 
     pub(crate) fn started(&self, _ctx: &egui::Context) {

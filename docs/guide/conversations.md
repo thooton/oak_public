@@ -58,6 +58,10 @@ oak-worker run `
 
 A chat is a conversation without a project. It has no working folder, role, goal or scratchpad. Its system prompt is `prompts/chat.md` whole; on Windows its only tools are WEB (`search`, `fetch`) and ASK, and on Linux its only tools are SEARCH, FETCH, ASK and NOTE. Every other tool, including file tools, EXECUTE, tasks, DISPLAY, SCREENSHOT, CD, goals, heartbeats, progress, LOAD, UNLOAD and kits such as subagents and the browser, is refused at run time, whatever the model calls. Goal commands are dropped. Chat does not accept Freebuff or plugin-provided models, and its tab has a speech-bubble icon. A side chat of a chat is also a chat. Home says `Chat` for it instead of a folder.
 
+### Temporary chat
+
+The Windows look has one temporary chat, opened with the dashed bubble beside **Settings**. It is a [chat](#chat) that is in no list of conversations, search or schedule. It stays, across restarts too, until **Clear** over it deletes it and starts it anew. Forking it makes an ordinary conversation.
+
 ### Super agent
 
 A super agent is a conversation in a folder that coordinates other agents. Its role is `prompts/super.md`, saved as `"role": "super"`, so its subagents run in the same folder with the same role. It uses the Super agent view: user messages and its replies as a text conversation, its tool calls and thinking kept out, its subagents listed with model and effort pickers, and a `Local controls` section for the usual session controls. `Super agent` is not offered in the `System prompt` row on the New screen. A super agent cannot run `/swarm`. See [agent-and-tools.md](agent-and-tools.md) for subagents and [orchestration.md](../development/orchestration.md) for the implementation.
@@ -66,7 +70,7 @@ A super agent is a conversation in a folder that coordinates other agents. Its r
 
 Code Mode is experimental. It works in a folder, and its one tool is REPL: the model writes JavaScript, and every other tool is an async function inside the script (`await READ({path})`, families by `action`), with helpers such as `$` for the shell and `file`, `edit`, `write`, `log`, `searchTools` and `describeTool`. It uses the user's own Node.js 18 or later (`OAK_NODE`, then PATH and the usual install folders) and refuses to start without it. A direct call to another tool is refused; calls from a script go through Oak's usual checks.
 
-One persistent REPL context lasts for the conversation. After each script its variables are saved under `code-mode/` in the data folder and restored after a restart or a new host; promises, closures' hidden state and similar values that cannot be saved are named in the result. A script stops after 10 minutes, not counting ASK waits; an interrupt or ultrapause stops it, and a loop that never awaits has its host restarted. A host unused for 15 minutes is stopped. Freebuff is not offered, subagents are ordinary agents, and a side chat starts from a copy of the snapshot. The Home row says `<folder>, Code Mode`.
+One persistent REPL context lasts for the conversation. After each script its variables are saved under `code-mode/` in the data folder and restored after a restart or a new host; promises, closures' hidden state and similar values that cannot be saved are named in the result. A script stops after 10 minutes, not counting ASK waits; an interrupt or Stop stops it, and a loop that never awaits has its host restarted. A host unused for 15 minutes is stopped. Freebuff is not offered, subagents are ordinary agents, and a side chat starts from a copy of the snapshot. The Home row says `<folder>, Code Mode`.
 
 ### Mini SWE
 
@@ -113,7 +117,7 @@ The model can start progress meters with PROGRESS. A meter runs a shell command 
 
 ## The message box
 
-The message box sits along the bottom of the conversation and grows as the text grows. Enter sends; Shift+Enter adds a line. Its left button column holds attach, pause and ultrapause.
+The message box sits along the bottom of the conversation and grows as the text grows. Enter sends; Shift+Enter adds a line. Its left button column holds attach, pause and Stop.
 
 ### Attachments and drafts
 
@@ -129,11 +133,19 @@ Messages sent while Oak works are queued for the next request. A notice above th
 
 `Interrupt` stops the current work and sends the queued messages next. After an interrupt, queued user messages are taken in order as the next user turn. A safety refusal or a usage limit has its own retry behavior; see [providers-and-accounts.md](providers-and-accounts.md).
 
-### Pause and ultrapause
+### Pause and Stop
 
 The pause button waits for the current request and its running commands to finish, keeping the reply; clicking it again, now showing Resume, continues. Pausing a conversation also pauses its subagents, and a spinner shows while the pause is taking hold. A pause survives a restart, including one requested while a request was still running.
 
-The ultrapause button stops everything at once: it discards the reply streaming in, kills running commands and the session's background tasks, and pauses the session. Resume asks for the dropped reply again. Ultrapause is unavailable while the session is paused.
+The Stop button stops everything at once: it discards the reply streaming in, kills running commands and the session's background tasks, and pauses the session. Resume asks for the dropped reply again. Stop is unavailable while the session is paused.
+
+### Dictation
+
+In the Windows look, the microphone beside send (or Ctrl+D) writes down what you say, at the cursor. The words show in grey italics while you speak and may still change until a pause. **Stop** (Ctrl+D again) makes them part of the message, the arrow (Enter) also sends it, and the X (Esc) drops them. It goes on in its tab while another is shown.
+
+The words are written by Hex (from anoma.ly) on this computer; nothing said leaves it. Without Hex, the microphone offers to install it. The first dictation downloads its speech model (about 730 MB), and what you say meanwhile is kept and written after. Right-click the microphone to pick another model or language, or to leave out "um" and "uh".
+
+The Dictation plugin's own microphone is not shown in this look.
 
 ### Revert and rewind
 
@@ -205,7 +217,7 @@ A fork carries none of the running work: no tasks, subagents, goal, heartbeats, 
 
 ### Schedule
 
-In the Windows look, Oak can send a message by itself at a set time: once, every so many minutes, hours or days, or at a time on chosen days of the week. **New schedule** on Home / Schedule sets one up, and **Schedule a message…** in a conversation's right-click menu starts one for that conversation. The message goes to a new conversation each time, with the folder, model and effort chosen, or to one that is there. Right-click a schedule for **Run now**, **Turn off** and **Delete**; a click edits it.
+In the Windows look, Oak can send a message by itself at a set time: once, every so many minutes, hours or days, or at a time on chosen days of the week. **New schedule** on Home / Schedule sets one up, and **Schedule a message…** in a conversation's right-click menu starts one for that conversation. The message goes to a new conversation each time, with the folder (or none), model and effort chosen, or to one that is there, picked from a list with a search. Right-click a schedule for **Run now**, **Turn off** and **Delete**; a click edits it.
 
 A model can do the same with the [`TIME` kit](agent-and-tools.md#conversation-aids). What it schedules is in the same list, marked "set by an agent", and its message says that it comes from a schedule and not from the user.
 
@@ -223,7 +235,7 @@ Conversations, cloud sessions and plugin tabs open as tabs that are remembered a
 
 ## Side chats
 
-The speech-bubble button in the title bar, left of the window buttons (in the Windows look, at the right end of the tab strip), opens the conversation's side chat in a resizable pane on the right. The pane shows only the side chat's transcript and message box, with attachment, pause and ultrapause controls. The side chat is an ordinary saved conversation linked to its source, not a subagent and not a Home row; it never reports back to the source.
+The speech-bubble button in the title bar, left of the window buttons (in the Windows look, at the right end of the tab strip), opens the conversation's side chat in a resizable pane on the right. The pane shows only the side chat's transcript and message box, with attachment, pause and Stop controls. The side chat is an ordinary saved conversation linked to its source, not a subagent and not a Home row; it never reports back to the source.
 
 The first opening snapshots the saved conversation, including Smart context state, notes, the prefix as sent and the scratchpad it names, and adds an instruction message: the session was forked into a side chat for questions or small changes, and the model should not continue the earlier work unless the user asks. A chat's side chat gets a matching chat version. The snapshot is made off the window thread as a fork is, and the pane shows the side chat once it exists; clicks while it is being made do not create a second one.
 

@@ -291,6 +291,9 @@ impl SessionInfo {
         // An agent Oak's harness started can't go on agy's.
         info.models
             .retain(|m| agent::agy::refuses_model(&c, m.provider, &m.id).is_none());
+        if crate::workbench_new::is_own_folder(&c.folder) {
+            info.folder = "No folder".into();
+        }
         if chat {
             // It switches to none of what it can't use.
             info.folder_path = None;

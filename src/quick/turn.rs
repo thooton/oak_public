@@ -1586,7 +1586,7 @@ fn run_oak_alive(
                     if since.elapsed() >= Duration::from_millis(300) {
                         why = match kind {
                             StopKind::Interrupt => "the user interrupted the turn",
-                            StopKind::Pause => "the user paused the session (ultrapause)",
+                            StopKind::Pause => "the user stopped the session",
                         };
                         break;
                     }
@@ -1922,7 +1922,7 @@ fn run_tool_alive(
                     if since.elapsed() >= Duration::from_millis(300) {
                         let why = match kind {
                             StopKind::Interrupt => "the user interrupted the turn",
-                            StopKind::Pause => "the user paused the session (ultrapause)",
+                            StopKind::Pause => "the user stopped the session",
                         };
                         return Ok(Err(format!("{name} was stopped because {why}.")));
                     }
@@ -2861,7 +2861,7 @@ fn stopped(what: &str, timeout: u64, printed: &str) -> String {
     if let Some(kind) = current_abort() {
         let why = match kind {
             StopKind::Interrupt => "the user interrupted the turn",
-            StopKind::Pause => "the user paused the session (ultrapause)",
+            StopKind::Pause => "the user stopped the session",
         };
         let mut s = format!("{what} was stopped because {why}.");
         if !printed.trim().is_empty() {
@@ -3577,7 +3577,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for (kind, expected) in [
             (StopKind::Interrupt, "the user interrupted the turn"),
-            (StopKind::Pause, "the user paused the session (ultrapause)"),
+            (StopKind::Pause, "the user stopped the session"),
         ] {
             let ctl = Arc::new(TurnCtl::default());
             let ctl2 = ctl.clone();

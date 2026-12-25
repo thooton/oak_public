@@ -2960,6 +2960,11 @@ pub struct Settings {
     pub side_width: f32,
     pub side_shut: bool,
     pub side_folders: bool,
+    /// Dictation: Hex's model and language (empty: the one it has, in
+    /// English), and whether "um" is left out (`crate::dictation`).
+    pub dictation_model: String,
+    pub dictation_language: String,
+    pub dictation_no_fillers: bool,
     /// Session info is pulled out beside a conversation.
     pub session_info: bool,
     /// Compaction waits until the context is nearly full
@@ -3018,6 +3023,9 @@ impl Default for Settings {
             side_width: 240.0,
             side_shut: false,
             side_folders: false,
+            dictation_model: String::new(),
+            dictation_language: String::new(),
+            dictation_no_fillers: false,
             session_info: false,
             normal_compaction: false,
         }

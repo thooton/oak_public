@@ -131,6 +131,9 @@ impl App {
         match r {
             Ok(key) => {
                 cloud::stale_list();
+                if let Some((draft, ..)) = &pending {
+                    self.fill_new_tab(draft, &key);
+                }
                 self.open(key);
             }
             Err(e) => {

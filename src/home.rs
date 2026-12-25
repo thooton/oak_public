@@ -514,12 +514,15 @@ impl App {
             .iter()
             .filter_map(|(id, s)| {
                 let c = s.conv.lock().unwrap();
-                if c.side_chat_of.is_some() || c.external.is_some() != external {
+                if c.side_chat_of.is_some() || c.external.is_some() != external || crate::workbench_new::is_temporary(id) {
                     return None;
                 }
+                let own = crate::workbench_new::is_own_folder(&c.folder);
                 // (A chat has no folder: it says it is one.)
                 let folder = if c.chat {
                     "Chat".to_string()
+                } else if own {
+                    "No folder".to_string()
                 } else {
                     c.folder
                         .file_name()
@@ -536,6 +539,8 @@ impl App {
                     },
                     folder_path: if c.chat {
                         "Chat".into()
+                    } else if own {
+                        "No folder".into()
                     } else {
                         c.folder.display().to_string()
                     },

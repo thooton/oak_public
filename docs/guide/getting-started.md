@@ -29,13 +29,13 @@ With Rust installed, run `cargo run --release` from the repository. Build requir
 
 ## First start
 
-Oak opens to Home: a wallpaper with the Settings gear and the menu button in its bottom right corner. To start a new conversation, click the `+` tab at the end of the tab strip, press Ctrl+T, or use the **New conversation** button of the Antigravity theme. The **New conversation** screen opens with the message box at the bottom.
+Oak opens to Home: a wallpaper with the Settings gear and the menu button in its bottom right corner. To start a new conversation, click the `+` tab at the end of the tab strip, press Ctrl+T, or use the **New conversation** button of the Antigravity theme. The **New conversation** screen opens with the message box at the bottom. In the [Windows look](interface.md#the-windows-look) each `+` opens a New tab of its own, with the message box in the middle and the choices below around it.
 
 ### Where it runs
 
 The first choice on the New screen picks the kind of conversation:
 
-- **Local folder**: runs on this machine in the folder you choose. This is the standard coding-agent conversation.
+- **Local folder** (**Agent** in the Windows look): runs on this machine in the folder you choose. This is the standard coding-agent conversation. In the Windows look it can also have **No folder**: it then works in one Oak makes for it, under `work/` in the data folder, which goes with the conversation if nothing was left in it.
 - **Chat**: web search and fetch only; no access to files, commands or the browser. A chat has no folder, no goal and no system prompt role.
 - **Super agent**: runs subagents in a folder on this machine. Give it a name and a folder; it coordinates subagents to get a larger task done. See [agent-and-tools.md](agent-and-tools.md).
 - **Code Mode**: experimental; the model works in a folder by running JavaScript in a persistent Node.js REPL, with Oak's tools as functions. When Node.js is missing the choice is shown greyed out, and its hover text says that Node.js 18 or later is needed.
@@ -48,7 +48,7 @@ A plugin can add its own choice to this row.
 
 For a **Local folder** or **Code Mode** conversation, the screen shows these fields:
 
-- **Folder**: type the working folder or use **Choose…**. The folder must exist. `~` expands to your home folder.
+- **Folder**: type the working folder or use **Choose…**. The folder must exist (only the Windows look starts without one). `~` expands to your home folder.
 - **Provider**: the providers that have models available, each with its logo. A chat hides providers that cannot serve a chat, and Code Mode hides providers it cannot use.
 - **Model**: the chosen provider's models. Some entries carry a note on hover, such as a limited-time offer or a plan restriction. If models fail to load, **Retry** appears.
 - **Effort**: the effort levels the model supports. A model without levels says **Not supported by this model**.
@@ -65,7 +65,7 @@ After sending, the conversation opens as a tab:
 
 - The **transcript** fills the centre. Replies stream in with thinking, tool calls, tool results and text.
 - The **session box** at the top left shows the title, folder, provider, model, effort and fallbacks, plus the goal, progress meters, agents and notes when present. A double-click on the title renames it; a click on the folder opens it in the file manager.
-- The **message box** stays docked at the bottom. Its buttons are `+` to attach, pause and ultrapause on the left; **Settings** sits in the corner; the smart context box and account usage box sit on the right.
+- The **message box** stays docked at the bottom. Its buttons are `+` to attach, pause and Stop on the left; **Settings** sits in the corner; the smart context box and account usage box sit on the right.
 - The **Notes** and **Tasks** boxes sit under the session box and show the session's notes and background tasks.
 - **Slash commands** work only at the very start of the message box: `/goal <goal>` sets a goal and `/swarm <task>` starts a swarm. Both are refused where they do not apply.
 - If the model asks for one of your own windows or browser tabs, a **Permission** card appears at the end of the transcript with the reason and choices. Nothing is attached until you click **Allow**; the model asks again for each request.

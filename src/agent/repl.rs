@@ -194,7 +194,7 @@ impl Worker {
                 match told {
                     None => {
                         let why = if self.ultra() {
-                            Some("Interrupted: the user stopped everything (ultrapause).".to_string())
+                            Some("Interrupted: the user stopped everything.".to_string())
                         } else if stopped.load(Ordering::SeqCst) || self.interrupt.load(Ordering::SeqCst) || self.deleted.load(Ordering::SeqCst) {
                             Some("Interrupted: the user sent a message.".to_string())
                         } else if counted >= code_mode::SCRIPT_LIMIT {
@@ -354,7 +354,7 @@ impl Worker {
             }
             Ran::Killed { out, took } => Answer {
                 ok: false,
-                value: json!(format!("The user stopped everything (ultrapause), so the command was killed after {}. Output so far:\n{}", tasks::fmt_took(took), out.trim_end())),
+                value: json!(format!("The user stopped everything, so the command was killed after {}. Output so far:\n{}", tasks::fmt_took(took), out.trim_end())),
                 interrupted: true,
             },
             Ran::Moved { out, id, took, interrupted, .. } => {

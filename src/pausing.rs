@@ -438,9 +438,9 @@ fn close_box(ctx: &egui::Context, t: &Theme, active: String, tasks: usize, pausi
             if ui
                 .button("Exit now")
                 .on_hover_text(if keep && tasks > 0 {
-                    "Ultrapauses every conversation: kills running commands and discards replies in progress. Background tasks keep running."
+                    "Stops every conversation: ends running commands and drops the replies being written. Background tasks keep running."
                 } else {
-                    "Ultrapauses every conversation: kills running commands and tasks and discards replies in progress."
+                    "Stops every conversation: ends running commands and tasks and drops the replies being written."
                 })
                 .clicked()
             {

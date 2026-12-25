@@ -58,12 +58,15 @@ impl App {
     /// It scrolls, so all of a long form (many models) can be reached
     /// above the message box.
     pub(crate) fn new_screen(&mut self, ui: &mut Ui, t: &Theme) {
+        if crate::workbench::is(t) {
+            return self.bench_new(ui, t);
+        }
         let gravity = crate::gravity::is(t);
         let height = ui.available_height();
         let top = height * if gravity { 0.08 } else { 0.14 };
         ScrollArea::vertical().id_salt("new-screen").auto_shrink([false, false]).show(ui, |ui| column(ui, 640.0, |ui| {
             ui.add_space(top);
-            let title = self.new_kind().map_or_else(|| if crate::workbench::is(t) { "What do you want to do?" } else { "New conversation" }.to_string(), |k| k.heading());
+            let title = self.new_kind().map_or_else(|| "New conversation".to_string(), |k| k.heading());
             if gravity {
                 ui.horizontal(|ui| {
                     let (logo, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
@@ -136,20 +139,25 @@ impl App {
                 self.role_row(ui, t);
             }
             ui.add_space(12.0);
-            let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
-            let code = self.new_here == Here::Code;
-            let agy = (!code && !mini_swe && agent::agy::harness_model(provider, &self.settings.model)).then_some(crate::antigravity::agy::Role::Main);
-            let mode = crate::agent_options::ToolMode { code, mini_swe, local: crate::local::basic(&self.settings.model), agy, ..Default::default() };
-            let list_height = (height - 112.0).clamp(64.0, 560.0);
-            let tools = crate::agent_options::allowed_tools(ui, "new-tools", &mode, &mut self.settings.tool_policy, crate::agent_options::ToolsLayout::New(list_height));
-            if tools.changed {
-                store::save_settings(&self.settings);
-            }
-            ui.add_space(16.0);
-            if tools.opened {
-                ui.scroll_to_cursor_animation(Some(Align::BOTTOM), egui::style::ScrollAnimation::duration(0.16));
-            }
+            self.new_tools(ui, height);
         }));
+    }
+
+    /// The tools it may use, in a page `height` tall.
+    pub(crate) fn new_tools(&mut self, ui: &mut Ui, height: f32) {
+        let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
+        let (code, mini_swe) = (self.new_here == Here::Code, self.new_here == Here::MiniSwe);
+        let agy = (!code && !mini_swe && agent::agy::harness_model(provider, &self.settings.model)).then_some(crate::antigravity::agy::Role::Main);
+        let mode = crate::agent_options::ToolMode { code, mini_swe, local: crate::local::basic(&self.settings.model), agy, ..Default::default() };
+        let list_height = (height - 112.0).clamp(64.0, 560.0);
+        let tools = crate::agent_options::allowed_tools(ui, "new-tools", &mode, &mut self.settings.tool_policy, crate::agent_options::ToolsLayout::New(list_height));
+        if tools.changed {
+            store::save_settings(&self.settings);
+        }
+        ui.add_space(16.0);
+        if tools.opened {
+            ui.scroll_to_cursor_animation(Some(Align::BOTTOM), egui::style::ScrollAnimation::duration(0.16));
+        }
     }
 
     /// The rows of a conversation on this machine: its folder, model and
@@ -347,7 +355,7 @@ impl App {
         });
     }
 
-    fn new_freebuff_native(&self) -> bool {
+    pub(crate) fn new_freebuff_native(&self) -> bool {
         self.settings.freebuff_native_tools && self.new_freebuff()
     }
 
@@ -356,7 +364,7 @@ impl App {
             && self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model)) == api::Provider::Freebuff
     }
 
-    fn freebuff_tools_row(&mut self, ui: &mut Ui, t: &Theme) {
+    pub(crate) fn freebuff_tools_row(&mut self, ui: &mut Ui, t: &Theme) {
         if !self.new_freebuff() {
             return;
         }
@@ -370,7 +378,7 @@ impl App {
     }
 
     /// Who the model is and how it works with the user.
-    fn role_row(&mut self, ui: &mut Ui, t: &Theme) {
+    pub(crate) fn role_row(&mut self, ui: &mut Ui, t: &Theme) {
         caption(ui, "System prompt", t.ink3);
         crate::agent_options::prompt_picker(ui, t, &mut self.settings);
         let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
@@ -399,8 +407,13 @@ impl App {
             None
         };
         let made = named.is_some();
-        if self.start_conversation_as(text, images, cmd, named, ctx).is_some() && made {
+        let tab = self.current_tab().map(str::to_string);
+        let Some(id) = self.start_conversation_as(text, images, cmd, named, ctx) else { return };
+        if made {
             self.new_super_name.clear();
+        }
+        if let Some(tab) = tab {
+            self.fill_new_tab(&tab, &id);
         }
     }
 
@@ -415,6 +428,7 @@ impl App {
         let mini_swe = self.new_here == Here::MiniSwe && named.is_none();
         let skydive = self.new_here == Here::Skydive && named.is_none();
         let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
+        let now = api::now_ms();
         let folder = if chat {
             std::path::PathBuf::new()
         } else {
@@ -422,6 +436,9 @@ impl App {
             if typed.is_empty() {
                 if skydive {
                     instructions::user_home()
+                } else if crate::workbench::on() {
+                    // ("No folder": it works in one of its own.)
+                    crate::workbench_new::work_folder(&now.to_string())
                 } else {
                     self.hint = Some("Folder required".into());
                     return None;
@@ -461,8 +478,13 @@ impl App {
             return None;
         }
         let cmd = cmd.filter(|_| !chat && !mini_swe);
+        if crate::workbench_new::is_own_folder(&folder)
+            && let Err(e) = std::fs::create_dir_all(&folder)
+        {
+            self.hint = Some(format!("Couldn't make a folder for it: {e}"));
+            return None;
+        }
         store::save_settings(&self.settings);
-        let now = api::now_ms();
         let custom_prompt = if chat || mini_swe || named.is_some() { None } else {
             self.settings.custom_prompts.iter().find(|p| p.id == self.settings.role).cloned()
         };

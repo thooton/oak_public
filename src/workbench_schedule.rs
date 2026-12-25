@@ -123,7 +123,7 @@ fn due_in(at: i64) -> String {
 #[allow(clippy::too_many_arguments)]
 fn two_lines(ui: &Ui, t: &Theme, r: Rect, icon: &str, color: Color32, title: &str, sub: &str, time: &str) {
     let y = r.center().y;
-    ui.painter().text(egui::pos2(r.left() + 22.0, y), Align2::CENTER_CENTER, icon, markdown::icon_font(13.0), color);
+    wb::icon(ui.painter(), egui::pos2(r.left() + 22.0, y), icon, 13.0, color);
     let right = wb::text_right(ui, egui::pos2(r.right() - 14.0, y - 8.0), time, 12.5, t.ink3);
     let x = r.left() + 42.0;
     wb::text(ui, egui::pos2(x, y - 8.0), title, 14.0, right.left() - 10.0 - x, t.ink);
@@ -186,14 +186,14 @@ impl App {
             match what {
                 Next::Task(k) => {
                     let k = &tasks[*k];
-                    two_lines(ui, t, row, "\u{f073}", t.accent, &k.name, &k.when.words(), &due_in(*at));
+                    two_lines(ui, t, row, wb::glyph::EVENT, t.accent, &k.name, &k.when.words(), &due_in(*at));
                     if resp.on_hover_text(&k.prompt).clicked() {
                         edit = Some(k.clone());
                     }
                 }
                 Next::Beat(d) => {
                     let d = &seen.due[*d];
-                    two_lines(ui, t, row, "\u{f017}", t.ink3, &d.what, &format!("{}, {}", d.title, d.often), &due_in(*at));
+                    two_lines(ui, t, row, wb::glyph::SCHEDULE, t.ink3, &d.what, &format!("{}, {}", d.title, d.often), &due_in(*at));
                     if resp.on_hover_text(format!("{}\nThis conversation set it for itself", d.what)).clicked() {
                         open = Some(d.conv.clone());
                     }
@@ -203,7 +203,7 @@ impl App {
         let row = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 38.0), r.max);
         let resp = wb::joined_row(ui, t, Id::unique("bench-new-task"), row, n == 1, true);
         let ink = if resp.hovered() { t.ink } else { t.ink3 };
-        ui.painter().text(egui::pos2(row.left() + 22.0, row.center().y), Align2::CENTER_CENTER, "\u{f067}", markdown::icon_font(11.0), ink);
+        wb::icon(ui.painter(), egui::pos2(row.left() + 22.0, row.center().y), wb::glyph::ADD, 13.0, ink);
         wb::text(ui, egui::pos2(row.left() + 42.0, row.center().y), "Schedule something", 13.5, row.width() - 56.0, ink);
         if resp.clicked() {
             self.new_task(None);
@@ -249,12 +249,12 @@ impl App {
             let row = nth(r, i);
             let resp = wb::joined_row(ui, t, Id::unique(("bench-run", i, y as i32)), row, i == 0, i + 1 == runs.len());
             let (icon, color, word) = match self.stand(k) {
-                Stand::Asking => ("\u{f059}", t.accent, "Needs an answer".to_string()),
-                Stand::Working => ("\u{f110}", t.accent, "Working".into()),
-                Stand::Limit => ("\u{f252}", t.ink3, "Waiting for its usage limit".into()),
-                Stand::Paused => ("\u{f04c}", t.ink3, "Paused".into()),
-                Stand::Done => ("\u{f00c}", t.ink3, "Finished".into()),
-                Stand::Failed => ("\u{f071}", t.error, format!("Failed: {}", k.error)),
+                Stand::Asking => (wb::glyph::HELP, t.accent, "Needs an answer".to_string()),
+                Stand::Working => (wb::glyph::PROGRESS_ACTIVITY, t.accent, "Working".into()),
+                Stand::Limit => (wb::glyph::HOURGLASS_EMPTY, t.ink3, "Waiting for its usage limit".into()),
+                Stand::Paused => (wb::glyph::PAUSE, t.ink3, "Paused".into()),
+                Stand::Done => (wb::glyph::CHECK, t.ink3, "Finished".into()),
+                Stand::Failed => (wb::glyph::WARNING, t.error, format!("Failed: {}", k.error)),
             };
             two_lines(ui, t, row, icon, color, &k.name, &word, &wb::short_ago(k.done_at.max(k.at)));
             let tip = if k.error.is_empty() { "Open its conversation".to_string() } else { k.error.clone() };
@@ -298,7 +298,7 @@ impl App {
                     let resp = wb::joined_row(ui, t, Id::unique(("bench-task", k.id)), row, i == 0, i + 1 == tasks.len());
                     let place = self.task_place(k);
                     let time = if k.off || k.next_at == 0 { "Off".to_string() } else { due_in(k.next_at) };
-                    two_lines(ui, t, row, "\u{f073}", if k.off { t.ink4 } else { t.accent }, &k.name, &format!("{}, {place}", k.when.words()), &time);
+                    two_lines(ui, t, row, wb::glyph::EVENT, if k.off { t.ink4 } else { t.accent }, &k.name, &format!("{}, {place}", k.when.words()), &time);
                     resp.context_menu(|ui| self.task_menu(ui, k));
                     if resp.on_hover_text(&k.prompt).clicked() {
                         self.bench.draft = Some(Draft::of(k.clone()));
@@ -315,7 +315,7 @@ impl App {
                     for (i, d) in seen.due.iter().enumerate() {
                         let row = nth(r, i);
                         let resp = wb::joined_row(ui, t, Id::unique(("bench-beat", i)), row, i == 0, i + 1 == seen.due.len());
-                        two_lines(ui, t, row, "\u{f017}", t.ink3, &d.what, &format!("{}, {}", d.title, d.often), &due_in(d.at));
+                        two_lines(ui, t, row, wb::glyph::SCHEDULE, t.ink3, &d.what, &format!("{}, {}", d.title, d.often), &due_in(d.at));
                         if resp.on_hover_text(&d.what).clicked() {
                             open = Some(d.conv.clone());
                         }
@@ -351,6 +351,7 @@ impl App {
             };
         }
         let folder = std::path::Path::new(&k.folder).file_name().map_or(k.folder.clone(), |n| n.to_string_lossy().into_owned());
+        let folder = if folder.is_empty() { "No folder".to_string() } else { folder };
         format!("{folder}, {}{by}", self.model_name(&k.model))
     }
 
@@ -494,15 +495,10 @@ impl App {
             };
             let resp = ui.selectable_label(!k.conv.is_empty(), label);
             let seen = self.seen(ui.ctx());
-            egui::Popup::menu(&resp).width(300.0).show(|ui| {
-                ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                    for row in seen.rows.iter().filter(|r| r.renamable).take(40) {
-                        let title = crate::widgets::clip_width(ui, &row.title, &FontId::proportional(13.5), 280.0);
-                        if ui.selectable_label(k.conv == row.id, title).on_hover_text(&row.folder).clicked() {
-                            k.conv = row.id.clone();
-                        }
-                    }
-                });
+            egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                if let Some(id) = wb::pick_chat(ui, t, "schedule", &seen.rows, &k.conv, "") {
+                    k.conv = id;
+                }
             });
         });
         if !k.conv.is_empty() {
@@ -512,7 +508,7 @@ impl App {
         caption(ui, "Folder", t.ink3);
         ui.horizontal(|ui| {
             let w = ui.available_width() - 85.0;
-            crate::text_menu::add(ui, TextEdit::singleline(&mut k.folder).desired_width(w));
+            crate::text_menu::add(ui, TextEdit::singleline(&mut k.folder).desired_width(w).hint_text("No folder"));
             if ui.button("Choose…").clicked()
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
@@ -574,8 +570,9 @@ impl App {
         }
         if k.conv.is_empty() {
             k.folder = k.folder.trim().to_string();
-            if !instructions::expand_home(&k.folder, &instructions::user_home()).is_dir() || k.folder.is_empty() {
-                return Err(if k.folder.is_empty() { "Pick a folder".into() } else { format!("Folder not found: {}", k.folder) });
+            // (Without one, each run gets a folder of its own.)
+            if !k.folder.is_empty() && !instructions::expand_home(&k.folder, &instructions::user_home()).is_dir() {
+                return Err(format!("Folder not found: {}", k.folder));
             }
             if k.model.is_empty() {
                 return Err("Pick a model".into());

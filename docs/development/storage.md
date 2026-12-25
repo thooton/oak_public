@@ -39,6 +39,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `image-temp/` | Temporary copies of images the user sends in a message; deleted after one minute. |
 | `settings.json` | Application settings (`store::Settings`). An unreadable file is renamed `settings.json.unreadable`. |
 | `schedule.json` | The schedule (`schedule::Book`): `next_id`, `tasks` and the last 40 `runs`. Windows look only. |
+| `work/` | A folder for each conversation started without one in the Windows look (`workbench_new::work_folder`); removed with the conversation when empty. |
 | `plugins.json` | Plugins switched off: `{"disabled": ["id", ...]}`. |
 | `plugin-prefs.json` | Plugin preferences from `prefs_set`: an object keyed by plugin id, then key, with JSON values. |
 | `plugins/` | Plugin libraries to load. `OAK_PLUGINS` adds folders, and the folder beside the executable is also searched. |
@@ -89,6 +90,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `chat_icons` | `{}` | Pixel icons picked for conversations, by id. |
 | `splits` | `{}` | The conversation shown beside each in split view, by id. |
 | `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Windows look's sidebar: width, hidden, listed by folder. |
+| `dictation_model`, `dictation_language`, `dictation_no_fillers` | `""`, `""`, `false` | Dictation in the Windows look: Hex's model and language, and leaving out "um". |
 | `session_info` | `false` | Session info is open beside conversations. |
 | `normal_compaction` | `false` | Compaction waits until the context is nearly full (`rolling::normal`). |
 | `folder` | `""` | Last chosen working folder. |

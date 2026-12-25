@@ -394,7 +394,12 @@ fn parse_cached(text: &str) -> Rc<Parsed> {
 // ---------------------------------------------------------------- fonts
 
 pub(crate) const BOLD_FAMILY: &str = "bold";
+/// The new look's icons (`workbench_glyphs`).
+pub(crate) const GLYPHS: &str = "oak-symbols";
 const ITALIC_FAMILY: &str = "italic";
+pub(crate) fn italic_family() -> FontFamily {
+    FontFamily::Name(ITALIC_FAMILY.into())
+}
 const BOLD_ITALIC_FAMILY: &str = "bold-italic";
 
 /// The id of the built-in face, IBM Plex Sans (the setting's default).
@@ -490,6 +495,9 @@ pub fn install_face(ctx: &egui::Context, face: &str) -> bool {
     defs.families.insert(FontFamily::Name(BOLD_ITALIC_FAMILY.into()), family(&names[3]));
     defs.families.insert(FontFamily::Name(CODE.into()), [code, vec!["nerd-symbols".to_string()]].concat());
     defs.families.insert(FontFamily::Name(ICONS.into()), vec!["nerd-symbols".to_string()]);
+    // (A family of its own: its glyphs are square, so they center exactly.)
+    defs.font_data.insert(GLYPHS.into(), Arc::new(FontData::from_static(include_bytes!("../assets/OakSymbols.ttf"))));
+    defs.families.insert(FontFamily::Name(GLYPHS.into()), vec![GLYPHS.to_string()]);
     ctx.set_fonts(defs);
     let set_in = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| {

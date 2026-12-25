@@ -169,9 +169,14 @@ impl App {
         let buttons_id = Id::unique(("composer-buttons", id));
         // (Workbench: along its foot, under the text.)
         let bench = crate::workbench::is(t);
-        let foot = if bench { crate::workbench_composer::FOOT_H } else { 0.0 };
+        let dictating = bench && self.dictating_here();
+        let foot = match bench {
+            true if dictating => crate::workbench_voice::FOOT_H,
+            true => crate::workbench_composer::FOOT_H,
+            false => 0.0,
+        };
         let buttons_w = if bench { 0.0 } else { ui.data(|d| d.get_temp::<f32>(buttons_id)).unwrap_or(0.0) };
-        let margin = Margin { right: (10.0 + buttons_w).min(127.0) as i8, ..Margin::same(10) };
+        let margin = if bench { Margin { left: 15, right: 15, top: 13, bottom: 4 } } else { Margin { right: (10.0 + buttons_w).min(127.0) as i8, ..Margin::same(10) } };
         let r = ui.scope_builder(UiBuilder::new().max_rect(Rect::from_x_y_ranges(x, top..=top + max_h)), |ui| {
             let v = ui.visuals();
             // A slash command at the box's start colors its border: /goal
@@ -179,6 +184,8 @@ impl App {
             let stroke = match slash(&self.input) {
                 Some((cmd, _)) => Stroke::new(1.5, cmd.color()),
                 None if focused && crate::gravity::is(t) => Stroke::new(1.0, t.accent.gamma_multiply(0.7)),
+                // (Its caret says it has the keyboard.)
+                None if bench => Stroke::new(1.0, if focused { t.ink4 } else { t.line }),
                 None if focused => v.selection.stroke,
                 None if crate::gravity::is(t) => Stroke::new(1.0, t.line),
                 None => v.widgets.inactive.bg_stroke,
@@ -189,7 +196,11 @@ impl App {
                     .id_salt("composer-scroll")
                     .max_height(max_h - 2.0 - foot)
                     .auto_shrink([false, true])
+                    .stick_to_bottom(dictating)
                     .show(ui, |ui| {
+                        if dictating {
+                            return self.dictation_text(ui, t, margin, min_h - 2.0 - foot);
+                        }
                         crate::text_menu::add(
                             ui,
                             sending_edit(&mut self.input, id)
@@ -209,7 +220,11 @@ impl App {
             })
         });
         let rect = r.inner.response.rect;
-        let (right, top) = if bench { (rect.right() - 40.0, rect.bottom() - foot + 5.0) } else { (rect.right() - 6.0, rect.top() + 6.0) };
+        if dictating {
+            return (r.inner.inner, rect);
+        }
+        // (Left of its microphone and send.)
+        let (right, top) = if bench { (rect.right() - 70.0, rect.bottom() - foot + 5.0) } else { (rect.right() - 6.0, rect.top() + 6.0) };
         let drawn = plugins::composer_buttons(ui, self, id, right, top);
         if !bench && (drawn - buttons_w).abs() > 0.5 {
             ui.data_mut(|d| d.insert_temp(buttons_id, drawn));
@@ -337,8 +352,12 @@ impl App {
             match shown {
                 None => match app.new_kind() {
                     Some(kind) => {
+                        let tab = app.current_tab().map(str::to_string);
                         if let Err(why) = kind.start(app, text, images) {
                             app.hint = Some(why);
+                        } else if let (Some(tab), Screen::Chat(id)) = (tab, &app.screen) {
+                            let id = id.clone();
+                            app.fill_new_tab(&tab, &id);
                         }
                     }
                     None if app.new_cloud => app.start_cloud(text, images, ctx),
@@ -814,9 +833,9 @@ fn pause_button(ui: &mut Ui, t: &Theme, paused: bool, spinning: bool, small: boo
 /// Greyed out while paused; red under the pointer (it kills things).
 fn ultrapause_button(ui: &mut Ui, t: &Theme, active: bool, small: bool) -> bool {
     let tip = if active {
-        "Ultrapause: kills running commands and tasks, discards the current reply, and pauses. Resume retries the reply."
+        "Stop: ends running commands and tasks, drops the reply being written, and pauses. Resume asks for it again."
     } else {
-        "Ultrapause unavailable while paused"
+        "Stopped or paused already"
     };
     let look = if active { Look::Danger } else { Look::Off };
     square_button_as(ui, t, small, look, tip, |p, r, color| paint_ultrapause(p, r.shrink(8.0), color))
