@@ -828,7 +828,7 @@ pub(crate) fn side_boxes(
     let boxes = if show_notes { 2.0 } else { 1.0 };
     let left = bottom - ui.min_rect().bottom() - boxes * (SIDE_HEAD + 8.0 + 16.0);
     let list_h = (left / (notes_open as u8 + tasks_open as u8).max(1) as f32).max(80.0);
-    // A local model has no notes (`tools::LOCAL_TOOLS`), and Windows disables NOTE.
+    // A local model has no notes (`tools::LOCAL_TOOLS`), and the lean toolset has no NOTE.
     if show_notes {
         notes_box(ui, t, w, info, list_h);
     }

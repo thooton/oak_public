@@ -2945,7 +2945,7 @@ pub struct Settings {
     pub mix_model: String,
     pub mix_effort: String,
     pub mix_max_help: u32,
-    /// The Windows look this file has been moved to (`Settings::take_look`):
+    /// The Workbench look this file has been moved to (`Settings::take_look`):
     /// 0 from before there was one.
     pub look: u32,
     /// The conversations pinned in Home's six slots.
@@ -3102,16 +3102,16 @@ pub fn load_settings() -> Settings {
     s
 }
 
-/// The wallpaper the Windows look starts with, when the folder has it.
+/// The wallpaper the Workbench look starts with, when the folder has it.
 const LOOK_WALLPAPER: &str = "sunset-lake-2.webp";
 
 impl Settings {
-    /// Windows: moves a file from before the Workbench look to it, once: from
+    /// Moves a file from before the Workbench look to it, once: from
     /// Oak's own theme and font (another theme or font picked stays), with
     /// its wallpaper when that file is in the wallpapers folder. Picking
     /// Oak Classic in Settings afterwards sticks.
     fn take_look(&mut self) {
-        if !cfg!(windows) || self.look > 0 {
+        if self.look > 0 {
             return;
         }
         self.look = 1;

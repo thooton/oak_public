@@ -149,7 +149,6 @@ pub(crate) fn available_kits(agent: bool, policy: &Policy) -> Vec<&'static str> 
 
 /// The kits: what each is, as LOAD's description says (BROWSER's and
 /// WINDOW's from their protocol files).
-#[cfg(windows)]
 const KITS: &[(&str, &str)] = &[
     ("WEB", "search the web (pages and images), fetch readable web pages, and screenshot URLs"),
     ("TIME", "anything by the clock: remind yourself later, wait until a command succeeds or its output changes without spending turns on it, and run things for the user at set times, here or in new conversations"),
@@ -161,9 +160,6 @@ const KITS: &[(&str, &str)] = &[
     ("WINDOW", ""),
     ("SWARM", "coordinating a swarm of agents on a shared board"),
 ];
-
-#[cfg(not(windows))]
-const KITS: &[(&str, &str)] = &[("AGENT", "subagents (only when the user asks for them)"), ("ADVISOR", "a persistent second-opinion agent (only when the user asks for Advisor)"), ("BROWSER", ""), ("WINDOW", ""), ("MONITOR", "watching a command's or task's output: each new line, or each matching a filter, comes to you as a notification as it appears, with no waiting or polling"), ("SWARM", "coordinating a swarm of agents on a shared board (only once the user starts one with /swarm)")];
 
 /// Oak's kits that are protocols as well.
 const NATIVE: [&str; 2] = ["BROWSER", "WINDOW"];
@@ -215,6 +211,9 @@ fn load_tool(kits: &[&str], servers: &[(String, String)]) -> Value {
         if d.is_empty() {
             if LEAN && k == "BROWSER" {
                 "BROWSER: Oak's browser (a real Chromium you can open and drive)".to_string()
+            } else if k == "WINDOW" && !cfg!(windows) {
+                // (Instructions only: there is no hidden desktop here.)
+                "WINDOW: how to try GUI apps on a virtual display (Xvfb), off the user's screen".to_string()
             } else {
                 format!("{k}: {}", crate::mcp::native_description(k))
             }
@@ -333,7 +332,7 @@ fn families(tools: Vec<Value>, agent: bool) -> Vec<Value> {
 /// What BROWSER is, before its actions.
 const FAST_INTRO: &str = "Oak's browser: a real Chromium, which exists from action=open to action=close. The user sees it as a preview beside the transcript and can expand it to use it at the same time. You drive its active tab with action=act: a plan in a short command language, run line by line (or `;`-separated) while you write it. Coordinates are viewport CSS pixels, as in its screenshots. Only use it when the user explicitly asks you to use the browser tool.";
 
-/// What BROWSER is on Windows (without the user-permission gate).
+/// What BROWSER is in the lean toolset (without the user-permission gate).
 const FAST_INTRO_LEAN: &str = "Oak's browser: a real Chromium, which exists from action=open to action=close. The user sees it as a preview beside the transcript and can expand it to use it at the same time. You drive its active tab with action=act: a plan in a short command language, run line by line (or `;`-separated) while you write it. Coordinates are viewport CSS pixels, as in its screenshots.";
 
 /// BROWSER act: the command language and how to plan in it.

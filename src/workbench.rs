@@ -1,4 +1,4 @@
-//! The Workbench look (`ID`, shown as "Oak"): Oak on Windows, laid out as
+//! The Workbench look (`ID`, shown as "Oak"): Oak laid out as
 //! Pi Roam is, in its greys, with a green accent. Like Antigravity
 //! (`gravity.rs`) it changes shapes and layout as well as colors:
 //!
@@ -13,8 +13,7 @@
 //! - steps that are over are one closed line, up to what the model says
 //!   next (`transcript::steps_end`).
 //!
-//! It is offered on Windows only, where it is the default
-//! (`store::Settings::take_look`); Oak Classic is the look Oak had.
+//! It is the default (`store::Settings::take_look`); Oak Classic is the look Oak had.
 
 use super::*;
 use crate::theme::hex;

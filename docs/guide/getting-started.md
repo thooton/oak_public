@@ -7,7 +7,7 @@ Oak is a coding agent app for Windows and Linux. One Rust executable opens a win
 - **Windows:** Windows 10 or 11 with Git for Windows. Oak's commands run in Git Bash.
 - **Linux:** a desktop with X11 or Wayland. Oak's commands run in `bash`.
 - **To build from source:** a recent stable Rust toolchain (edition 2024). Full build details are in [development/build-and-test.md](../development/build-and-test.md).
-- **Optional for the agent's tools:** Chrome, Chromium, Brave or Edge for `FETCH` `render`, `SCREENSHOT` and the `BROWSER` kit; `curl` on the `PATH` for image search without a key; on Linux, `Xvfb`, `xdotool` and ImageMagick for off-screen GUI testing.
+- **Optional for the agent's tools:** Chrome, Chromium, Brave or Edge for `FETCH` `render`, `SCREENSHOT` and the `BROWSER` kit; `curl` on the `PATH` for image search without a key; on Linux, `Xvfb`, `xdotool` and ImageMagick for off-screen GUI testing, `parec`, `pw-record` or `arecord` for dictation, and `pactl` or `wpctl` for the volume.
 
 Oak keeps settings, conversations and accounts in a local data folder: `%APPDATA%\oak` on Windows, `~/.config/oak` (or `$XDG_CONFIG_HOME/oak`) on Linux, or the folder named by `OAK_DIR`. See [data-and-privacy.md](data-and-privacy.md) for what it stores. Only one Oak window runs per data folder: starting Oak again raises the running window instead.
 
@@ -29,13 +29,13 @@ With Rust installed, run `cargo run --release` from the repository. Build requir
 
 ## First start
 
-Oak opens to Home: a wallpaper with the Settings gear and the menu button in its bottom right corner. To start a new conversation, click the `+` tab at the end of the tab strip, press Ctrl+T, or use the **New conversation** button of the Antigravity theme. The **New conversation** screen opens with the message box at the bottom. In the [Windows look](interface.md#the-windows-look) each `+` opens a New tab of its own, with the message box in the middle and the choices below around it.
+Oak opens to Home: a wallpaper with the Settings gear and the menu button in its bottom right corner. To start a new conversation, click the `+` tab at the end of the tab strip, press Ctrl+T, or use the **New conversation** button of the Antigravity theme. The **New conversation** screen opens with the message box at the bottom. In the [Oak look](interface.md#the-oak-look) each `+` opens a New tab of its own, with the message box in the middle and the choices below around it.
 
 ### Where it runs
 
 The first choice on the New screen picks the kind of conversation:
 
-- **Local folder** (**Agent** in the Windows look): runs on this machine in the folder you choose. This is the standard coding-agent conversation. In the Windows look it can also have **No folder**: it then works in one Oak makes for it, under `work/` in the data folder, which goes with the conversation if nothing was left in it.
+- **Local folder** (**Agent** in the Oak look): runs on this machine in the folder you choose. This is the standard coding-agent conversation. In the Oak look it can also have **No folder**: it then works in one Oak makes for it, under `work/` in the data folder, which goes with the conversation if nothing was left in it.
 - **Chat**: web search and fetch only; no access to files, commands or the browser. A chat has no folder, no goal and no system prompt role.
 - **Super agent**: runs subagents in a folder on this machine. Give it a name and a folder; it coordinates subagents to get a larger task done. See [agent-and-tools.md](agent-and-tools.md).
 - **Code Mode**: experimental; the model works in a folder by running JavaScript in a persistent Node.js REPL, with Oak's tools as functions. When Node.js is missing the choice is shown greyed out, and its hover text says that Node.js 18 or later is needed.
@@ -48,7 +48,7 @@ A plugin can add its own choice to this row.
 
 For a **Local folder** or **Code Mode** conversation, the screen shows these fields:
 
-- **Folder**: type the working folder or use **Choose…**. The folder must exist (only the Windows look starts without one). `~` expands to your home folder.
+- **Folder**: type the working folder or use **Choose…**. The folder must exist (only the Oak look starts without one). `~` expands to your home folder.
 - **Provider**: the providers that have models available, each with its logo. A chat hides providers that cannot serve a chat, and Code Mode hides providers it cannot use.
 - **Model**: the chosen provider's models. Some entries carry a note on hover, such as a limited-time offer or a plan restriction. If models fail to load, **Retry** appears.
 - **Effort**: the effort levels the model supports. A model without levels says **Not supported by this model**.

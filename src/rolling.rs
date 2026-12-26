@@ -1008,7 +1008,7 @@ FORMAT:
 ## Key Details
 - Paths, settings and decisions that must not be forgotten";
 
-/// Strengthened compaction rules for Windows (`tools::LEAN`), where there is no
+/// Strengthened compaction rules (`tools::LEAN`), where there is no
 /// NOTE tool and the summary carries all durable session state across cuts.
 const LEAN_RULES: &str = "\
 RULES:

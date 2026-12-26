@@ -1,10 +1,9 @@
 //! The default microphone, on a thread of its own (its stream can't leave
 //! the thread it was opened on), heard at 16 kHz in one channel.
 
-use super::{Heard, RATE};
+use super::{Heard, RATE, note_level};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -69,14 +68,6 @@ impl Mic {
             drop(end);
             let _ = thread.join();
         }
-    }
-}
-
-/// How loud speech is, 0 to 1: -48 to -12 dB.
-fn note_level(h: &Heard, sum: f32, n: usize) {
-    if n > 0 {
-        let db = 20.0 * ((sum / n as f32).sqrt() + 1e-6).log10();
-        h.level.store(((db + 48.0) / 36.0).clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 }
 

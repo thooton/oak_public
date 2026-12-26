@@ -36,14 +36,41 @@ pub(crate) struct Model {
 static SERVICE: Mutex<Option<(Child, Endpoint)>> = Mutex::new(None);
 
 fn folder() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("hex"))
+    dirs::data_dir().map(|d| d.join("hex"))
 }
 
 /// Hex's program, if it is installed.
+#[cfg(windows)]
 pub(crate) fn exe() -> Option<PathBuf> {
     let dir = folder()?;
     let version = std::fs::read_to_string(dir.join("current-version")).ok()?;
     Some(dir.join("versions").join(version.trim()).join("hex.exe")).filter(|p| p.is_file())
+}
+
+/// Hex's program, if it is installed: by its own installer, else by a
+/// package, on the PATH (where another program can have that name).
+#[cfg(not(windows))]
+pub(crate) fn exe() -> Option<PathBuf> {
+    if let Some(p) = folder().map(|d| d.join("current/hex")).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    static PACKAGED: Mutex<Option<PathBuf>> = Mutex::new(None);
+    let mut packaged = PACKAGED.lock().unwrap();
+    if packaged.as_ref().is_none_or(|p| !p.is_file()) {
+        let dirs = std::env::var_os("PATH")?;
+        *packaged = std::env::split_paths(&dirs).map(|d| d.join("hex")).filter(|p| p.is_file()).find(|p| {
+            let said = Command::new(p).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output();
+            said.is_ok_and(|o| o.status.success() && is_hex(&String::from_utf8_lossy(&o.stdout)))
+        });
+    }
+    packaged.clone()
+}
+
+/// What `hex --version` says is Hex's: its name and a version.
+#[cfg(not(windows))]
+fn is_hex(said: &str) -> bool {
+    let mut words = said.split_whitespace();
+    words.next().is_some_and(|w| w.eq_ignore_ascii_case("hex")) && words.next().is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()) && v.contains('.')) && words.next().is_none()
 }
 
 fn client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
@@ -197,11 +224,28 @@ pub(super) fn transcribe(at: &Endpoint, model: &str, language: &str, wav: Vec<u8
     Ok(v["transcript"].as_str().unwrap_or_default().trim().to_string())
 }
 
-/// Installs Hex for this user with its own installer, waiting for it.
-pub(crate) fn install() -> Result<(), String> {
+/// Hex's own installer, for this user.
+#[cfg(windows)]
+fn installer() -> Command {
     let script = "$ErrorActionPreference='Stop'; $f=Join-Path $env:TEMP 'oak-hex-install.ps1'; Invoke-WebRequest https://anoma.ly/hex/files/install-windows.ps1 -UseBasicParsing -OutFile $f; & $f; Remove-Item $f -ErrorAction SilentlyContinue";
     let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]).stdin(Stdio::null());
+    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]);
+    cmd
+}
+
+/// Hex's own installer, for this user (downloaded whole before it runs).
+#[cfg(not(windows))]
+fn installer() -> Command {
+    let script = "set -e; f=$(mktemp); trap 'rm -f \"$f\"' EXIT; curl -fsSL https://anoma.ly/hex/files/install-linux.sh -o \"$f\"; sh \"$f\"";
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", script]);
+    cmd
+}
+
+/// Installs Hex for this user with its own installer, waiting for it.
+pub(crate) fn install() -> Result<(), String> {
+    let mut cmd = installer();
+    cmd.stdin(Stdio::null());
     quiet(&mut cmd);
     let out = cmd.output().map_err(|e| format!("Hex's installer didn't start: {e}"))?;
     if out.status.success() && exe().is_some() {
@@ -209,4 +253,13 @@ pub(crate) fn install() -> Result<(), String> {
     }
     let why = String::from_utf8_lossy(&out.stderr).lines().find(|l| !l.trim().is_empty()).unwrap_or("its installer failed").to_string();
     Err(format!("Hex wasn't installed: {why}"))
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    #[test]
+    fn another_program_named_hex_is_not_hex() {
+        assert!(super::is_hex("hex 3.9.1\n"));
+        assert!(!super::is_hex("hex from basez 1.6.2") && !super::is_hex("usage: hex file") && !super::is_hex(""));
+    }
 }

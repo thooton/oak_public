@@ -47,19 +47,19 @@ A plugin tab has a maximize button at the right end of the tabs' row when the ro
 
 ## Themes, fonts and zoom
 
-Settings → Theme offers the built-in and plugin themes; a click applies and saves one. Switching themes leaves tabs, conversations and the wallpaper alone. On Windows **Oak** is the look described under [The Windows look](#the-windows-look) and the first theme below is called **Oak Classic**; elsewhere the first theme below is **Oak**.
+Settings → Theme offers the built-in and plugin themes; a click applies and saves one. Switching themes leaves tabs, conversations and the wallpaper alone. **Oak** is the look described under [The Oak look](#the-oak-look), and the first theme below is called **Oak Classic**.
 
-- **Oak**: jet black, white and oak green, square corners.
+- **Oak Classic**: jet black, white and oak green, square corners.
 - **Liquid Glass** (`src/glass.rs`): Antigravity's Hub dark Onyx colors with the iOS 27 dark Liquid Glass material. Glass covers what floats: the session box and chat corner boxes, menus, popups, tooltips, dialogs, toasts, the message box row and areas over Home's wallpaper; page cards stay flat Onyx. A selected item is the clear indicator lens, and a held switch lifts a lens over its knob. It casts no shadows, changes no layout or shapes, keeps square corners square, and shows what was painted under the glass.
 - **Antigravity** (`src/gravity.rs`): the Google Antigravity desktop Hub's dark Onyx palette moved toward blue, with the logo's gradient colors as accents. Corners are rounded on controls, menus, dialogs and Oak's boxes. The page sits in an inset rounded pane inside a shell, and a left sidebar replaces the tab strip. Boxes get a crisp one-pixel white hairline and a faint shadow instead of their stroke; the body stays flat and focus rings are unchanged. Home becomes a desktop (`src/gravity_home.rs`) over the dimmed wallpaper: a clock (its ring shows seconds), a calendar marking days of conversation activity, an overview of counts, recent conversations, running and paused work, and usage, with a dock at the bottom instead of the corner buttons.
 
-Oak uses IBM Plex Sans, and the Windows look Niphra Sans. Settings → Font appears on Windows, or when a plugin adds a font choice; a plugin font downloads if absent, showing **downloading the font…** and any error.
+Oak uses IBM Plex Sans, and the Oak look Niphra Sans. Settings → Font picks either or a plugin's font; a plugin font downloads if absent, showing **downloading the font…** and any error.
 
 Ctrl+Plus (or Ctrl+=), Ctrl+Minus and Ctrl+0 zoom the whole window; Settings → Zoom has `−`, the percentage, `+` and **Reset** with the shortcuts on hover. The range is 20% to 500%, saved in `settings.json` across launches. On Linux, Settings → Touchpad scroll sets touchpad sensitivity from 1× to 8× (default 3×); the wheel is unchanged.
 
-## The Windows look
+## The Oak look
 
-On Windows the **Oak** theme has its own layout. A settings file from an earlier Oak on its own theme moves to it once, with the `sunset-lake-2.webp` wallpaper when that file is in the wallpapers folder. **Oak Classic** in Settings → Theme goes back.
+The **Oak** theme, the default, has its own layout. A settings file from an earlier Oak on its own theme moves to it once, with the `sunset-lake-2.webp` wallpaper when that file is in the wallpapers folder. **Oak Classic** in Settings → Theme goes back.
 
 - **Sidebar**: **Home**, **Conversations** and **Plugins**, then the conversations as **Recent** (the folder under each title) or in **Folders** you make: **New folder** adds one, **Add to folder** in a conversation's right-click menu puts it there (a conversation is in one folder at most), or drag it onto the folder, and a folder's own menu renames or deletes it. Folders only list conversations; deleting one keeps them. The field over the list searches it. Below are plugin rows such as the song playing, an update when there is one, and the **Settings** row. A plugin can put an inbox button beside the temporary-chat button there. Drag its edge to resize it; the button in the title bar hides it.
 - **Tabs** are for conversations, New tabs and plugin tabs. On Home, Conversations, Plugins and Settings no tab is lit; the sidebar shows where you are. At the strip's right end are the side chat and session info.
@@ -83,16 +83,16 @@ On Windows the **Oak** theme has its own layout. A settings file from an earlier
 
 ## Settings
 
-Settings opens from the gear in a conversation's bottom left corner or in Home's bottom right corner: one box in the conversation's colors under a **Settings** heading. X or Esc returns to the page it was opened from. In the Windows look it is a page of its own, opened from the foot of the sidebar, with its rows under **Look**, **Conversations**, **Models** and **Prompt cache**. Each control saves its change to `settings.json` as it is made.
+Settings opens from the gear in a conversation's bottom left corner or in Home's bottom right corner: one box in the conversation's colors under a **Settings** heading. X or Esc returns to the page it was opened from. In the Oak look it is a page of its own, opened from the foot of the sidebar, with its rows under **Look**, **Conversations**, **Models** and **Prompt cache**. Each control saves its change to `settings.json` as it is made.
 
 | Row | What it does |
 | --- | --- |
-| **Theme** | Oak, Oak Classic (Windows), Liquid Glass, Antigravity and plugin themes. |
-| **Font** | Niphra Sans or IBM Plex Sans on Windows, and plugin fonts. Elsewhere shown only when a plugin adds a font choice. |
+| **Theme** | Oak, Oak Classic, Liquid Glass, Antigravity and plugin themes. |
+| **Font** | Niphra Sans, IBM Plex Sans and plugin fonts. |
 | **Wallpaper** | Opens the wallpaper grid. |
 | **Zoom** | `−`, percentage, `+`, **Reset**. |
-| **While working** | (Windows look) **Normal** (default), **Pi** (Pi Roam's comet), **Oak through the seasons**, or **Oak's logo through the seasons**, a faster pixel logo with a continuous loop. |
-| **Snow** | (Windows look) Snow on New tabs. **On** (default) or **Off**. |
+| **While working** | (Oak look) **Normal** (default), **Pi** (Pi Roam's comet), **Oak through the seasons**, or **Oak's logo through the seasons**, a faster pixel logo with a continuous loop. |
+| **Snow** | (Oak look) Snow on New tabs. **On** (default) or **Off**. |
 | **Prompt cache** | **Auto** (default), **5 minutes** or **1 hour**; Auto uses conversation timing. |
 | **Server threads** | Off/On experimental server-side conversation threads (default off). |
 | **Keep cache warm** | On (default): Claude refreshes an idle conversation's cache for up to 30 minutes. |
@@ -105,8 +105,6 @@ Settings opens from the gear in a conversation's bottom left corner or in Home's
 | **Connections** | Provider status; manage connections on Home. |
 | **Model requests** | Linux only: **Default route** (default), **Outside Mullvad** or a network interface. See [Model requests and VPNs](providers-and-accounts.md#model-requests-and-vpns). |
 | **Account rotation** | On (default): use the account with the most remaining usage at a limit; off: wait for a reset. |
-| **Notes limit** | (Linux only) **1,000**, **2,000** (default), **4,000**, **8,000** or **16,000** tokens; NOTE must shorten notes before growing past it. |
-| **Notes reminder** | (Linux only) On (default): remind the model to prune notes past 85% of the limit. |
 | **Scratchpads** | Total scratchpad size, clearing progress (percentage, bytes and files, current pad) while idle pads are being cleared, and **Clear when idle for**: **Never** (default), **1 hour**, **12 hours**, **1 day**, **7 days** or **1 month**. |
 | **Image zoom** | **Scroll** (default) or **Click**. |
 | **Touchpad scroll** | Linux only: 1× to 8× slider, default 3×. |
@@ -131,7 +129,7 @@ The session box sits at the top left and is hidden when the window is too narrow
 - **Fallback**: `none` or the fallback names, opening the **Fallbacks** dialog: an ordered list with move up, down and remove, **Add…**, and **Done**; changes save as made.
 - Any goal, progress meters, subagents, heartbeats, parent or swarm rows that apply, and an **Advisor Nudges** switch once the Advisor kit is loaded. Subagent rows open the subagent; a coordinator's swarm row shows how many members work, and a member's row opens its coordinator; **Stop heartbeat** stops a heartbeat; the goal row opens the editor with **Clear** and **Endless**. Switching model asks **Switch to <name>?** with **Switch** and **Cancel**.
 
-Below the session box, **Notes** (Linux only) shows the note count, size and limit and lists the notes; **Tasks** shows the task count, running count and tasks, with a click showing a task's command and output. See [conversations.md](conversations.md) and [agent-and-tools.md](agent-and-tools.md).
+Below the session box, **Tasks** shows the task count, running count and tasks, with a click showing a task's command and output. See [conversations.md](conversations.md) and [agent-and-tools.md](agent-and-tools.md).
 
 ### Message box and composer row
 
@@ -171,7 +169,7 @@ The window redraws as replies stream, sessions change state, and tool rows and t
 
 ## Talking to Oak
 
-In the Windows look, click the Oak logo at the top left. A small board comes down on two chains with Clawd on the phone. Click the microphone in the lower right to talk ("turn the music down", "put the parser fix beside this one"). A pause sends it; Enter or another click on the microphone sends it sooner. You can also type and press Enter. He does it, says so, and the board goes up again. If he asks a question, the board stays down so you can click the microphone or type your answer. Click elsewhere on the board, press Esc or click the logo again to put it away. Work already sent goes on, and the board comes back with the result.
+In the Oak look, click the Oak logo at the top left. A small board comes down on two chains with Clawd on the phone. Click the microphone in the lower right to talk ("turn the music down", "put the parser fix beside this one"). A pause sends it; Enter or another click on the microphone sends it sooner. You can also type and press Enter. He does it, says so, and the board goes up again. If he asks a question, the board stays down so you can click the microphone or type your answer. Click elsewhere on the board, press Esc or click the logo again to put it away. Work already sent goes on, and the board comes back with the result.
 
 Dictation is the one set for message boxes. The agent is GPT-6.1 Terra, with medium effort by default, so it needs a Codex login, and it keeps its context small (smart context from 60K tokens).
 

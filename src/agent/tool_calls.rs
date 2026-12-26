@@ -1504,7 +1504,7 @@ impl Worker {
         (Ok(self.task_output(id, &p, &why, &after)), interrupted)
     }
 
-    /// TASK_CONTINUE (Windows / LEAN): resumes waiting on task `id` using its
+    /// TASK_CONTINUE (LEAN): resumes waiting on task `id` using its
     /// original inactivity timeout and 2x wall-clock check-in (cannot change
     /// timeout). Returns exit status + output when finished, or checks in
     /// again if it hits inactivity or the 2x wall-clock limit.
@@ -1828,7 +1828,7 @@ impl Worker {
     /// Waits for a command started for call `call_id` (its output shows
     /// under the call's row meanwhile, unless the id is empty) to exit:
     /// ultrapause kills it; an interrupt or timeout adopts it as a task
-    /// (`summary` says what it is). On Windows (`tools::LEAN`), `timeout` is
+    /// (`summary` says what it is). With `tools::LEAN`, `timeout` is
     /// the inactivity timeout with a hard wall-clock check-in at `2 * timeout`.
     pub(super) fn run_command(
         &self,
@@ -1930,7 +1930,7 @@ pub(super) enum MovedWhy {
     WallClock(Duration),
 }
 
-/// Compact Windows check-in prompt when a foreground EXECUTE or TASK continue
+/// Compact check-in prompt when a foreground EXECUTE or TASK continue
 /// hits its inactivity timeout or 2x wall-clock check-in.
 fn format_checkin(
     out: &str,
@@ -1987,7 +1987,7 @@ const EXECUTE_TICK: Duration = Duration::from_millis(30);
 const FIRST_READING: Duration = Duration::from_secs(15);
 
 /// EXECUTE's `timeout`, if it is in range (EXECUTE_TIMEOUT_MIN to _MAX).
-/// On Windows (`tools::LEAN`), `timeout` is optional and defaults to 240s.
+/// With `tools::LEAN`, `timeout` is optional and defaults to 240s.
 pub(crate) fn execute_timeout(input: &Value) -> Result<Duration, String> {
     if tools::LEAN && input.get("timeout").is_none_or(Value::is_null) {
         return Ok(Duration::from_secs(tools::EXECUTE_TIMEOUT_DEFAULT));

@@ -2000,60 +2000,6 @@ fn calls_start_while_the_reply_streams() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A task started and waited for in one reply: the wait starts once the
-/// task has, and without an ID means that task, never one from an earlier
-/// reply or the one before a TASK new that failed. (Windows starts its
-/// tasks with EXECUTE, and has no TASK wait.)
-#[cfg(not(windows))]
-#[test]
-fn a_task_started_and_waited_for_in_one_reply() {
-    let dir = crate::temp_dir().join(format!("oak-new-then-wait-{}", api::now_ms()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let (w, s) = idle_worker(
-        "new-then-wait",
-        Conversation {
-            folder: dir.clone(),
-            ..Default::default()
-        },
-    );
-    s.conv
-        .lock()
-        .unwrap()
-        .messages
-        .push(json!({"role": "user", "content": [oak::text("go")]}));
-    let turn = |inputs: &[Value]| -> Vec<String> {
-        let at = s.conv.lock().unwrap().messages.len();
-        let calls: Vec<Value> = inputs
-            .iter()
-            .enumerate()
-            .map(|(i, input)| json!({"type": "tool_call", "id": format!("m{at}-{i}"), "name": "TASK", "input": input}))
-            .collect();
-        w.push("assistant", calls.clone());
-        std::thread::scope(|scope| {
-            Batch::new(&w, scope).finish(&calls, oak::stop::TOOL_CALLS);
-        });
-        let c = s.conv.lock().unwrap();
-        c.messages[c.messages.len() - 1]["content"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["content"].as_str().unwrap().to_string())
-            .collect()
-    };
-    let new = |command: &str| json!({"action": "new", "command": command, "summary": "Run"});
-    let wait = json!({"action": "wait", "timeout": 20});
-    let r = turn(&[new("sleep 1; echo first"), wait.clone(), new("sleep 1; echo second"), wait.clone()]);
-    assert!(r[1].starts_with("Task 0 exited with code 0") && r[1].contains("first"), "{r:?}");
-    assert!(r[3].starts_with("Task 1 exited with code 0") && r[3].contains("second"), "{r:?}");
-    // The next reply started none.
-    let r = turn(&[wait.clone(), json!({"action": "output"})]);
-    assert!(r.iter().all(|r| r.starts_with("No task was started")), "{r:?}");
-    // One the command guard refuses starts nothing to wait for.
-    let r = turn(&[new("echo third"), new("rm -rf /"), wait]);
-    assert!(r[0].starts_with("Started task 2") && r[2].starts_with("No task was started"), "{r:?}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// A file the model read and then changed with a command (sed, a Python
 /// rewrite) isn't reported back to it as changed on disk; a change made
 /// outside Oak afterwards is.
@@ -3581,69 +3527,6 @@ fn notes_fill_up_to_their_limit() {
     crate::agent::memory::set_test_notes_limit(None);
 }
 
-/// The limit lowered under notes already taken: they are all kept, the
-/// model told; only shortening or deleting goes through until they are
-/// under it again.
-#[cfg(not(windows))]
-#[test]
-fn notes_over_a_lowered_limit_must_shrink_first() {
-    let tool = limited_notes(1_000);
-    let mut c = Conversation::default();
-    for _ in 0..3 {
-        tool(&mut c, "NOTE_NEW", json!({"text": "n".repeat(200)})).unwrap();
-    }
-    let tool = limited_notes(100);
-    assert_eq!(
-        (note_lens(&c), notes_tokens(&c.notes)),
-        (vec![200, 200, 200], 171)
-    );
-    assert!(render_memory(&c).contains("over their limit of 100"));
-    // No new note, however small; no update that makes a note longer.
-    let err = tool(&mut c, "NOTE_NEW", json!({"text": "x"})).unwrap_err();
-    assert!(
-        err.starts_with("Not saved: your notes take about 171 tokens, over their limit of 100."),
-        "{err}"
-    );
-    assert!(
-        tool(
-            &mut c,
-            "NOTE_UPDATE",
-            json!({"id": 1, "text": "n".repeat(201)})
-        )
-        .is_err()
-    );
-    assert_eq!((note_lens(&c), c.next_note_id), (vec![200, 200, 200], 3));
-    // Rewording at the same length, shrinking and deleting all go through,
-    // each saying what is left to do while still over.
-    let same = tool(
-        &mut c,
-        "NOTE_UPDATE",
-        json!({"id": 1, "text": "m".repeat(200)}),
-    )
-    .unwrap();
-    assert!(same.contains("over their limit of 100"), "{same}");
-    let shrunk = tool(
-        &mut c,
-        "NOTE_UPDATE",
-        json!({"id": 2, "text": "n".repeat(100)}),
-    )
-    .unwrap();
-    assert!(
-        shrunk.contains("about 142 tokens, over their limit"),
-        "{shrunk}"
-    );
-    let deleted = tool(&mut c, "NOTE_DELETE", json!({"id": 3})).unwrap();
-    assert_eq!(deleted, "Deleted note 3 (your notes take about 85 of 100 tokens in all).");
-    assert_eq!(
-        (note_lens(&c), notes_tokens(&c.notes)),
-        (vec![200, 100], 85)
-    );
-    // Under it: adding works again, up to the limit.
-    assert!(tool(&mut c, "NOTE_NEW", json!({"text": "x".repeat(54)})).is_err());
-    tool(&mut c, "NOTE_NEW", json!({"text": "x".repeat(53)})).unwrap();
-    crate::agent::memory::set_test_notes_limit(None);
-}
-
 /// With the Notes reminder off, notes over the limit still can't grow, but
 /// the model is never nagged to shrink them: not in NOTE results, not in
 /// the memory block.
@@ -3729,124 +3612,6 @@ fn the_notes_limit_setting_persists() {
     assert_eq!(crate::agent::memory::sane_notes_limit(5), 100);
     assert_eq!(crate::agent::memory::sane_notes_limit(4_000), 4_000);
     assert!(NOTES_LIMITS.iter().any(|&(n, _)| n == DEFAULT_NOTES_LIMIT));
-}
-
-/// The system prompt names the limit it was sent with. Changing the
-/// setting mid-session leaves it (and everything sent) as it was and adds
-/// a message, kept across a save and reload; a summary brings the system
-/// prompt up to date. NOTE goes by the limit now throughout.
-#[cfg(not(windows))]
-#[test]
-fn a_new_notes_limit_keeps_the_prefix() {
-    let limit = |n| crate::agent::memory::set_test_notes_limit(Some(n));
-    limit(2_000);
-    let conv = Conversation {
-        model: "claude-opus-5-5".into(),
-        messages: vec![json!({"role": "user", "content": [oak::text("start")]})].into(),
-        ..Default::default()
-    };
-    let (w, s) = idle_worker("notes-limit", conv);
-    let req = |w: &Worker| claude_sent(&w.request_body().0);
-    let flat = |x: &Sent| serde_json::to_string(&(&x.0, &x.2)).unwrap();
-    let mut prev = req(&w);
-    let system = serde_json::to_string(&prev.0).unwrap();
-    assert!(
-        system.contains("Your notes may take at most about 2,000 tokens in all"),
-        "{system}"
-    );
-    let reply = |text: &str| {
-        let mut c = s.conv.lock().unwrap();
-        c.messages
-            .push(json!({"role": "assistant", "content": [oak::text("ok")]}));
-        c.messages
-            .push(json!({"role": "user", "content": [oak::text(text)]}));
-    };
-    memory_tool(
-        &mut s.conv.lock().unwrap(),
-        "NOTE_NEW",
-        &json!({"text": "n".repeat(3_500)}),
-        0,
-    )
-    .unwrap();
-    reply("noted");
-    let next = req(&w);
-    assert_grows(&prev, &next, "a note");
-    prev = next;
-    // Lowered under the notes: a message, the prefix as it was.
-    limit(500);
-    reply("go on");
-    let next = req(&w);
-    assert_grows(&prev, &next, "a lower limit");
-    let told = "The limit on your notes is now about 500 tokens in all (it was 2,000). They take about 1000 now, over it";
-    assert!(flat(&next).contains(told), "{}", flat(&next));
-    assert!(
-        serde_json::to_string(&next.0)
-            .unwrap()
-            .contains("about 2,000 tokens in all")
-    );
-    prev = next;
-    assert!(
-        memory_tool(
-            &mut s.conv.lock().unwrap(),
-            "NOTE_NEW",
-            &json!({"text": "more"}),
-            0
-        )
-        .is_err()
-    );
-    memory_tool(
-        &mut s.conv.lock().unwrap(),
-        "NOTE_UPDATE",
-        &json!({"id": 1, "text": "n".repeat(1_000)}),
-        0,
-    )
-    .unwrap();
-    // Told once.
-    reply("and on");
-    let next = req(&w);
-    assert_grows(&prev, &next, "the same limit");
-    assert_eq!(
-        flat(&next)
-            .matches("The limit on your notes is now")
-            .count(),
-        1
-    );
-    prev = next;
-    // Saved and loaded: the same request.
-    let saved = serde_json::to_string(&*s.conv.lock().unwrap()).unwrap();
-    let (w2, _s2) = idle_worker(
-        "notes-limit-reloaded",
-        serde_json::from_str(&saved).unwrap(),
-    );
-    assert_eq!(req(&w2), prev, "reloaded");
-    // A summary: the system prompt names the limit now, and no message does.
-    {
-        let mut c = s.conv.lock().unwrap();
-        c.messages
-            .push(json!({"role": "assistant", "content": [oak::text("ok")]}));
-        c.messages
-            .push(json!({"role": "user", "content": [oak::text("more")]}));
-        let cut = c.messages.len() - 1;
-        install_summary(
-            &mut c,
-            crate::rolling::Summary {
-                cut,
-                text: "Noted things.".into(),
-                made_at: 1,
-                clear: cut,
-            },
-            0,
-            Default::default(),
-        );
-    }
-    let summarized = req(&w);
-    let system = serde_json::to_string(&summarized.0).unwrap();
-    assert!(
-        system.contains("Your notes may take at most about 500 tokens in all"),
-        "{system}"
-    );
-    assert!(!flat(&summarized).contains("The limit on your notes is now"));
-    crate::agent::memory::set_test_notes_limit(None);
 }
 
 /// AGENT_PAUSE and AGENT_RESUME by model pick the agents on it by id,
@@ -4554,11 +4319,10 @@ fn monitor_lines_come_as_notifications() {
     w.tool("TASK_DELETE", &json!({"id": 1})).0.unwrap();
 }
 
-/// Windows lean EXECUTE and TASK lifecycle: $SCRATCH env var, background start
+/// Lean EXECUTE and TASK lifecycle: $SCRATCH env var, background start
 /// logging to $SCRATCH/task-output/task<id>.output with inline exit output,
 /// inactivity check-in + EXECUTE action=continue (keeping original timeout),
 /// and 2x wall-clock check-in + EXECUTE action=stop.
-#[cfg(windows)]
 #[test]
 fn lean_execute_and_task_lifecycle() {
     let (w, _s) = idle_worker("lean-exec", Conversation::default());
@@ -4646,12 +4410,11 @@ fn lean_execute_and_task_lifecycle() {
     assert!(!listed.contains("noisy"), "{listed}");
 }
 
-/// On Windows, a custom prompt is sent verbatim with only its written variables
+/// A custom prompt is sent verbatim with only its written variables
 /// expanded: active goals, loaded kits and Allowed-tools notices are never
 /// silently appended unless their variables are present.
-#[cfg(windows)]
 #[test]
-fn windows_custom_prompt_is_verbatim_without_hidden_appends() {
+fn custom_prompt_is_verbatim_without_hidden_appends() {
     let mut policy = tools::Policy::default();
     policy.set("CD", false);
     let conv = |text: &str| {

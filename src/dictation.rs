@@ -8,7 +8,7 @@
 pub(crate) mod claude;
 pub(crate) mod hex;
 mod listen;
-#[cfg_attr(not(windows), path = "dictation/no_mic.rs")]
+#[cfg_attr(not(windows), path = "dictation/mic_command.rs")]
 mod mic;
 pub(crate) mod scope;
 
@@ -74,6 +74,14 @@ impl Heard {
     fn change(&self, ctx: &eframe::egui::Context, f: impl FnOnce(&mut Live)) {
         f(&mut self.live.lock().unwrap());
         ctx.request_repaint();
+    }
+}
+
+/// How loud speech is, 0 to 1: -48 to -12 dB.
+fn note_level(h: &Heard, sum: f32, n: usize) {
+    if n > 0 {
+        let db = 20.0 * ((sum / n as f32).sqrt() + 1e-6).log10();
+        h.level.store(((db + 48.0) / 36.0).clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -213,4 +221,32 @@ fn wav(samples: &[f32]) -> Vec<u8> {
     w.extend(bytes.to_le_bytes());
     w.extend(samples.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
     w
+}
+
+/// `OAK_HEAR=word cargo test dictates_live -- --ignored`: installs Hex if it
+/// isn't there, writes down what the default microphone hears until it has
+/// heard the word.
+#[cfg(test)]
+#[test]
+#[ignore = "needs a microphone, and downloads Hex's model"]
+fn dictates_live() {
+    let word = std::env::var("OAK_HEAR").expect("OAK_HEAR: a word that will be said").to_lowercase();
+    if hex::exe().is_none() {
+        hex::install().unwrap();
+    }
+    let heard = start(How::default(), &eframe::egui::Context::default());
+    let since = std::time::Instant::now();
+    let said = loop {
+        let l = heard.live();
+        let said = format!("{} {}", l.said.join(" "), l.saying);
+        assert!(l.end.is_none(), "it ended: {:?}, having heard {said:?}", l.end);
+        if said.to_lowercase().contains(&word) {
+            break said;
+        }
+        assert!(since.elapsed() < Duration::from_secs(900), "not heard: {said:?} ({})", l.note);
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    heard.stop.store(true, Ordering::Release);
+    println!("heard: {said}");
+    hex::rest();
 }

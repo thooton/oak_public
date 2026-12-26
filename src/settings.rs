@@ -356,7 +356,7 @@ impl App {
         self.on_off_row(ui, t, "Account rotation", |s| &mut s.rotation, api::set_rotation, "Switches to the account with the most remaining usage at a limit. Off: waits for the selected account to reset.");
     }
 
-    /// Notes (Linux only) and the scratchpads.
+    /// Notes (the classic toolset only) and the scratchpads.
     fn memory_rows(&mut self, ui: &mut Ui, t: &Theme) {
         if !crate::tools::LEAN {
             let tip = "Hard limit on a session's notes, all together. At it, the model must shorten or delete notes before adding or lengthening one; \

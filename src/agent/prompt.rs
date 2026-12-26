@@ -35,7 +35,6 @@ pub struct CustomPrompt {
 
 /// The placeholders (`{{name}}`) a prompt can use, with what Oak fills in,
 /// listed in the custom prompt editor.
-#[cfg(windows)]
 pub(crate) const VARIABLES: &[(&str, &str)] = &[
     ("folder", "The conversation's working folder"),
     ("scratch", "The session's scratchpad folder"),
@@ -51,23 +50,8 @@ pub(crate) const VARIABLES: &[(&str, &str)] = &[
     ("memory", "Session memory (active goal, heartbeats, progress meters)"),
 ];
 
-/// The placeholders (`{{name}}`) a prompt can use, with what Oak fills in,
-/// listed in the custom prompt editor.
-#[cfg(not(windows))]
-pub(crate) const VARIABLES: &[(&str, &str)] = &[
-    ("folder", "The conversation's working folder"),
-    ("scratch", "The session's scratchpad folder"),
-    ("date", "Today's date (UTC)"),
-    ("model", "The model's name"),
-    ("os", "The operating system: Windows, Linux, ..."),
-    ("agent", "The subagent's name (empty in the main session)"),
-    ("notes_limit", "The notes' limit, in tokens"),
-    ("tools", "Insert Oak's shared tool instructions (optional)"),
-];
-
 /// The conditional blocks (`{{#name}}...{{/name}}`) a prompt can use, with
 /// when Oak keeps them.
-#[cfg(windows)]
 pub(crate) const BLOCKS: &[(&str, &str)] = &[
     ("windows", "Kept on Windows"),
     ("unix", "Kept on Linux and other Unixes"),
@@ -77,25 +61,6 @@ pub(crate) const BLOCKS: &[(&str, &str)] = &[
     ("local", "Kept for a model on the user's own server"),
     ("goal", "Kept while the conversation has a goal"),
     ("window", "Kept once the WINDOW kit is loaded"),
-    ("agents", "Kept once the AGENT kit is loaded"),
-    ("swarm", "Kept in swarms"),
-    ("member", "Kept for swarm members"),
-    ("solo", "Kept outside a swarm"),
-];
-
-/// The conditional blocks (`{{#name}}...{{/name}}`) a prompt can use, with
-/// when Oak keeps them.
-#[cfg(not(windows))]
-pub(crate) const BLOCKS: &[(&str, &str)] = &[
-    ("windows", "Kept on Windows"),
-    ("unix", "Kept on Linux and other Unixes"),
-    ("main", "Kept in conversations the user started"),
-    ("agent", "Kept in subagents"),
-    ("full", "Kept for every model but one on the user's own server"),
-    ("local", "Kept for a model on the user's own server"),
-    ("goal", "Kept while the conversation has a goal"),
-    ("window", "Kept once the WINDOW kit is loaded"),
-    ("monitor", "Kept once the MONITOR kit is loaded"),
     ("agents", "Kept once the AGENT kit is loaded"),
     ("swarm", "Kept in swarms"),
     ("member", "Kept for swarm members"),
@@ -187,7 +152,7 @@ fn with_notes_limit(text: String, notes_limit: u64) -> String {
 }
 
 /// Dynamic mode and session memory sections interpolated at `{{mode}}` and
-/// `{{memory}}` on Windows (`tools::LEAN`).
+/// `{{memory}}` (`tools::LEAN`).
 #[derive(Default)]
 pub(crate) struct Extras<'a> {
     pub(crate) mode: &'a str,
@@ -213,7 +178,7 @@ pub(crate) fn system_prompt(folder: &Path, scratch: &Path, model: &str, agent: O
 /// `{{#goal}}`) only once it is. A conversation keeps the date and kits its
 /// cache was written with (`prefix::Pin`), and the notes' limit it names.
 ///
-/// On Windows (`tools::LEAN`), prompts are rendered verbatim: only the
+/// With `tools::LEAN`, prompts are rendered verbatim: only the
 /// `{{variables}}` and `{{#blocks}}` written in the prompt are expanded, and
 /// nothing is appended behind the user's back.
 #[allow(clippy::too_many_arguments)]
@@ -233,7 +198,7 @@ pub(crate) fn system_prompt_on(
     let local = crate::local::basic(model);
     let swarm = has("SWARM");
     if crate::tools::LEAN {
-        // Built-in Windows roles already include harness instructions verbatim;
+        // Built-in roles already include harness instructions verbatim;
         // expand {{tools}} only for non-custom plugin roles that still use it.
         let text = if !custom && strip_comments(role_text).contains("{{tools}}") {
             with_tools(role_text, TOOLS, false).unwrap()
@@ -536,11 +501,11 @@ mod tests {
         let own = "<!-- comment -->\nWorking folder: {{folder}}\n{{#main}}My instructions.{{/main}}";
         assert_eq!(render(own, &[], Extras::default()), "Working folder: F\nMy instructions.");
         if crate::tools::LEAN {
-            // Verbatim on Windows: nothing is appended unless its variable is written.
+            // Verbatim: nothing is appended unless its variable is written.
             let kits = vec!["AGENT".into(), "WINDOW".into(), "SWARM".into()];
             let extras = Extras { mode: "MODE_INFO", memory: "# Session memory\nGoal: ship" };
             assert_eq!(render(own, &kits, extras), "Working folder: F\nMy instructions.");
-            // {{tools}} is not a variable on Windows.
+            // {{tools}} is not a variable.
             assert_eq!(render("Before {{tools}} After", &[], Extras::default()), "Before {{tools}} After");
             // Explicit kit, mode and memory variables expand where written.
             let full = render(

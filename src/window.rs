@@ -46,7 +46,7 @@ pub(crate) fn install_desktop_entry() {
         let _ = std::process::Command::new("kbuildsycoca6").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
     }
 }
-/// Zed's title bar on Windows: 32 points tall, 36-point caption buttons.
+/// Zed's title bar: 32 points tall, 36-point caption buttons.
 pub(crate) const TITLE_H: f32 = 32.0;
 const CAPTION_W: f32 = 36.0;
 

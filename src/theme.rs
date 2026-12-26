@@ -16,20 +16,18 @@ pub(crate) const GLASS: &str = crate::glass::ID;
 /// layout too).
 pub(crate) const GRAVITY: &str = crate::gravity::ID;
 
-/// The id of the Workbench look (`workbench`: Windows only, its default).
+/// The id of the Workbench look (`workbench`: the default).
 pub(crate) const WORKBENCH: &str = crate::workbench::ID;
 
-/// The themes Settings offers: Oak's own, Liquid Glass, Antigravity, then
+/// The themes Settings offers: the Workbench look, Oak's own, Liquid Glass, Antigravity, then
 /// the plugins', as (id, name).
 pub(crate) fn themes() -> Vec<(String, String)> {
     let mut list = vec![
-        (OAK.to_string(), if cfg!(windows) { "Oak Classic" } else { "Oak" }.to_string()),
+        (WORKBENCH.to_string(), crate::workbench::NAME.to_string()),
+        (OAK.to_string(), "Oak Classic".to_string()),
         (GLASS.to_string(), crate::glass::NAME.to_string()),
         (GRAVITY.to_string(), crate::gravity::NAME.to_string()),
     ];
-    if cfg!(windows) {
-        list.insert(0, (WORKBENCH.to_string(), crate::workbench::NAME.to_string()));
-    }
     list.extend(crate::plugins::parts().themes.iter().map(|d| (d.id(), d.name())).filter(|(id, _)| id != OAK && id != GLASS && id != GRAVITY && id != WORKBENCH));
     list
 }
@@ -44,7 +42,7 @@ pub(crate) fn theme(id: &str) -> Theme {
     if id == GRAVITY {
         return crate::gravity::theme();
     }
-    if cfg!(windows) && id == WORKBENCH {
+    if id == WORKBENCH {
         return crate::workbench::theme();
     }
     crate::plugins::parts().themes.iter().find(|d| id != OAK && d.id() == id).map_or_else(Theme::oak, |d| d.theme())

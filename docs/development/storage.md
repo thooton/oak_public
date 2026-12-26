@@ -38,8 +38,8 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `images/` | Content-addressed image blobs, named `<sha256>.<ext>` with `png`, `jpg`, `gif` or `webp`. |
 | `image-temp/` | Temporary copies of images the user sends in a message; deleted after one minute. |
 | `settings.json` | Application settings (`store::Settings`). An unreadable file is renamed `settings.json.unreadable`. |
-| `schedule.json` | The schedule (`schedule::Book`): `next_id`, `tasks` and the last 40 `runs`. Windows look only. |
-| `work/` | A folder for each conversation started without one in the Windows look (`workbench_new::work_folder`); removed with the conversation when empty. |
+| `schedule.json` | The schedule (`schedule::Book`): `next_id`, `tasks` and the last 40 `runs`. Oak look only. |
+| `work/` | A folder for each conversation started without one in the Oak look (`workbench_new::work_folder`); removed with the conversation when empty. |
 | `plugins.json` | Plugins switched off: `{"disabled": ["id", ...]}`. |
 | `plugin-prefs.json` | Plugin preferences from `prefs_set`: an object keyed by plugin id, then key, with JSON values. |
 | `plugins/` | Plugin libraries to load. `OAK_PLUGINS` adds folders, and the folder beside the executable is also searched. |
@@ -85,17 +85,17 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | --- | --- | --- |
 | `theme` | `"oak"` | Theme id (`"oak"`, `"workbench"`, `"antigravity"`, `"glass"` or a plugin's). |
 | `font` | `"plex"` | Interface font id (`"plex"`, `"niphra"` or a plugin's). |
-| `look` | `0` | The Windows look the file was moved to (`Settings::take_look`); `1` once moved, so picking Oak Classic later sticks. |
+| `look` | `0` | The version of the Oak look the file was moved to (`Settings::take_look`); `1` once moved, so picking Oak Classic later sticks. |
 | `pins` | `[]` | Conversation ids by slot on Home. An empty string leaves that slot open; trailing empty slots are omitted. An older dense list fills the first slots in its original order. |
 | `chat_icons` | `{}` | Pixel icons picked for conversations, by id. |
-| `split_views` | `[]` | The split views (Windows look): columns, each with its share of the width and its panes (a conversation and its share of the height). |
-| `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Windows look's sidebar: width, hidden, showing the user's folders. |
+| `split_views` | `[]` | The split views (Oak look): columns, each with its share of the width and its panes (a conversation and its share of the height). |
+| `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Oak look's sidebar: width, hidden, showing the user's folders. |
 | `chat_folders` | `[]` | Those folders (`ChatFolder`): `name`, `chats` (conversation ids) and `shut`. |
 | `temporary` | `[]` | Conversations that are deleted when their tab closes. |
 | `spinner` | `""` | What turns while a conversation works: `""`, `"pi"`, `"oak"` or `"logo"`. |
-| `snow` | `true` | Snow on the Windows look's New tabs. |
-| `dictation_model`, `dictation_language`, `dictation_no_fillers` | `""`, `""`, `false` | Dictation in the Windows look: Hex's model (or `"claude"`: Anthropic) and language, and leaving out "um". |
-| `session_info`, `info_width` | `false`, `340` | Session info is open beside conversations (Windows look), and its width. |
+| `snow` | `true` | Snow on the Oak look's New tabs. |
+| `dictation_model`, `dictation_language`, `dictation_no_fillers` | `""`, `""`, `false` | Dictation in the Oak look: Hex's model (or `"claude"`: Anthropic) and language, and leaving out "um". |
+| `session_info`, `info_width` | `false`, `340` | Session info is open beside conversations (Oak look), and its width. |
 | `normal_compaction` | `false` | Compaction waits until the context is nearly full (`rolling::normal`). |
 | `folder` | `""` | Last chosen working folder. |
 | `provider`, `model`, `effort` | unset / `""` / `"medium"` | Model choices for new conversations. |

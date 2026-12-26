@@ -405,22 +405,18 @@ const BOLD_ITALIC_FAMILY: &str = "bold-italic";
 /// The id of the built-in face, IBM Plex Sans (the setting's default).
 pub const PLEX: &str = "plex";
 
-/// The faces Settings offers: IBM Plex Sans, then the plugins', as (id, name).
+/// The faces Settings offers: Niphra Sans, IBM Plex Sans, then the plugins', as (id, name).
 pub fn faces() -> Vec<(String, String)> {
-    let mut list = vec![(PLEX.to_string(), "IBM Plex Sans".to_string())];
-    if cfg!(windows) {
-        list.insert(0, (NIPHRA.to_string(), "Niphra Sans".to_string()));
-    }
+    let mut list = vec![(NIPHRA.to_string(), "Niphra Sans".to_string()), (PLEX.to_string(), "IBM Plex Sans".to_string())];
     list.extend(crate::plugins::parts().fonts.iter().map(|f| (f.id(), f.name())).filter(|(id, _)| id != PLEX && id != NIPHRA));
     list
 }
 
-/// Niphra Sans, the Workbench look's face (Windows).
+/// Niphra Sans, the Workbench look's face.
 pub const NIPHRA: &str = crate::workbench::FONT;
 
 /// Niphra Sans' four faces and Niphra Mono, for code.
-#[cfg(windows)]
-const NIPHRA_FACES: Option<([&[u8]; 4], &[u8])> = Some((
+const NIPHRA_FACES: ([&[u8]; 4], &[u8]) = (
     [
         include_bytes!("../assets/NiphraSans-Regular.ttf"),
         include_bytes!("../assets/NiphraSans-Bold.ttf"),
@@ -428,9 +424,7 @@ const NIPHRA_FACES: Option<([&[u8]; 4], &[u8])> = Some((
         include_bytes!("../assets/NiphraSans-BoldItalic.ttf"),
     ],
     include_bytes!("../assets/NiphraMono-Regular.ttf"),
-));
-#[cfg(not(windows))]
-const NIPHRA_FACES: Option<([&[u8]; 4], &[u8])> = None;
+);
 
 /// The plugin font with this id, when its plugin is loaded.
 pub fn plugin_face(id: &str) -> Option<&'static std::sync::Arc<crate::plugins::FontDef>> {
@@ -465,7 +459,7 @@ pub fn install_face(ctx: &egui::Context, face: &str) -> bool {
     let font = plugin_face(face);
     // A plugin's four faces, each a font egui can read.
     let files = font.and_then(|f| f.faces()).filter(|f| f.len() == 4 && f.iter().all(|b| b.starts_with(b"OTTO") || b.starts_with(&[0, 1, 0, 0]) || b.starts_with(b"true")));
-    let niphra = NIPHRA_FACES.filter(|_| face == NIPHRA);
+    let niphra = (face == NIPHRA).then_some(NIPHRA_FACES);
     let (prefix, faces, ok): (&str, Vec<FontData>, bool) = match files {
         _ if niphra.is_some() => ("niphra", niphra.iter().flat_map(|n| n.0).map(FontData::from_static).collect(), true),
         Some(files) => ("face", files.into_iter().map(FontData::from_owned).collect(), true),

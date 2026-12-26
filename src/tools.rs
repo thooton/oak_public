@@ -18,17 +18,17 @@ pub use search::{parse_results as search_results, search};
 pub const MAX_OUTPUT: usize = 30_000;
 const MAX_READ_OUTPUT: usize = 100_000;
 
-/// Windows uses the lean toolset: NOTE and MONITOR are disabled,
+/// The lean toolset, on every system: NOTE and MONITOR are disabled,
 /// WEB/TIME/PROGRESS/ACCOUNTS are kits, EXECUTE uses an optional
 /// inactivity timeout (default 240s, hard check-in at 2x) and
 /// `background: true`, and TASK offers `list`, `stop`, and `continue`.
-/// Linux keeps the classic toolset intact.
-pub const LEAN: bool = cfg!(windows);
+/// (`false` is the classic toolset.)
+pub const LEAN: bool = true;
 
-/// Default EXECUTE inactivity timeout in seconds on Windows (`LEAN`).
+/// Default EXECUTE inactivity timeout in seconds (`LEAN`).
 pub const EXECUTE_TIMEOUT_DEFAULT: u64 = 240;
 
-/// The longest TASK wait may wait, in seconds (classic / Linux).
+/// The longest TASK wait may wait, in seconds (classic).
 #[allow(dead_code)]
 pub const TASK_WAIT_MAX: u64 = 180;
 
@@ -42,8 +42,9 @@ const SHELL: (&str, &str) = ("Git Bash (Windows)", "Git Bash");
 #[cfg(not(windows))]
 const SHELL: (&str, &str) = ("bash", "bash");
 
-/// The range of EXECUTE's `timeout`, in seconds (on Linux, 0 moves the
-/// command to the background at once; on Windows, `background: true` does).
+/// The range of EXECUTE's `timeout`, in seconds (in the
+/// classic toolset 0 moves the command to the background at once; in the
+/// lean one `background: true` does).
 pub const EXECUTE_TIMEOUT_MIN: u64 = if LEAN { 1 } else { 0 };
 pub const EXECUTE_TIMEOUT_MAX: u64 = 550;
 
@@ -71,7 +72,6 @@ pub fn allowed(name: &str, agent: bool, spawner: bool) -> bool {
 /// actions and the tool OAK runs for each). OAK runs, checks and shows
 /// the calls by those names (`canonical`), so a conversation from before
 /// the families carries on as it was.
-#[cfg(windows)]
 const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ("TASK", &[("list", "TASK_LIST"), ("stop", "TASK_STOP")]),
     ("WEB", &[("search", "SEARCH"), ("fetch", "FETCH"), ("screenshot", "SCREENSHOT")]),
@@ -98,34 +98,6 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ]),
 ];
 
-#[cfg(not(windows))]
-const FAMILIES: &[(&str, &[(&str, &str)])] = &[
-    ("TASK", &[("new", "TASK_NEW"), ("output", "TASK_GET_NEW_OUTPUT"), ("wait", "TASK_WAIT"), ("list", "TASK_LIST"), ("delete", "TASK_DELETE")]),
-    ("NOTE", &[("new", "NOTE_NEW"), ("update", "NOTE_UPDATE"), ("edit", "NOTE_EDIT"), ("append", "NOTE_APPEND"), ("delete", "NOTE_DELETE"), ("list", "NOTE_LIST")]),
-    ("HEARTBEAT", &[("start", "HEARTBEAT_START"), ("stop", "HEARTBEAT_STOP")]),
-    ("PROGRESS", &[("set", "PROGRESS_SET"), ("remove", "PROGRESS_REMOVE")]),
-    ("OAK", &[
-        ("look", "OAK_LOOK"), ("show", "OAK_SHOW"), ("close", "OAK_CLOSE"), ("start", "OAK_START"), ("send", "OAK_SEND"), ("read", "OAK_READ"),
-        ("stop", "OAK_STOP"), ("resume", "OAK_RESUME"), ("change", "OAK_CHANGE"), ("delete", "OAK_DELETE"), ("set", "OAK_SET"), ("volume", "OAK_VOLUME"), ("do", "OAK_DO"),
-    ]),
-    ("GOAL", &[("justify", "GOAL_JUSTIFICATION"), ("finish", "GOAL_FINISH")]),
-    ("SWARM", &[
-        ("status", "SWARM_STATUS"), ("models", "SWARM_MODELS"), ("add", "SWARM_ADD"), ("model", "SWARM_MODEL"), ("kill", "SWARM_KILL"), ("title", "SWARM_TITLE"),
-        ("post", "SWARM_POST"), ("read", "SWARM_READ"), ("wait", "SWARM_WAIT"),
-    ]),
-    ("AGENT", &[("new", "AGENT_NEW"), ("send", "AGENT_SEND"), ("wait", "AGENT_WAIT"), ("list", "AGENT_LIST"), ("set", "AGENT_SET"), ("pause", "AGENT_PAUSE"), ("resume", "AGENT_RESUME"), ("stop", "AGENT_STOP"), ("delete", "AGENT_DELETE")]),
-    ("BROWSER", &[
-        ("open", "BROWSER_OPEN"), ("close", "BROWSER_CLOSE"), ("attach", "BROWSER_ATTACH"),
-        ("screenshot", "BROWSER_SCREENSHOT"), ("act", "BROWSER_ACT"), ("help", "BROWSER_HELP"),
-    ]),
-    ("MONITOR", &[("start", "MONITOR_START"), ("stop", "MONITOR_STOP"), ("list", "MONITOR_LIST")]),
-    ("WINDOW", &[
-        ("launch", "WINDOW_LAUNCH"), ("list", "WINDOW_LIST"), ("shot", "WINDOW_SHOT"),
-        ("close", "WINDOW_CLOSE"), ("attach", "WINDOW_ATTACH"), ("detach", "WINDOW_DETACH"),
-        ("start", "WINDOW_START"), ("act", "WINDOW_ACT"), ("help", "WINDOW_HELP"),
-    ]),
-];
-
 /// TIME's earlier actions, which a conversation that learned them still
 /// calls.
 const OLD_TIME: &[(&str, &str)] = &[("heartbeat", "HEARTBEAT_START"), ("timer", "TIMER_START"), ("schedule", "SCHEDULE_ADD"), ("unschedule", "SCHEDULE_REMOVE")];
@@ -136,7 +108,7 @@ fn tool_of(family: &str, action: &str) -> Option<&'static str> {
     actions_of(family)?.iter().chain(old).find(|(a, _)| *a == action).map(|(_, tool)| *tool)
 }
 
-/// The actions of the family called `name`. On Windows HEARTBEAT is part of
+/// The actions of the family called `name`. HEARTBEAT is part of
 /// TIME; a conversation that loaded it as a kit of its own still calls it.
 fn actions_of(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
     const HEARTBEAT: &[(&str, &str)] = &[("start", "HEARTBEAT_START"), ("stop", "HEARTBEAT_STOP")];
@@ -148,9 +120,8 @@ pub(crate) fn kit_loaded(kits: &[String], kit: &str) -> bool {
     kits.iter().any(|k| k == kit || (kit == "TIME" && k == "HEARTBEAT"))
 }
 
-/// Display fallback for tools disabled on Windows so older transcripts still
+/// Display fallback for tools the lean toolset lacks, so older transcripts still
 /// show them cleanly as `FAMILY action`.
-#[cfg(windows)]
 fn legacy_family_of(tool: &str) -> Option<(&'static str, &'static str)> {
     Some(match tool {
         "TASK_NEW" => ("TASK", "new"),
@@ -174,11 +145,6 @@ fn legacy_family_of(tool: &str) -> Option<(&'static str, &'static str)> {
         "SCHEDULE_REMOVE" => ("TIME", "unschedule"),
         _ => return None,
     })
-}
-
-#[cfg(not(windows))]
-fn legacy_family_of(_tool: &str) -> Option<(&'static str, &'static str)> {
-    None
 }
 
 /// Tools individually switched off by the user. No entries means Oak's defaults.
@@ -425,13 +391,8 @@ pub fn definitions(agent: bool) -> Value {
 /// to the main session and its siblings), no SCREENSHOT or SEARCH's images
 /// (it sees no images); GOAL only while a goal is set, so that one can be
 /// finished.
-#[cfg(windows)]
 pub const LOCAL_TOOLS: [&str; 11] = [
     "READ", "WRITE", "EDIT", "EXECUTE", "CD", "TASK_LIST", "TASK_STOP", "SEARCH", "FETCH", "ASK", "DISPLAY",
-];
-#[cfg(not(windows))]
-pub const LOCAL_TOOLS: [&str; 13] = [
-    "READ", "WRITE", "EDIT", "EXECUTE", "TASK_NEW", "TASK_GET_NEW_OUTPUT", "TASK_WAIT", "TASK_LIST", "TASK_DELETE", "SEARCH", "FETCH", "ASK", "DISPLAY",
 ];
 /// All a chat (`store::Conversation::chat`) has: the web and the
 /// conversation itself. Nothing that reaches the user's files or runs
@@ -440,11 +401,7 @@ pub const LOCAL_TOOLS: [&str; 13] = [
 /// directly nor through another tool or agent. The model is given only
 /// these (`defs::chat_definitions`) and any other call is refused
 /// (`chat_allows`).
-#[cfg(windows)]
 pub const CHAT_TOOLS: [&str; 3] = ["SEARCH", "FETCH", "ASK"];
-#[cfg(not(windows))]
-pub const CHAT_TOOLS: [&str; 9] = ["SEARCH", "FETCH", "ASK", "NOTE_NEW", "NOTE_UPDATE", "NOTE_EDIT", "NOTE_APPEND", "NOTE_DELETE", "NOTE_LIST"];
-
 /// Whether a chat may run the tool OAK runs as `name` (`CHAT_TOOLS`).
 pub fn chat_allows(name: &str) -> bool {
     CHAT_TOOLS.contains(&name)

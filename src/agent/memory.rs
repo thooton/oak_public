@@ -419,7 +419,7 @@ fn notes_alert(c: &Conversation) -> String {
     )
 }
 
-/// The goal, notes (Linux only), heartbeats and meters, as a block for the system prompt.
+/// The goal, notes (the classic toolset only), heartbeats and meters, as a block for the system prompt.
 pub(crate) fn render_memory(c: &Conversation) -> String {
     let show_notes = !tools::LEAN && !c.notes.is_empty();
     let tasks: Vec<crate::schedule::Task> = crate::schedule::book().tasks.into_iter().filter(|t| !c.id.is_empty() && t.by == c.id && !t.off).collect();
