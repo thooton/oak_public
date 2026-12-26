@@ -103,6 +103,13 @@ A release is offered when its tag (minus a leading `v`) is newer than `VERSION`,
 
 The update API tests use a fake GitHub server in GitHub's shape and check that a mismatched sum changes nothing and a matching download replaces the executable.
 
+### Windows checkout and installed-build checks
+
+- `src/update/checkout.rs` watches the installed executable independently of Git and GitHub. When the file changes, it calls `oak --version`; a newer version from a different commit is ready to restart into, including builds installed by `install-app.sh`.
+- If the executable is inside an Oak Git checkout with full history, another background check fetches the current branch’s configured remote. It does not change the worktree. It offers a fast-forwardable upstream commit, using that commit’s `Cargo.toml` and reachable commit count to calculate the version. Manual refresh triggers the Git check as well as the release check.
+- The installed update is primary, then the published release if there is one. A checkout offer is secondary only if its version is strictly higher, or primary if there is no release or installed update. Only one install can run at a time.
+- Choosing the checkout offer requires a clean tree and revalidates the branch and pinned upstream commit. It fast-forwards to exactly that commit (`git merge --ff-only` after the fetch), then runs `cargo build --release --locked --bin oak` in the existing target directory. The updater verifies the rebuilt executable’s version and commit; it restores the previous executable on build failure. A build failure does not roll back the fast-forward. Success leaves the new executable ready for a manual restart.
+
 ### Trying the updater
 
 - `OAK_BUILD_VERSION=0.1.0 cargo build --release` builds a version lower than the current release so Home offers an update.
@@ -147,6 +154,7 @@ The script installs the bundle for the current user without copying the executab
 | `.github/startup_profile.py` | Generates a profile with the given number of conversations for the startup timing step. |
 | `build.rs` | Version, built-in roles and bundled ripgrep; emits `OAK_VERSION`, `OAK_COMMIT`, `OAK_UPDATE_REPO`. |
 | `src/update.rs` | Release check, update download, SHA-256 verification, executable replacement and restart. |
+| `src/update/checkout.rs` | Windows installed-build watch, upstream polling and checkout rebuilds. |
 | `src/cli.rs` | `oak --version`, `oak --help`, `oak git`/`oak gh` and refusal of unknown first words. |
 | `src/instance.rs` | Data folder lock released before a self-restart. |
 | `src/lib.rs` | Startup order, shutdown and `relaunch_if_asked`. |

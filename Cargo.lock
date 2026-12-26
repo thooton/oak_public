@@ -2526,6 +2526,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
+ "toml_edit",
  "webpki-roots",
  "windows-sys 0.61.2",
  "x11rb",

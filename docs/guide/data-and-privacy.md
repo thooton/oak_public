@@ -132,6 +132,8 @@ Pictures in messages are sent to the provider making the request and written to 
 
 Oak checks GitHub releases for its own repository (`thooton/oak_public` by default; `OAK_UPDATE_REPO` at build time can name another repository or `none`) at start and every 10 minutes (`src/update.rs`). The refresh button beside the version on Home checks at once. The check asks GitHub's API anonymously. Only when GitHub turns that down (a private repository or a rate limit) does Oak try the machine's existing GitHub login, in this order: `OAK_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, `gh auth token`, then git's saved login for `github.com`. A download asset is fetched from GitHub's storage after a redirect, and the token is not sent to the storage host. `OAK_UPDATE_API` points the updater at a stand-in server; no login is sent there. `OAK_NO_UPDATE=1` turns update checks off.
 
+On Windows, if Oak is running inside its Git checkout, it also fetches that checkout’s configured Git remote using Git’s existing credentials and configuration. Fetching does not change the working tree or push anything. Choosing the upstream update fast-forwards the checkout and builds Oak locally with Cargo, which may download dependencies.
+
 Every release asset download is checked against its SHA-256 sum. If the release has no SHA-256 sum for this build, the update stops. If the downloaded bytes do not match the sum, the update stops and says `nothing was changed`. On a match Oak replaces its executable (on Windows, the old file is renamed aside and cleaned up at the next start). An update replaces Oak alone; plugins are not part of the release and keep working. Details are in [../development/releases.md](../development/releases.md).
 
 ### MCP servers, vaults and plugins

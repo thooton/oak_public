@@ -105,7 +105,7 @@ impl App {
         let enter = home::search_field_as(ui, t, field, &mut self.bench.side_filter, "bench-side-search", hint);
         y += 33.0;
         // (An update has a row of its own over Settings.)
-        let update = if matches!(crate::update::status().phase, crate::update::Phase::None) { 0.0 } else { NAV_H + 4.0 };
+        let update = if crate::update::status().has_offer() { NAV_H + 4.0 } else { 0.0 };
         let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - FOOT_H - update), r.max);
         // The plugins' rows right above the foot, as tall as they were last
         // drawn.
@@ -171,7 +171,7 @@ impl App {
             self.toggle_settings();
         }
         if foot.height() > FOOT_H + 1.0 {
-            home::update_tab(ui, t, Rect::from_min_max(foot.min + vec2(PAD, 5.0), egui::pos2(foot.right() - PAD, row.top() - 1.0)));
+            home::update_tab(ui, t, Rect::from_min_max(foot.min + vec2(PAD, 5.0), egui::pos2(foot.right() - PAD, row.top() - 1.0)), 0.0);
         }
     }
 

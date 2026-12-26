@@ -83,7 +83,9 @@ The agent runs Oak's tools in the working folder. Files it changes and commands 
 
 ## Updating Oak
 
-Oak checks the GitHub releases for its own repository at start and every 10 minutes. The refresh button beside the version on Home (`v<version>`) checks at once; its tooltip names the repository and the check state. When a newer release exists, Home's menu shows **Update available <current> → <new>** at the right end of its tabs row. A click downloads the build for this machine, checks its SHA-256 and replaces Oak's executable; the label then becomes **Restart to update**. Restarting pauses active conversations and resumes them in the new build.
+Oak checks the GitHub releases for its own repository at start and every 10 minutes. The refresh button beside the version on Home (`v<version>`) checks at once; its tooltip names the repository and the check state. When a newer release exists, Oak shows **Update available <current> → <new>** in Home’s menu, the sidebar footer, or the top bar, depending on the layout. A click downloads the build for this machine, checks its SHA-256 and replaces Oak's executable; the label then becomes **Restart to update**. Restarting pauses active conversations and resumes them in the new build.
+
+On Windows, **Restart to update** also appears if a newer Oak executable is installed while Oak is running. If you run Oak from its Git checkout, Oak checks that branch’s upstream too. The installed or published update takes priority; newer upstream commits appear as a smaller, versioned **Upstream** option, or as **Pull and rebuild** when there is no release update. Choosing it fast-forwards a clean checkout, builds and installs Oak with Cargo, and leaves you in the current app until you click **Restart to update**. There’s no automatic pull, build, or restart.
 
 An update replaces Oak alone. Plugins are not part of the release and do not need rebuilding: the plugin interface only grows, so installed plugins keep working. Set `OAK_NO_UPDATE=1` to turn update checks off. Release process and updater details are in [development/releases.md](../development/releases.md).
 

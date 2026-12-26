@@ -198,6 +198,7 @@ impl App {
             ui,
             t,
             Rect::from_min_max(head.min, egui::pos2(right, head.bottom())),
+            160.0,
         );
         // A plugin tab can be opened full screen: its button sits at the
         // tab row's right end, left of the update and the plugins' links.
@@ -2678,66 +2679,149 @@ fn tab_face(
 const UPDATE_ICON: &str = "\u{f0aa}";
 const RESTART_ICON: &str = "\u{f01e}";
 
-/// An update, at the right end of `head` (left of the plugins' links): "Update
-/// available  0.1.276 → 0.1.280", which downloads and installs it; then its
-/// progress; then "Restart to update", which restarts into it. Nothing
-/// when Oak is up to date, or when the row is too narrow. Returns the width
-/// it took.
-pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect) -> f32 {
+/// The primary update action, with a smaller upstream option when it is
+/// strictly newer. Reserve space for Home tabs, but not in dedicated slots.
+pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect, reserve: f32) -> f32 {
     use crate::update::{self, Phase};
     let s = update::status();
     let current = update::VERSION;
-    let (icon, label, tip, lit, clickable) = match &s.phase {
-        Phase::None => return 0.0,
-        Phase::Available(r) => (
+    #[cfg(windows)]
+    let checkout = s.checkout_offer();
+    #[cfg(windows)]
+    let building = s.checkout.building.as_deref();
+    #[cfg(not(windows))]
+    let building: Option<&str> = None;
+    let (icon, label, short, tip, lit, clickable, failed) = if let Some(version) = building {
+        (
             UPDATE_ICON,
-            format!("Update available  {current} → {}", r.version),
-            format!(
-                "Downloads and installs Oak {}. Restart is manual.{}",
-                r.version,
-                notes_tip(&r.notes)
+            format!("Rebuilding v{version}…"),
+            "Rebuilding…",
+            format!("Fast-forwarding and building Oak v{version}."),
+            false,
+            false,
+            false,
+        )
+    } else {
+        match &s.phase {
+            Phase::None => {
+                #[cfg(not(windows))]
+                return 0.0;
+                #[cfg(windows)]
+                {
+                    let Some(offer) = checkout else { return 0.0 };
+                    let failed = s.checkout.error.is_some();
+                    let action = if failed {
+                        "Retry rebuild"
+                    } else {
+                        "Pull and rebuild"
+                    };
+                    (
+                        UPDATE_ICON,
+                        format!("{action} v{}", offer.version),
+                        action,
+                        checkout_tip(&offer.version, s.checkout.error.as_deref()),
+                        !failed,
+                        true,
+                        failed,
+                    )
+                }
+            }
+            Phase::Available(r) => (
+                UPDATE_ICON,
+                format!("Update available  {current} → {}", r.version),
+                "Update available",
+                format!(
+                    "Downloads and installs Oak {}. Restart is manual.{}",
+                    r.version,
+                    notes_tip(&r.notes)
+                ),
+                true,
+                true,
+                false,
             ),
-            true,
-            true,
-        ),
-        Phase::Downloading(r, f) => (
-            UPDATE_ICON,
-            if *f >= 0.0 {
-                format!("Downloading {}…  {:.0}%", r.version, f * 100.0)
-            } else {
-                format!("Downloading {}…", r.version)
-            },
-            format!("Downloading Oak {}.", r.version),
-            false,
-            false,
-        ),
-        Phase::Ready(r) => (
-            RESTART_ICON,
-            format!("Restart to update  {current} → {}", r.version),
-            format!(
-                "Oak {} installed. Active conversations pause for restart, then resume.",
-                r.version
+            Phase::Downloading(r, f) => (
+                UPDATE_ICON,
+                if *f >= 0.0 {
+                    format!("Downloading {}…  {:.0}%", r.version, f * 100.0)
+                } else {
+                    format!("Downloading {}…", r.version)
+                },
+                "Downloading…",
+                format!("Downloading Oak {}.", r.version),
+                false,
+                false,
+                false,
             ),
-            true,
-            true,
-        ),
-        Phase::Failed(r, e) => (
-            UPDATE_ICON,
-            format!("Update to {} failed", r.version),
-            format!("{e}\n\nRetry update"),
-            false,
-            true,
-        ),
+            Phase::Ready(version) => (
+                RESTART_ICON,
+                format!("Restart to update  {current} → {version}"),
+                "Restart to update",
+                format!(
+                    "Oak {version} installed. Active conversations pause for restart, then resume."
+                ),
+                true,
+                true,
+                false,
+            ),
+            Phase::Failed(r, e) => (
+                UPDATE_ICON,
+                format!("Update to {} failed", r.version),
+                "Retry update",
+                format!("{e}\n\nRetry update"),
+                false,
+                true,
+                true,
+            ),
+        }
     };
     let font = FontId::proportional(12.5);
-    let icons = markdown::icon_font(12.0);
-    let w = 24.0 + 18.0 + crate::widgets::text_width(ui, &label, &font);
-    if head.width() < w + 160.0 {
+    let width = |text: &str| 42.0 + crate::widgets::text_width(ui, text, &font);
+    let room = head.width() - if cfg!(windows) { reserve } else { 160.0 };
+    #[cfg(windows)]
+    let alternative =
+        checkout.filter(|_| building.is_none() && !matches!(s.phase, Phase::None) && room >= 44.0);
+    #[cfg(windows)]
+    let alt_font = FontId::proportional(11.0);
+    #[cfg(windows)]
+    let (alt, alt_w) = if let Some(offer) = alternative {
+        let arrow = if s.checkout.error.is_some() {
+            "!"
+        } else {
+            "›"
+        };
+        let label = format!("Upstream v{} {arrow}", offer.version);
+        let compact = format!("v{} {arrow}", offer.version);
+        let alt_width = |text: &str| 12.0 + crate::widgets::text_width(ui, text, &alt_font);
+        let w = alt_width(&label);
+        let narrow = alt_width(&compact);
+        if w + width(short) <= room {
+            (label, w)
+        } else if narrow + 24.0 <= room {
+            (compact, narrow)
+        } else {
+            (arrow.into(), 20.0)
+        }
+    } else {
+        (String::new(), 0.0)
+    };
+    #[cfg(not(windows))]
+    let alt_w = 0.0;
+    let room = room - alt_w;
+    let (label, w) = if width(&label) <= room {
+        (label.as_str(), width(&label))
+    } else if !cfg!(windows) {
         return 0.0;
-    }
+    } else if width(short) <= room {
+        (short, width(short))
+    } else if room >= 24.0 {
+        ("", 24.0)
+    } else {
+        return 0.0;
+    };
+    let right = head.right() - alt_w;
     let rect = Rect::from_min_max(
-        egui::pos2(head.right() - w, head.top()),
-        egui::pos2(head.right(), head.bottom() - 1.0),
+        egui::pos2(right - w, head.top()),
+        egui::pos2(right, head.bottom() - 1.0),
     );
     let sense = if clickable {
         Sense::click()
@@ -2747,7 +2831,6 @@ pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect) -> f32 {
     let resp = ui
         .interact(rect, Id::unique("home-tab-update"), sense)
         .on_hover_text(tip);
-    let failed = matches!(s.phase, Phase::Failed(..));
     let color = if failed {
         t.error
     } else if lit {
@@ -2755,28 +2838,82 @@ pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect) -> f32 {
     } else {
         t.ink3
     };
-    tab_face(
-        ui,
-        t,
-        rect,
-        resp.hovered() && clickable,
-        (icon, icons, color),
-        &label,
-        if failed || lit { color } else { t.ink2 },
-    );
-    if matches!(s.phase, Phase::Downloading(..)) {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(200));
+    let hover = resp.hovered() && clickable;
+    if label.is_empty() {
+        if hover {
+            ui.painter().rect_filled(rect, 4.0, t.tool_hover);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            icon,
+            markdown::icon_font(12.0),
+            color,
+        );
+    } else {
+        tab_face(
+            ui,
+            t,
+            rect,
+            hover,
+            (icon, markdown::icon_font(12.0), color),
+            label,
+            if failed || lit { color } else { t.ink2 },
+        );
     }
     if resp.clicked() {
         match s.phase {
             Phase::Ready(_) => update::restart(ui.ctx()),
+            #[cfg(windows)]
+            Phase::None => {
+                if let Some(offer) = checkout {
+                    update::rebuild(ui.ctx(), offer);
+                }
+            }
             _ => update::install(ui.ctx()),
         }
     }
-    w + 4.0
+    #[cfg(windows)]
+    if let Some(offer) = alternative {
+        let rect = Rect::from_min_max(
+            egui::pos2(right, rect.top()),
+            egui::pos2(head.right(), rect.bottom()),
+        );
+        let resp = ui
+            .interact(rect, Id::unique("home-tab-update-upstream"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(checkout_tip(&offer.version, s.checkout.error.as_deref()));
+        if resp.hovered() {
+            ui.painter().rect_filled(rect, 4.0, t.tool_hover);
+        }
+        let color = if s.checkout.error.is_some() {
+            t.error
+        } else if resp.hovered() {
+            t.ink
+        } else {
+            t.ink2
+        };
+        ui.painter()
+            .text(rect.center(), Align2::CENTER_CENTER, alt, alt_font, color);
+        if resp.clicked() {
+            update::rebuild(ui.ctx(), offer);
+        }
+    }
+    w + alt_w + 4.0
 }
 
+#[cfg(windows)]
+fn checkout_tip(version: &str, error: Option<&str>) -> String {
+    let action = format!(
+        "Pull and rebuild Oak v{version} from this checkout’s upstream. Restart is manual."
+    );
+    if let Some(e) = error {
+        format!("{e}\n\nRetry: {action}")
+    } else {
+        action
+    }
+}
 /// The start of a release's notes, for a tooltip.
 fn notes_tip(notes: &str) -> String {
     let lines: Vec<&str> = notes
@@ -2845,14 +2982,17 @@ fn version_label(ui: &mut Ui, t: &Theme, head: Rect) {
         "Looking for an update…".to_string()
     } else {
         match (&s.phase, &s.checked) {
-            (update::Phase::Available(r) | update::Phase::Ready(r), _) => {
-                format!("Oak {} is available.", r.version)
-            }
+            (update::Phase::Available(r), _) => format!("Oak {} is available.", r.version),
+            (update::Phase::Ready(version), _) => format!("Oak {version} is installed. Restart to update."),
             (_, Some((at, Ok(())))) => format!("Up to date (checked {}).", ago_short(at.elapsed())),
             (_, Some((_, Err(e)))) => format!("Couldn't look for an update: {e}"),
             (_, None) => "Not checked for updates yet.".to_string(),
         }
     };
+    #[cfg(windows)]
+    let state = if let Some(offer) = s.checkout_offer() {
+        format!("{state}\nUpstream checkout: Oak {}", offer.version)
+    } else { state };
     let resp = ui
         .interact(button, Id::unique("home-version-refresh"), Sense::click())
         .on_hover_text(match update::source() {
@@ -2869,10 +3009,10 @@ fn version_label(ui: &mut Ui, t: &Theme, head: Rect) {
     const SHOW: std::time::Duration = std::time::Duration::from_secs(4);
     let result = match (&s.checked, s.asked) {
         (Some((at, r)), Some(asked)) if !s.checking && *at >= asked && at.elapsed() < SHOW => {
-            Some(match (r, &s.phase) {
-                (Err(_), _) => ("\u{f00d}", t.error),
-                (Ok(()), update::Phase::None) => ("\u{f00c}", t.accent),
-                (Ok(()), _) => (UPDATE_ICON, t.accent),
+            Some(match r {
+                Err(_) => ("\u{f00d}", t.error),
+                Ok(()) if s.has_offer() => (UPDATE_ICON, t.accent),
+                Ok(()) => ("\u{f00c}", t.accent),
             })
         }
         _ => None,

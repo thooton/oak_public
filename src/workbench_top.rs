@@ -75,7 +75,7 @@ impl App {
         // An update, clear of the inbox and of dictation's box at the right.
         let head = Rect::from_x_y_ranges(cell(INBOX).right() + 8.0..=r.right() - crate::workbench_voice::WIDGET_ROOM, r.center().y - 15.0..=r.center().y + 15.0);
         if head.is_positive() {
-            home::update_tab(ui, t, head);
+            home::update_tab(ui, t, head, 0.0);
         }
     }
 

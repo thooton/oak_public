@@ -25,6 +25,9 @@
 //! server in GitHub's shape, to try the updater against a fake; no token is
 //! ever sent there.
 //!
+//! On Windows, `checkout` also watches for an externally installed executable
+//! and checks the Git upstream when Oak runs from its source checkout.
+//!
 //! Plugins aren't part of an update: their interface is stable
 //! (`docs/PLUGINS.md`), so the ones installed keep running in the new Oak.
 //!
@@ -32,6 +35,9 @@
 //! running process keeps the old one open). Windows can't overwrite a
 //! running .exe but can rename it, so it goes to `<name>.<n>.old`, the new
 //! one takes its name, and the leftovers are removed at the next start.
+
+#[cfg(windows)]
+mod checkout;
 
 use crate::tools::Head;
 use crate::api;
@@ -93,7 +99,7 @@ pub(crate) enum Phase {
     /// Downloading it: how far (0 to 1, or below 0 when the size isn't known).
     Downloading(Release, f32),
     /// It is in place of Oak's executable: a restart starts it.
-    Ready(Release),
+    Ready(String),
     /// Downloading or installing it failed, and why (a click tries again).
     Failed(Release, String),
 }
@@ -107,9 +113,50 @@ pub(crate) struct Status {
     /// When the refresh button last asked for a look (Home says how it went
     /// for a moment after).
     pub(crate) asked: Option<Instant>,
+    #[cfg(windows)]
+    pub(crate) checkout: checkout::Status,
 }
 
-static STATUS: Mutex<Status> = Mutex::new(Status { phase: Phase::None, checking: false, checked: None, asked: None });
+impl Status {
+    pub(crate) fn has_offer(&self) -> bool {
+        if !matches!(self.phase, Phase::None) {
+            return true;
+        }
+        #[cfg(windows)]
+        if self.checkout.building.is_some() || self.checkout_offer().is_some() {
+            return true;
+        }
+        false
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn checkout_offer(&self) -> Option<&checkout::Candidate> {
+        let offer = self.checkout.offer.as_ref()?;
+        offers_checkout(&self.phase, &offer.version).then_some(offer)
+    }
+}
+
+#[cfg(windows)]
+fn offers_checkout(phase: &Phase, version: &str) -> bool {
+    match phase {
+        Phase::None => true,
+        Phase::Downloading(..) => false,
+        Phase::Ready(staged) => newer(version, staged),
+        Phase::Available(release) | Phase::Failed(release, _) => newer(version, &release.version),
+    }
+}
+
+#[cfg(windows)]
+pub(crate) use checkout::rebuild;
+
+static STATUS: Mutex<Status> = Mutex::new(Status {
+    phase: Phase::None,
+    checking: false,
+    checked: None,
+    asked: None,
+    #[cfg(windows)]
+    checkout: checkout::Status::EMPTY,
+});
 /// Start the executable again once Oak has closed (`relaunch_if_asked`).
 static RESTART: AtomicBool = AtomicBool::new(false);
 
@@ -152,6 +199,8 @@ pub(crate) fn start(ctx: &egui::Context) {
     if cfg!(test) || source().is_err() {
         return;
     }
+    #[cfg(windows)]
+    checkout::start(ctx, exe);
     let ctx = ctx.clone();
     let _ = std::thread::Builder::new().name("updates".into()).spawn(move || {
         std::thread::sleep(Duration::from_secs(5));
@@ -171,6 +220,8 @@ pub(crate) fn check_soon(ctx: &egui::Context) {
         }
         s.asked = Some(Instant::now());
     }
+    #[cfg(windows)]
+    checkout::check_soon(ctx);
     let ctx = ctx.clone();
     std::thread::spawn(move || check(&ctx));
 }
@@ -405,6 +456,10 @@ fn github(path: &str, accept: &str, timeout: Duration) -> Result<reqwest::blocki
 pub(crate) fn install(ctx: &egui::Context) {
     let release = {
         let mut s = STATUS.lock().unwrap();
+        #[cfg(windows)]
+        if s.checkout.building.is_some() {
+            return;
+        }
         let r = match &s.phase {
             Phase::Available(r) | Phase::Failed(r, _) => r.clone(),
             _ => return,
@@ -425,7 +480,7 @@ pub(crate) fn install(ctx: &egui::Context) {
             None => Err("Oak's executable couldn't be found.".into()),
         };
         STATUS.lock().unwrap().phase = match done {
-            Ok(()) => Phase::Ready(release),
+            Ok(()) => Phase::Ready(release.version),
             Err(e) => Phase::Failed(release, e),
         };
         ctx.request_repaint();
@@ -729,11 +784,23 @@ mod tests {
         let r = |v: &str| Release { version: v.into(), notes: String::new(), url: String::new(), asset: 1, sum: Some(2) };
         assert_eq!(next_phase(&Phase::None, Some(r("1.0.1"))), Phase::Available(r("1.0.1")));
         assert_eq!(next_phase(&Phase::Available(r("1.0.1")), None), Phase::None);
-        assert_eq!(next_phase(&Phase::Ready(r("1.0.1")), Some(r("1.0.2"))), Phase::Ready(r("1.0.1")));
+        assert_eq!(next_phase(&Phase::Ready("1.0.1".into()), Some(r("1.0.2"))), Phase::Ready("1.0.1".into()));
         assert_eq!(next_phase(&Phase::Downloading(r("1.0.1"), 0.5), None), Phase::Downloading(r("1.0.1"), 0.5));
         let failed = Phase::Failed(r("1.0.1"), "no".into());
         assert_eq!(next_phase(&failed, Some(r("1.0.1"))), failed);
         assert_eq!(next_phase(&failed, Some(r("1.0.2"))), Phase::Available(r("1.0.2")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_upstream_offer_must_beat_the_release_or_staged_build() {
+        let release = Release { version: "0.2.100".into(), notes: String::new(), url: String::new(), asset: 1, sum: Some(2) };
+        assert!(offers_checkout(&Phase::None, "0.2.99"));
+        assert!(!offers_checkout(&Phase::Available(release.clone()), "0.2.100"));
+        assert!(offers_checkout(&Phase::Available(release.clone()), "0.2.101"));
+        assert!(!offers_checkout(&Phase::Downloading(release, 0.5), "0.2.101"));
+        assert!(!offers_checkout(&Phase::Ready("0.2.101-dev".into()), "0.2.101"));
+        assert!(offers_checkout(&Phase::Ready("0.2.101-dev".into()), "0.2.102"));
     }
 
     #[test]
