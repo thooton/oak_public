@@ -25,21 +25,12 @@
 //! Lengths are points, times seconds. Snow is kept by column, one a point;
 //! on the box, `x` is from its left and `z` is up from its top.
 
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use rand::{RngExt, rngs::SmallRng};
 
 /// What the finest snow weighs, a crumb's worth.
 const CRUMB: f64 = 1.3;
 /// How hard the air pulls at a crumb.
 const DRAG: f64 = 1.6;
-
-/// 0 to 1, another each time.
-pub(crate) fn rnd() -> f64 {
-    static SEED: AtomicU64 = AtomicU64::new(20_251_225);
-    let mut z = SEED.fetch_add(0x9e37_79b9_7f4a_7c15, Relaxed);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
-}
 
 pub(crate) fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
@@ -203,8 +194,8 @@ pub(crate) struct Crumb {
 }
 
 /// A crumb's shape and size, if it is large enough to see.
-fn crumb_look(mass: f64) -> Option<(usize, f64)> {
-    (mass >= 2.0).then(|| ((rnd() * 12.0) as usize, mass.sqrt() * 1.55 * 2f64.powf(0.35 * (2.0 * rnd() - 1.0))))
+fn crumb_look(rng: &mut SmallRng, mass: f64) -> Option<(usize, f64)> {
+    (mass >= 2.0).then(|| ((rng.random::<f64>() * 12.0) as usize, mass.sqrt() * 1.55 * 2f64.powf(0.35 * (2.0 * rng.random::<f64>() - 1.0))))
 }
 
 /// The loose snow on the message box, a finger deep: what the pointer
@@ -218,6 +209,7 @@ pub(crate) struct Bank {
     mass: Vec<f64>,
     loose: Vec<f64>,
     pub(crate) crumbs: Vec<Crumb>,
+    pub(crate) rng: SmallRng,
     unthrown: f64,
     cluster: f64,
     seconds: f64,
@@ -243,6 +235,7 @@ impl Bank {
             depth,
             loose: vec![0.0; width],
             crumbs: vec![],
+            rng: rand::make_rng(),
             unthrown: 0.0,
             cluster: 6.0,
             seconds: 0.0,
@@ -312,15 +305,15 @@ impl Bank {
     pub(crate) fn spray(&mut self, mass: f64, from: Moving, spread: f64, speed: f64) {
         self.unthrown += mass * 0.14;
         while self.unthrown >= self.cluster * CRUMB {
-            let (angle, r) = (rnd() * std::f64::consts::TAU, rnd().sqrt());
+            let (angle, r) = (self.rng.random::<f64>() * std::f64::consts::TAU, self.rng.random::<f64>().sqrt());
             let (ax, az) = (angle.cos() * r, angle.sin() * r);
-            let vx = from.vx * (0.5 + rnd() * 0.6) + ax * speed;
-            let vz = from.vz * (0.4 + rnd() * 0.8) + az * speed;
-            if let Some((shape, size)) = crumb_look(self.cluster.min(2500.0 - self.crumbs.len() as f64)) {
+            let vx = from.vx * (0.5 + self.rng.random::<f64>() * 0.6) + ax * speed;
+            let vz = from.vz * (0.4 + self.rng.random::<f64>() * 0.8) + az * speed;
+            if let Some((shape, size)) = crumb_look(&mut self.rng, self.cluster.min(2500.0 - self.crumbs.len() as f64)) {
                 self.crumbs.push(Crumb { shape, size, x: from.x + ax * spread, z: from.z + az * spread, vx: vx * 0.32, vz: vz * 0.32 });
             }
             self.unthrown -= self.cluster * CRUMB;
-            self.cluster = (2.0 + rnd().powi(2) * 13.0).floor();
+            self.cluster = (2.0 + self.rng.random::<f64>().powi(2) * 13.0).floor();
         }
     }
 
@@ -581,6 +574,7 @@ pub(crate) struct Pile {
     pub(crate) ground: Field,
     ground_depth: f64,
     pub(crate) grains: Vec<Grain>,
+    rng: SmallRng,
     hand: Moving,
     hand_at: f64,
     unthrown: f64,
@@ -589,7 +583,7 @@ pub(crate) struct Pile {
 impl Pile {
     pub(crate) fn new() -> Pile {
         let none = || Field::new(0, |_, _| 0.0, None);
-        Pile { on_box: none(), ground: none(), ground_depth: 0.0, grains: vec![], hand: Moving::default(), hand_at: 0.0, unthrown: 0.0 }
+        Pile { on_box: none(), ground: none(), ground_depth: 0.0, grains: vec![], rng: rand::make_rng(), hand: Moving::default(), hand_at: 0.0, unthrown: 0.0 }
     }
 
     pub(crate) fn fit_box(&mut self, width: usize) {
@@ -661,14 +655,14 @@ impl Pile {
         let speed = hand.vx.hypot(hand.vz);
         self.unthrown += area * 0.14;
         while self.unthrown > 0.0 && self.grains.len() < 7000 {
-            let mass = (1.0 + rnd().powi(3) * 12.0).floor();
-            let lead = 0.2 + rnd() * 0.6;
-            let y = from_y + rnd() * spread;
-            let vx = hand.vx * lead + (x - hand.x) * 1.1 + (rnd() - 0.5) * 70.0;
-            let vy = hand.vz.min(0.0) * lead - (50.0 + speed * 0.36) * (0.25 + rnd() * 0.75);
-            if let Some((shape, size)) = crumb_look(mass) {
-                let drag = if mass < 3.0 { 4.0 + rnd() * 4.0 } else { 2.2 + rnd() * 0.5 };
-                self.grains.push(Grain { shape, size, x, y, vx: vx * 0.32, vy: vy * 0.32, drag, left: 0.32 + rnd() * 0.4 + rnd() * 0.11 });
+            let mass = (1.0 + self.rng.random::<f64>().powi(3) * 12.0).floor();
+            let lead = 0.2 + self.rng.random::<f64>() * 0.6;
+            let y = from_y + self.rng.random::<f64>() * spread;
+            let vx = hand.vx * lead + (x - hand.x) * 1.1 + (self.rng.random::<f64>() - 0.5) * 70.0;
+            let vy = hand.vz.min(0.0) * lead - (50.0 + speed * 0.36) * (0.25 + self.rng.random::<f64>() * 0.75);
+            if let Some((shape, size)) = crumb_look(&mut self.rng, mass) {
+                let drag = if mass < 3.0 { 4.0 + self.rng.random::<f64>() * 4.0 } else { 2.2 + self.rng.random::<f64>() * 0.5 };
+                self.grains.push(Grain { shape, size, x, y, vx: vx * 0.32, vy: vy * 0.32, drag, left: 0.32 + self.rng.random::<f64>() * 0.4 + self.rng.random::<f64>() * 0.11 });
             }
             self.unthrown -= mass * 5.0;
         }

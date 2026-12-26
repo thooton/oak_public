@@ -206,6 +206,7 @@ impl App {
             index += 1;
             !closes[index - 1]
         });
+        self.bench.snow.retain(|id, _| self.settings.tabs.contains(id));
         store::save_settings(&self.settings);
         self.tab_drag = None;
         // (Of a split, another of its panes is worked in.)

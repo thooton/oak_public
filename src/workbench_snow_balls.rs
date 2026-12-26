@@ -6,7 +6,9 @@
 //! Lengths are points, times seconds; `x` is from the box's left and `z` up
 //! from its top.
 
-use crate::workbench_snow_drift::{Bank, Field, Moving, lerp, rnd, shoulder, smooth};
+use crate::workbench_snow_drift::{Bank, Field, Moving, lerp, shoulder, smooth};
+
+use rand::RngExt;
 
 /// A ball this heavy falls apart into a heap.
 const HEAVY: f64 = 5300.0;
@@ -181,7 +183,7 @@ impl Plow {
         self.strain += cut + advance * self.mass / 250.0;
         if self.strain > 80.0 {
             let big = 0.3 + (self.mass / 900.0).min(0.7);
-            self.strain = rnd() * 45.0;
+            self.strain = d.rng.random::<f64>() * 45.0;
             self.jolt = 1.0;
             d.spray(5.0 + big * 12.0, Moving { x: x + way * half * 1.4, z: height * 0.9 + 1.0, vx: way * (speed * 1.15 + 30.0), vz: 75.0 }, 3.0, 25.0);
         }
@@ -351,7 +353,7 @@ impl Balls {
 
     fn make(&mut self, ball: Ball, d: &mut Bank) -> u32 {
         self.last += 1;
-        self.all.push(Ball { id: self.last, angle: rnd() * 6.0, ..ball });
+        self.all.push(Ball { id: self.last, angle: d.rng.random::<f64>() * 6.0, ..ball });
         if self.all.len() > 12 {
             self.burst(0, 0.0, d);
         }
@@ -871,7 +873,8 @@ impl Hand {
     }
 
     /// The box is another width: the balls stay, along with it.
-    pub(crate) fn refit(&mut self, bank: Bank) {
+    pub(crate) fn refit(&mut self, mut bank: Bank) {
+        std::mem::swap(&mut bank.rng, &mut self.bank.rng);
         let span = (self.bank.width as f64 - 80.0).max(1.0);
         let wider = bank.width as f64 - self.bank.width as f64;
         for b in &mut self.balls.all {

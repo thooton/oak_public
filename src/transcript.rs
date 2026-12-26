@@ -3268,12 +3268,15 @@ pub(crate) fn units_split(items: &[Item], split: Option<usize>) -> Vec<std::ops:
     units_of(items, split, true)
 }
 
-/// `units_split`; with `groups`, Quick catching up on a fresh thread is one
-/// unit (`catch_up_end`).
+/// `units_split`; with `groups`, Quick catching up and completed Workbench
+/// steps are each one unit (`catch_up_end`, `steps_end`).
 fn units_of(items: &[Item], split: Option<usize>, groups: bool) -> Vec<std::ops::Range<usize>> {
     let work = |x: &Item| matches!(x, Item::Thinking(..) | Item::Tool(..));
     let group = |i: usize| {
-        catch_up_end(items, i).or_else(|| steps_end(items, i)).filter(|&e| groups && split.is_none_or(|s| s <= i || s >= e))
+        if !groups {
+            return None;
+        }
+        catch_up_end(items, i).or_else(|| steps_end(items, i)).filter(|&e| split.is_none_or(|s| s <= i || s >= e))
     };
     let mut out = vec![];
     let mut i = 0;
@@ -3385,22 +3388,47 @@ fn catch_up_view(
     );
 }
 
+fn task_update(x: &Item) -> bool {
+    matches!(x, Item::Note(note, _) if note.starts_with(NOTE_TAG))
+}
+
+/// A step that can start a work group. A task update can continue a group
+/// but cannot start one: updates delivered on their own remain visible.
+fn step(x: &Item, streaming: bool) -> bool {
+    match x {
+        Item::Tool(b, _) => !crate::quick::reads_handoff(b),
+        Item::Thinking(_, _, live, _) => streaming || !live,
+        _ => false,
+    }
+}
+
+fn step_run_end(items: &[Item], i: usize, streaming: bool) -> usize {
+    if !items.get(i).is_some_and(|x| step(x, streaming)) {
+        return i;
+    }
+    (i + 1..items.len()).find(|&j| !step(&items[j], streaming) && !task_update(&items[j])).unwrap_or(items.len())
+}
+
+/// Where the final run might start, so the cached transcript can rebuild
+/// the whole run when live text arrives, even with notices in between.
+pub(crate) fn step_run_start(items: &[Item], last: usize) -> usize {
+    if !crate::workbench::on() {
+        return last;
+    }
+    let start = items[..=last].iter().rposition(|x| !step(x, true) && !task_update(x)).map_or(0, |i| i + 1);
+    (start..=last).find(|&i| step(&items[i], true)).unwrap_or(last)
+}
+
 /// In the Workbench look, where a run of steps ends, when it starts at item
-/// `i`: tool calls and the thinking between them, up to what the model says
+/// `i`: tool calls, thinking and task updates, up to what the model says
 /// next (or a file it displayed). The transcript shows it as one closed
-/// line (`steps_view`), so what a turn says stays in view, each run of
-/// steps before it a line of its own. None while they may still go on, and
-/// for thinking alone, which is one line already.
+/// line (`steps_view`). None while they may still go on, and for thinking
+/// alone, which is one line already.
 pub(crate) fn steps_end(items: &[Item], i: usize) -> Option<usize> {
     if !crate::workbench::on() {
         return None;
     }
-    let step = |x: &Item| match x {
-        Item::Tool(b, _) => !crate::quick::reads_handoff(b),
-        Item::Thinking(_, _, streaming, _) => !streaming,
-        _ => false,
-    };
-    let end = (i..items.len()).find(|&j| !step(&items[j])).unwrap_or(items.len());
+    let end = step_run_end(items, i, false);
     let worked = items[i..end].iter().any(|x| matches!(x, Item::Tool(..)));
     let ended = || items[end..].iter().any(|x| matches!(x, Item::Text(..) | Item::UserText(..)));
     (worked && ended()).then_some(end)
@@ -3437,18 +3465,13 @@ pub(crate) fn folds(ctx: &egui::Context, conv: &str, items: &[Item], len: usize,
     if !crate::workbench::on() {
         return out;
     }
-    let step = |x: &Item| match x {
-        Item::Tool(b, _) => !crate::quick::reads_handoff(b),
-        Item::Thinking(..) => true,
-        _ => false,
-    };
     let mut i = items.iter().rposition(|x| matches!(x, Item::UserText(..) | Item::Text(..))).map_or(0, |i| i + 1);
     while i < items.len() {
         if let Some(end) = catch_up_end(items, i) {
             i = end;
             continue;
         }
-        let run = i..(i..items.len()).find(|&j| !step(&items[j])).unwrap_or(items.len());
+        let run = i..step_run_end(items, i, true);
         if run.is_empty() {
             i += 1;
             continue;
@@ -3477,27 +3500,45 @@ pub(crate) fn fold_units(folds: &[Fold], items: &[Item], results: &Results, unit
     }
 }
 
-/// The tokens the model wrote for these steps, and whether that is an
-/// estimate (of a conversation from before Oak kept the count).
+/// The tokens the model wrote for these steps, and whether any are an
+/// estimate (from a streaming reply or one without a saved count).
 fn written(run: &[Item]) -> (u64, bool) {
-    let blocks = || {
-        run.iter().filter_map(|x| match x {
-            Item::Tool(b, _) | Item::Thinking(b, ..) => Some(*b),
-            _ => None,
-        })
-    };
-    let kept: u64 = blocks().filter_map(|b| b["_oak_out"].as_u64()).sum();
-    if kept > 0 {
-        return (kept, false);
+    let mut blocks = run.iter().filter_map(|x| match x {
+        Item::Tool(b, (msg, _)) | Item::Thinking(b, (msg, _), ..) => Some((*msg, *b)),
+        _ => None,
+    }).peekable();
+    let (mut total, mut rough) = (0, false);
+    while let Some((msg, first)) = blocks.next() {
+        let reply = std::iter::once(first).chain(std::iter::from_fn(|| {
+            blocks.next_if(|(next, _)| *next == msg).map(|(_, b)| b)
+        }));
+        // A provider count on the first step covers the entire reply. Do
+        // not add the estimates for its other steps to it.
+        let (mut kept, mut estimates) = (0, 0);
+        for b in reply {
+            kept += b["_oak_out"].as_u64().unwrap_or(0);
+            if kept == 0 {
+                estimates += b["_oak_tokens"].as_u64().unwrap_or_else(|| {
+                    let chars = b["text"].as_str().or_else(|| b["_oak_partial"].as_str())
+                        .map_or_else(|| b["input"].to_string().len(), str::len);
+                    crate::rolling::estimate(chars)
+                });
+            }
+        }
+        if kept > 0 {
+            total += kept;
+        } else {
+            total += estimates;
+            rough |= estimates > 0;
+        }
     }
-    let of = |b: &Value| b["_oak_tokens"].as_u64().unwrap_or_else(|| crate::rolling::estimate(b["text"].as_str().map_or_else(|| b["input"].to_string().len(), str::len)));
-    (blocks().map(of).sum(), true)
+    (total, rough)
 }
 
-/// The line steps are closed into: `label`, the tokens they took (`written`;
-/// none while they go on, when the line under them has them), a chevron, and
-/// how many failed. True when it was clicked.
-fn steps_head(ui: &mut Ui, t: &Theme, label: &str, tokens: Option<(u64, bool)>, failed: usize, open: bool) -> bool {
+/// The heading for a work group: elapsed time, tokens written for these
+/// steps, a chevron, and how many calls failed or task updates came in.
+/// True when clicked.
+fn steps_head(ui: &mut Ui, t: &Theme, label: &str, run: &[Item], results: &Results, open: bool) -> bool {
     ui.add_space(4.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     let color = if resp.hovered() { t.ink } else { t.ink3 };
@@ -3505,7 +3546,8 @@ fn steps_head(ui: &mut Ui, t: &Theme, label: &str, tokens: Option<(u64, bool)>, 
     let g = ui.painter().text(egui::pos2(rect.left(), y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), color);
     let mut right = g.right();
     let mut tip = None;
-    if let Some((n, rough)) = tokens.filter(|n| n.0 > 0) {
+    let (n, rough) = written(run);
+    if n > 0 {
         let r = crate::workbench_work::tokens_after(ui, t, egui::pos2(right, y), n);
         right = r.right();
         if ui.rect_contains_pointer(r.expand(3.0)) {
@@ -3513,9 +3555,20 @@ fn steps_head(ui: &mut Ui, t: &Theme, label: &str, tokens: Option<(u64, bool)>, 
         }
     }
     chevron(ui.painter(), egui::pos2(right + 13.0, y), open, color);
-    if failed > 0 {
-        let note = format!("{failed} failed");
-        ui.painter().text(egui::pos2(right + 28.0, y), Align2::LEFT_CENTER, note, FontId::proportional(12.5), t.ink4);
+    let failed = failures(run, results);
+    let updates = run.iter().filter(|x| task_update(x)).count();
+    let note = match (failed, updates) {
+        (0, 0) => String::new(),
+        (n, 0) => format!("{n} failed"),
+        (0, 1) => "1 task update".to_string(),
+        (0, n) => format!("{n} task updates"),
+        (f, 1) => format!("{f} failed · 1 task update"),
+        (f, n) => format!("{f} failed · {n} task updates"),
+    };
+    if !note.is_empty() {
+        let font = FontId::proportional(12.5);
+        let note = clip_width(ui, &note, &font, (rect.right() - right - 28.0).max(0.0));
+        ui.painter().text(egui::pos2(right + 28.0, y), Align2::LEFT_CENTER, note, font, t.ink3);
     }
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let clicked = resp.clicked();
@@ -3570,7 +3623,7 @@ fn steps_view(
     let run = &items[u.clone()];
     let id = Id::unique(("steps-open", SALT.with(|c| c.get()), run.iter().find_map(model_key)));
     let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    if steps_head(ui, t, &steps_label(items, &u, false), Some(written(run)), failures(run, results), open) {
+    if steps_head(ui, t, &steps_label(items, &u, false), run, results, open) {
         ui.data_mut(|d| d.insert_temp(id, !open));
     }
     if open || crate::find::active() {
@@ -3703,8 +3756,11 @@ pub(crate) fn transcript_unit(
     // Steps of a turn under way: their line over the first of them.
     let fold = FOLDS.with_borrow(|f| f.iter().find(|f| f.at.contains(&u.start)).map(|f| (f.at.clone(), f.id, f.open, f.going)));
     if let Some((at, id, open, going)) = fold {
-        if u.start == at.start && steps_head(ui, t, &steps_label(items, &at, going), (!going).then(|| written(&items[at.clone()])), failures(&items[at.clone()], results), open) {
-            ui.data_mut(|d| d.insert_temp(id, open));
+        if u.start == at.start {
+            let run = &items[at.clone()];
+            if steps_head(ui, t, &steps_label(items, &at, going), run, results, open) {
+                ui.data_mut(|d| d.insert_temp(id, open));
+            }
         }
         if open {
             nested(ui, t, |ui, t| unit_view(ui, t, items, u, results, revert));
@@ -5000,6 +5056,18 @@ mod tests {
         assert!(out.is_empty());
         push_assistant(&mut out, &read, (0, 1), false, false);
         assert!(matches!(out[..], [Item::Tool(b, _)] if b["name"] == "READ"));
+    }
+
+    #[test]
+    fn working_tokens_include_saved_counts_and_streaming_estimates() {
+        use serde_json::json;
+        let thinking = json!({"text": "Already counted.", "_oak_out": 42});
+        let saved_call = json!({"input": {"path": "already counted"}});
+        let partial_call = json!({"_oak_partial": "abcdefghijklmno"});
+        let mut run = vec![Item::Thinking(&thinking, (1, 0), false, None), Item::Tool(&saved_call, (1, 1))];
+        assert_eq!(written(&run), (42, false));
+        run.push(Item::Tool(&partial_call, (usize::MAX, 0)));
+        assert_eq!(written(&run), (46, true));
     }
 
     /// The steps of a turn under way fold into one unit when they are

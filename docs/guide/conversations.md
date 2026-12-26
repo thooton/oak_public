@@ -157,7 +157,7 @@ In a local conversation, right-clicking a message or one of the model's items al
 
 ## Replies and transcript
 
-Replies stream as they arrive. Text, thinking, tool calls and tool results appear as transcript blocks in order. Tool calls show a summary row and can be opened for their input and output; thinking is kept in its own block. Markdown is rendered, links to files open them, and images appear as pictures. Right-clicking a file name in a tool row, a DISPLAY file link, or path-like text in a reply's inline or fenced code offers `Copy path`.
+Replies stream as they arrive. Text, thinking, tool calls and tool results appear as transcript blocks in order. Tool calls show a summary row and can be opened for their input and output; thinking is kept in its own block. In the Windows look, task updates that arrive during a run of steps are shown inside its [work dropdown](interface.md#the-windows-look). Markdown is rendered, links to files open them, and images appear as pictures. Right-clicking a file name in a tool row, a DISPLAY file link, or path-like text in a reply's inline or fenced code offers `Copy path`.
 
 Some blocks and lines are Oak's own marks rather than model text: a summary mark where Smart context summarized older messages and a line where its part ends; a cleared-output placeholder `[Old tool output, cleared to save context. Run the tool again if you need it.]` for older tool results; marks for goal changes, effort changes, a fallback, an account rotation, a usage-limit wait, the start of a swarm, and Quick compaction. A message that ends a turn has a bar with copy and its sent time; hovering shows the full date and time.
 

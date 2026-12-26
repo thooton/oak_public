@@ -374,6 +374,8 @@ pub(crate) struct State {
     pub(crate) new_tab: String,
     pub(crate) choice_of: String,
     pub(crate) choices: HashMap<String, crate::workbench_new::Choice>,
+    /// The snow of each open New tab, including those not being drawn.
+    pub(crate) snow: HashMap<String, crate::workbench_snow::Snow>,
     /// Dictation (`workbench_voice.rs`).
     pub(crate) voice: crate::workbench_voice::Voice,
     /// The scheduled task being made or changed.

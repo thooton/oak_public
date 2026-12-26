@@ -6,15 +6,16 @@
 //! along, or picking some up, makes a ball (`workbench_snow_balls.rs`).
 //! Left alone for long it turns into a blizzard, and then stops.
 //!
-//! `behind` moves it on and paints it before the page's things, where they
-//! were the last time; `over` paints what is in front of them.
+//! Each tab owns its simulation. `behind` advances it and paints the drifts
+//! behind the page; `over` paints the falling flakes and overhanging snow.
 
 use crate::workbench_snow_balls::{Ball, FACE_DELAY, Hand, Plop, gap};
-use crate::workbench_snow_drift::{Bank, Pile, Room, add_ridges, hash, lerp, noise1, noise2, rnd, shoulder, smooth, top_of};
+use crate::workbench_snow_drift::{Bank, Pile, Room, add_ridges, hash, lerp, noise1, noise2, shoulder, smooth, top_of};
 use eframe::egui::{self, Color32, ColorImage, CursorIcon, Event, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
+use rand::{RngExt, rngs::SmallRng};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
-use std::sync::{Arc, Mutex};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// The snow's color, and its shade's, and how strong that is.
@@ -85,6 +86,7 @@ pub(crate) struct Snow {
     layout: Option<Layout>,
     width: f32,
     flakes: Vec<Flake>,
+    rng: SmallRng,
     gusts: Vec<Gust>,
     gust_from: Option<(f64, f64, f64)>,
     wisps: Vec<Wisp>,
@@ -102,25 +104,21 @@ pub(crate) struct Snow {
     idle: f64,
     typed: f64,
     pointer: Option<f64>,
-    stipple: Arc<Stipple>,
+    stipple: &'static Stipple,
     sprites: Option<TextureHandle>,
     bank: Sheet,
     ground: Sheet,
     balls: HashMap<u32, (Vec<i32>, TextureHandle)>,
 }
 
-/// The snow of the page `ui` is.
-pub(crate) fn of(ui: &Ui) -> Arc<Mutex<Snow>> {
-    let id = ui.scope_id().with("snow");
-    ui.data_mut(|d| d.get_temp_mut_or_insert_with(id, || Arc::new(Mutex::new(Snow::new()))).clone())
-}
-
 impl Snow {
-    fn new() -> Snow {
+    pub(crate) fn new() -> Snow {
+        static STIPPLE: OnceLock<Stipple> = OnceLock::new();
         Snow {
             layout: None,
             width: 0.0,
             flakes: vec![],
+            rng: rand::make_rng(),
             gusts: vec![],
             gust_from: None,
             wisps: vec![],
@@ -136,7 +134,7 @@ impl Snow {
             idle: 0.0,
             typed: f64::NEG_INFINITY,
             pointer: None,
-            stipple: Arc::new(Stipple::new()),
+            stipple: STIPPLE.get_or_init(Stipple::new),
             sprites: None,
             bank: Sheet::default(),
             ground: Sheet::default(),
@@ -144,12 +142,12 @@ impl Snow {
         }
     }
 
-    /// Moves the snow on, and paints it over `area`, the page. Before the
-    /// page's own things are added: they stay in front and get the pointer.
-    pub(crate) fn behind(&mut self, ui: &mut Ui, area: Rect) {
+    /// Advances the drifts and draws the snow behind the page. Returns the
+    /// step for the flakes, which are drawn later, over the message box.
+    pub(crate) fn behind(&mut self, ui: &mut Ui, area: Rect) -> f64 {
         let Some(at) = self.layout else {
             ui.ctx().request_repaint();
-            return;
+            return 0.0;
         };
         let (now, focused, active, typing) = ui.input(|i| {
             let typing = i.events.iter().any(|e| matches!(e, Event::Text(_) | Event::Paste(_) | Event::Key { pressed: true, .. }));
@@ -208,9 +206,7 @@ impl Snow {
         self.step_wisps(dt);
         self.step_clumps(dt);
         if self.shown > 0.0 {
-            let mut mesh = Mesh::with_texture(self.sprites(ui).id());
-            self.fall(&mut mesh, area, dt, card, &over_box);
-            ui.painter().with_clip_rect(area).add(mesh);
+            self.sprites.get_or_insert_with(|| ui.ctx().load_texture("snow", sprite_sheet(), TextureOptions::LINEAR));
         }
         self.repaint(ui, side);
         let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
@@ -226,11 +222,17 @@ impl Snow {
         } else if self.shown > 0.0 {
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
+        dt
     }
 
-    /// Paints what is in front of the title and hangs over the message box,
-    /// now that they are painted, and keeps where everything is.
-    pub(crate) fn over(&mut self, ui: &Ui, area: Rect, at: Layout) {
+    /// Draws falling flakes over the page without taking pointer input, then
+    /// paints the overhanging drift and keeps where everything is.
+    pub(crate) fn over(&mut self, ui: &Ui, area: Rect, at: Layout, dt: f64) {
+        if let Some(sheet) = self.sprites.as_ref().filter(|_| self.shown > 0.0) {
+            let mut mesh = Mesh::with_texture(sheet.id());
+            self.fall(&mut mesh, area, dt);
+            ui.painter().with_clip_rect(area.intersect(ui.clip_rect())).add(mesh);
+        }
         let ppp = ui.ctx().pixels_per_point();
         let card = Rect::from_min_max(pos2((at.card.left() * ppp).round() / ppp, (at.card.top() * ppp).round() / ppp), at.card.max);
         let was = self.layout.replace(Layout { card, ..at });
@@ -316,7 +318,7 @@ impl Snow {
     }
 
     /// Moves the flakes and adds them to `mesh`.
-    fn fall(&mut self, mesh: &mut Mesh, area: Rect, dt: f64, card: Rect, over_box: &impl Fn(f64, f64) -> bool) {
+    fn fall(&mut self, mesh: &mut Mesh, area: Rect, dt: f64) {
         let (w, h) = (f64::from(area.width()), f64::from(area.height()));
         let calm = (w * h / 11_000.0).clamp(1.0, MOST_FLAKES);
         let count = (calm * (MOST_FLAKES / calm).min(60.0).powf(self.blizzard)).round() as usize;
@@ -324,10 +326,9 @@ impl Snow {
         // Down to the ground once snow lies there, before that only so far.
         let ground = ((self.clock - 600.0) / 5.0).clamp(0.0, 1.0);
         while self.flakes.len() < count {
-            self.flakes.push(Flake { base: rnd() * w, y: rnd() * h, vx: 0.0, vy: 0.0, depth: rnd().powf(1.6), phase: rnd() * 7.0 });
+            self.flakes.push(Flake { base: self.rng.random::<f64>() * w, y: self.rng.random::<f64>() * h, vx: 0.0, vy: 0.0, depth: self.rng.random::<f64>().powf(1.6), phase: self.rng.random::<f64>() * 7.0 });
         }
         self.flakes.truncate(count);
-        let top = f64::from(card.top());
         let mut flakes = std::mem::take(&mut self.flakes);
         for f in &mut flakes {
             let was = f.y;
@@ -338,10 +339,10 @@ impl Snow {
             f.vy += (wind.1 + 30.0 * self.blizzard - f.vy) * ease;
             f.base = (f.base + f.vx * dt).rem_euclid(w);
             f.y = (was + (15.0 + f.depth * 20.0 + f.vy) * dt).max(-20.0);
-            if f.y > h || (was <= top && over_box(x, f.y)) {
-                f.base = rnd() * w;
+            if f.y > h {
+                f.base = self.rng.random::<f64>() * w;
                 f.y = -4.0;
-            } else if !over_box(x, f.y) {
+            } else {
                 let near = 0.4 + f.depth * 0.27;
                 let alpha = near * self.shown.min(ground + (h - f.y) / (h * 0.4)).min((f.y - 44.0) / 60.0);
                 if alpha > 0.0 {
@@ -358,10 +359,10 @@ impl Snow {
         let h = dt.min(0.05);
         let top = top_of(&self.depths);
         let mut rate = if top > 28.0 { h * 18.0 * smooth(-0.3, 1.0, (self.clock * 0.9).sin()) } else { 0.0 };
-        while rnd() < rate {
+        while self.rng.random::<f64>() < rate {
             let peak = self.depths.iter().position(|d| *d == top).unwrap_or(0);
-            let x = peak.saturating_sub((rnd() * 16.0) as usize);
-            self.wisps.push(Wisp { x: x as f64, z: self.depths[x] + 1.0, vx: 22.0 + rnd() * 36.0, vz: 2.0 + rnd() * 12.0, left: 0.6 + rnd() * 1.7, seed: rnd() });
+            let x = peak.saturating_sub((self.rng.random::<f64>() * 16.0) as usize);
+            self.wisps.push(Wisp { x: x as f64, z: self.depths[x] + 1.0, vx: 22.0 + self.rng.random::<f64>() * 36.0, vz: 2.0 + self.rng.random::<f64>() * 12.0, left: 0.6 + self.rng.random::<f64>() * 1.7, seed: self.rng.random::<f64>() });
             rate -= 1.0;
         }
         self.wisps.retain_mut(|s| {
@@ -383,12 +384,12 @@ impl Snow {
         for (i, unit) in [1.0, 0.7, 0.5, 0.4].into_iter().enumerate() {
             let k = i as f64;
             self.clumps.push(Clump {
-                x: edge + way * (8.0 - k * 5.0 - rnd() * 2.0),
+                x: edge + way * (8.0 - k * 5.0 - self.rng.random::<f64>() * 2.0),
                 z: f64::NEG_INFINITY,
-                vx: way * (54.0 - k * 4.0 + rnd() * 10.0),
+                vx: way * (54.0 - k * 4.0 + self.rng.random::<f64>() * 10.0),
                 vz: 0.0,
                 radius: unit * (1.8 + 1.4 * smooth(0.0, 10.0, depth)),
-                angle: rnd() * 6.0,
+                angle: self.rng.random::<f64>() * 6.0,
                 left: 1.2 + k * 0.1,
             });
         }
@@ -412,15 +413,11 @@ impl Snow {
         });
     }
 
-    fn sprites(&mut self, ui: &Ui) -> TextureHandle {
-        self.sprites.get_or_insert_with(|| ui.ctx().load_texture("snow", sprite_sheet(), TextureOptions::LINEAR)).clone()
-    }
-
     /// Paints anew what has changed of the pictures.
     fn repaint(&mut self, ui: &Ui, page: f64) {
         let ctx = ui.ctx();
-        self.bank.update(ctx, &self.stipple, &self.depths, Some(&self.hand.bank.floor), page);
-        self.ground.update(ctx, &self.stipple, &self.pile.ground.depth, None, page);
+        self.bank.update(ctx, self.stipple, &self.depths, Some(&self.hand.bank.floor), page);
+        self.ground.update(ctx, self.stipple, &self.pile.ground.depth, None, page);
         let balls = &self.hand.balls;
         let falling = balls.plops.iter().filter(|p| p.slumped == 0.0);
         let mut live = vec![];
@@ -431,7 +428,7 @@ impl Snow {
             if was.is_some_and(|w| w.0 == key) {
                 continue;
             }
-            let image = ball_image(b, under, rider, &self.stipple);
+            let image = ball_image(b, under, rider, self.stipple);
             let texture = match self.balls.remove(&b.id) {
                 Some((_, mut t)) => {
                     t.set(image, TextureOptions::LINEAR);

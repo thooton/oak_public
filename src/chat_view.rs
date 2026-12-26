@@ -396,8 +396,8 @@ struct Built {
     results: transcript::Results<'static>,
     len: usize,
     /// Where the units worked out each frame start: at the unit of the last
-    /// item that isn't a mark, as whether it ends a turn depends on what
-    /// follows it.
+    /// item that isn't a mark (or the start of its work group), as whether
+    /// it ends a turn depends on what follows it.
     tail: usize,
     /// The units before `tail`, and their signatures.
     units: Vec<Range<usize>>,
@@ -426,7 +426,10 @@ impl Built {
         let split = transcript::cleared_split(conv, &items, &msgs, &results);
         let all = transcript::units_split(&items, split);
         let last = items.iter().rposition(|x| !matches!(x, Item::Mark(_)));
-        let kept = last.and_then(|l| all.iter().position(|u| u.contains(&l))).unwrap_or(0);
+        let kept = last.and_then(|l| {
+            let first = transcript::step_run_start(&items, l);
+            all.iter().position(|u| u.contains(&first))
+        }).unwrap_or(0);
         let tail = all.get(kept).map_or(len, |u| u.start);
         let units = all[..kept].to_vec();
         let sigs = units.iter().map(|u| unit_sig(&items[u.clone()], &results)).collect();
@@ -629,6 +632,42 @@ mod tests {
         // None cleared: no marker.
         conv.rolling.summary = Some(rolling::Summary { cut: 3, text: "s".into(), made_at: 0, clear: 3 });
         assert_eq!(fresh(&conv, &live).3, None);
+    }
+
+    /// A saved task notification must not prevent the cached work run from
+    /// becoming one completed unit when the next reply starts streaming.
+    #[test]
+    #[ignore = "sets the global Workbench look"]
+    fn task_updates_stay_in_the_cached_work_run() {
+        use serde_json::json;
+        crate::workbench::set_on(true);
+        let text = |s: &str| json!({"type": "text", "text": s});
+        let call = |id: &str| json!({"type": "tool_call", "id": id, "name": "READ", "input": {}});
+        let note = text("<task-notification>Task finished</task-notification>");
+        let messages = vec![
+            json!({"role": "user", "content": [text("go"), note]}),
+            json!({"role": "assistant", "content": [call("a")]}),
+            json!({"role": "user", "content": [note]}),
+            json!({"role": "assistant", "content": [call("b")]}),
+            json!({"role": "user", "content": [note]}),
+        ];
+        let shared = store::Shared::new(Conversation { id: "task-updates".into(), messages: messages.into(), ..Default::default() });
+        let conv = shared.lock().unwrap();
+        let mut built = Built::new(&conv, conv.rev());
+        let mut live = Live::default();
+        live.busy = true;
+        let ctx = egui::Context::default();
+        {
+            let (items, _, _, _, _, _) = built.frame(&conv, &live);
+            let folds = transcript::folds(&ctx, &conv.id, items, conv.messages.len(), live.busy);
+            assert_eq!(folds.len(), 1, "one work group despite the updates");
+        }
+        live.blocks = vec![text("Done.")];
+        let (_, _, _, units, sigs, _) = built.frame(&conv, &live);
+        let expected = fresh(&conv, &live);
+        assert_eq!(units, [0..1, 1..2, 2..6, 6..7], "only updates after work starts join it");
+        assert_eq!((units, sigs), (expected.0, expected.1));
+        crate::workbench::set_on(false);
     }
 
     /// The kept items give a frame what working them out again would, with

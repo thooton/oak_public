@@ -678,7 +678,10 @@ impl App {
         }
         if !self.settings.tabs.contains(&id) {
             match self.blank_new_tab() {
-                Some(i) => self.settings.tabs[i] = id.clone(),
+                Some(i) => {
+                    let old = std::mem::replace(&mut self.settings.tabs[i], id.clone());
+                    self.bench.snow.remove(&old);
+                }
                 None => self.settings.tabs.push(id.clone()),
             }
             store::save_settings(&self.settings);

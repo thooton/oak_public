@@ -178,6 +178,7 @@ impl App {
             self.settings.tabs[i] = id.to_string();
         }
         self.bench.choices.remove(key);
+        self.bench.snow.remove(key);
         store::save_settings(&self.settings);
     }
 
@@ -229,12 +230,10 @@ impl App {
     /// starts; whatever else that kind asks for comes below.
     pub(crate) fn bench_new(&mut self, ui: &mut Ui, t: &Theme) {
         let area = ui.max_rect();
-        let snow = self.settings.snow.then(|| crate::workbench_snow::of(ui));
         let key = self.bench.new_tab.clone();
+        let mut snow = self.settings.snow.then(|| self.bench.snow.remove(&key).unwrap_or_else(crate::workbench_snow::Snow::new));
         ScrollArea::vertical().id_salt(("bench-new", &key)).auto_shrink([false, false]).show(ui, |ui| {
-            if let Some(snow) = &snow {
-                snow.lock().unwrap().behind(ui, area);
-            }
+            let dt = snow.as_mut().map_or(0.0, |snow| snow.behind(ui, area));
             let r = ui.available_rect_before_wrap();
             let col = transcript_x(area.x_range());
             let mid = area.center().x;
@@ -260,11 +259,15 @@ impl App {
                 self.new_form(ui, t, &kind, area.height());
                 ui.add_space(24.0);
             });
-            if let Some(snow) = &snow {
+            if let Some(snow) = &mut snow {
                 let end = form.response.rect.bottom().max(used.bottom());
-                snow.lock().unwrap().over(ui, area, crate::workbench_snow::Layout { card, corner: 4.0, over, title: title.top(), end });
+                snow.over(ui, area, crate::workbench_snow::Layout { card, corner: 4.0, over, title: title.top(), end }, dt);
             }
         });
+        // Sending or opening a conversation can replace this tab while drawing.
+        if let Some(snow) = snow && self.settings.tabs.contains(&key) {
+            self.bench.snow.insert(key, snow);
+        }
     }
 
     /// Where it works: a word under the title, and its picker (no folder,
@@ -741,6 +744,7 @@ mod tests {
         app.new_here = Here::Chat;
         press(&mut h, &mut app, Key::T);
         assert_eq!(app.settings.tabs, ["nt-a", "new:1", "new:2"]);
+        assert!(app.bench.snow.contains_key("new:1") && app.bench.snow.contains_key("new:2"));
         assert_eq!((app.input.as_str(), app.new_here), ("", Here::Folder), "a tab of its own");
         write(&mut h, &mut app, "second");
         app.settings.folder = "C:\\two".into();
@@ -760,6 +764,7 @@ mod tests {
         app.start_conversation(String::new(), vec![], None, &h.ctx.clone());
         h.events(&mut app, vec![]);
         let id = app.settings.tabs[2].clone();
+        assert!(!app.bench.snow.contains_key("new:2"));
         assert_eq!((app.settings.tabs.len(), app.hint.as_deref(), app.current_tab()), (3, None, Some(id.as_str())));
         let folder = app.sessions[&id].conv.lock().unwrap().folder.clone();
         assert!(is_own_folder(&folder) && folder.is_dir());
@@ -780,6 +785,7 @@ mod tests {
         // Closed, one with words comes back with them.
         press(&mut h, &mut app, Key::Num3);
         press(&mut h, &mut app, Key::W);
+        assert!(app.bench.snow.is_empty());
         assert_eq!(app.settings.tabs, ["nt-a", "nt-b"]);
         app.reopen_tab();
         h.events(&mut app, vec![]);
