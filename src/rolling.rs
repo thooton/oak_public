@@ -1300,12 +1300,13 @@ fn summarize_with(mut req: Request) -> Result<(String, Cost), String> {
     }
 }
 
-/// "84.2k" style token counts.
+/// "84.2k" style token counts; "1M" and "1.2M" from a million on.
 pub fn fmt_tokens(n: u64) -> String {
     match n {
         0..1000 => n.to_string(),
         1000..100_000 => format!("{:.1}k", n as f64 / 1000.0),
-        _ => format!("{}k", n / 1000),
+        100_000..1_000_000 => format!("{}k", n / 1000),
+        _ => format!("{}M", (n / 100_000) as f64 / 10.0),
     }
 }
 

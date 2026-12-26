@@ -454,7 +454,7 @@ impl App {
             head(ui, t, "Schedule");
             for (i, k) in tasks.into_iter().enumerate() {
                 let time = if k.off || k.next_at == 0 { "off".to_string() } else { crate::workbench_schedule::due_in(k.next_at) };
-                let resp = two_lines(ui, t, Id::unique(("bench-info-task", i)), &k.name, &k.when.words(), &time, k.off);
+                let resp = two_lines(ui, t, Id::unique(("bench-info-task", i)), &k.name, &k.words(), &time, k.off);
                 if resp.on_hover_text(format!("{}\n\nClick to change it", k.prompt)).clicked() {
                     self.bench.draft = Some(crate::workbench_schedule::Draft::of(k));
                     self.go(wb::Place::Schedule);

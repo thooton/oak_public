@@ -3,7 +3,8 @@
 //! listens, the words show where the cursor was, grey and italic, over a
 //! foot with the dot scope between cancel and stop, send. Stop makes them
 //! part of what is written; send sends it. It goes on in its own tab while
-//! another is shown.
+//! another is shown: a small box in the title bar then says so
+//! (`dictation_widget`).
 
 use super::*;
 use crate::dictation::{Heard, How, claude, hex, scope::Scope};
@@ -12,6 +13,11 @@ use std::sync::atomic::Ordering;
 
 /// The message box's foot while it listens: room for the scope.
 pub(crate) const FOOT_H: f32 = 52.0;
+
+/// The box in the title bar, and where its right end is: by the window's
+/// buttons.
+const WIDGET: egui::Vec2 = vec2(176.0, 32.0);
+const WIDGET_RIGHT: f32 = 150.0;
 
 /// A dictation under way.
 pub(crate) struct Dictation {
@@ -105,18 +111,26 @@ impl App {
     }
 
     /// Every frame: a dictation that ended puts its words into what is
-    /// written in its tab when that isn't shown (the box shown takes its
-    /// own, `take_dictation`).
+    /// written in its tab when its box isn't in sight, also while Home is
+    /// over that tab (a box in sight takes its own, `take_dictation`).
     pub(crate) fn dictation_tick(&mut self, ctx: &egui::Context) {
         let Some(d) = &self.bench.voice.now else { return };
         let live = d.heard.live();
-        if live.end.is_none() || d.tab == self.draft_key || ctx.cumulative_pass_nr() < d.drawn + 3 {
+        if live.end.is_none() || ctx.cumulative_pass_nr() < d.drawn + 3 {
             return;
         }
         let (tab, at) = (d.tab.clone(), d.at);
         self.bench.voice.now = None;
         let words = live.words();
-        if !words.is_empty() && self.tab_open(&tab) {
+        if let Some(Err(e)) = &live.end {
+            crate::view::toast(crate::view::Tone::Bad, &format!("Dictation: {e}"));
+        }
+        if words.is_empty() {
+            return;
+        }
+        if tab == self.draft_key {
+            self.input = put(&self.input, at, &words).0;
+        } else if self.tab_open(&tab) {
             let draft = self.drafts.entry(tab).or_default();
             draft.0 = put(&draft.0, at, &words).0;
         }
@@ -244,6 +258,46 @@ impl App {
             d.scope.show(ui, scope, if ended { 0.0 } else { d.heard.level() }, t.accent, oak_sdk::theme::mix(t.accent, Color32::WHITE, 0.65));
         }
         ui.ctx().request_repaint_after(Duration::from_millis(16));
+    }
+
+    /// While the box dictated into isn't in sight: the scope, how long it
+    /// has been and stop, in a small box at the right of the title bar, where no
+    /// page has anything. A click goes back to its tab.
+    pub(crate) fn dictation_widget(&mut self, ctx: &egui::Context, t: &Theme) {
+        let Some(d) = &mut self.bench.voice.now else { return };
+        // (It is drawn each frame its box is; a tab just picked draws it in
+        // the next one.)
+        if ctx.cumulative_pass_nr() < d.drawn + 3 {
+            ctx.request_repaint();
+            return;
+        }
+        let ended = d.heard.stop.load(Ordering::Acquire);
+        let level = if ended { 0.0 } else { d.heard.level() };
+        let secs = d.since.elapsed().as_secs();
+        let tab = d.tab.clone();
+        let (mut back, mut stop) = (false, false);
+        egui::Area::new(Id::unique("dictation-widget")).order(egui::Order::Foreground).anchor(Align2::RIGHT_TOP, vec2(-WIDGET_RIGHT, (wb::TITLE_H - WIDGET.y) / 2.0)).show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(WIDGET, Sense::click());
+            let lit = resp.hovered();
+            ui.painter().rect(r, wb::R, t.bg, Stroke::new(1.0, if lit { t.accent } else { t.line }), egui::StrokeKind::Inside);
+            back = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Still dictating: go back to it").clicked();
+            let end = Rect::from_center_size(egui::pos2(r.right() - 17.0, r.center().y), vec2(26.0, 26.0));
+            if ended {
+                // The last words are being written.
+                crate::composer::paint_spinner(ui.painter(), Rect::from_center_size(end.center(), vec2(14.0, 14.0)), t.accent);
+            } else {
+                stop = wb::icon_btn(ui, t, end, "voice-widget-stop", glyph::STOP, false, "Stop, and keep the words");
+            }
+            let left = wb::text_right(ui, egui::pos2(end.left() - 5.0, r.center().y), &format!("{}:{:02}", secs / 60, secs % 60), 12.5, t.ink3).left();
+            let scope = Rect::from_min_max(r.min + vec2(8.0, 2.0), egui::pos2(left - 7.0, r.bottom() - 2.0));
+            d.scope.show(ui, scope, level, t.accent, oak_sdk::theme::mix(t.accent, Color32::WHITE, 0.65));
+        });
+        ctx.request_repaint_after(Duration::from_millis(16));
+        if stop {
+            self.stop_dictation(false);
+        } else if back && self.tab_open(&tab) {
+            if crate::workbench_new::is_new(&tab) { self.show_new(tab) } else { self.open(tab) }
+        }
     }
 
     /// The microphone, left of send: a click starts dictating, a right
@@ -426,7 +480,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::put;
+    use super::*;
 
     #[test]
     fn words_go_in_with_their_spaces() {
@@ -435,5 +489,24 @@ mod tests {
         assert_eq!(put("Größe ", 6, "zählt"), ("Größe zählt".into(), 11));
         assert_eq!(put("Fix, please", 3, "it"), ("Fix it, please".into(), 6));
         assert_eq!(put("As it was", 4, ""), ("As it was".into(), 4));
+    }
+
+    /// Stopped from Home, it ends there: its words wait in the tab under
+    /// Home, or in the one they were for.
+    #[test]
+    fn it_ends_out_of_sight() {
+        let ctx = eframe::egui::Context::default();
+        for (tab, shown, draft) in [("a", "One two", ""), ("b", "One", "two")] {
+            let mut app = App { draft_key: "a".into(), input: "One".into(), ..App::default() };
+            app.settings.tabs = vec!["a".into(), "b".into()];
+            let heard = Arc::new(Heard::ended("two"));
+            app.bench.voice.now = Some(Dictation { tab: tab.into(), at: 3, heard, scope: Scope::default(), send: false, since: Instant::now(), drawn: 0 });
+            for _ in 0..5 {
+                let mut out = ctx.run_ui(Default::default(), |ui| app.dictation_tick(ui.ctx()));
+                out.textures_delta.clear();
+            }
+            assert!(app.bench.voice.now.is_none());
+            assert_eq!((app.input.as_str(), app.drafts.get("b").map_or("", |d| d.0.as_str())), (shown, draft));
+        }
     }
 }

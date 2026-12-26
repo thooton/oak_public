@@ -93,6 +93,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `chat_folders` | `[]` | Those folders (`ChatFolder`): `name`, `chats` (conversation ids) and `shut`. |
 | `temporary` | `[]` | Conversations that are deleted when their tab closes. |
 | `spinner` | `""` | What turns while a conversation works: `""`, `"pi"`, `"oak"` or `"logo"`. |
+| `snow` | `true` | Snow on the Windows look's New tabs. |
 | `dictation_model`, `dictation_language`, `dictation_no_fillers` | `""`, `""`, `false` | Dictation in the Windows look: Hex's model (or `"claude"`: Anthropic) and language, and leaving out "um". |
 | `session_info`, `info_width` | `false`, `340` | Session info is open beside conversations (Windows look), and its width. |
 | `normal_compaction` | `false` | Compaction waits until the context is nearly full (`rolling::normal`). |

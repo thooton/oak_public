@@ -1612,7 +1612,7 @@ impl HostApi for Oak {
     }
 
     unsafe extern "C" fn oak_message_bar(ui: *mut OakUi, message: *const OakRect, id: u64, copy: OakTextFn, copy_user: *mut c_void, at: i64) {
-        crate::transcript::message_bar(ui_of(ui), &theme(), rect(&*message), eid(id), || text_fn(copy, copy_user), (at != 0).then_some(at), None, None);
+        crate::transcript::message_bar(ui_of(ui), &theme(), rect(&*message), eid(id), || text_fn(copy, copy_user), (at != 0).then_some(at), None);
     }
 
     unsafe extern "C" fn oak_image(ui: *mut OakUi, block: OakStr, max_height: f32, out: *mut OakResponse) -> bool {

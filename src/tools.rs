@@ -75,10 +75,7 @@ pub fn allowed(name: &str, agent: bool, spawner: bool) -> bool {
 const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ("TASK", &[("list", "TASK_LIST"), ("stop", "TASK_STOP")]),
     ("WEB", &[("search", "SEARCH"), ("fetch", "FETCH"), ("screenshot", "SCREENSHOT")]),
-    ("TIME", &[
-        ("heartbeat", "HEARTBEAT_START"), ("timer", "TIMER_START"), ("stop", "HEARTBEAT_STOP"),
-        ("schedule", "SCHEDULE_ADD"), ("unschedule", "SCHEDULE_REMOVE"), ("list", "TIME_LIST"),
-    ]),
+    ("TIME", &[("set", "TIME_SET"), ("change", "TIME_CHANGE"), ("stop", "TIME_STOP"), ("run", "TIME_RUN"), ("list", "TIME_LIST")]),
     ("PROGRESS", &[("set", "PROGRESS_SET"), ("remove", "PROGRESS_REMOVE")]),
     ("GOAL", &[("justify", "GOAL_JUSTIFICATION"), ("finish", "GOAL_FINISH")]),
     ("SWARM", &[
@@ -121,6 +118,16 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ]),
 ];
 
+/// TIME's earlier actions, which a conversation that learned them still
+/// calls.
+const OLD_TIME: &[(&str, &str)] = &[("heartbeat", "HEARTBEAT_START"), ("timer", "TIMER_START"), ("schedule", "SCHEDULE_ADD"), ("unschedule", "SCHEDULE_REMOVE")];
+
+/// The tool OAK runs for `action` of `family`.
+fn tool_of(family: &str, action: &str) -> Option<&'static str> {
+    let old = if family == "TIME" { OLD_TIME } else { &[] };
+    actions_of(family)?.iter().chain(old).find(|(a, _)| *a == action).map(|(_, tool)| *tool)
+}
+
 /// The actions of the family called `name`. On Windows HEARTBEAT is part of
 /// TIME; a conversation that loaded it as a kit of its own still calls it.
 fn actions_of(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
@@ -152,6 +159,11 @@ fn legacy_family_of(tool: &str) -> Option<(&'static str, &'static str)> {
         "MONITOR_START" => ("MONITOR", "start"),
         "MONITOR_STOP" => ("MONITOR", "stop"),
         "MONITOR_LIST" => ("MONITOR", "list"),
+        "HEARTBEAT_START" => ("TIME", "heartbeat"),
+        "HEARTBEAT_STOP" => ("TIME", "stop"),
+        "TIMER_START" => ("TIME", "timer"),
+        "SCHEDULE_ADD" => ("TIME", "schedule"),
+        "SCHEDULE_REMOVE" => ("TIME", "unschedule"),
         _ => return None,
     })
 }
@@ -262,7 +274,7 @@ pub fn canonical(name: &str, input: &Value) -> Result<(String, Value), String> {
     let Some(action) = action else {
         return Err(format!("Missing required field `action` (one of {list})"));
     };
-    let Some((_, tool)) = actions.iter().find(|(a, _)| *a == action) else {
+    let Some(tool) = tool_of(name, &action) else {
         return Err(format!("Unknown action `{action}` for {name}: use one of {list}"));
     };
     let mut input = input.clone();
@@ -309,9 +321,8 @@ pub fn canonical_name<'a>(name: &'a str, input: &Value) -> &'a str {
         // (A protocol's tool through LOAD stays LOAD here.)
         return FAMILIES.iter().find(|(f, _)| *f == kit).map_or(name, |(f, _)| canonical_name(f, inner));
     }
-    let Some(actions) = actions_of(name) else { return name };
     let action = input["action"].as_str().map(|a| a.trim().to_lowercase());
-    action.and_then(|action| actions.iter().find(|(a, _)| *a == action)).map_or(name, |(_, tool)| tool)
+    action.and_then(|action| tool_of(name, &action)).unwrap_or(name)
 }
 
 /// Whether a call only reads: it changes nothing on this machine or
@@ -1280,9 +1291,9 @@ mod tests {
         assert!(kit_help_for("AGENT", false, &Policy::default()).contains("- action: new|send"));
     }
 
-    /// TIME has the heartbeats, timers and schedules (a subagent no
-    /// schedules), and a conversation from when HEARTBEAT was a kit of its
-    /// own has it by that name, calls included.
+    /// TIME is one kit for everything by the clock; a conversation that
+    /// learned its earlier actions, or HEARTBEAT as a kit of its own, still
+    /// calls those.
     #[test]
     fn time_is_a_kit_with_heartbeats() {
         let kits = |k: &str| vec![k.to_string()];
@@ -1291,14 +1302,16 @@ mod tests {
             d.map(|d| d["input_schema"]["properties"]["action"]["enum"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect::<Vec<_>>().join(" "))
         };
         if LEAN {
-            assert_eq!(actions(false, "TIME").unwrap(), "heartbeat timer stop schedule unschedule list");
-            assert_eq!(actions(true, "TIME").unwrap(), "heartbeat timer stop list");
+            assert_eq!(actions(false, "TIME").unwrap(), "set change stop run list");
+            assert_eq!(actions(true, "TIME"), actions(false, "TIME"));
             assert_eq!(actions(false, "HEARTBEAT"), actions(false, "TIME"));
             assert_eq!(actions(false, "WEB"), None);
             assert_eq!(canonical("TIME", &json!({"action": "timer", "minutes": 5})).unwrap(), ("TIMER_START".into(), json!({"minutes": 5})));
+            assert_eq!(canonical("TIME", &json!({"action": "stop", "id": 5})).unwrap(), ("TIME_STOP".into(), json!({"id": 5})));
+            assert_eq!((call_name("TIME_STOP").as_str(), call_name("HEARTBEAT_STOP").as_str()), ("TIME action=stop", "TIME action=stop"));
         } else {
             assert_eq!(actions(false, "TIME"), None);
-            assert!(!definitions_with_kits(false, false, false, &[]).iter().any(|d| d["name"].as_str().unwrap().starts_with("SCHEDULE") || d["name"] == "TIME_LIST"));
+            assert!(!definitions_with_kits(false, false, false, &[]).iter().any(|d| d["name"].as_str().unwrap().starts_with("SCHEDULE") || d["name"].as_str().unwrap().starts_with("TIME")));
         }
         assert_eq!(canonical("HEARTBEAT", &json!({"action": "stop", "id": 2})).unwrap(), ("HEARTBEAT_STOP".into(), json!({"id": 2})));
         assert_eq!(canonical_name("HEARTBEAT", &json!({"action": "start"})), "HEARTBEAT_START");

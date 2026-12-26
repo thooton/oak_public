@@ -15,8 +15,6 @@ use crate::composer::transcript_x;
 use crate::new_screen::Here;
 use crate::session_box::{BoxActions, SessionInfo};
 use crate::workbench::{self as wb, glyph};
-use crate::theme::hex;
-use egui::Vec2;
 use std::path::{Path, PathBuf};
 
 const NEW: &str = "new:";
@@ -230,9 +228,12 @@ impl App {
     /// starts; whatever else that kind asks for comes below.
     pub(crate) fn bench_new(&mut self, ui: &mut Ui, t: &Theme) {
         let area = ui.max_rect();
-        snow(ui, t, area);
+        let snow = self.settings.snow.then(|| crate::workbench_snow::of(ui));
         let key = self.bench.new_tab.clone();
         ScrollArea::vertical().id_salt(("bench-new", &key)).auto_shrink([false, false]).show(ui, |ui| {
+            if let Some(snow) = &snow {
+                snow.lock().unwrap().behind(ui, area);
+            }
             let r = ui.available_rect_before_wrap();
             let col = transcript_x(area.x_range());
             let mid = area.center().x;
@@ -242,25 +243,32 @@ impl App {
             let kind = self.kind_now();
             let title = self.new_kind().map_or_else(|| "What do you want to do?".to_string(), |k| k.heading());
             let bold = FontId::new(20.0, egui::FontFamily::Name(markdown::BOLD_FAMILY.into()));
-            ui.painter().text(egui::pos2(mid, y), Align2::CENTER_CENTER, title, bold, t.ink);
+            let title = ui.painter().text(egui::pos2(mid, y), Align2::CENTER_CENTER, title, bold, t.ink);
+            let mut over = title;
             y += 26.0;
             if matches!(&kind, Kind::Here(h) if *h != Here::Chat) {
-                self.place_picker(ui, t, egui::pos2(mid, y + 14.0));
+                over = self.place_picker(ui, t, egui::pos2(mid, y + 14.0));
             }
-            y += 32.0;
+            // (Some room for the snow to lie on the box.)
+            y += if snow.is_some() { 40.0 } else { 32.0 };
             let below = Rect::from_min_max(egui::pos2(area.left(), y), egui::pos2(area.right(), y + 400.0));
-            let used = ui.scope_builder(UiBuilder::new().max_rect(below), |ui| self.bench_composer(ui, t)).response.rect;
+            let used = ui.scope_builder(UiBuilder::new().max_rect(below), |ui| self.bench_composer(ui, t));
+            let (card, used) = (used.inner, used.response.rect);
             let form = Rect::from_x_y_ranges(col.min + 14.0..=col.max - 14.0, used.bottom() + 14.0..=used.bottom() + 4000.0);
-            ui.scope_builder(UiBuilder::new().max_rect(form), |ui| {
+            let form = ui.scope_builder(UiBuilder::new().max_rect(form), |ui| {
                 self.new_form(ui, t, &kind, area.height());
                 ui.add_space(24.0);
             });
+            if let Some(snow) = &snow {
+                let end = form.response.rect.bottom().max(used.bottom());
+                snow.lock().unwrap().over(ui, area, crate::workbench_snow::Layout { card, corner: 4.0, over, title: title.top(), end });
+            }
         });
     }
 
     /// Where it works: a word under the title, and its picker (no folder,
-    /// the folders used lately, or another).
-    fn place_picker(&mut self, ui: &mut Ui, t: &Theme, at: egui::Pos2) {
+    /// the folders used lately, or another). Where that is.
+    fn place_picker(&mut self, ui: &mut Ui, t: &Theme, at: egui::Pos2) -> Rect {
         let folder = self.settings.folder.trim().to_string();
         let (lead, name) = match Path::new(&folder).file_name() {
             _ if folder.is_empty() => ("Work", "without a folder".to_string()),
@@ -289,6 +297,7 @@ impl App {
             self.hint = None;
             store::save_settings(&self.settings);
         }
+        r
     }
 
     /// Under a New tab's message box: the model and effort at the left, the
@@ -695,88 +704,6 @@ fn places(ui: &mut Ui, t: &Theme, rows: &[home::ChatRow], folder: &str) -> Optio
         ui.close();
     }
     pick
-}
-
-/// Snow falling over the page, in December and January, as Claude Code's
-/// falls on its welcome screen: signs in a terminal's cells, a step every
-/// 80 ms (`flakes`). Still while the window hasn't the keyboard.
-fn snow(ui: &Ui, t: &Theme, area: Rect) {
-    use chrono::Datelike;
-    if !matches!(chrono::Local::now().month(), 12 | 1) {
-        return;
-    }
-    const TICK: f64 = 0.08;
-    const CELL: Vec2 = vec2(8.0, 17.0);
-    let (now, focused) = ui.input(|i| (i.time, i.focused));
-    let size = area.size() / CELL;
-    let (columns, rows) = (size.x.ceil().max(1.0), size.y.ceil().max(2.0));
-    // It starts over a second when the page comes up.
-    let id = ui.scope_id().with("snow");
-    let (since, last) = ui.data(|d| d.get_temp::<(f64, f64)>(id)).unwrap_or((now, now));
-    let since = if now - last > 1.0 && focused { now } else { since };
-    ui.data_mut(|d| d.insert_temp(id, (since, now)));
-    let amount = ((now - since) / TICK / 14.0).min(1.0) as f32;
-    let tick = (now / TICK).floor() as f32;
-    let p = ui.painter().with_clip_rect(area);
-    let font = FontId::monospace(14.0);
-    let signs = ["'", "·", ".", "*"].map(|s| ui.fonts_mut(|f| f.layout_no_wrap(s.into(), font.clone(), Color32::PLACEHOLDER)));
-    let colors = [hex(0x505050), hex(0x999999), t.ink];
-    for f in flakes(columns, rows, tick, amount) {
-        let min = area.min + vec2(f.x * CELL.x, f.y * CELL.y);
-        match signs.get(f.sign) {
-            Some(g) => {
-                p.galley(min, g.clone(), colors[f.layer]);
-            }
-            // The large one, "✻": six drops round its middle.
-            None => {
-                let c = min + CELL / 2.0;
-                for k in 0..6 {
-                    let d = Vec2::angled(std::f32::consts::FRAC_PI_3 * k as f32 + std::f32::consts::FRAC_PI_2);
-                    p.line_segment([c + d * 1.4, c + d * 4.4], Stroke::new(1.5, colors[f.layer]));
-                }
-            }
-        }
-    }
-    if focused {
-        ui.ctx().request_repaint_after(Duration::from_secs_f64(TICK));
-    }
-}
-
-/// A flake: its cell, how near it is (0 to 2), and which sign it is: a speck
-/// high, in the middle or low in its cell, a star, or (4) the large star.
-struct Flake {
-    x: f32,
-    y: f32,
-    layer: usize,
-    sign: usize,
-}
-
-/// The snow at `tick`, one flake to 34 cells at `amount` 1. Far ones are
-/// specks, which go down a cell in three steps; near ones are stars, which
-/// fall faster and sway more. Each starts from another column every time
-/// round.
-fn flakes(columns: f32, rows: f32, tick: f32, amount: f32) -> impl Iterator<Item = Flake> {
-    // (Cells a tick, cells aside.)
-    const LAYERS: [(f32, f32); 3] = [(0.12, 0.6), (0.2, 1.2), (0.32, 2.0)];
-    // 0 to 1, always the same for the same flake.
-    let of = |i: u32, k: u32| {
-        let h = 20_251_225 ^ (i + 1).wrapping_mul(0x9e37_79b1) ^ (k + 1).wrapping_mul(0x85eb_ca6b);
-        let h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
-        let h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
-        ((h ^ (h >> 16)) as f64 / 4_294_967_296.0) as f32
-    };
-    (0..(columns * rows / 34.0 * amount).round() as u32).map(move |i| {
-        let roll = of(i, 0);
-        let layer = if roll < 0.45 { 0 } else if roll < 0.8 { 1 } else { 2 };
-        let (speed, sway) = LAYERS[layer];
-        // The far ones settle a row above the last.
-        let depth = if layer == 2 { rows } else { rows - 1.0 };
-        let fall = of(i, 1) * depth + tick * speed;
-        let y = fall % depth;
-        let x = of(i, 2 + (fall / depth) as u32) * columns + sway * (tick * 0.09 + i as f32).sin();
-        let sign = if layer < 2 { (y.fract() * 3.0) as usize } else if i % 4 == 0 { 4 } else { 3 };
-        Flake { x: x.floor(), y: y.floor(), layer, sign }
-    })
 }
 
 #[cfg(test)]

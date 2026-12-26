@@ -2968,6 +2968,9 @@ pub struct Settings {
     /// What spins while a conversation works in the Workbench look: "" for
     /// the normal spinner, "pi" or "oak" (`crate::workbench_work::Spinner`).
     pub spinner: String,
+    /// Whether it snows on the Workbench look's New tabs
+    /// (`crate::workbench_snow`).
+    pub snow: bool,
     /// The folders the user made in the sidebar, in order.
     pub chat_folders: Vec<ChatFolder>,
     /// The conversations that go when their tab closes
@@ -3072,6 +3075,7 @@ impl Default for Settings {
             dictation_language: String::new(),
             dictation_no_fillers: false,
             spinner: String::new(),
+            snow: true,
             chat_folders: vec![],
             temporary: vec![],
             session_info: false,

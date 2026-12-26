@@ -1248,6 +1248,7 @@ impl Worker {
         if let Some(tps) = rate.reading() {
             mark_speed(&mut blocks, tps);
         }
+        mark_written(&mut blocks, s.usage.output);
         Reply::Done(blocks, s.stop, s.usage)
     }
 

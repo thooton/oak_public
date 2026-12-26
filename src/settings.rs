@@ -207,6 +207,9 @@ impl App {
         group(ui, "Look", true);
         self.look_rows(ui, t);
         self.spinner_row(ui, t);
+        if option_row(ui, t, "Snow", &mut self.settings.snow, OFF_ON, Some("Snow on New tabs. Roll it up and stack it into a snowman.")) {
+            store::save_settings(&self.settings);
+        }
         self.pointer_rows(ui, t);
         group(ui, "Conversations", false);
         self.approve_row(ui, t);
@@ -826,8 +829,8 @@ impl App {
                             format!("${} / ${} per M", per_m(l.price.0), per_m(l.price.1))
                         };
                         let facts = format!(
-                            "{price}, {}k context{}",
-                            a.context / 1000,
+                            "{price}, {} context{}",
+                            crate::rolling::fmt_tokens(a.context / 1000 * 1000).replace(".0k", "k"),
                             if a.reasoning { "" } else { ", no thinking" }
                         );
                         let facts_x = right - 70.0;

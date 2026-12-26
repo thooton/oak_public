@@ -1291,10 +1291,16 @@ impl Worker {
             | "GOAL_JUSTIFICATION" | "GOAL_FINISH" => {
                 self.edit(|c| memory_tool(c, name, input, api::now_ms()))
             }
-            "SCHEDULE_ADD" | "SCHEDULE_REMOVE" | "TIME_LIST" => {
+            "SCHEDULE_ADD" | "SCHEDULE_REMOVE" | "TIME_SET" | "TIME_CHANGE" | "TIME_STOP" | "TIME_RUN" | "TIME_LIST" => {
                 // (The schedule isn't touched while the conversation is locked.)
                 let me = crate::schedule::Me::of(&self.conv.lock().unwrap());
-                let r = crate::schedule::tool(&me, name, input, api::now_ms());
+                let r = crate::schedule_tool::tool(&me, name, input, api::now_ms());
+                // (A heartbeat from before it was part of the schedule.)
+                let r = if r.is_err() && name == "TIME_STOP" && me.beats.iter().any(|h| Some(h.id) == input["id"].as_u64()) {
+                    self.edit(|c| memory_tool(c, "HEARTBEAT_STOP", input, api::now_ms()))
+                } else {
+                    r
+                };
                 self.ctx.request_repaint();
                 r
             }

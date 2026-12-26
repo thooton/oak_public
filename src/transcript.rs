@@ -248,11 +248,15 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
         ),
         "HEARTBEAT_STOP" => format!("heartbeat {}", input["id"]),
         "TIMER_START" => format!("in {} min: {}", input["minutes"], s("message")),
-        "SCHEDULE_ADD" => match crate::schedule::when_of(input) {
-            Ok(when) => format!("{}, {}: {}", s("name"), crate::schedule::lower(&when.words()), s("message")),
-            Err(_) => format!("{}: {}", s("name"), s("message")),
-        },
-        "SCHEDULE_REMOVE" => format!("schedule {}", input["id"]),
+        "SCHEDULE_ADD" | "TIME_SET" => {
+            // (As the model wrote it: "in 20m" is another moment by now.)
+            let said = |k: &str, word: &str| input[k].as_str().filter(|v| !v.is_empty()).map(|v| format!("{word}{v}"));
+            let when = [said("in", "in "), said("every", "every "), said("at", "at "), said("time", "at "), said("cron", "by "), said("until", "until ")];
+            let when: Vec<String> = when.into_iter().flatten().collect();
+            let what = if s("name").is_empty() { s("message") } else { s("name") };
+            if when.is_empty() { what } else { format!("{}: {what}", when.join(", ")) }
+        }
+        "SCHEDULE_REMOVE" | "TIME_CHANGE" | "TIME_STOP" | "TIME_RUN" => format!("schedule {}", input["id"]),
         "PROGRESS_SET" => format!(
             "{}, every {}",
             s("label"),
@@ -2137,7 +2141,7 @@ fn tool_color(name: &str) -> Color32 {
         "DISPLAY" => 0x99bdd3,
         "CD" => 0xd8c38a,
         n if n.starts_with("NOTE_") => 0xb8bc88,
-        n if n.starts_with("HEARTBEAT_") || n.starts_with("SCHEDULE_") || matches!(n, "TIMER_START" | "TIME_LIST") => 0xe6a3a7,
+        n if n.starts_with("HEARTBEAT_") || n.starts_with("SCHEDULE_") || n.starts_with("TIME_") || n == "TIMER_START" => 0xe6a3a7,
         n if n.starts_with("PROGRESS_") => 0x9dc8c0,
         n if n.starts_with("GOAL_") => 0xa3c38b,
         n if n.starts_with("AGENT_") => 0xa9b2f1,
@@ -3413,17 +3417,13 @@ pub(crate) struct Fold {
 thread_local! {
     /// The folds of the transcript being drawn (`with_folds`).
     static FOLDS: std::cell::RefCell<Vec<Fold>> = const { std::cell::RefCell::new(vec![]) };
-    /// What its conversation used, shown under its last reply.
-    static USED: std::cell::RefCell<Option<crate::store::Tokens>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Draws with these folds, of a conversation that used `used` so far.
-pub(crate) fn with_folds<R>(folds: Vec<Fold>, used: &crate::store::Tokens, f: impl FnOnce() -> R) -> R {
+/// Draws with these folds.
+pub(crate) fn with_folds<R>(folds: Vec<Fold>, f: impl FnOnce() -> R) -> R {
     FOLDS.set(folds);
-    USED.set(crate::workbench::on().then(|| used.clone()));
     let r = f();
     FOLDS.take();
-    USED.take();
     r
 }
 
@@ -3474,20 +3474,52 @@ pub(crate) fn fold_units(folds: &[Fold], items: &[Item], results: &Results, unit
     }
 }
 
-/// The line steps are closed into: `label`, how many failed, and a chevron.
-/// True when it was clicked.
-fn steps_head(ui: &mut Ui, t: &Theme, label: &str, failed: usize, open: bool) -> bool {
+/// The tokens the model wrote for these steps, and whether that is an
+/// estimate (of a conversation from before Oak kept the count).
+fn written(run: &[Item]) -> (u64, bool) {
+    let blocks = || {
+        run.iter().filter_map(|x| match x {
+            Item::Tool(b, _) | Item::Thinking(b, ..) => Some(*b),
+            _ => None,
+        })
+    };
+    let kept: u64 = blocks().filter_map(|b| b["_oak_out"].as_u64()).sum();
+    if kept > 0 {
+        return (kept, false);
+    }
+    let of = |b: &Value| b["_oak_tokens"].as_u64().unwrap_or_else(|| crate::rolling::estimate(b["text"].as_str().map_or_else(|| b["input"].to_string().len(), str::len)));
+    (blocks().map(of).sum(), true)
+}
+
+/// The line steps are closed into: `label`, the tokens they took (`written`;
+/// none while they go on, when the line under them has them), a chevron, and
+/// how many failed. True when it was clicked.
+fn steps_head(ui: &mut Ui, t: &Theme, label: &str, tokens: Option<(u64, bool)>, failed: usize, open: bool) -> bool {
     ui.add_space(4.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     let color = if resp.hovered() { t.ink } else { t.ink3 };
     let y = mid_y(ui, rect);
     let g = ui.painter().text(egui::pos2(rect.left(), y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), color);
-    chevron(ui.painter(), egui::pos2(g.right() + 13.0, y), open, color);
+    let mut right = g.right();
+    let mut tip = None;
+    if let Some((n, rough)) = tokens.filter(|n| n.0 > 0) {
+        let r = crate::workbench_work::tokens_after(ui, t, egui::pos2(right, y), n);
+        right = r.right();
+        if ui.rect_contains_pointer(r.expand(3.0)) {
+            tip = Some(if rough { "About what the model wrote for this, thinking and tool calls too" } else { "What the model wrote for this, thinking and tool calls too" });
+        }
+    }
+    chevron(ui.painter(), egui::pos2(right + 13.0, y), open, color);
     if failed > 0 {
         let note = format!("{failed} failed");
-        ui.painter().text(egui::pos2(g.right() + 28.0, y), Align2::LEFT_CENTER, note, FontId::proportional(12.5), t.ink4);
+        ui.painter().text(egui::pos2(right + 28.0, y), Align2::LEFT_CENTER, note, FontId::proportional(12.5), t.ink4);
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let clicked = resp.clicked();
+    if let Some(tip) = tip {
+        resp.on_hover_text(tip);
+    }
+    clicked
 }
 
 /// How far in steps are under their line.
@@ -3535,7 +3567,7 @@ fn steps_view(
     let run = &items[u.clone()];
     let id = Id::unique(("steps-open", SALT.with(|c| c.get()), run.iter().find_map(model_key)));
     let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    if steps_head(ui, t, &steps_label(items, &u, false), failures(run, results), open) {
+    if steps_head(ui, t, &steps_label(items, &u, false), Some(written(run)), failures(run, results), open) {
         ui.data_mut(|d| d.insert_temp(id, !open));
     }
     if open || crate::find::active() {
@@ -3668,7 +3700,7 @@ pub(crate) fn transcript_unit(
     // Steps of a turn under way: their line over the first of them.
     let fold = FOLDS.with_borrow(|f| f.iter().find(|f| f.at.contains(&u.start)).map(|f| (f.at.clone(), f.id, f.open, f.going)));
     if let Some((at, id, open, going)) = fold {
-        if u.start == at.start && steps_head(ui, t, &steps_label(items, &at, going), failures(&items[at.clone()], results), open) {
+        if u.start == at.start && steps_head(ui, t, &steps_label(items, &at, going), (!going).then(|| written(&items[at.clone()])), failures(&items[at.clone()], results), open) {
             ui.data_mut(|d| d.insert_temp(id, open));
         }
         if open {
@@ -3877,7 +3909,6 @@ fn unit_view(
                         || turn_text(items, u.start),
                         *at,
                         None,
-                        None,
                     );
                 }
             }
@@ -3933,7 +3964,6 @@ fn unit_view(
                         || turn_text(items, u.start),
                         *at,
                         *tps,
-                        USED.with_borrow(|used| used.clone().filter(|_| !items[u.end..].iter().any(|x| models(x) || users(x)))),
                     );
                 }
             }
@@ -4196,9 +4226,7 @@ const BAR_H: f32 = 22.0;
 /// pointer is over the message or the bar. The
 /// room is kept either way, so nothing moves when it shows. The time is in
 /// words ("3 days ago"); hovering it gives the full date and time. A
-/// reply also shows its output speed (`tps`), only here, never pinned. In
-/// the Workbench look the last one has instead, always in view, what the
-/// model wrote in the whole conversation (`used`).
+/// reply also shows its output speed (`tps`), only here, never pinned.
 pub(crate) fn message_bar(
     ui: &mut Ui,
     t: &Theme,
@@ -4207,27 +4235,12 @@ pub(crate) fn message_bar(
     copy_text: impl FnOnce() -> String,
     at: Option<i64>,
     tps: Option<f64>,
-    used: Option<crate::store::Tokens>,
 ) {
     // Tucked right under the message, not a full item gap below it.
     ui.add_space(2.0 - ui.spacing().item_spacing.y);
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_H), Sense::hover());
     shown_end(msg.bottom(), bar.bottom());
-    let mut left = bar.left();
-    if let Some(used) = used.filter(|u| u.output > 0) {
-        let text = format!("{} token{}", crate::workbench_work::count(used.output), crate::plural(used.output));
-        let r = ui.painter().text(egui::pos2(left, bar.center().y), Align2::LEFT_CENTER, text, FontId::proportional(12.5), t.ink4);
-        left = r.right() + 8.0;
-        let n = crate::rolling::fmt_tokens;
-        let tip = format!(
-            "What the model wrote in this conversation so far, thinking and tool calls too.\n\nWritten: {}\nRead: {} new, {} from its cache\nRequests: {}",
-            n(used.output),
-            n(used.input + used.cache_write),
-            n(used.cache_read),
-            used.requests
-        );
-        ui.interact(r.expand(3.0), id.with("used"), Sense::hover()).on_hover_text(tip);
-    }
+    let left = bar.left();
     let now = ui.input(|i| i.time);
     // A copy shows its check mark for a moment, pointer or not.
     let copied = ui

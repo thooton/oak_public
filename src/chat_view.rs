@@ -301,7 +301,7 @@ pub(crate) fn chat_view(ui: &mut Ui, t: &Theme, id: &str, s: &Session, list: &mu
         // File links in replies are relative to the working folder (a chat
         // has none).
         crate::markdown::set_link_base(ui.ctx(), (!conv.chat).then_some(conv.folder.as_path()));
-        transcript::with_folds(folds, &conv.tokens, || transcript::for_conversation(id, || frame.show(ui, t, list, items, &units, results, Some(&conv.messages), tail, cut, cleared)));
+        transcript::with_folds(folds, || transcript::for_conversation(id, || frame.show(ui, t, list, items, &units, results, Some(&conv.messages), tail, cut, cleared)));
         crate::markdown::set_link_base(ui.ctx(), None);
         let right = frame.map.map_or(frame.track.left(), |m| m.left()) - 4.0;
         crate::find::end(ui, t, id, find, list, frame.view, right);

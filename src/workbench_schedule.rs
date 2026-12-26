@@ -22,6 +22,8 @@ enum Often {
     Weekdays,
     Days,
     Every,
+    /// By a cron line, which only an agent writes.
+    Cron,
 }
 
 /// The task being made or changed: what the form's fields hold.
@@ -78,6 +80,7 @@ impl Draft {
                 d.days = if days == ALL_DAYS { WEEKDAYS } else { days };
                 d.time = schedule::minute_words(minute);
             }
+            When::Cron(_) => d.often = Often::Cron,
         }
         d
     }
@@ -89,11 +92,12 @@ impl Draft {
             Often::Every => {
                 let n: u64 = self.every.trim().parse().ok().filter(|n| *n > 0).ok_or("Write how often as a number")?;
                 let min = n.saturating_mul(self.unit);
-                if min > 10_080 * 4 {
-                    return Err("At most every four weeks");
+                if min > crate::schedule_when::MOST_EVERY_MIN {
+                    return Err("At most once a year");
                 }
                 When::Every(min)
             }
+            Often::Cron => self.task.when,
             Often::Once => {
                 let date = NaiveDate::parse_from_str(self.date.trim(), "%Y-%m-%d").map_err(|_| "Write the date like 2027-01-31")?;
                 let at = schedule::at_minute(date, minute()?).filter(|at| *at > now).ok_or("That time has passed")?;
@@ -171,7 +175,7 @@ impl App {
         y += 30.0;
         let book = schedule::book();
         let tasks = &book.tasks;
-        let mut next: Vec<(i64, Next)> = tasks.iter().enumerate().filter(|(_, k)| !k.off && k.next_at > 0).map(|(i, k)| (k.next_at, Next::Task(i))).collect();
+        let mut next: Vec<(i64, Next)> = tasks.iter().enumerate().filter(|(_, k)| !k.off && k.next_at > 0 && !k.quiet).map(|(i, k)| (k.next_at, Next::Task(i))).collect();
         next.extend(seen.due.iter().enumerate().map(|(i, d)| (d.at, Next::Beat(i))));
         next.sort_by_key(|n| n.0);
         next.truncate(HOME_DUE);
@@ -186,7 +190,7 @@ impl App {
             match what {
                 Next::Task(k) => {
                     let k = &tasks[*k];
-                    two_lines(ui, t, row, wb::glyph::EVENT, t.accent, &k.name, &k.when.words(), &due_in(*at));
+                    two_lines(ui, t, row, wb::glyph::EVENT, t.accent, &k.name, &k.words(), &due_in(*at));
                     if resp.on_hover_text(&k.prompt).clicked() {
                         edit = Some(k.clone());
                     }
@@ -287,7 +291,9 @@ impl App {
                 let top = ui.max_rect().top();
                 let mut y = top + 8.0;
                 caption_at(ui, t, x, &mut y, "Runs while Oak is open. What came due while it was closed runs once when Oak starts.");
-                let schedule::Book { tasks, runs, .. } = schedule::book();
+                let schedule::Book { mut tasks, runs, .. } = schedule::book();
+                // (What models set for themselves is below; off, only here.)
+                tasks.retain(|k| !k.quiet || k.off);
                 let r = Rect::from_x_y_ranges(x, y..=y + LINE_H * tasks.len().max(1) as f32);
                 wb::frame(ui.painter(), t, r);
                 if tasks.is_empty() {
@@ -298,7 +304,7 @@ impl App {
                     let resp = wb::joined_row(ui, t, Id::unique(("bench-task", k.id)), row, i == 0, i + 1 == tasks.len());
                     let place = self.task_place(k);
                     let time = if k.off || k.next_at == 0 { "Off".to_string() } else { due_in(k.next_at) };
-                    two_lines(ui, t, row, wb::glyph::EVENT, if k.off { t.ink4 } else { t.accent }, &k.name, &format!("{}, {place}", k.when.words()), &time);
+                    two_lines(ui, t, row, wb::glyph::EVENT, if k.off { t.ink4 } else { t.accent }, &k.name, &format!("{}, {place}", k.words()), &time);
                     resp.context_menu(|ui| self.task_menu(ui, k));
                     if resp.on_hover_text(&k.prompt).clicked() {
                         self.bench.draft = Some(Draft::of(k.clone()));
@@ -359,7 +365,7 @@ impl App {
         let mut done = true;
         if ui.button("Run now").clicked() {
             let ctx = ui.ctx().clone();
-            self.run_task(k, api::now_ms(), &ctx);
+            self.run_task(k, api::now_ms(), "", &ctx);
         } else if ui.button(if k.off { "Turn on" } else { "Turn off" }).clicked() {
             schedule::change(|b| b.put(Task { off: !k.off, ..k.clone() }, api::now_ms()));
         } else if ui.button("Delete").clicked() {
@@ -403,6 +409,9 @@ impl App {
                     for (o, label) in [(Often::Once, "Once"), (Often::Daily, "Every day"), (Often::Weekdays, "Weekdays"), (Often::Days, "Some days"), (Often::Every, "Every so often")] {
                         ui.selectable_value(&mut d.often, o, label);
                     }
+                    if let When::Cron(line) = d.task.when {
+                        ui.selectable_value(&mut d.often, Often::Cron, "As set").on_hover_text(line.to_string());
+                    }
                 });
                 ui.add_space(4.0);
                 if d.often == Often::Days {
@@ -416,6 +425,9 @@ impl App {
                     ui.add_space(4.0);
                 }
                 ui.horizontal(|ui| match d.often {
+                    Often::Cron => {
+                        ui.label(d.task.when.words());
+                    }
                     Often::Every => {
                         crate::text_menu::add(ui, TextEdit::singleline(&mut d.every).desired_width(60.0));
                         ui.selectable_value(&mut d.unit, 1, "minutes");
@@ -436,6 +448,30 @@ impl App {
                     }
                 });
                 ui.add_space(12.0);
+
+                // An agent's extras: what it checks first, and when it ends.
+                if !d.task.check.is_empty() {
+                    let when = match d.task.send_if {
+                        schedule::SendIf::Ok => "Only if this command succeeds",
+                        schedule::SendIf::Fails => "Only if this command fails",
+                        schedule::SendIf::Changes => "Only if this command prints something new",
+                    };
+                    caption(ui, when, t.ink3);
+                    crate::text_menu::add(ui, TextEdit::multiline(&mut d.task.check).font(egui::TextStyle::Monospace).desired_width(w).desired_rows(1));
+                    ui.add_space(12.0);
+                }
+                if d.task.left > 0 || d.task.until > 0 {
+                    let plain = Task { check: String::new(), ..d.task.clone() }.words();
+                    let ends = plain.strip_prefix(&d.task.when.words()).unwrap_or("").trim_start_matches(", ").to_string();
+                    caption(ui, "Ends", t.ink3);
+                    ui.horizontal(|ui| {
+                        ui.label(ends);
+                        if ui.button("No end").clicked() {
+                            (d.task.left, d.task.until) = (0, 0);
+                        }
+                    });
+                    ui.add_space(12.0);
+                }
 
                 caption(ui, "Where", t.ink3);
                 self.task_where(ui, t, &mut d);
@@ -462,7 +498,7 @@ impl App {
                             && let Some(k) = schedule::book().tasks.into_iter().find(|k| k.id == d.task.id)
                         {
                             let ctx = ui.ctx().clone();
-                            self.run_task(&k, now, &ctx);
+                            self.run_task(&k, now, "", &ctx);
                             keep = false;
                         }
                         if ui.button("Delete").clicked() {
@@ -485,8 +521,11 @@ impl App {
         let k = &mut d.task;
         let title = self.sessions.get(&k.conv).map(|s| s.conv.lock().unwrap().title.clone());
         ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(k.conv.is_empty(), "A new conversation each time").clicked() {
-                k.conv.clear();
+            if ui.selectable_label(k.conv.is_empty() && !k.own, "A new conversation each time").clicked() {
+                (k.conv, k.own) = (String::new(), false);
+            }
+            if ui.selectable_label(k.conv.is_empty() && k.own, "One new conversation").on_hover_text("Made the first time, and used every time").clicked() {
+                (k.conv, k.own) = (String::new(), true);
             }
             let label = match (&title, k.conv.is_empty()) {
                 (Some(title), _) => format!("In {}", title.chars().take(40).collect::<String>()),
@@ -497,7 +536,7 @@ impl App {
             let seen = self.seen(ui.ctx());
             egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 if let Some(id) = wb::pick_chat(ui, t, "schedule", &seen.rows, &k.conv, "") {
-                    k.conv = id;
+                    (k.conv, k.own) = (id, false);
                 }
             });
         });
@@ -577,12 +616,13 @@ impl App {
             if k.model.is_empty() {
                 return Err("Pick a model".into());
             }
-        } else if !self.sessions.contains_key(&k.conv) {
+        } else if !k.own && !self.sessions.contains_key(&k.conv) {
             return Err("Pick a conversation: this one was deleted".into());
         }
         k.off = false;
         // (Saved by the user, it is theirs, whoever set it.)
         k.by.clear();
+        k.quiet = false;
         Ok(k)
     }
 }

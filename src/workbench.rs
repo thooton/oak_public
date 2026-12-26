@@ -404,6 +404,11 @@ impl App {
                 due.push(Due { conv: row.id.clone(), what: crate::look::one_line(&h.message), title: row.title.clone(), often: h.words(), at: h.next_at });
             }
         }
+        // What the models set for themselves in the schedule, too.
+        for k in crate::schedule::book().tasks.iter().filter(|k| k.quiet && !k.off && k.next_at > 0) {
+            let Some(row) = rows.iter().find(|r| r.id == k.conv) else { continue };
+            due.push(Due { conv: k.conv.clone(), what: k.name.clone(), title: row.title.clone(), often: crate::schedule::lower(&k.words()), at: k.next_at });
+        }
         due.sort_by_key(|d| d.at);
         let seen = Rc::new(Seen { rows, due });
         self.bench.seen = Some((std::time::Instant::now(), seen.clone()));

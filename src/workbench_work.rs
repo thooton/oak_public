@@ -54,11 +54,15 @@ impl Spinner {
         match self {
             Spinner::Normal => crate::look::paint_spinner(p, rect, t.ink3),
             Spinner::Pi => comet(p, rect),
-            Spinner::Oak | Spinner::Logo => {
+            Spinner::Logo => {
+                logo_seasons(p, rect, (p.ctx().input(|i| i.time) / 4.6).fract() as f32);
+                p.ctx().request_repaint_after(Duration::from_millis(40));
+            }
+            Spinner::Oak => {
                 // A year in twelve seconds, a step every tenth of one.
                 let step = (p.ctx().input(|i| i.time) * 10.0).floor();
                 let year = (step / 30.0).rem_euclid(4.0) as f32;
-                if self == Spinner::Oak { seasons(p, rect, year) } else { logo_seasons(p, rect, year) }
+                seasons(p, rect, year);
                 p.ctx().request_repaint_after(Duration::from_millis(100));
             }
         }
@@ -200,33 +204,52 @@ fn seasons(p: &Painter, rect: Rect, year: f32) {
 /// (`workbench_icons::OAK`).
 const BARE: [&str; 9] = [".........", "..1...1..", ".1..1..1.", "..1.1.1..", "...111...", "....1....", "....1....", "...111...", "..11.11.."];
 
-/// The logo at `year` (as `seasons`): its leaves come out from the trunk in
-/// spring and drop one by one in autumn, every pixel the logo's own dark
-/// one, on a tile whose color is the season's.
-fn logo_seasons(p: &Painter, rect: Rect, year: f32) {
+/// The logo at `turn` of its year, 0 to 1: its leaves come out from the
+/// trunk one after the other, then drop one after the other, and so on,
+/// never standing still and always at the same pace. Every pixel is the
+/// logo's own dark one, on a tile whose color goes evenly through the
+/// seasons'.
+fn logo_seasons(p: &Painter, rect: Rect, turn: f32) {
+    // How much of the year all leaves take to come out, and to let go; the
+    // rest is the last one's way down.
+    const OUT: f32 = 0.41;
+    const DROP: f32 = 0.41;
     let tiles = [0xc9dea6, crate::workbench::ACCENT, 0xe0a862, 0xa9bfd0].map(hex);
-    let s = (year as usize).min(3);
-    p.rect_filled(rect, 0.0, mix(tiles[s], tiles[(s + 1) % 4], (year.fract() - 0.7) / 0.3));
+    let season = turn * 4.0;
+    let s = (season as usize).min(3);
+    p.rect_filled(rect, 0.0, mix(tiles[s], tiles[(s + 1) % 4], season.fract()));
     let of = |x: usize, y: usize, k: u32| (crate::hash_of(&(x, y, k)) % 1009) as f32 / 1009.0;
     let mut bits = [[b'0'; 9]; 9];
+    let mut leaves = vec![];
     for (y, row) in crate::workbench_icons::OAK.iter().enumerate() {
         for (x, c) in row.bytes().enumerate().filter(|c| c.1 == b'1') {
             if BARE[y].as_bytes()[x] == b'1' {
                 bits[y][x] = c;
-                continue;
+            } else {
+                leaves.push((x, y));
             }
-            let far = ((x as f32 - 4.0).powi(2) + (y as f32 - 4.0).powi(2)).sqrt() / 5.0;
-            let (out, drop) = (0.05 + 0.6 * far + 0.15 * of(x, y, 0), 2.25 + 0.6 * of(x, y, 1));
-            if (out..drop).contains(&year) {
-                bits[y][x] = c;
-            } else if year >= drop {
-                // On its way down, swaying a pixel to a side.
-                let since = year - drop;
-                let down = y as f32 + (since * 16.0).floor();
-                let aside = x as f32 + ((since * 12.0 + 6.0 * of(x, y, 2)).sin() * 1.2).round();
-                if down < 9.0 && (0.0..9.0).contains(&aside) {
-                    bits[down as usize][aside as usize] = c;
-                }
+        }
+    }
+    let n = leaves.len() as f32;
+    // From the trunk out, and down in any order: each its own turn.
+    leaves.sort_by(|a, b| {
+        let far = |l: &(usize, usize)| (l.0 as f32 - 4.0).hypot(l.1 as f32 - 4.0) + 0.75 * of(l.0, l.1, 0);
+        far(a).total_cmp(&far(b))
+    });
+    let mut order: Vec<usize> = (0..leaves.len()).collect();
+    order.sort_by_key(|&i| crate::hash_of(&(leaves[i], 1)));
+    for (k, &i) in order.iter().enumerate() {
+        let (x, y) = leaves[i];
+        let (out, drop) = (OUT * i as f32 / n, OUT + DROP * k as f32 / n);
+        if (out..drop).contains(&turn) {
+            bits[y][x] = b'1';
+        } else if turn >= drop {
+            // On its way down, swaying a pixel to a side.
+            let since = (turn - drop) / (1.0 - OUT - DROP);
+            let down = y as f32 + (since * 9.0).floor();
+            let aside = x as f32 + ((since * 5.0 + 6.0 * of(x, y, 2)).sin() * 1.2).round();
+            if down < 9.0 && (0.0..9.0).contains(&aside) {
+                bits[down as usize][aside as usize] = b'1';
             }
         }
     }
@@ -288,6 +311,13 @@ pub(crate) fn count(n: u64) -> String {
     if n < 10_000 { crate::agent::with_commas(n) } else { crate::rolling::fmt_tokens(n) }
 }
 
+/// "· 1,234 tokens" after a line that ends at `at`. Where the count is.
+pub(crate) fn tokens_after(ui: &Ui, t: &Theme, at: egui::Pos2, tokens: u64) -> Rect {
+    let font = FontId::proportional(13.0);
+    let dot = ui.painter().text(at + vec2(8.0, 0.0), Align2::LEFT_CENTER, "·", font.clone(), t.ink4);
+    ui.painter().text(egui::pos2(dot.right() + 8.0, at.y), Align2::LEFT_CENTER, format!("{} token{}", count(tokens), crate::plural(tokens)), font, t.ink4)
+}
+
 /// The line itself: the spinner, `status` in words, and `tokens` when the
 /// model wrote any. Its rectangle.
 pub(crate) fn line(ui: &mut Ui, t: &Theme, status: &str, tokens: u64) -> Rect {
@@ -299,9 +329,7 @@ pub(crate) fn line(ui: &mut Ui, t: &Theme, status: &str, tokens: u64) -> Rect {
     let x = r.left() + side + 9.0;
     let g = ui.painter().text(egui::pos2(x, y), Align2::LEFT_CENTER, crate::widgets::clip_width(ui, &words(status), &FontId::proportional(14.0), r.right() - x - 110.0), FontId::proportional(14.0), t.ink3);
     if tokens > 0 {
-        let font = FontId::proportional(13.0);
-        let dot = ui.painter().text(egui::pos2(g.right() + 8.0, y), Align2::LEFT_CENTER, "·", font.clone(), t.ink4);
-        let n = ui.painter().text(egui::pos2(dot.right() + 8.0, y), Align2::LEFT_CENTER, format!("{} token{}", count(tokens), crate::plural(tokens)), font, t.ink4);
+        let n = tokens_after(ui, t, egui::pos2(g.right(), y), tokens);
         ui.interact(n.expand(3.0), Id::unique("bench-turn-tokens"), Sense::hover())
             .on_hover_text("What the model wrote this turn, thinking and tool calls too.\nAn estimate while a reply comes in, then the provider's own count.");
     }
@@ -330,6 +358,6 @@ mod tests {
         ] {
             assert_eq!(words(status), want, "{status}");
         }
-        assert_eq!((count(1234).as_str(), count(12_345).as_str()), ("1,234", "12.3k"));
+        assert_eq!([1234, 12_345, 1_000_000, 1_250_000].map(count), ["1,234", "12.3k", "1M", "1.2M"]);
     }
 }

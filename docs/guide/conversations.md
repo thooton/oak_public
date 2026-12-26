@@ -141,7 +141,7 @@ The Stop button stops everything at once: it discards the reply streaming in, ki
 
 ### Dictation
 
-In the Windows look, the microphone beside send (or Ctrl+D) writes down what you say, at the cursor. The words show in grey italics while you speak and may still change until a pause. **Stop** (Ctrl+D again) makes them part of the message, the arrow (Enter) also sends it, and the X (Esc) drops them. It goes on in its tab while another is shown.
+In the Windows look, the microphone beside send (or Ctrl+D) writes down what you say, at the cursor. The words show in grey italics while you speak and may still change until a pause. **Stop** (Ctrl+D again) makes them part of the message, the arrow (Enter) also sends it, and the X (Esc) drops them. It goes on in its tab while you are elsewhere in Oak: a small box in the title bar, left of the window's buttons, then shows the sound and the time. Click it to go back, or its stop button to end it there; the words wait in the tab they were for.
 
 The words are written by Hex (from anoma.ly) on this computer; nothing said leaves it. Without Hex, the microphone offers to install it. The first dictation downloads its speech model (about 730 MB), and what you say meanwhile is kept and written after. Right-click the microphone to pick another model or language, or to leave out "um" and "uh".
 
@@ -219,9 +219,9 @@ A fork carries none of the running work: no tasks, subagents, goal, heartbeats, 
 
 ### Schedule
 
-In the Windows look, Oak can send a message by itself at a set time: once, every so many minutes, hours or days, or at a time on chosen days of the week. **New schedule** on Home / Schedule sets one up, and **Schedule a message…** in a conversation's right-click menu starts one for that conversation. The message goes to a new conversation each time, with the folder (or none), model and effort chosen, or to one that is there, picked from a list with a search. Right-click a schedule for **Run now**, **Turn off** and **Delete**; a click edits it.
+In the Windows look, Oak can send a message by itself at a set time: once, every so many minutes, hours or days, or at a time on chosen days of the week. **New schedule** on Home / Schedule sets one up, and **Schedule a message…** in a conversation's right-click menu starts one for that conversation. The message goes to a new conversation each time, with the folder (or none), model and effort chosen, or to one that is there, picked from a list with a search. **One new conversation** starts one the first time and goes on in it. Right-click a schedule for **Run now**, **Turn off** and **Delete**; a click edits it.
 
-A model can do the same with the [`TIME` kit](agent-and-tools.md#conversation-aids). What it schedules is in the same list, marked "set by an agent", and its message says that it comes from a schedule and not from the user.
+A model can do the same with the [`TIME` kit](agent-and-tools.md#conversation-aids). What it schedules for you is in the same list, marked "set by an agent"; what it sets for itself, such as a check that wakes it when a build is done, is under **Reminders conversations set for themselves**. Its message says that it comes from a schedule and not from the user. Where a schedule has a check, a cron line or an end, its form shows them.
 
 In the conversation the message shows as a line with a calendar, not as one you typed. Session info lists the schedules of a conversation; a click changes one.
 

@@ -62,7 +62,7 @@ impl Meter {
 }
 
 impl App {
-    pub(crate) fn bench_composer(&mut self, ui: &mut Ui, t: &Theme) {
+    pub(crate) fn bench_composer(&mut self, ui: &mut Ui, t: &Theme) -> Rect {
         let area = ui.max_rect();
         let col = transcript_x(area.x_range());
         let mut y = area.top() + 6.0;
@@ -126,6 +126,7 @@ impl App {
             self.send_composed(ui.ctx());
         }
         drop_overlay(ui, t, Rect::from_x_y_ranges(area.x_range(), area.top()..=ui.min_rect().bottom()), "Drop files to attach them");
+        rect
     }
 
     /// The buttons along the message box's foot (`rect`: the box). True when

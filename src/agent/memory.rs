@@ -422,7 +422,8 @@ fn notes_alert(c: &Conversation) -> String {
 /// The goal, notes (Linux only), heartbeats and meters, as a block for the system prompt.
 pub(crate) fn render_memory(c: &Conversation) -> String {
     let show_notes = !tools::LEAN && !c.notes.is_empty();
-    if c.goal.is_empty() && !show_notes && c.heartbeats.is_empty() && c.meters.is_empty() {
+    let tasks: Vec<crate::schedule::Task> = crate::schedule::book().tasks.into_iter().filter(|t| !c.id.is_empty() && t.by == c.id && !t.off).collect();
+    if c.goal.is_empty() && !show_notes && c.heartbeats.is_empty() && c.meters.is_empty() && tasks.is_empty() {
         return String::new();
     }
     let mut s = String::from("\n\n# Session memory\n");
@@ -452,6 +453,12 @@ pub(crate) fn render_memory(c: &Conversation) -> String {
             s += &format!("[{}] {}: {}\n", h.id, h.words(), h.message);
         }
     }
+    if !tasks.is_empty() {
+        s += &format!("\nWhat you have set by the clock ({} ends one, {} shows how they stand):\n", tools::call_name("TIME_STOP"), tools::call_name("TIME_LIST"));
+        for t in &tasks {
+            s += &format!("[{}] {}: {}\n", t.id, t.words(), t.prompt);
+        }
+    }
     if !c.meters.is_empty() {
         s += "\nProgress meters the user sees (PROGRESS action=set with the same label replaces one):\n";
         for m in &c.meters {
@@ -459,7 +466,7 @@ pub(crate) fn render_memory(c: &Conversation) -> String {
         }
     }
     if tools::LEAN {
-        s += "\nThis block is brought up to date only when earlier context is summarized: goals, heartbeats and progress meters changed in the conversation since then are the current ones.";
+        s += "\nThis block is brought up to date only when earlier context is summarized: goals, what is set by the clock and progress meters changed in the conversation since then are the current ones.";
     } else {
         s += "\nThis block is brought up to date only when earlier context is summarized: goals, notes, heartbeats and progress meters changed in the conversation since then are the current ones.";
     }

@@ -64,6 +64,8 @@ mod rolling;
 mod rotation;
 mod route;
 mod schedule;
+mod schedule_tool;
+mod schedule_when;
 mod scratch;
 mod monitor;
 mod sleeps;
@@ -148,6 +150,9 @@ mod workbench_composer;
 mod workbench_glyphs;
 mod workbench_new;
 mod workbench_voice;
+mod workbench_snow;
+mod workbench_snow_balls;
+mod workbench_snow_drift;
 mod workbench_split;
 mod workbench_work;
 mod workbench_home;
@@ -900,6 +905,7 @@ impl eframe::App for App {
         self.refresh_account(ui.ctx());
         self.switch_draft();
         self.dictation_tick(ui.ctx());
+        self.dictation_widget(ui.ctx(), &t);
         self.rename_dialog(ui.ctx(), &t);
         if let Some(r) = cloud::take_started() {
             self.cloud_started(r);

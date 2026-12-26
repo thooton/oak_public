@@ -61,6 +61,12 @@ impl Heard {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
+    /// One that ended having heard `said`.
+    #[cfg(test)]
+    pub(crate) fn ended(said: &str) -> Heard {
+        Heard { live: Mutex::new(Live { said: vec![said.into()], end: Some(Ok(())), ..Default::default() }), ..Default::default() }
+    }
+
     pub(crate) fn live(&self) -> Live {
         self.live.lock().unwrap().clone()
     }
