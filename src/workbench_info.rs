@@ -229,6 +229,13 @@ pub(crate) struct Panel {
     pub(crate) max_expanded: bool,
 }
 
+impl Panel {
+    pub(crate) fn open_max(&mut self) {
+        self.tab = 0;
+        self.max_expanded = true;
+    }
+}
+
 // ------------------------------------------------------------------- parts
 
 /// A section's name.
@@ -270,8 +277,11 @@ pub(crate) fn opens(ui: &mut Ui, t: &Theme, id: Id, color: Option<Color32>, name
         ui.painter().rect_filled(Rect::from_center_size(egui::pos2(x + 3.5, r.center().y), vec2(7.0, 7.0)), 1.0, c);
         x += 15.0;
     }
-    let size = wb::text_right(ui, r.right_center(), right, 12.5, t.ink3);
-    wb::text(ui, egui::pos2(x, r.center().y), name, 13.5, size.left() - x - 10.0, ink);
+    let p = ui.painter();
+    let size = crate::widgets::ink_centered(p, r.right_center(), Align::Max, right.to_owned(), FontId::proportional(12.5), t.ink3);
+    let font = FontId::proportional(13.5);
+    let name = crate::widgets::clip_width(ui, name, &font, (size.left() - x - 10.0).max(0.0));
+    crate::widgets::ink_centered(p, egui::pos2(x, r.center().y), Align::Min, name, font, ink);
     if resp.clicked() {
         open = !open;
         crate::widgets::set_open(ui, id, open);
@@ -331,13 +341,27 @@ impl App {
             return false;
         }
         let least = if max { MAX_MODE_MIN.min(most) } else { MIN_WIDTH };
-        let w = self.settings.info_width.clamp(least, most);
-        let id = if max { "bench-info-max" } else { "bench-info" };
+        let card = max && !self.bench.info.max_expanded;
+        let w = if card {
+            let mut room = ui.available_rect_before_wrap();
+            if side.is_some() && !stacked {
+                room.max.x -= 320.0;
+            }
+            let card = look::corner_width_for(room, true).unwrap_or(look::INFO_MIN_W);
+            (card + 2.0 * look::GAP).min(most)
+        } else {
+            self.settings.info_width.clamp(least, most)
+        };
+        let id = match (max, card) {
+            (_, true) => "bench-info-card-room",
+            (true, false) => "bench-info-max",
+            (false, false) => "bench-info",
+        };
         self.bench.info.docked = true;
         let r = egui::Panel::right(id)
             .exact_size(w)
             .resizable(false)
-            .frame(egui::Frame::new().fill(t.bg))
+            .frame(if card { egui::Frame::NONE } else { egui::Frame::new().fill(t.bg) })
             .show_separator_line(false)
             .show(ui, |ui| {
                 let r = ui.max_rect();
@@ -345,21 +369,25 @@ impl App {
                 if let Some(side) = side.as_deref().filter(|_| stacked) {
                     // Fit both in a common right rail, rather than squeeze or
                     // hide either conversation at smaller window widths.
-                    let h = r.height() * if self.bench.info.max_expanded { 0.54 } else { 0.40 };
+                    let h = r.height() * if card { 0.48 } else { 0.54 };
                     egui::Panel::top("bench-max-over-side-chat").exact_size(h).frame(egui::Frame::NONE).show_separator_line(false).show(ui, |ui| {
                         let r = ui.max_rect();
                         ui.expand_to_include_rect(r);
-                        self.info_content(ui, t, r, &key, max);
+                        self.info_content(ui, t, r, &key, max, card);
                     });
                     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.side_chat_content(ui, t, side));
                 } else {
-                    self.info_content(ui, t, r, &key, max);
+                    self.info_content(ui, t, r, &key, max, card);
                 }
             })
             .response
             .rect;
-        // The continuous drag handle stays in the same place when switching
-        // between the summary and details. Keep the chosen width on release.
+        if card {
+            // This is just space for the same floating session box. Only the
+            // full inspector has a divider or a drag handle.
+            return stacked;
+        }
+        // Keep the inspector's chosen width on release.
         ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0, t.line));
         let edge = Rect::from_x_y_ranges(r.left() - 4.0..=r.left() + 4.0, r.y_range());
         let resp = ui.interact(edge, Id::unique((id, "edge")), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
@@ -375,12 +403,12 @@ impl App {
         stacked
     }
 
-    fn info_content(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str, max: bool) {
-        ui.shrink_clip_rect(r);
-        ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
-        if max && !self.bench.info.max_expanded {
-            self.info_summary(ui, t, r, key);
+    fn info_content(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str, max: bool, card: bool) {
+        if card {
+            self.bench_box(ui.ctx(), t, r, key);
         } else {
+            ui.shrink_clip_rect(r);
+            ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
             self.info_panel(ui, t, r, key, max);
         }
     }
@@ -391,32 +419,6 @@ impl App {
         let can_rename = info.parent.is_none();
         let tip = if can_rename { format!("{}\nDouble-click to rename", info.title) } else { info.title.clone() };
         resp.on_hover_text(tip).double_clicked() && can_rename
-    }
-
-    fn info_summary(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str) {
-        let info = self.session_info(key, ui.ctx());
-        let mut act = BoxActions::default();
-        let name = Rect::from_min_max(r.min + vec2(PAD, 12.0), egui::pos2(r.right() - PAD, r.top() + 36.0));
-        act.rename = Self::info_title(ui, t, name, &info);
-        let body = Rect::from_min_max(egui::pos2(name.left(), name.bottom()), r.max - vec2(4.0, 0.0));
-        ui.scope_builder(UiBuilder::new().max_rect(body).id_salt("bench-max-summary"), |ui| {
-            ScrollArea::vertical().id_salt(key).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_width((body.width() - PAD + 4.0).max(0.0));
-                ui.spacing_mut().item_spacing.y = 0.0;
-                crate::session_box::folder_row(ui, &info, RichText::new(&info.folder).size(13.0).color(t.ink3));
-                self.info_goal(ui, t, key, &info, &mut act);
-                self.box_tasks(ui, t, key, true);
-                ui.add_space(10.0);
-                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-                ui.painter().hline(row.x_range(), row.top(), Stroke::new(1.0, t.line));
-                if wb::link(ui, t, row.right_center() + vec2(-4.0, 2.0), "More session info") {
-                    self.bench.info.tab = 0;
-                    self.bench.info.max_expanded = true;
-                }
-                ui.add_space(8.0);
-            });
-        });
-        self.box_actions(ui.ctx(), t, key, &info, act);
     }
 
     fn info_panel(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str, max: bool) {

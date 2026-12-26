@@ -207,7 +207,12 @@ pub(crate) fn icon_btn(ui: &mut Ui, t: &Theme, rect: Rect, id: &str, icon: &str,
     if on || resp.hovered() {
         p.rect_filled(rect, R, if on { selected() } else { hover() });
     }
-    self::icon(p, rect.center(), icon, 14.0, if on || resp.hovered() { t.ink } else { t.ink2 });
+    let color = if on || resp.hovered() { t.ink } else { t.ink2 };
+    if icon == glyph::HOME {
+        crate::widgets::ink_centered(p, rect.center(), Align::Center, icon.to_owned(), icon_font(icon, 16.0), color);
+    } else {
+        self::icon(p, rect.center(), icon, 14.0, color);
+    }
     resp.on_hover_text(tip).clicked()
 }
 

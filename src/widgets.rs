@@ -62,6 +62,24 @@ pub fn chevron_v(p: &egui::Painter, at: egui::Pos2, up: bool, color: Color32) {
     p.line_segment([pts[1], pts[2]], Stroke::new(1.4, color));
 }
 
+/// Paint text centered vertically by its visible bounds.
+pub(crate) fn ink_centered(p: &egui::Painter, at: egui::Pos2, align: egui::Align, text: String, font: egui::FontId, color: egui::Color32) -> egui::Rect {
+    let galley = p.layout_no_wrap(text, font, color);
+    let size = galley.size();
+    let ink = galley.mesh_bounds;
+    // Align the visible strokes with the dot/icon, not the font's line box.
+    let y = at.y - if ink.is_finite() { ink.center().y } else { size.y / 2.0 };
+    let x = at.x - match align {
+        egui::Align::Min => 0.0,
+        egui::Align::Center if ink.is_finite() => ink.center().x,
+        egui::Align::Center => size.x / 2.0,
+        egui::Align::Max => size.x,
+    };
+    let pos = egui::pos2(x, y);
+    p.galley(pos, galley, color);
+    egui::Rect::from_min_size(pos, size)
+}
+
 /// A ">" that turns to point down (`chevron_v`'s "v") when its row is open.
 pub fn chevron(p: &egui::Painter, at: egui::Pos2, open: bool, color: Color32) {
     if open {

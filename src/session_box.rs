@@ -410,6 +410,10 @@ impl App {
     /// edits it) and the model's heartbeats. Hidden when the window is too
     /// narrow for it beside the transcript.
     pub(crate) fn session_box(&mut self, ctx: &egui::Context, t: &Theme, area: Rect) {
+        // Max already placed the card or inspector before laying out the chat.
+        if crate::workbench::is(t) && self.settings.navigation() == store::Navigation::TopBarMax && self.bench.info.docked {
+            return;
+        }
         self.session_boxes.clear();
         // A conversation's only, in the top left corner, clear of the transcript.
         let Screen::Chat(id) = &self.screen else {
@@ -2087,9 +2091,10 @@ fn task_row(ui: &mut Ui, t: &Theme, conv: &str, tasks: &tasks::Tasks, i: &tasks:
         }
     };
     let small = egui::TextStyle::Small.resolve(ui.style());
-    let time = p.text(
+    let time = crate::widgets::ink_centered(
+        p,
         egui::pos2(r.right() - 4.0, y),
-        Align2::RIGHT_CENTER,
+        egui::Align::Max,
         tasks::fmt_duration(i.elapsed),
         small.clone(),
         if done { t.ink4 } else { t.ink3 },
@@ -2110,9 +2115,10 @@ fn task_row(ui: &mut Ui, t: &Theme, conv: &str, tasks: &tasks::Tasks, i: &tasks:
         &small,
         time.left() - 8.0 - x,
     );
-    ui.painter().text(
+    crate::widgets::ink_centered(
+        p,
         egui::pos2(x, y),
-        Align2::LEFT_CENTER,
+        egui::Align::Min,
         text,
         small,
         if done {

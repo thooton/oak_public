@@ -48,11 +48,15 @@ pub fn transcript_x(area: Rangef) -> Rangef {
 /// to `MIN_CHAT_W`) when the room left of it is too small for the session
 /// box, so the box shows at Oak's default window size too.
 pub fn chat_column(area: Rangef) -> Rangef {
+    chat_column_for(area, BOXED.get())
+}
+
+fn chat_column_for(area: Rangef, boxed: bool) -> Rangef {
     let col = transcript_x(area);
     let x = area.min + GAP + INFO_MIN_W + 8.0;
     // (Workbench: with its sidebar, session info is a panel of its own, not
     // a box here.)
-    if col.min >= x || (crate::workbench::on() && !BOXED.get()) {
+    if col.min >= x || (crate::workbench::on() && !boxed) {
         return col;
     }
     let w = (col.max - col.min).min(area.max - 16.0 - x);
@@ -72,7 +76,12 @@ pub(crate) fn set_boxed(on: bool) {
 /// How wide a box in a chat's top left corner is, in `area` (the chat's):
 /// None when the window is too narrow for one beside the transcript.
 pub fn corner_width(area: Rect) -> Option<f32> {
-    let room = chat_column(area.x_range()).min - 8.0 - (area.left() + GAP);
+    corner_width_for(area, BOXED.get())
+}
+
+/// Size the same card before reserving room for it on either side.
+pub(crate) fn corner_width_for(area: Rect, boxed: bool) -> Option<f32> {
+    let room = chat_column_for(area.x_range(), boxed).min - 8.0 - (area.left() + GAP);
     (room >= INFO_MIN_W).then(|| room.min(INFO_W))
 }
 

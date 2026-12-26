@@ -20,7 +20,7 @@ const SPLIT: f32 = 14.0;
 const PLACES: usize = 3;
 const INBOX: usize = PLACES + 2;
 /// The trailing widget stays by dictation, even when dictation isn't showing.
-const WIDGET_SIZE: egui::Vec2 = vec2(244.0, 32.0);
+const WIDGET_H: f32 = 32.0;
 const WIDGET_MIN: f32 = 32.0;
 const TITLE_GAP: f32 = 8.0;
 /// At least an icon for an update, even in the narrowest window.
@@ -44,12 +44,12 @@ pub(crate) fn inbox_slot(area: Rect) -> Rect {
 }
 
 /// The widget's slot and the room for an update when it isn't claimed.
-fn title_slots(bar: Rect) -> (Option<Rect>, Rect) {
+fn title_slots(bar: Rect, preferred_width: f32) -> (Option<Rect>, Rect) {
     let y = bar.center().y;
     let left = nav_cell(bar.left(), y, INBOX).right() + TITLE_GAP;
     let right = bar.right() - crate::workbench_voice::WIDGET_ROOM;
-    let width = (right - left - UPDATE_MIN - TITLE_GAP).min(WIDGET_SIZE.x);
-    let widget = (width >= WIDGET_MIN).then(|| Rect::from_center_size(egui::pos2(right - width / 2.0, y), vec2(width, WIDGET_SIZE.y)));
+    let width = (right - left - UPDATE_MIN - TITLE_GAP).min(preferred_width);
+    let widget = (width >= WIDGET_MIN).then(|| Rect::from_center_size(egui::pos2(right - width / 2.0, y), vec2(width, WIDGET_H)));
     let update = Rect::from_x_y_ranges(left..=right, y - 15.0..=y + 15.0);
     (widget, update)
 }
@@ -89,7 +89,7 @@ impl App {
             self.toggle_settings();
         }
         self.temporary_btn(ui, t, cell(PLACES + 1).shrink(1.0));
-        let (widget, mut update) = title_slots(r);
+        let (widget, mut update) = title_slots(r, self.bench_side_plugin_width(r.width()));
         self.bench.title_widget = widget.and_then(|slot| {
             plugins::parts().hooks.iter().enumerate().filter(|(_, h)| h.has_title_bar()).find_map(|(i, hook)| {
                 let mut child = ui.new_child(UiBuilder::new().id_salt(("title-widget", i)).max_rect(slot));
@@ -116,7 +116,13 @@ impl App {
 
     /// The session box of conversation `key`, in the corner of `area`.
     pub(crate) fn bench_box(&mut self, ctx: &egui::Context, t: &Theme, area: Rect, key: &str) {
-        let Some(w) = corner_width(area) else { return };
+        let max = self.settings.navigation() == store::Navigation::TopBarMax;
+        let w = if max {
+            area.width() - 2.0 * GAP
+        } else {
+            let Some(w) = corner_width(area) else { return };
+            w
+        };
         let info = self.session_info(key, ctx);
         let mut act = BoxActions::default();
         let most = (area.height() - 2.0 * (GAP + PAD)).max(80.0);
@@ -161,44 +167,55 @@ impl App {
             resp.on_hover_text(&info.title);
         }
         crate::session_box::folder_row(ui, info, RichText::new(&info.folder).size(13.0).color(t.ink3));
-        ui.add_space(8.0);
+        let max = self.settings.navigation() == store::Navigation::TopBarMax;
+        if !max {
+            ui.add_space(8.0);
 
-        let model = if info.model.is_empty() { "no model" } else { &info.model };
-        if info.external {
-            crate::workbench_info::fact(ui, t, "Model", model).on_hover_text("Set by the worker");
-        } else {
-            let resp = pick_row(ui, t, id("model"), "Model", model).on_hover_text(format!("{}. Switching model resets the prompt cache", info.provider.name()));
-            egui::Popup::menu(&resp).width(190.0).show(|ui| crate::session_box::provider_menu(ui, t, info, act));
-        }
-        if !info.efforts.is_empty() {
-            let resp = pick_row(ui, t, id("effort"), "Effort", &info.effort);
-            egui::Popup::menu(&resp).width(120.0).show(|ui| crate::session_box::effort_menu(ui, t, info, act));
-        }
-        if !info.external {
-            let shown = match info.fallbacks.as_slice() {
-                [] => "None".to_string(),
-                [(_, name)] => name.clone(),
-                [(_, name), rest @ ..] => format!("{name}, +{}", rest.len()),
-            };
-            act.fallbacks |= pick_row(ui, t, id("fallbacks"), "Fallbacks", &shown).on_hover_text("Models to move to when this one fails").clicked();
+            let model = if info.model.is_empty() { "no model" } else { &info.model };
+            if info.external {
+                crate::workbench_info::fact(ui, t, "Model", model).on_hover_text("Set by the worker");
+            } else {
+                let resp = pick_row(ui, t, id("model"), "Model", model).on_hover_text(format!("{}. Switching model resets the prompt cache", info.provider.name()));
+                egui::Popup::menu(&resp).width(190.0).show(|ui| crate::session_box::provider_menu(ui, t, info, act));
+            }
+            if !info.efforts.is_empty() {
+                let resp = pick_row(ui, t, id("effort"), "Effort", &info.effort);
+                egui::Popup::menu(&resp).width(120.0).show(|ui| crate::session_box::effort_menu(ui, t, info, act));
+            }
+            if !info.external {
+                let shown = match info.fallbacks.as_slice() {
+                    [] => "None".to_string(),
+                    [(_, name)] => name.clone(),
+                    [(_, name), rest @ ..] => format!("{name}, +{}", rest.len()),
+                };
+                act.fallbacks |= pick_row(ui, t, id("fallbacks"), "Fallbacks", &shown).on_hover_text("Models to move to when this one fails").clicked();
+            }
         }
         self.info_goal(ui, t, key, info, act);
-        self.info_extras(ui, t, key, info, act);
+        if !max {
+            self.info_extras(ui, t, key, info, act);
+        }
         self.box_tasks(ui, t, key, false);
 
-        // Plugins' rows: in the sidebar when there is one. A hook already
-        // shown in the title bar doesn't repeat here.
-        let top = ui.cursor().top() + 14.0;
-        let drawn = plugins::composer_corner(ui, self, &plugins::parts().hooks, ui.max_rect().x_range(), top);
-        if drawn > 0.0 {
-            ui.allocate_exact_size(vec2(ui.available_width(), 14.0 + drawn), Sense::hover());
+        if !max {
+            // Plugins' rows: in the sidebar when there is one. A hook already
+            // shown in the title bar doesn't repeat here.
+            let top = ui.cursor().top() + 14.0;
+            let drawn = plugins::composer_corner(ui, self, &plugins::parts().hooks, ui.max_rect().x_range(), top);
+            if drawn > 0.0 {
+                ui.allocate_exact_size(vec2(ui.available_width(), 14.0 + drawn), Sense::hover());
+            }
         }
-        if !self.settings.session_info {
+        if max || !self.settings.session_info {
             ui.add_space(10.0);
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
             if wb::link(ui, t, egui::pos2(r.right() - 1.0, r.center().y), "More session info") {
-                self.settings.session_info = true;
-                store::save_settings(&self.settings);
+                if max {
+                    self.bench.info.open_max();
+                } else {
+                    self.settings.session_info = true;
+                    store::save_settings(&self.settings);
+                }
             }
         }
     }
@@ -234,18 +251,23 @@ mod tests {
 
     #[test]
     fn title_widget_keeps_clear_of_inbox_updates_and_dictation() {
-        for width in [crate::geometry::MIN[0], 880.0, 1280.0, 1920.0] {
-            let bar = Rect::from_min_size(egui::pos2(17.0, 0.0), vec2(width, wb::TITLE_H));
-            let (widget, update) = title_slots(bar);
-            let widget = widget.unwrap();
-            let inbox = nav_cell(bar.left(), bar.center().y, INBOX);
-            assert!(update.left() > inbox.right());
-            assert!(widget.left() - TITLE_GAP - update.left() >= UPDATE_MIN - 0.01);
-            assert_eq!(widget.right(), bar.right() - crate::workbench_voice::WIDGET_ROOM);
-            assert!(bar.contains_rect(widget) && widget.width() <= WIDGET_SIZE.x);
+        for preferred_width in [174.0, 224.0, 320.0] {
+            for width in [crate::geometry::MIN[0], 880.0, 1280.0, 1920.0] {
+                let bar = Rect::from_min_size(egui::pos2(17.0, 0.0), vec2(width, wb::TITLE_H));
+                let (widget, update) = title_slots(bar, preferred_width);
+                let widget = widget.unwrap();
+                let inbox = nav_cell(bar.left(), bar.center().y, INBOX);
+                assert!(update.left() > inbox.right());
+                assert!(widget.left() - TITLE_GAP - update.left() >= UPDATE_MIN - 0.01);
+                assert_eq!(widget.right(), bar.right() - crate::workbench_voice::WIDGET_ROOM);
+                assert!(bar.contains_rect(widget) && widget.width() <= preferred_width);
+                if width >= 1280.0 {
+                    assert_eq!(widget.width(), preferred_width, "matches the sidebar when it fits");
+                }
+            }
         }
         let bar = Rect::from_min_size(egui::Pos2::ZERO, vec2(640.0, wb::TITLE_H));
-        assert!(title_slots(bar).0.is_none());
+        assert!(title_slots(bar, 224.0).0.is_none());
     }
 
     /// Without the sidebar: the places, Settings and the temporary tab are
