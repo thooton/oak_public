@@ -39,7 +39,7 @@ use std::ffi::{c_char, c_void};
 /// Changes only if the interface is ever broken (never, by intent).
 pub const OAK_ABI: u32 = 1;
 /// Counts up whenever functions are added at the table's end.
-pub const OAK_API_VERSION: u32 = 24;
+pub const OAK_API_VERSION: u32 = 25;
 /// The symbol a plugin exports: `const OakPlugin *oak_plugin(void)`.
 pub const ENTRY_SYMBOL: &[u8] = b"oak_plugin\0";
 
@@ -2160,6 +2160,14 @@ c_api! {
     /// Syncs voice dictation status/utterances with Oak's Skydive overlay and
     /// returns a JSON command object (`{active, conv, hands_free, cmd}`).
     fn skydive_voice_poll(state: OakStr, out: OakSink, user: *mut c_void);
+
+    // Version 25.
+
+    /// Where the files and folders dropped on the window this frame are, as
+    /// a JSON array of paths: for a plugin that opens them itself, where
+    /// `take_files` reads them to attach. False: none were. Call it only
+    /// while showing somewhere they go.
+    fn dropped_paths(out: OakSink, out_user: *mut c_void) -> bool;
 }
 
 /// The C header: everything declared above, in C.

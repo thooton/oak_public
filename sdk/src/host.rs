@@ -579,6 +579,13 @@ pub trait App {
     /// couldn't be. Whoever takes them has them: take them only while
     /// showing somewhere they go (Oak 5).
     fn take_files(&mut self) -> Attached;
+    /// Where the files and folders dropped on the window this frame are,
+    /// for a plugin that opens them itself (`take_files` reads them to
+    /// attach). Ask only while showing somewhere they go (interface
+    /// version 25).
+    fn dropped_paths(&mut self) -> Vec<std::path::PathBuf> {
+        vec![]
+    }
     /// Asks for files to attach in the system's dialog, offering those
     /// with `extensions` (named `filter`; none: any file) and any file.
     /// `None`: none were picked (Oak 5).
@@ -812,6 +819,11 @@ impl App for Window {
     fn take_files(&mut self) -> Attached {
         let (some, json) = text_from(|out, user| unsafe { (api().take_files)(out, user) });
         if some { serde_json::from_str(&json).unwrap_or_default() } else { Attached::default() }
+    }
+
+    fn dropped_paths(&mut self) -> Vec<std::path::PathBuf> {
+        let (some, json) = text_from(|out, user| unsafe { (api().dropped_paths)(out, user) });
+        if some { serde_json::from_str(&json).unwrap_or_default() } else { vec![] }
     }
 
     fn pick_files(&mut self, filter: &str, extensions: &[&str]) -> Option<Attached> {

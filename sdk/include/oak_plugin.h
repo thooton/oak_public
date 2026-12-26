@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 24
+#define OAK_API_VERSION 25
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -2269,6 +2269,13 @@ struct OakApi {
      * returns a JSON command object (`{active, conv, hands_free, cmd}`).
      */
     void (*skydive_voice_poll)(OakStr state, OakSink out, void *user);
+
+    /* Where the files and folders dropped on the window this frame are, as
+     * a JSON array of paths: for a plugin that opens them itself, where
+     * `take_files` reads them to attach. False: none were. Call it only
+     * while showing somewhere they go.
+     */
+    bool (*dropped_paths)(OakSink out, void *out_user);
 };
 
 /* Text from a C string, and from a literal. */

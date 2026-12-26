@@ -173,6 +173,12 @@ On Windows, when Oak closes with background tasks left running, a taskbar notifi
 
 The window redraws as replies stream, sessions change state, and tool rows and task output grow. Usage countdowns refresh at least every 30 seconds, and plugin folders are checked every two seconds while the Plugins tab is shown. Provider requests, tool execution, summaries, task output and update checks run on worker threads; the window does not block on them.
 
+## Your own music files
+
+With the Music plugin, open **Music → Songs**. **Add Files** and **Add Folder** add MP3, FLAC, M4A (AAC or Apple Lossless), AAC, Ogg Vorbis, WAV and AIFF files to your library. **Open File** plays files without adding them. You can also drop files or folders onto the Music tab to add them to the library and, if a playlist is open, to that playlist.
+
+Music plays the files where they are and reads names, albums and covers from their tags. It doesn't copy or upload the files. If you move a file, add it again from its new location. Removing a song from the library doesn't delete its file.
+
 ## Talking to Oak
 
 In the Oak look, click the Oak logo at the top left. A small board comes down on two chains with Clawd on the phone. Click the microphone in the lower right to talk ("turn the music down", "make a playlist of rainy day songs and play it", "put the parser fix beside this one"). A pause sends it; Enter or another click on the microphone sends it sooner. You can also type and press Enter. He does it, says so, and the board goes up again. If he asks a question, the board stays down so you can click the microphone or type your answer. Click elsewhere on the board, press Esc or click the logo again to put it away. Work already sent goes on, and the board comes back with the result.
