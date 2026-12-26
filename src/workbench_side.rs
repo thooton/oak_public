@@ -1,7 +1,7 @@
 //! The Workbench look's sidebar (`workbench.rs`): Home, Conversations and
 //! Plugins, the conversations (the latest first with their folder under
 //! them, or in the folders the user made), the plugins' rows (such as a music player's), and
-//! at the foot Settings, the notification inbox, and an update when there is one.
+//! at the foot Settings, a slot for a plugin inbox, and an update when there is one.
 
 use super::*;
 use crate::home::ChatRow;
@@ -13,6 +13,14 @@ const NAV_H: f32 = 32.0;
 const ROW_H: f32 = 46.0;
 const SHORT_H: f32 = 28.0;
 const FOOT_H: f32 = 44.0;
+const FOOT_CELL: f32 = 32.0;
+const FOOT_GAP: f32 = 4.0;
+
+fn foot_cell(side_right: f32, bottom: f32, i: usize) -> Rect {
+    let right = side_right - PAD - i as f32 * (FOOT_CELL + FOOT_GAP);
+    let center = egui::pos2(right - FOOT_CELL / 2.0, bottom - FOOT_H / 2.0);
+    Rect::from_center_size(center, vec2(FOOT_CELL, NAV_H))
+}
 
 /// A line of the list.
 enum Line {
@@ -59,6 +67,19 @@ fn nav_row(ui: &mut Ui, t: &Theme, row: Rect, icon: &str, label: &str, on: bool)
 }
 
 impl App {
+    pub(crate) fn bench_side_width(&self, width: f32) -> f32 {
+        self.settings.side_width.clamp(190.0, (width * 0.4).max(190.0))
+    }
+
+    /// The footer's plugin slot is known before frame hooks run. `area` is
+    /// the window below its title bar, the same area the sidebar receives.
+    pub(crate) fn bench_inbox_slot(&self, area: Rect) -> Rect {
+        if self.settings.side_shut {
+            return Rect::ZERO;
+        }
+        foot_cell(area.left() + self.bench_side_width(area.width()), area.bottom(), 1)
+    }
+
     pub(crate) fn bench_side(&mut self, ui: &mut Ui, t: &Theme) {
         let r = ui.max_rect();
         let mut y = r.top() + 8.0;
@@ -116,12 +137,10 @@ impl App {
 
     fn side_foot(&mut self, ui: &mut Ui, t: &Theme, foot: Rect) {
         ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, t.line));
-        // A row like the places' at the top, under them in line.
-        let row = Rect::from_min_size(egui::pos2(foot.left() + PAD, foot.bottom() - (FOOT_H + NAV_H) / 2.0), vec2(foot.width() - 2.0 * PAD - 72.0, NAV_H));
-        // The inbox and temporary tab, at the row's end.
-        let cell = |right: f32| Rect::from_center_size(egui::pos2(foot.right() - PAD - right, row.center().y), vec2(32.0, NAV_H));
-        self.bench.inbox.button(ui, t, cell(52.0));
-        let temporary = cell(16.0);
+        // The Settings row leaves room for a plugin inbox and temporary tab.
+        let inbox = foot_cell(foot.right(), foot.bottom(), 1);
+        let row = Rect::from_min_max(egui::pos2(foot.left() + PAD, inbox.top()), egui::pos2(inbox.left() - FOOT_GAP, inbox.bottom()));
+        let temporary = foot_cell(foot.right(), foot.bottom(), 0);
         let shown = self.page == Page::Chats && self.current_tab().is_some_and(|id| self.is_temporary(id));
         if wb::icon_btn(ui, t, temporary, "temporary", wb::glyph::CHAT_DASHED, shown, "Temporary tab: its conversation is deleted when you close it") {
             self.open_temporary();
@@ -334,13 +353,12 @@ impl App {
         if on || resp.hovered() {
             ui.painter().rect_filled(row, 4.0, if on { wb::selected() } else { wb::hover() });
         }
-        let pic = Rect::from_center_size(egui::pos2(row.left() + if tall { 20.0 } else { 36.0 }, row.center().y), vec2(16.0, 16.0));
-        wb::paint_sprite(ui.painter(), pic, chat);
-        let x = pic.right() + 9.0;
+        let mut x = row.left() + if tall { 12.0 } else { 28.0 };
         let y = if tall { row.top() + 15.0 } else { row.center().y };
         let time = wb::text_right(ui, egui::pos2(row.right() - 8.0, y), &wb::short_ago(chat.at), 12.0, t.ink3);
         if chat.busy || chat.paused {
-            state_dot(ui.painter(), t, egui::pos2(pic.right() + 1.0, pic.top()), chat.paused);
+            state_dot(ui.painter(), t, egui::pos2(x + 3.0, y), chat.paused);
+            x += 12.0;
         }
         let (ink, w) = (if on || resp.hovered() { t.ink } else { t.ink2 }, time.left() - 8.0 - x);
         if on {
@@ -349,7 +367,7 @@ impl App {
             wb::text(ui, egui::pos2(x, y), &chat.title, 14.0, w, ink);
         }
         if tall {
-            wb::text(ui, egui::pos2(x, row.top() + 33.0), &chat.folder, 12.5, row.right() - 12.0 - x, t.ink3);
+            wb::text(ui, egui::pos2(row.left() + 12.0, row.top() + 33.0), &chat.folder, 12.5, row.width() - 24.0, t.ink3);
         }
         self.carry_from(&resp, &chat.id, &chat.title);
         resp.context_menu(|ui| self.conversation_menu(ui, chat));

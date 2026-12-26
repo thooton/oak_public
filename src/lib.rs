@@ -797,16 +797,11 @@ impl eframe::App for App {
         // In Liquid Glass, what this frame paints turns to glass as it ends.
         let _glass = glass::Frame::begin(ui.ctx(), &t, frame.wgpu_render_state());
         plugins::begin_frame(ui.ctx(), &t);
-        // App notices go to the Workbench inbox or toasts in other looks.
         let bench = workbench::is(&t);
         workbench::set_on(bench);
         workbench_work::Spinner::named(&self.settings.spinner).set();
         let title_h = window::title_h();
-        if bench {
-            self.bench.inbox.collect(ui.ctx());
-        } else {
-            view::show_toasts(ui.ctx(), &t, title_h + TABS_H + 10.0);
-        }
+        view::show_toasts(ui.ctx(), &t, title_h + TABS_H + 10.0);
         view::begin_frame();
         let plain = egui::Frame::new().fill(t.bg);
         // Antigravity: the title bar and the sidebar are the shell the
@@ -874,6 +869,9 @@ impl eframe::App for App {
         }
         self.note_new_sign_in(ui.ctx());
         let ctx = ui.ctx().clone();
+        if bench {
+            plugins::set_sidebar_inbox(self.bench_inbox_slot(ui.available_rect_before_wrap()));
+        }
         for h in &plugins::parts().hooks {
             h.frame(&ctx, self);
         }

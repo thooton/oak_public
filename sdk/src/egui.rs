@@ -839,6 +839,17 @@ pub(crate) fn with_text_fn<T>(f: &dyn Fn() -> String, call: impl FnOnce(OakTextF
 #[derive(Clone, Debug, Default)]
 pub struct Context;
 
+/// The slot for an inbox button (`Context::sidebar_inbox`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SidebarInbox {
+    /// The current look does not have this slot.
+    Unavailable,
+    /// Workbench has a sidebar, but the user has closed it.
+    Hidden,
+    /// A visible slot beside the temporary chat button, in window points.
+    Slot(Rect),
+}
+
 static CONTEXT: Context = Context;
 
 /// What is typed and pointed this frame.
@@ -957,6 +968,17 @@ impl Context {
         let mut r = OakRect::default();
         unsafe { (api().ui_get)(std::ptr::null_mut(), OAK_GET_SCREEN, &mut r) };
         rect_out(r)
+    }
+
+    /// The sidebar footer's inbox slot while drawing, including in frame hooks.
+    /// A plugin that provides an inbox can use this instead of a window overlay.
+    pub fn sidebar_inbox(&self) -> SidebarInbox {
+        let mut rect = OakRect::default();
+        if !unsafe { (api().input_get)(OAK_INPUT_SIDEBAR_INBOX, &mut rect) } {
+            return SidebarInbox::Unavailable;
+        }
+        let rect = rect_out(rect);
+        if rect.is_positive() { SidebarInbox::Slot(rect) } else { SidebarInbox::Hidden }
     }
 
     /// How many pixels a point is.

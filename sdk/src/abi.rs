@@ -39,7 +39,7 @@ use std::ffi::{c_char, c_void};
 /// Changes only if the interface is ever broken (never, by intent).
 pub const OAK_ABI: u32 = 1;
 /// Counts up whenever functions are added at the table's end.
-pub const OAK_API_VERSION: u32 = 22;
+pub const OAK_API_VERSION: u32 = 23;
 /// The symbol a plugin exports: `const OakPlugin *oak_plugin(void)`.
 pub const ENTRY_SYMBOL: &[u8] = b"oak_plugin\0";
 
@@ -1371,6 +1371,9 @@ c_consts! {
     pub const OAK_INPUT_FOCUSED = 5;
     /// Whether files are being dragged over the window (version 5).
     pub const OAK_INPUT_FILES_HOVERED = 6;
+    /// Workbench's sidebar inbox slot, in points. False in other looks;
+    /// true with a zero rectangle if Workbench's sidebar is hidden.
+    pub const OAK_INPUT_SIDEBAR_INBOX = 7;
 
     pub const OAK_HTTP_NO_REDIRECTS = 1 << 0;
     /// No proxy: straight to the address (a service on this machine).

@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 22
+#define OAK_API_VERSION 23
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -1317,6 +1317,10 @@ struct OakProvider {
 #define OAK_INPUT_FOCUSED 5u
 /* Whether files are being dragged over the window (version 5). */
 #define OAK_INPUT_FILES_HOVERED 6u
+/* Workbench's sidebar inbox slot, in points. False in other looks;
+ * true with a zero rectangle if Workbench's sidebar is hidden.
+ */
+#define OAK_INPUT_SIDEBAR_INBOX 7u
 #define OAK_HTTP_NO_REDIRECTS 1u
 /* No proxy: straight to the address (a service on this machine). */
 #define OAK_HTTP_DIRECT 2u

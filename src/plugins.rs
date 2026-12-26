@@ -865,6 +865,8 @@ static CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
 thread_local! {
     /// The context of the frame being drawn on this thread.
     static FRAME: std::cell::RefCell<Option<eframe::egui::Context>> = const { std::cell::RefCell::new(None) };
+    // Workbench's footer slot this frame; a zero rect means the sidebar is hidden.
+    static SIDEBAR_INBOX: std::cell::Cell<Option<eframe::egui::Rect>> = const { std::cell::Cell::new(None) };
 }
 
 pub(crate) fn context() -> Option<eframe::egui::Context> {
@@ -875,7 +877,12 @@ pub(crate) fn context() -> Option<eframe::egui::Context> {
 /// the next goes there.
 pub(crate) fn begin_frame(ctx: &eframe::egui::Context, theme: &crate::theme::Theme) {
     FRAME.with(|f| *f.borrow_mut() = Some(ctx.clone()));
+    SIDEBAR_INBOX.set(None);
     api::begin_frame(theme);
+}
+
+pub(crate) fn set_sidebar_inbox(rect: eframe::egui::Rect) {
+    SIDEBAR_INBOX.set(Some(rect));
 }
 
 /// The window is up: plugins' `started` hooks run.

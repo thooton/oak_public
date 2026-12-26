@@ -1481,6 +1481,13 @@ impl HostApi for Oak {
     }
 
     unsafe extern "C" fn input_get(what: u32, out: *mut OakRect) -> bool {
+        if what == OAK_INPUT_SIDEBAR_INBOX {
+            let Some(rect) = super::SIDEBAR_INBOX.get() else { return false };
+            if !out.is_null() {
+                *out = rect_out(rect);
+            }
+            return true;
+        }
         let Some(ctx) = super::context() else { return false };
         let point = |p: Option<Pos2>| p.map(|p| OakRect { x0: p.x, y0: p.y, x1: p.x, y1: p.y });
         if what == OAK_INPUT_FOCUSED {

@@ -378,7 +378,6 @@ pub(crate) struct State {
     pub(crate) voice: crate::workbench_voice::Voice,
     /// The scheduled task being made or changed.
     pub(crate) draft: Option<crate::workbench_schedule::Draft>,
-    pub(crate) inbox: crate::view::Inbox,
     seen: Option<(std::time::Instant, Rc<Seen>)>,
 }
 
@@ -539,7 +538,7 @@ impl App {
         self.tab_bar_keys(ui);
         self.tidy_splits();
         if !self.settings.side_shut {
-            let w = self.settings.side_width.clamp(190.0, (ui.available_width() * 0.4).max(190.0));
+            let w = self.bench_side_width(ui.available_width());
             let r = egui::Panel::left("bench-side")
                 .exact_size(w)
                 .resizable(false)
