@@ -48,6 +48,17 @@ struct Opts {
     to: usize,
 }
 
+impl Default for Opts {
+    fn default() -> Self {
+        Self { target: None, sent: false, tools: false, json: false, full: false, all: false, from: 0, to: usize::MAX }
+    }
+}
+
+/// The desktop export uses the same text as `oak --transcript <id> --full`.
+pub(crate) fn export_text(c: &Conversation, path: Option<&Path>) -> String {
+    stored(c, path, &Opts { full: true, ..Opts::default() })
+}
+
 /// Runs `oak --transcript <args>`; the exit code.
 pub fn main(args: &[String]) -> i32 {
     let opts = match parse(args) {
@@ -65,7 +76,7 @@ pub fn main(args: &[String]) -> i32 {
         None => list(opts.all),
         Some(t) => find(t).and_then(|path| {
             let c = load(&path)?;
-            Ok(if opts.sent { sent(&c, &opts) } else { stored(&c, &path, &opts) })
+            Ok(if opts.sent { sent(&c, &opts) } else { stored(&c, Some(&path), &opts) })
         }),
     };
     match out {
@@ -83,7 +94,7 @@ pub fn main(args: &[String]) -> i32 {
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts { target: None, sent: false, tools: false, json: false, full: false, all: false, from: 0, to: usize::MAX };
+    let mut o = Opts::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut number = |name: &str| -> Result<usize, String> {
@@ -360,14 +371,16 @@ fn mark_text(out: &mut String, m: &store::Mark, full: bool, tools: bool) {
 }
 
 /// The transcript as stored: messages and the lines before each.
-fn stored(c: &Conversation, path: &Path, o: &Opts) -> String {
+fn stored(c: &Conversation, path: Option<&Path>, o: &Opts) -> String {
     let (from, to) = (o.from.min(c.messages.len()), o.to.min(c.messages.len()));
     if o.json {
         return serde_json::to_string_pretty(&c.messages[from..to.max(from)]).unwrap_or_default() + "\n";
     }
     let mut out = String::new();
     header(&mut out, c);
-    let _ = writeln!(out, "file {}", path.display());
+    if let Some(path) = path {
+        let _ = writeln!(out, "file {}", path.display());
+    }
     let _ = writeln!(out, "\nThe transcript as stored (not what the model is sent: --sent shows that). Lines are the user's only; their \"sent with it\" parts are what the model got with them.");
     for i in from..to.max(from) {
         for m in c.marks.iter().filter(|m| m.at == i) {

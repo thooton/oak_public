@@ -167,11 +167,13 @@ A safety classifier's refusal is retried like a failed request, then again every
 
 ## Slash commands
 
-The message box recognizes two slash commands, and only at its very first character: `/goal <goal>` and `/swarm <task>`. The command must be followed by a space, a line break, or nothing. `/goals`, a leading space, text before the command, or different case is ordinary text. While one is typed, the message box border is green for `/goal` and yellow for `/swarm`.
+The desktop message box recognizes `/goal <goal>`, `/swarm <task>`, and `/export [file name]` at its very first character. The command must be followed by a space, a line break, or nothing. `/exports`, a leading space, text before the command, or different case is ordinary text. The message box border is green for `/goal`, yellow for `/swarm`, and the theme accent for `/export`.
 
 `/goal <goal>` sets the conversation's goal, without Endless, as the session box does. `/swarm <task>` makes the conversation a swarm's coordinator; see [swarms.md](swarms.md).
 
-On the New screen, either command starts a new conversation with that command, and the title comes from the first line of its text. Elsewhere it works only in an Oak conversation. A chat refuses both, Code Mode and super agents refuse `/swarm`, and Cloud sessions and plugin tabs treat it as ordinary text. An empty command shows a hint (`Write the goal after /goal` or `Write the task after /swarm`) and keeps the text. `/swarm` is also refused in conversations that cannot coordinate, such as side chats, subagents, and conversations on a local server, Freebuff or a plugin model.
+On the New screen, `/goal` and `/swarm` start a new conversation with that command, and the title comes from the first line of its text. Elsewhere they work only in an Oak conversation. A chat refuses both, Code Mode and super agents refuse `/swarm`, and Cloud sessions and plugin tabs treat them as ordinary text. An empty goal or swarm command shows a hint (`Write the goal after /goal` or `Write the task after /swarm`) and keeps the text. `/swarm` is also refused in conversations that cannot coordinate, such as side chats, subagents, and conversations on a local server, Freebuff or a plugin model.
+
+Press Enter after `/export transcript.txt` in an open conversation to save its transcript without sending a message. The system’s **Export transcript** dialog opens in Downloads, and you can change the name or location there. A name with no extension gets `.txt`; `/export` alone suggests `transcript.txt`. The file is plain text in the same format as `oak --transcript --full`, regardless of extension. Export includes the history Oak has loaded for remote conversations and works in plugin tabs that show a transcript through Oak’s composer and transcript UI.
 
 ## Goals
 

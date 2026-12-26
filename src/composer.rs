@@ -8,8 +8,7 @@ pub(crate) use crate::look::{GAP, chat_column, kv, meter, paint_spinner, transcr
 use crate::widgets::{chevron_v, clip_width, draw_x, enter_pressed, icon_button, paint_pause, sending_edit, switch};
 use crate::theme::mix;
 
-/// A slash command: the message box has only two, recognized only at its
-/// very start (`slash`).
+/// A slash command that operates on an agent session, also used by phone chat.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Slash {
     /// /goal <goal>: sets the conversation's goal (or starts one with it).
@@ -34,9 +33,13 @@ impl Slash {
 /// or nothing. Anywhere else, or as part of a word (/goals), it is text.
 pub(crate) fn slash(text: &str) -> Option<(Slash, &str)> {
     [("/goal", Slash::Goal), ("/swarm", Slash::Swarm)].into_iter().find_map(|(word, cmd)| {
-        let rest = text.strip_prefix(word)?;
-        (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| (cmd, rest.trim()))
+        slash_arg(text, word).map(|rest| (cmd, rest))
     })
+}
+
+fn slash_arg<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let rest = text.strip_prefix(word)?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 
 /// Dock a composer to the bottom, including on the frame its content resizes.
@@ -180,9 +183,10 @@ impl App {
         let r = ui.scope_builder(UiBuilder::new().max_rect(Rect::from_x_y_ranges(x, top..=top + max_h)), |ui| {
             let v = ui.visuals();
             // A slash command at the box's start colors its border: /goal
-            // green, /swarm yellow.
+            // green, /swarm yellow, /export the theme accent.
             let stroke = match slash(&self.input) {
                 Some((cmd, _)) => Stroke::new(1.5, cmd.color()),
+                None if slash_arg(&self.input, "/export").is_some() => Stroke::new(1.5, t.accent),
                 None if focused && crate::gravity::is(t) => Stroke::new(1.0, t.accent.gamma_multiply(0.7)),
                 // (Its caret says it has the keyboard.)
                 None if bench => Stroke::new(1.0, if focused { t.ink4 } else { t.line }),
@@ -332,10 +336,12 @@ impl App {
 
     /// Sends what is in the message box to where it goes: a new
     /// conversation or cloud session (or what a plugin starts instead), a
-    /// plugin's tab, a cloud session or this conversation. A slash command
-    /// at its start (`slash`) goes as its command instead, to one of Oak's
-    /// own conversations or a new one.
+    /// plugin's tab, a cloud session or this conversation. `/export` opens a
+    /// save dialog; `/goal` and `/swarm` go to an Oak agent session.
     pub(crate) fn send_composed(&mut self, ctx: &egui::Context) {
+        if let Some(name) = slash_arg(&self.input, "/export") {
+            return self.export_transcript(name.to_string());
+        }
         if let Some((cmd, _)) = slash(&self.input)
             && self.slash_applies()
         {
@@ -375,6 +381,68 @@ impl App {
                     }
                     None => app.sessions[&id].send(text, images),
                 },
+            }
+        });
+    }
+
+    /// A desktop-only command: open the native chooser without sending a message
+    /// or consuming the draft's attachments. Format and write after it closes.
+    fn export_transcript(&mut self, mut name: String) {
+        let Screen::Chat(id) = &self.screen else {
+            self.hint = Some("Open a conversation to export its transcript".into());
+            return;
+        };
+        let local = self.sessions.get(id).map(|s| s.conv.clone());
+        let cloud = cloud::chat(id);
+        let plugin = self.plugin_chats.get(id);
+        if local.is_none() && cloud.is_none() && plugin.is_none() {
+            self.hint = Some("This tab has no transcript to export".into());
+            return;
+        }
+        if name.is_empty() {
+            name = "transcript".into();
+        }
+        if name.contains(['/', '\\']) || name.chars().any(char::is_control) || name == "." || name == ".." {
+            self.hint = Some("Enter a file name after /export, not a path".into());
+            return;
+        }
+        if std::path::Path::new(&name).extension().is_none_or(|ext| ext.is_empty()) {
+            name.truncate(name.trim_end_matches('.').len());
+            name.push_str(".txt");
+        }
+        let mut dialog = rfd::FileDialog::new().set_title("Export transcript").set_file_name(name);
+        if let Some(dir) = dirs::download_dir().or_else(dirs::home_dir) {
+            dialog = dialog.set_directory(dir);
+        }
+        self.hint = None;
+        let Some(dest) = dialog.save_file() else { return };
+        self.input.clear();
+        let plugin = plugin.map(|(_, c, _)| {
+            let mut c = c.clone();
+            if let Some(kind) = plugins::tab_kind(id) {
+                c.title = kind.look(id).title;
+            }
+            c
+        });
+        std::thread::spawn(move || {
+            let (conv, source) = if let Some(local) = local {
+                let c = local.lock().unwrap().clone();
+                let source = store::conversations_dir().join(c.file_name());
+                let source = source.is_file().then_some(source);
+                (c, source)
+            } else if let Some(cloud) = cloud {
+                let chat = cloud.lock().unwrap();
+                let mut c = chat.conv.clone();
+                c.id.clone_from(&chat.id);
+                c.title.clone_from(&chat.title);
+                (c, None)
+            } else {
+                (plugin.unwrap(), None)
+            };
+            let text = crate::transcript_dump::export_text(&conv, source.as_deref());
+            match std::fs::write(&dest, text) {
+                Ok(()) => view::toast(view::Tone::Good, &format!("Transcript saved to {}", dest.display())),
+                Err(e) => view::toast(view::Tone::Bad, &format!("Couldn't save {}: {e}", dest.display())),
             }
         });
     }

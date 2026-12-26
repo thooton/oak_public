@@ -151,6 +151,7 @@ While a model's browser is open, a small preview sits beside the transcript; a c
 
 ## Transcript and text behavior
 
+- **Export.** Type [`/export [file name]`](conversations.md#slash-commands) in the message box and press Enter to save that conversation’s transcript.
 - **Markdown, links and images.** Replies render as Markdown with highlighted code; links to local files open them. Clicking an image opens a viewer over the window, under the title bar, with **Open externally** and **Close (Esc)**; zoom and pan follow Settings â†’ Image zoom.
 - **Times.** Hovering an item with a recorded time (message, reply, image or file, tool or thinking row, a line Oak added) shows its full date and time; items without a recorded time show none. A control's own tooltip wins.
 - **Find.** Ctrl+F opens a bar over the transcript's top right with **Find in conversation**. It searches messages as shown, counts (`x of n` or `No matches`), marks matches, and steps with Enter, Shift+Enter, F3 or its arrows; **Close (Esc)** closes it. With a side chat open, shortcuts go to the pane last clicked.
