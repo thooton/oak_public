@@ -50,12 +50,23 @@ pub fn transcript_x(area: Rangef) -> Rangef {
 pub fn chat_column(area: Rangef) -> Rangef {
     let col = transcript_x(area);
     let x = area.min + GAP + INFO_MIN_W + 8.0;
-    // (Workbench: session info is a panel of its own, not a box here.)
-    if col.min >= x || crate::workbench::on() {
+    // (Workbench: with its sidebar, session info is a panel of its own, not
+    // a box here.)
+    if col.min >= x || (crate::workbench::on() && !BOXED.get()) {
         return col;
     }
     let w = (col.max - col.min).min(area.max - 16.0 - x);
     if w >= MIN_CHAT_W { Rangef::new(x, x + w) } else { col }
+}
+
+thread_local! {
+    static BOXED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the conversation drawn next has a session box in the Workbench
+/// look (`App::has_bench_box`), which its column then makes room for.
+pub(crate) fn set_boxed(on: bool) {
+    BOXED.set(on);
 }
 
 /// How wide a box in a chat's top left corner is, in `area` (the chat's):

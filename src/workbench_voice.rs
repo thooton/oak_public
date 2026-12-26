@@ -18,6 +18,8 @@ pub(crate) const FOOT_H: f32 = 52.0;
 /// buttons.
 const WIDGET: egui::Vec2 = vec2(208.0, 32.0);
 const WIDGET_RIGHT: f32 = 150.0;
+/// What it takes of the title bar's right end, the window's buttons too.
+pub(crate) const WIDGET_ROOM: f32 = WIDGET_RIGHT + WIDGET.x + 12.0;
 
 /// A dictation under way.
 pub(crate) struct Dictation {

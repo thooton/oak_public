@@ -5,7 +5,7 @@
 //! the account's usage. Session info is pulled out beside the conversation.
 
 use super::*;
-use crate::composer::{COMPOSER_H, account_box, chat_session, composer_notices, drop_overlay, rolling_panel, row_provider, take_drops, transcript_x};
+use crate::composer::{COMPOSER_H, account_box, chat_session, composer_notices, drop_overlay, rolling_panel, row_provider, take_drops, chat_column};
 use crate::session_box::BoxActions;
 use crate::widgets::enter_pressed;
 use crate::workbench as wb;
@@ -67,7 +67,7 @@ impl Meter {
 impl App {
     pub(crate) fn bench_composer(&mut self, ui: &mut Ui, t: &Theme) -> Rect {
         let area = ui.max_rect();
-        let col = transcript_x(area.x_range());
+        let col = chat_column(area.x_range());
         let mut y = area.top() + 6.0;
         let at = |y: f32| Rect::from_x_y_ranges(col, y..=area.bottom());
         let session = chat_session(&self.screen, &self.sessions);

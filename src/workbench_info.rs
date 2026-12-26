@@ -219,6 +219,9 @@ pub(crate) struct Panel {
     made: Option<Instant>,
     tools_filter: String,
     trace_filter: String,
+    /// The conversation has its session box too (`App::bench_box`), which
+    /// is then where the goal is written.
+    boxed: bool,
 }
 
 // ------------------------------------------------------------------- parts
@@ -231,7 +234,7 @@ fn head(ui: &mut Ui, t: &Theme, name: &str) {
 }
 
 /// What something is, and how much or which.
-fn fact(ui: &mut Ui, t: &Theme, name: &str, value: &str) -> egui::Response {
+pub(crate) fn fact(ui: &mut Ui, t: &Theme, name: &str, value: &str) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     let right = wb::text_right(ui, r.right_center(), value, 13.5, t.ink);
     wb::text(ui, r.left_center(), name, 13.5, right.left() - r.left() - 10.0, t.ink2);
@@ -245,7 +248,7 @@ fn note(ui: &mut Ui, t: &Theme, s: &str) {
 
 /// A row that opens: a chevron, a color when it has one, its name and its
 /// size. True while it is open.
-fn opens(ui: &mut Ui, t: &Theme, id: Id, color: Option<Color32>, name: &str, right: &str) -> bool {
+pub(crate) fn opens(ui: &mut Ui, t: &Theme, id: Id, color: Option<Color32>, name: &str, right: &str) -> bool {
     let mut open = crate::widgets::is_open(ui, id, false);
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
     if !ui.is_rect_visible(r) {
@@ -310,6 +313,8 @@ impl App {
     /// Session info, at the right of a conversation. (The model, effort and
     /// context's fill are under the message box.)
     pub(crate) fn bench_info(&mut self, ui: &mut Ui, t: &Theme) {
+        // (As last drawn: the box comes after the panel.)
+        self.bench.info.boxed = !self.session_boxes.is_empty();
         self.session_boxes.clear();
         let Some(key) = self.info_key().filter(|_| self.settings.session_info) else { return };
         // (Never at the cost of a readable conversation.)
@@ -424,11 +429,35 @@ impl App {
             ui.add_space(8.0);
             note(ui, t, s);
         }
+        self.overview_state(ui, t, key, info, act, !self.bench.info.boxed);
 
+        let Some(s) = self.sessions.get(key) else { return };
+        let (k, spent) = {
+            let c = s.conv.lock().unwrap();
+            (c.tokens, c.spent)
+        };
+        head(ui, t, "Used so far");
+        fact(ui, t, "Requests", &tokens(k.requests));
+        fact(ui, t, "Tokens written", &tokens(k.output)).on_hover_text("What the model wrote: replies, thinking and tool calls");
+        fact(ui, t, "Tokens read, new", &tokens(k.input + k.cache_write)).on_hover_text("What it read for the first time, or that had left the cache");
+        fact(ui, t, "Tokens read, cached", &tokens(k.cache_read)).on_hover_text("What it read again from the provider's cache, at a tenth of the price");
+        if spent > 0.0 {
+            fact(ui, t, "Spent", &format!("${spent:.2}"));
+        }
+        if let Some(b) = plugins::parts().composer_boxes.first() {
+            ui.add_space(16.0);
+            let w = ui.available_width();
+            crate::composer::side_box(ui, t, w, |ui| b.show(ui, self));
+        }
+    }
+
+    /// Its goal (written here when `edits`), agents, schedule and meters,
+    /// those there are: in Overview and in the session box.
+    pub(crate) fn overview_state(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions, edits: bool) {
         // (A chat has no goals: `tools::CHAT_TOOLS`.)
         if crate::session_box::takes_goal(info) {
             head(ui, t, "Goal");
-            let editing = self.goal_edit.as_mut().filter(|g| g.key == key);
+            let editing = self.goal_edit.as_mut().filter(|g| edits && g.key == key);
             if editing.is_none() && info.goal.trim().is_empty() {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
                 wb::text(ui, r.left_center(), "None", 13.5, 100.0, t.ink2);
@@ -436,7 +465,7 @@ impl App {
             } else {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    goal_rows(ui, t, info, &FontId::proportional(13.5), editing, act);
+                    goal_rows(ui, t, info, &FontId::proportional(13.5), true, editing, act);
                 });
             }
         }
@@ -479,25 +508,6 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 meter_rows(ui, t, &info.meters, act);
             });
-        }
-
-        let Some(s) = self.sessions.get(key) else { return };
-        let (k, spent) = {
-            let c = s.conv.lock().unwrap();
-            (c.tokens, c.spent)
-        };
-        head(ui, t, "Used so far");
-        fact(ui, t, "Requests", &tokens(k.requests));
-        fact(ui, t, "Tokens written", &tokens(k.output)).on_hover_text("What the model wrote: replies, thinking and tool calls");
-        fact(ui, t, "Tokens read, new", &tokens(k.input + k.cache_write)).on_hover_text("What it read for the first time, or that had left the cache");
-        fact(ui, t, "Tokens read, cached", &tokens(k.cache_read)).on_hover_text("What it read again from the provider's cache, at a tenth of the price");
-        if spent > 0.0 {
-            fact(ui, t, "Spent", &format!("${spent:.2}"));
-        }
-        if let Some(b) = plugins::parts().composer_boxes.first() {
-            ui.add_space(16.0);
-            let w = ui.available_width();
-            crate::composer::side_box(ui, t, w, |ui| b.show(ui, self));
         }
     }
 

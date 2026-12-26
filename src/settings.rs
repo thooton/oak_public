@@ -207,6 +207,10 @@ impl App {
         };
         group(ui, "Look", true);
         self.look_rows(ui, t);
+        let tip = "Top bar: no sidebar. Home, Conversations, Plugins and Settings are icons in the title bar, and a conversation has a box at its top left with its model, effort and goal.";
+        if option_row(ui, t, "Navigation", &mut self.settings.top_bar, [(false, "Sidebar"), (true, "Top bar")], Some(tip)) {
+            store::save_settings(&self.settings);
+        }
         self.spinner_row(ui, t);
         if option_row(ui, t, "Snow", &mut self.settings.snow, OFF_ON, Some("Snow on New tabs. Roll it up and stack it into a snowman.")) {
             store::save_settings(&self.settings);

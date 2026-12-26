@@ -13,6 +13,9 @@
 //! - steps that are over are one closed line, up to what the model says
 //!   next (`transcript::steps_end`).
 //!
+//! Without its sidebar (`Settings::top_bar`) the places are icons in the
+//! title bar, and a conversation has a session box (`workbench_top.rs`).
+//!
 //! It is the default (`store::Settings::take_look`); Oak Classic is the look Oak had.
 
 use super::*;
@@ -325,6 +328,14 @@ pub(crate) enum Place {
     Under(String),
 }
 
+/// The places the sidebar and the title bar have, each with its icon, name
+/// and tip.
+pub(crate) const PLACES: [(&str, &str, &str, Place); 3] = [
+    (glyph::HOME, "Home", "Alt+H", Place::Home),
+    (glyph::FORUM, "Conversations", "Every conversation, with search", Place::Conversations),
+    (glyph::EXTENSION, "Plugins", "What plugins add, and which are on", Place::Plugins),
+];
+
 /// Something a conversation will do by itself: a heartbeat or a timer.
 pub(crate) struct Due {
     pub(crate) conv: String,
@@ -379,6 +390,9 @@ pub(crate) struct State {
     pub(crate) voice: crate::workbench_voice::Voice,
     /// The scheduled task being made or changed.
     pub(crate) draft: Option<crate::workbench_schedule::Draft>,
+    /// The pass and conversation whose dialogs were drawn last
+    /// (`App::box_actions`).
+    pub(crate) dialogs: (u64, String),
     seen: Option<(std::time::Instant, Rc<Seen>)>,
 }
 
@@ -493,7 +507,10 @@ impl App {
                 self.bench.forget_seen();
                 done = true;
             }
-            done |= self.folder_menu(ui, id);
+            // (Folders are the sidebar's.)
+            if !self.settings.top_bar {
+                done |= self.folder_menu(ui, id);
+            }
             if self.settings.remote || row.phone {
                 let label = if row.phone { "Take out of Phone conversations" } else { "Move to Phone conversations" };
                 if ui.button(label).clicked() {
@@ -524,14 +541,17 @@ impl App {
         }
     }
 
-    /// The title bar's left end: the sidebar's button, the logo and the
-    /// name, over the bar's own drag area (`window::title_bar`).
+    /// The title bar's left end: the logo, the name and the sidebar's
+    /// button, or the places' icons when there is no sidebar, over the bar's own drag area (`window::title_bar`).
     pub(crate) fn bench_title(&mut self, ui: &mut Ui, t: &Theme) {
         let r = ui.max_rect();
         let y = r.center().y;
         let logo = Rect::from_center_size(egui::pos2(r.left() + 25.0, y), vec2(24.0, 24.0));
         self.overseer_logo(ui, logo);
         let name = bold(ui, egui::pos2(logo.right() + 9.0, y), "Oak", 15.0, 60.0, t.ink);
+        if self.settings.top_bar {
+            return self.top_nav(ui, t);
+        }
         let btn = Rect::from_center_size(egui::pos2(name.right() + 26.0, y), vec2(28.0, 28.0));
         let open = !self.settings.side_shut;
         let key = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::B));
@@ -545,7 +565,7 @@ impl App {
     pub(crate) fn bench_shell(&mut self, ui: &mut Ui, t: &Theme) {
         self.tab_bar_keys(ui);
         self.tidy_splits();
-        if !self.settings.side_shut {
+        if self.settings.side_shown() {
             let w = self.bench_side_width(ui.available_width());
             let r = egui::Panel::left("bench-side")
                 .exact_size(w)

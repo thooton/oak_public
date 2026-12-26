@@ -168,7 +168,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("zoom", "a percentage, 50 to 300"),
     ("snow", "on or off (on New tabs)"),
     ("spinner", ""),
-    ("sidebar", "on or off"),
+    ("top_bar", "on or off: icons in the title bar and a session box in conversations, instead of the sidebar"),
+    ("sidebar", "on or off (never there with top_bar on)"),
     ("folders", "on or off: the sidebar shows the user's folders"),
     ("session_info", "on or off: beside a conversation"),
     ("model", "a model's id or a word of it, for new conversations"),
@@ -511,7 +512,8 @@ impl App {
                 "spinner" => called(&s.spinner),
                 "zoom" => format!("{}%", (s.zoom * 100.0).round()),
                 "snow" => on(s.snow),
-                "sidebar" => on(!s.side_shut),
+                "top_bar" => on(s.top_bar),
+                "sidebar" => on(s.side_shown()),
                 "folders" => on(s.side_folders),
                 "session_info" => on(s.session_info),
                 "model" => s.model.clone(),
@@ -540,7 +542,12 @@ impl App {
                 return Ok(format!("The zoom is {}%.", p.clamp(50.0, 300.0).round()));
             }
             "snow" => self.settings.snow = on_off(value)?,
-            "sidebar" => self.settings.side_shut = !on_off(value)?,
+            "top_bar" => self.settings.top_bar = on_off(value)?,
+            "sidebar" => {
+                self.settings.side_shut = !on_off(value)?;
+                // (Asked for, it is there.)
+                self.settings.top_bar &= self.settings.side_shut;
+            }
             "folders" => self.settings.side_folders = on_off(value)?,
             "session_info" => self.settings.session_info = on_off(value)?,
             "normal_compaction" => {

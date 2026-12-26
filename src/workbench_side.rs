@@ -74,7 +74,10 @@ impl App {
     /// The footer's plugin slot is known before frame hooks run. `area` is
     /// the window below its title bar, the same area the sidebar receives.
     pub(crate) fn bench_inbox_slot(&self, area: Rect) -> Rect {
-        if self.settings.side_shut {
+        if self.settings.top_bar {
+            return crate::workbench_top::inbox_slot(area);
+        }
+        if !self.settings.side_shown() {
             return Rect::ZERO;
         }
         foot_cell(area.left() + self.bench_side_width(area.width()), area.bottom(), 1)
@@ -83,25 +86,10 @@ impl App {
     pub(crate) fn bench_side(&mut self, ui: &mut Ui, t: &Theme) {
         let r = ui.max_rect();
         let mut y = r.top() + 8.0;
-        for (icon, label, tip, place) in [
-            (wb::glyph::HOME, "Home", "Alt+H", Place::Home),
-            (wb::glyph::FORUM, "Conversations", "Every conversation, with search", Place::Conversations),
-            (wb::glyph::EXTENSION, "Plugins", "What plugins add, and which are on", Place::Plugins),
-        ] {
+        for (icon, label, tip, place) in wb::PLACES {
             let row = Rect::from_min_size(egui::pos2(r.left() + PAD, y), vec2(r.width() - 2.0 * PAD, NAV_H));
-            // (A page under a place lights the place.)
-            let on = self.page == Page::Home && match (&self.bench.place, &place) {
-                (Place::Providers | Place::Schedule, Place::Home) | (Place::Under(_), Place::Plugins) => true,
-                (a, b) => a == b,
-            };
-            if nav_row(ui, t, row, icon, label, on).on_hover_text(tip).clicked() {
-                if place == Place::Conversations {
-                    self.home_list = home::LOCAL_TAB.into();
-                }
-                if place == Place::Plugins {
-                    ui.memory_mut(|m| m.request_focus(Id::unique("bench-plugin-search")));
-                }
-                self.go(place);
+            if nav_row(ui, t, row, icon, label, self.place_shown(&place)).on_hover_text(tip).clicked() {
+                self.show_place(ui, place);
             }
             y += NAV_H;
         }
@@ -135,24 +123,52 @@ impl App {
         self.side_foot(ui, t, foot);
     }
 
+    /// Whether `place` is the one to light: it is shown, or a page under it.
+    pub(crate) fn place_shown(&self, place: &Place) -> bool {
+        self.page == Page::Home && match (&self.bench.place, place) {
+            (Place::Providers | Place::Schedule, Place::Home) | (Place::Under(_), Place::Plugins) => true,
+            (a, b) => a == b,
+        }
+    }
+
+    /// Shows a place whose row or icon was clicked.
+    pub(crate) fn show_place(&mut self, ui: &Ui, place: Place) {
+        if place == Place::Conversations {
+            self.home_list = home::LOCAL_TAB.into();
+        }
+        if place == Place::Plugins {
+            ui.memory_mut(|m| m.request_focus(Id::unique("bench-plugin-search")));
+        }
+        self.go(place);
+    }
+
+    /// Shows Settings, or goes back to where it was opened.
+    pub(crate) fn toggle_settings(&mut self) {
+        if self.page == Page::Settings {
+            self.page = self.settings_from.take().unwrap_or(Page::Home);
+        } else {
+            self.settings_from = Some(self.page);
+            self.page = Page::Settings;
+        }
+    }
+
+    /// The button that opens a temporary tab, lit while one is shown.
+    pub(crate) fn temporary_btn(&mut self, ui: &mut Ui, t: &Theme, r: Rect) {
+        let shown = self.page == Page::Chats && self.current_tab().is_some_and(|id| self.is_temporary(id));
+        if wb::icon_btn(ui, t, r, "temporary", wb::glyph::CHAT_DASHED, shown, "Temporary tab: its conversation is deleted when you close it") {
+            self.open_temporary();
+        }
+    }
+
     fn side_foot(&mut self, ui: &mut Ui, t: &Theme, foot: Rect) {
         ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, t.line));
         // The Settings row leaves room for a plugin inbox and temporary tab.
         let inbox = foot_cell(foot.right(), foot.bottom(), 1);
         let row = Rect::from_min_max(egui::pos2(foot.left() + PAD, inbox.top()), egui::pos2(inbox.left() - FOOT_GAP, inbox.bottom()));
         let temporary = foot_cell(foot.right(), foot.bottom(), 0);
-        let shown = self.page == Page::Chats && self.current_tab().is_some_and(|id| self.is_temporary(id));
-        if wb::icon_btn(ui, t, temporary, "temporary", wb::glyph::CHAT_DASHED, shown, "Temporary tab: its conversation is deleted when you close it") {
-            self.open_temporary();
-        }
-        let on = self.page == Page::Settings;
-        if nav_row(ui, t, row, wb::glyph::SETTINGS, "Settings", on).clicked() {
-            if on {
-                self.page = self.settings_from.take().unwrap_or(Page::Home);
-            } else {
-                self.settings_from = Some(self.page);
-                self.page = Page::Settings;
-            }
+        self.temporary_btn(ui, t, temporary);
+        if nav_row(ui, t, row, wb::glyph::SETTINGS, "Settings", self.page == Page::Settings).clicked() {
+            self.toggle_settings();
         }
         if foot.height() > FOOT_H + 1.0 {
             home::update_tab(ui, t, Rect::from_min_max(foot.min + vec2(PAD, 5.0), egui::pos2(foot.right() - PAD, row.top() - 1.0)));

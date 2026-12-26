@@ -399,7 +399,7 @@ pub(crate) struct BoxActions {
     /// Rename the conversation (`rename.rs`).
     pub(crate) rename: bool,
     /// Open the fallbacks dialog (`fallback_dialog`).
-    fallbacks: bool,
+    pub(crate) fallbacks: bool,
     pub(crate) tool_policy: Option<tools::Policy>,
     advisor_nudges: Option<bool>,
 }
@@ -437,7 +437,9 @@ impl App {
         match kind {
             Some((true, _)) => return self.local_super_box(ctx, t, area, &key),
             Some((_, true)) => return self.local_agent_box(ctx, t, area, &key),
-            // (Workbench: pulled out at the right, `App::bench_info`.)
+            // (Workbench: pulled out at the right, `App::bench_info`, and
+            // in the corner when there is no sidebar.)
+            _ if self.has_bench_box() => return self.bench_box(ctx, t, area, &key),
             _ if crate::workbench::is(t) => return,
             _ => {}
         }
@@ -543,11 +545,24 @@ impl App {
                 store::save_settings(&self.settings);
             }
         }
-        self.model_switch_dialog(ctx, t, key);
         if act.fallbacks && self.sessions.contains_key(key) {
             self.fallback_edit = Some(key.to_string());
         }
-        self.fallback_dialog(ctx, t, key, info);
+        // Once a pass: the Workbench look shows a conversation's choices in
+        // several places, and a click in a dialog drawn twice counts twice.
+        let drawn = (ctx.cumulative_pass_nr(), key.to_string());
+        if self.bench.dialogs != drawn {
+            self.bench.dialogs = drawn;
+            // (Another conversation in view beside this one keeps its own.)
+            if !self.model_switch.as_ref().is_some_and(|m| self.asked_beside(&m.0, key)) {
+                self.model_switch_dialog(ctx, t, key);
+            }
+            if !self.fallback_edit.as_ref().is_some_and(|conv| self.asked_beside(conv, key)) {
+                self.fallback_dialog(ctx, t, key, info);
+            }
+        } else if self.model_switch.is_some() || self.fallback_edit.is_some() {
+            ctx.request_repaint();
+        }
         if let Some(e) = act.effort.filter(|e| *e != info.effort) {
             match self.sessions.get(key) {
                 Some(s) => s.command(Command::Effort(e)),
@@ -588,6 +603,12 @@ impl App {
 }
 
 impl App {
+    /// Conversation `conv`, whose dialog is open, isn't `key` but is in view
+    /// with it: a pane of split view, or a side chat and its source.
+    fn asked_beside(&self, conv: &str, key: &str) -> bool {
+        conv != key && (self.bench.pane || self.side_chat.as_deref() == Some(conv) || self.shown_view().is_some_and(|v| v.has(conv)))
+    }
+
     /// Asks before switching conversation `key` to another model: the new
     /// model has none of the conversation in its prompt cache, so its first
     /// request reads all of it again, at the full input price. Switch sends
@@ -1098,7 +1119,7 @@ pub(crate) fn session_rows(
     }
     ui.add_space(4.0);
     if takes_goal(info) {
-        goal_rows(ui, t, info, &font, editing, act);
+        goal_rows(ui, t, info, &font, false, editing, act);
     }
     if !info.meters.is_empty() {
         ui.add_space(4.0);
@@ -1407,11 +1428,13 @@ pub(crate) struct GoalEdit {
 
 /// The session box's goal: a click edits it (`editing`); under it,
 /// pausing it.
+/// (`headed`: under a heading that says it is the goal.)
 pub(crate) fn goal_rows(
     ui: &mut Ui,
     t: &Theme,
     info: &SessionInfo,
     font: &FontId,
+    headed: bool,
     editing: Option<&mut GoalEdit>,
     act: &mut BoxActions,
 ) {
@@ -1423,7 +1446,9 @@ pub(crate) fn goal_rows(
             endless,
             ..
         }) => {
-            caption(ui, "goal", t.accent);
+            if !headed {
+                caption(ui, "goal", t.accent);
+            }
             let id = Id::unique("goal-edit");
             let enter = enter_pressed(ui, id);
             let edit = crate::text_menu::add(
@@ -1440,7 +1465,8 @@ pub(crate) fn goal_rows(
             }
             let esc = left_with(ui, &edit, Key::Escape);
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
+            // (In the narrowest box they don't all fit.)
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().button_padding = vec2(8.0, 1.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let set = ui.button(RichText::new(if info.new { "Start" } else { "Set" }).small().color(t.accent)).clicked();
@@ -1464,10 +1490,11 @@ pub(crate) fn goal_rows(
                 egui::Label::new(job("goal  ", "none", t.ink3))
             } else {
                 egui::Label::new(job(
-                    if info.goal_endless {
-                        "endless goal  "
-                    } else {
-                        "goal  "
+                    match (info.goal_endless, headed) {
+                        (true, true) => "endless  ",
+                        (true, false) => "endless goal  ",
+                        (false, true) => "",
+                        (false, false) => "goal  ",
                     },
                     info.goal.trim(),
                     t.ink2,

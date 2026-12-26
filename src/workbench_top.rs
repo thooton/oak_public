@@ -1,0 +1,266 @@
+//! The Workbench look without its sidebar (`Settings::top_bar`): the places
+//! and what the sidebar's foot has are icons in the title bar
+//! (`App::top_nav`), and a conversation has its session box back at the top
+//! left (`App::bench_box`): the model, effort and fallbacks, the goal, and
+//! what session info's Overview says of its agents, schedule and meters.
+
+use super::*;
+use crate::look::{GAP, corner_area, corner_width};
+use crate::session_box::{BoxActions, SessionInfo};
+use crate::workbench::{self as wb, Place};
+
+/// The icons: the first one's left edge, each one's side (a plugin's inbox
+/// button is as large as in the sidebar's foot), and the next one's step.
+const NAV_X: f32 = 88.0;
+const CELL: f32 = 32.0;
+const STEP: f32 = 36.0;
+/// After the places, before what was in the sidebar's foot.
+const SPLIT: f32 = 14.0;
+/// The places, then Settings, the temporary tab and the plugin's inbox.
+const PLACES: usize = 3;
+const INBOX: usize = PLACES + 2;
+
+/// The box's padding, and a row of it.
+const PAD: f32 = 14.0;
+const ROW: f32 = 26.0;
+/// The most its open tasks take.
+const TASKS_H: f32 = 240.0;
+
+/// The `i`th icon's square, in a title bar from `left` with its middle at `y`.
+fn nav_cell(left: f32, y: f32, i: usize) -> Rect {
+    let x = left + NAV_X + i as f32 * STEP + if i >= PLACES { SPLIT } else { 0.0 };
+    Rect::from_min_size(egui::pos2(x, y - CELL / 2.0), vec2(CELL, CELL))
+}
+
+/// A plugin's inbox button in the title bar over `area`.
+pub(crate) fn inbox_slot(area: Rect) -> Rect {
+    nav_cell(area.left(), area.top() - wb::TITLE_H / 2.0, INBOX)
+}
+
+/// A row that picks something: what it is, and at the right what it is now
+/// and a chevron.
+fn pick_row(ui: &mut Ui, t: &Theme, id: Id, name: &str, value: &str) -> egui::Response {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+    let resp = ui.interact(r.expand2(vec2(6.0, 0.0)), id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let lit = resp.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    if lit {
+        ui.painter().rect_filled(resp.rect, 4.0, wb::hover());
+    }
+    let y = r.center().y;
+    let name = wb::text(ui, r.left_center(), name, 13.5, r.width(), t.ink2);
+    crate::widgets::chevron_v(ui.painter(), egui::pos2(r.right() - 4.0, y), false, if lit { t.ink } else { t.ink3 });
+    let value = crate::widgets::clip_width(ui, value, &FontId::proportional(13.5), (r.right() - 14.0 - name.right() - 12.0).max(0.0));
+    wb::text_right(ui, egui::pos2(r.right() - 14.0, y), &value, 13.5, t.ink);
+    resp
+}
+
+impl App {
+    /// The title bar's icons, after the logo and the name.
+    pub(crate) fn top_nav(&mut self, ui: &mut Ui, t: &Theme) {
+        let r = ui.max_rect();
+        let cell = |i: usize| nav_cell(r.left(), r.center().y, i);
+        for (i, (icon, label, tip, place)) in wb::PLACES.into_iter().enumerate() {
+            // (Home's tip is only its keys: here nothing else names it.)
+            let tip = if place == Place::Home { format!("{label} ({tip})") } else { format!("{label}\n{tip}") };
+            if wb::icon_btn(ui, t, cell(i).shrink(1.0), label, icon, self.place_shown(&place), &tip) {
+                self.show_place(ui, place);
+            }
+        }
+        let line = cell(PLACES).left() - (SPLIT + STEP - CELL) / 2.0;
+        ui.painter().vline(line, r.center().y - 9.0..=r.center().y + 9.0, Stroke::new(1.0, t.line));
+        if wb::icon_btn(ui, t, cell(PLACES).shrink(1.0), "settings", wb::glyph::SETTINGS, self.page == Page::Settings, "Settings") {
+            self.toggle_settings();
+        }
+        self.temporary_btn(ui, t, cell(PLACES + 1).shrink(1.0));
+        // An update, clear of the inbox and of dictation's box at the right.
+        let head = Rect::from_x_y_ranges(cell(INBOX).right() + 8.0..=r.right() - crate::workbench_voice::WIDGET_ROOM, r.center().y - 15.0..=r.center().y + 15.0);
+        if head.is_positive() {
+            home::update_tab(ui, t, head);
+        }
+    }
+
+    /// The conversation shown has its box in the corner, and so its column
+    /// leaves room for one (`look::chat_column`).
+    pub(crate) fn has_bench_box(&self) -> bool {
+        wb::on() && self.settings.top_bar && self.info_key().is_some()
+    }
+
+    /// The session box of conversation `key`, in the corner of `area`.
+    pub(crate) fn bench_box(&mut self, ctx: &egui::Context, t: &Theme, area: Rect, key: &str) {
+        let Some(w) = corner_width(area) else { return };
+        let info = self.session_info(key, ctx);
+        let mut act = BoxActions::default();
+        let most = (area.height() - 2.0 * (GAP + PAD)).max(80.0);
+        let mut rect = Rect::NOTHING;
+        corner_area(ctx, "session-box", area, |ui| {
+            let frame = egui::Frame::new().fill(t.bg).stroke(Stroke::new(1.0, t.line)).corner_radius(wb::R).inner_margin(Margin::same(PAD as i8));
+            rect = frame
+                .show(ui, |ui| {
+                    ui.set_width(w - 2.0 * PAD - 2.0);
+                    // (What is shared with the other look sets small text here.)
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
+                    // (An area offers what it took last: without the least
+                    // height the box couldn't grow.)
+                    ScrollArea::vertical().id_salt(("bench-box", key)).max_height(most).min_scrolled_height(most).auto_shrink([false, true]).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        self.box_rows(ui, t, key, &info, &mut act);
+                    });
+                })
+                .response
+                .rect;
+        });
+        // (A plugin drawing over the transcript has it as a solid.)
+        self.session_boxes = vec![rect];
+        self.box_actions(ctx, t, key, &info, act);
+    }
+
+    fn box_rows(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
+        let id = |part: &str| Id::unique(("bench-box", part));
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+        let resp = ui.interact(r, id("title"), Sense::click());
+        wb::bold(ui, r.left_center(), &info.title, 15.0, r.width(), t.ink);
+        if info.parent.is_none() {
+            act.rename |= resp.double_clicked();
+            resp.context_menu(|ui| {
+                if ui.button("Rename…").clicked() {
+                    act.rename = true;
+                    ui.close();
+                }
+            });
+            resp.on_hover_text(format!("{}\nDouble-click to rename", info.title));
+        } else {
+            resp.on_hover_text(&info.title);
+        }
+        crate::session_box::folder_row(ui, info, RichText::new(&info.folder).size(13.0).color(t.ink3));
+        ui.add_space(8.0);
+
+        let model = if info.model.is_empty() { "no model" } else { &info.model };
+        if info.external {
+            crate::workbench_info::fact(ui, t, "Model", model).on_hover_text("Set by the worker");
+        } else {
+            let resp = pick_row(ui, t, id("model"), "Model", model).on_hover_text(format!("{}. Switching model resets the prompt cache", info.provider.name()));
+            egui::Popup::menu(&resp).width(190.0).show(|ui| crate::session_box::provider_menu(ui, t, info, act));
+        }
+        if !info.efforts.is_empty() {
+            let resp = pick_row(ui, t, id("effort"), "Effort", &info.effort);
+            egui::Popup::menu(&resp).width(120.0).show(|ui| crate::session_box::effort_menu(ui, t, info, act));
+        }
+        if !info.external {
+            let shown = match info.fallbacks.as_slice() {
+                [] => "None".to_string(),
+                [(_, name)] => name.clone(),
+                [(_, name), rest @ ..] => format!("{name}, +{}", rest.len()),
+            };
+            act.fallbacks |= pick_row(ui, t, id("fallbacks"), "Fallbacks", &shown).on_hover_text("Models to move to when this one fails").clicked();
+        }
+        self.overview_state(ui, t, key, info, act, true);
+        self.box_tasks(ui, t, key);
+
+        // The plugins' rows, such as the song playing: in the sidebar when
+        // there is one.
+        let top = ui.cursor().top() + 14.0;
+        let drawn = plugins::composer_corner(ui, self, &plugins::parts().hooks, ui.max_rect().x_range(), top);
+        if drawn > 0.0 {
+            ui.allocate_exact_size(vec2(ui.available_width(), 14.0 + drawn), Sense::hover());
+        }
+        if !self.settings.session_info {
+            ui.add_space(10.0);
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+            if wb::link(ui, t, egui::pos2(r.right() - 1.0, r.center().y), "More session info") {
+                self.settings.session_info = true;
+                store::save_settings(&self.settings);
+            }
+        }
+    }
+
+    /// Its background tasks, when it has any, in a row that opens.
+    fn box_tasks(&mut self, ui: &mut Ui, t: &Theme, key: &str) {
+        let Some(tasks) = self.sessions.get(key).map(|s| s.tasks.clone()) else { return };
+        let sum = tasks.summary();
+        if sum.total == 0 {
+            return;
+        }
+        ui.add_space(12.0);
+        let count = if sum.running > 0 { format!("{} running of {}", sum.running, sum.total) } else { sum.total.to_string() };
+        if crate::workbench_info::opens(ui, t, Id::unique("bench-box-tasks"), None, "Tasks", &count) {
+            if sum.running > 0 {
+                // Running times and output keep moving.
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+            }
+            ui.add_space(4.0);
+            crate::session_box::tasks_list(ui, t, key, &tasks, &tasks.infos(), TASKS_H);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_hover_test::{Headless, click, conv_json, painted, rect_of};
+
+    /// Without the sidebar: the places, Settings and the temporary tab are
+    /// in the title bar; a conversation has its box, clear of its transcript
+    /// and message box, where the goal is set and the fallbacks open (in
+    /// split view too, where the other pane leaves them alone).
+    #[test]
+    #[ignore]
+    fn whole_app_without_its_sidebar() {
+        let name = "top-bar";
+        let dir = crate::temp_dir().join(format!("oak-{name}-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), r#"{"look": 1, "theme": "workbench", "top_bar": true, "tabs": ["top-a", "top-b"]}"#).unwrap();
+        let convs = ["top-a", "top-b"].map(|id| conv_json(id, id, serde_json::json!([])));
+        let (dir, mut h, mut app) = Headless::start(name, &convs);
+        let settle = |h: &mut Headless, app: &mut App| (0..3).map(|_| h.events(app, vec![])).last().unwrap();
+        let at = |h: &Headless, id: Id| h.ctx.read_response(id).map(|r| r.rect);
+        let press = |h: &mut Headless, app: &mut App, at: egui::Pos2| {
+            for e in click(at, egui::PointerButton::Primary) {
+                h.events(app, vec![e]);
+            }
+            settle(h, app)
+        };
+        settle(&mut h, &mut app);
+        assert!(at(&h, Id::unique(("bench-nav", "Home"))).is_none(), "no sidebar");
+        let icon = |h: &Headless, name: &str| at(h, Id::unique(("bench-icon", name))).unwrap_or_else(|| panic!("no {name}")).center();
+        for (name, place) in [("Conversations", Place::Conversations), ("Plugins", Place::Plugins), ("Home", Place::Home)] {
+            let to = icon(&h, name);
+            assert!(to.y < wb::TITLE_H);
+            press(&mut h, &mut app, to);
+            assert!(app.page == Page::Home && app.bench.place == place, "{name}");
+        }
+        let to = icon(&h, "settings");
+        press(&mut h, &mut app, to);
+        assert!(app.page == Page::Settings);
+        press(&mut h, &mut app, to);
+        assert!(app.page == Page::Home);
+
+        app.open("top-a".into());
+        let out = settle(&mut h, &mut app);
+        let r = app.session_boxes[0];
+        let composer = at(&h, Id::unique("composer")).unwrap();
+        assert!(r.left() < 20.0 && r.right() < composer.left(), "{r:?} {composer:?}");
+        let set = rect_of(&painted(&out), "Set a goal").center();
+        let out = press(&mut h, &mut app, set);
+        let endless = rect_of(&painted(&out), "Endless");
+        assert!(app.session_boxes[0].contains_rect(endless), "the box grew: {:?} {endless:?}", app.session_boxes[0]);
+        assert!(app.goal_edit.as_ref().is_some_and(|g| g.key == "top-a"));
+        // In the narrowest box, with every button.
+        app.sessions["top-a"].conv.lock().unwrap().goal = "a goal".into();
+        h.screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0));
+        settle(&mut h, &mut app);
+        let (r, composer) = (app.session_boxes[0], at(&h, Id::unique("composer")).unwrap());
+        assert!(r.right() < composer.left() - 4.0, "{r:?} {composer:?}");
+        app.goal_edit = None;
+
+        // The other pane is drawn too, with a message box of its own.
+        h.screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(2400.0, 900.0));
+        app.split_with("top-b", "top-a", crate::workbench_split::Side::Right);
+        settle(&mut h, &mut app);
+        let b = app.session_boxes[0];
+        assert!(b.left() > 1100.0, "in the pane worked in: {b:?}");
+        let row = at(&h, Id::unique(("bench-box", "fallbacks"))).unwrap().center();
+        press(&mut h, &mut app, row);
+        assert_eq!(app.fallback_edit.as_deref(), Some("top-b"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

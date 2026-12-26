@@ -163,6 +163,7 @@ mod workbench_icons;
 mod workbench_schedule;
 mod workbench_pages;
 mod workbench_side;
+mod workbench_top;
 
 use crate::tools::Head;
 use agent::{BEAT_TAG, Command, Live, NOTE_TAG, Session};
@@ -1040,7 +1041,10 @@ impl App {
         // Split view: the panes beside the one worked in, which gets the
         // room left for it (`workbench_split.rs`).
         let area = ui.available_rect_before_wrap();
-        let central = match (self.split_panes(ui, t, area), &self.screen) {
+        let split = self.split_panes(ui, t, area);
+        // (Only the conversation worked in has a session box to clear.)
+        look::set_boxed(self.has_bench_box());
+        let central = match (split, &self.screen) {
             (Some(r), Screen::Chat(id)) => {
                 let build = UiBuilder::new().max_rect(r).id_salt(("split", id));
                 ui.scope_builder(build, |ui| {
@@ -1061,6 +1065,7 @@ impl App {
         self.window_preview(&ctx, t, central.response.rect, blender.or(browser));
         #[cfg(not(windows))]
         let _ = blender;
+        look::set_boxed(false);
         // Skydive mode: deliver any dictated utterances immediately and draw
         // the floating top-of-monitor pill + click-through screen overlays.
         for (conv_id, spoken) in skydive::take_incoming() {

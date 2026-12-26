@@ -91,6 +91,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `chat_icons` | `{}` | Pixel icons picked for conversations, by id. |
 | `split_views` | `[]` | The split views (Oak look): columns, each with its share of the width and its panes (a conversation and its share of the height). |
 | `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Oak look's sidebar: width, hidden, showing the user's folders. |
+| `top_bar` | `false` | The Oak look without its sidebar: icons in the title bar and a session box (`src/workbench_top.rs`). |
 | `chat_folders` | `[]` | Those folders (`ChatFolder`): `name`, `chats` (conversation ids) and `shut`. |
 | `remote` | `false` | [Remote control](remote.md). |
 | `remote_id` | `""` | This computer's id to the command center, made when Remote control is first turned on. |

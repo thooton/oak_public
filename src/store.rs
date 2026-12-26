@@ -2963,6 +2963,9 @@ pub struct Settings {
     pub side_width: f32,
     pub side_shut: bool,
     pub side_folders: bool,
+    /// The Workbench look has no sidebar, but icons in the title bar and a
+    /// session box (`crate::workbench_top`).
+    pub top_bar: bool,
     /// Dictation: Hex's model and language (empty: the one it has, in
     /// English), and whether "um" is left out (`crate::dictation`).
     pub dictation_model: String,
@@ -3080,6 +3083,7 @@ impl Default for Settings {
             side_width: 240.0,
             side_shut: false,
             side_folders: false,
+            top_bar: false,
             dictation_model: String::new(),
             dictation_language: String::new(),
             dictation_no_fillers: false,
@@ -3137,6 +3141,11 @@ impl Settings {
         if dir().join("wallpapers").join(LOOK_WALLPAPER).is_file() {
             self.wallpaper = LOOK_WALLPAPER.into();
         }
+    }
+
+    /// The Workbench look's sidebar is there, and not shut.
+    pub(crate) fn side_shown(&self) -> bool {
+        !self.top_bar && !self.side_shut
     }
 
     /// A file from before themes had ids says only whether the theme is
