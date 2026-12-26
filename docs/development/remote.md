@@ -1,0 +1,21 @@
+# Remote control internals
+
+`src/remote.rs` serves [Oak on a phone](../guide/phone.md). The page itself and the relay between it and Oak are the command center's, outside this repository; this describes Oak's end.
+
+## Connection
+
+`remote::apply` takes `settings.remote` and `settings.remote_id` (this computer's id, 32 hex digits, made the first time). It starts two threads once: `connect` holds a streamed GET to the command center, which sends one JSON call per line, and `watch` notices changes and posts them back. The command center's address and token come from the value `"command-center"` its plugin shares. The connection is tried again after 1 second, doubling to 15, and counted dead after 40 seconds without a line. Oak shares `"remote-control"` (`{"computer", "on"}`) for plugins that keep something in step with the phone.
+
+## Calls
+
+A call is `{client, m, p}`: which open page asks, the method, its parameters. `chat.*` calls run off the window's thread against the `Session`; the others (`hello`, `new`, `models`, `settings`, `set`, `rename`, `pin`, …) are run by `App::run_remote` on it, within 25 seconds. `settings` offers what the Oak agent's `oak_set` can change, less what only matters at the screen. Files sent from a phone are kept in `phone-files/`.
+
+## What a page is shown
+
+The rows are Oak's own: `src/transcript/phone.rs` turns `transcript::items_at` into JSON, so steps, their wording and their order match the window. A row's key is `(message, n)`; the reply being streamed uses message `LIVE` (2^40), so it sorts last. A row carries only what its closed form shows; `chat.step` and `chat.image` fetch the rest when it is opened, with pictures shrunk to 1600 pixels.
+
+`watch` looks at each open conversation every 70 ms and sends rows that changed, those gone, and text added to a row as an addition rather than the whole row. The list is looked at about once a second and sent as changed rows. The theme's colors go with it (`look`), so the page follows the theme.
+
+## Phone conversations
+
+`Conversation.phone` marks one. `App::chat_rows` leaves them out while `settings.remote_apart` is on, and `home::PHONE_TAB` is the Conversations page showing only those.

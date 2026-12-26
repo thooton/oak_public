@@ -2,6 +2,8 @@
 //! they are drawn, and the cards at its end (ASK, the queue).
 
 use super::*;
+
+pub(crate) mod phone;
 pub(crate) use crate::look::{ROW_H, size_text};
 use crate::theme::{hex, mix};
 use crate::widgets::{chevron, clip_width, draw_pencil, draw_x, icon_button, paint_pause};
@@ -1415,21 +1417,9 @@ fn paint_check(p: &egui::Painter, at: egui::Pos2, size: f32, color: Color32) {
     ));
 }
 
-/// A transcript line for the user only: what a command changed.
-pub(crate) fn mark_row(ui: &mut Ui, t: &Theme, m: &Mark) {
-    if m.kind == MarkKind::Limit {
-        return limit_box(ui, t, m);
-    }
-    if m.kind == MarkKind::GoalFinished {
-        return goal_finished_row(ui, t, m);
-    }
-    if m.kind == MarkKind::Failed {
-        return crate::widgets::error_note(ui, t, &m.text);
-    }
-    // The line's text and icon (None: the check mark). GoalFinished, Failed
-    // and Limit are unreachable here (mark_row takes them above); the match
-    // must be exhaustive.
-    let (text, icon): (String, Option<&'static str>) = match m.kind {
+/// A mark's line and its icon (None: the check mark).
+fn mark_words(m: &Mark) -> (String, Option<&'static str>) {
+    match m.kind {
         MarkKind::GoalContinued => (
             "goal not finished yet: asked to continue".to_string(),
             Some(GOAL_ICON),
@@ -1474,7 +1464,21 @@ pub(crate) fn mark_row(ui: &mut Ui, t: &Theme, m: &Mark) {
         MarkKind::Instructions => (m.text.clone(), Some(INSTRUCTIONS_ICON)),
         MarkKind::Identity => (m.text.clone(), Some(IDENTITY_ICON)),
         MarkKind::Tools => (m.text.clone(), Some(TOOLS_ICON)),
-    };
+    }
+}
+
+/// A transcript line for the user only: what a command changed.
+pub(crate) fn mark_row(ui: &mut Ui, t: &Theme, m: &Mark) {
+    if m.kind == MarkKind::Limit {
+        return limit_box(ui, t, m);
+    }
+    if m.kind == MarkKind::GoalFinished {
+        return goal_finished_row(ui, t, m);
+    }
+    if m.kind == MarkKind::Failed {
+        return crate::widgets::error_note(ui, t, &m.text);
+    }
+    let (text, icon) = mark_words(m);
     let hover = (matches!(
         m.kind,
         MarkKind::Goal | MarkKind::Swarm | MarkKind::Instructions | MarkKind::FilesChanged | MarkKind::FellBack
@@ -3072,6 +3076,23 @@ fn partial_object(it: &mut Chars, out: &mut serde_json::Map<String, Value>) -> b
     }
 }
 
+/// A thinking block's line: how much of it there was.
+fn thinking_words(b: &Value, streaming: bool) -> String {
+    if streaming {
+        "Thinking…".to_string()
+    } else if let Some(n) = b["_oak_tokens"].as_u64().filter(|&n| n > 0) {
+        format!(
+            "Thought for {} token{}",
+            crate::agent::with_commas(n),
+            crate::plural(n)
+        )
+    } else if let Some(ms) = b["_oak_ms"].as_u64() {
+        format!("Thought for {}s", ms.div_ceil(1000).max(1))
+    } else {
+        "Thought".to_string()
+    }
+}
+
 /// "Thinking…" while it streams, then "Thought for N tokens" (or, where the
 /// API gave no count, "Thought for Ns"); clicking shows the (summarized)
 /// thinking when there is any, or with Rewrite thinking its rewrite
@@ -3085,19 +3106,7 @@ pub(crate) fn thinking_row(
     rewrite: Option<&rewrites::Thoughts>,
     in_block: bool,
 ) {
-    let label = if streaming {
-        "Thinking…".to_string()
-    } else if let Some(n) = b["_oak_tokens"].as_u64().filter(|&n| n > 0) {
-        format!(
-            "Thought for {} token{}",
-            crate::agent::with_commas(n),
-            crate::plural(n)
-        )
-    } else if let Some(ms) = b["_oak_ms"].as_u64() {
-        format!("Thought for {}s", ms.div_ceil(1000).max(1))
-    } else {
-        "Thought".to_string()
-    };
+    let label = thinking_words(b, streaming);
     let text = b["text"].as_str().unwrap_or("").trim();
     let x = if in_block { NAME_X } else { 2.0 };
     let (rect, open, hovered) = row(

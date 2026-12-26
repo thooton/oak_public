@@ -77,6 +77,7 @@ See [guide/providers-and-accounts.md](guide/providers-and-accounts.md) for the p
 | `src/window_tool.rs`, `src/winctl.rs`, `src/tray.rs` | Windows hidden desktop, WINDOW launches and input, taskbar tray |
 | `src/store.rs`, `src/oak.rs`, `src/blobs.rs`, `src/images.rs` | Data folder and conversation/Settings persistence, Oak format, conversation storage, image files and attachments |
 | `src/tasks.rs`, `src/schedule*.rs`, `src/scratch.rs`, `src/changes.rs`, `src/instructions.rs`, `src/monitor.rs` | Background processes and revival, scheduled messages, scratchpads, file-change tracking, instruction files and project memory (implemented, currently off), monitor watches |
+| `src/remote.rs`, `src/transcript/phone.rs` | [Remote control](development/remote.md): Oak on a phone, through the command center. |
 | `src/swarm.rs`, `src/super_local.rs`, `src/code_mode.rs`, `src/agent/repl.rs`, `src/code_mode/host.js`, `src/side_chat.rs`, `src/fork.rs`, `src/rewrites.rs` | Swarm board/roster, local super agents, Code Mode and REPL host, side chats, forks, plugin rewrites |
 | `src/geometry.rs`, `src/instance.rs`, `src/update.rs`, `src/startup.rs`, `src/cli.rs`, `src/transcript_dump.rs`, `src/bench.rs`, `src/measure.rs`, `src/gateway.rs` | Window geometry, data-folder lock, self-updater, startup timing, CLI/git/gh modes, debug transcript dumper, benchmarks and gateway |
 | `src/plugins.rs`, `src/plugins/`, `src/plugin_app.rs`, `src/plugin_prefs.rs` | Plugin loading, copies, switches, reload, C API table, registered parts, plugin-side window actions, plugin prefs |

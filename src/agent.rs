@@ -198,7 +198,7 @@ pub fn scratch_owners() -> Vec<crate::scratch::Owner> {
 }
 
 /// The session of conversation `id`, if it runs.
-fn find_session(id: &str) -> Option<Session> {
+pub(crate) fn find_session(id: &str) -> Option<Session> {
     SESSIONS.lock().unwrap().get(id).cloned()
 }
 

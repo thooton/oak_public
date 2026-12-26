@@ -489,7 +489,7 @@ impl App {
     }
 
     /// What a setting can be set to, where that is a list: ids and names.
-    fn choices(name: &str) -> Vec<(String, String)> {
+    pub(crate) fn choices(name: &str) -> Vec<(String, String)> {
         match name {
             "theme" => crate::theme::themes(),
             "wallpaper" => [(String::new(), "Forest".to_string())].into_iter().chain(crate::wallpaper::list().into_iter().map(|w| (w.file.clone(), w.name.clone()))).collect(),
@@ -524,7 +524,7 @@ impl App {
         out.join("\n")
     }
 
-    fn oak_set(&mut self, ctx: &egui::Context, name: &str, value: &str) -> Result<String, String> {
+    pub(crate) fn oak_set(&mut self, ctx: &egui::Context, name: &str, value: &str) -> Result<String, String> {
         let all = App::choices(name);
         match name {
             "theme" => {

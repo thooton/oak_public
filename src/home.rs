@@ -285,7 +285,7 @@ impl App {
     pub(crate) fn chats_cell(&mut self, ui: &mut Ui, t: &Theme, chats: Rect) {
         let key = match self.home_list.as_str() {
             EXTERNAL_TAB => {
-                self.local_list(ui, t, chats, true);
+                self.local_list(ui, t, chats, EXTERNAL_TAB);
                 None
             }
             CLOUD_TAB => {
@@ -318,7 +318,7 @@ impl App {
                 }
                 // (Also a tab whose plugin is gone: the conversations.)
                 None => {
-                    self.local_list(ui, t, chats, false);
+                    self.local_list(ui, t, chats, if id == PHONE_TAB { PHONE_TAB } else { LOCAL_TAB });
                     None
                 }
             },
@@ -330,11 +330,16 @@ impl App {
 
     /// This machine's conversations, in `area`: the search field over the
     /// list once there is something to search, and the list.
-    fn local_list(&mut self, ui: &mut Ui, t: &Theme, mut area: Rect, external: bool) {
-        let mut rows = self.chat_rows_in(external);
+    fn local_list(&mut self, ui: &mut Ui, t: &Theme, mut area: Rect, which: &str) {
+        let mut rows = self.chat_rows_of(which);
+        let external = which == EXTERNAL_TAB;
         let bench = crate::workbench::is(t);
         if external && rows.is_empty() {
             crate::widgets::center_note(ui, t, area, "No External conversations yet. Start one with oak-worker run.");
+            return;
+        }
+        if which == PHONE_TAB && rows.is_empty() {
+            crate::widgets::center_note(ui, t, area, "Conversations you start on your phone are listed here.");
             return;
         }
         let sort = ChatSort::from_setting(&self.settings.chat_sort);
@@ -506,7 +511,44 @@ impl App {
     }
 
     /// The conversations, the latest first.
-    pub(crate) fn chat_rows(&self) -> Vec<ChatRow> { self.chat_rows_in(false) }
+    /// (Those started on a phone only when they aren't listed apart.)
+    pub(crate) fn chat_rows(&self) -> Vec<ChatRow> {
+        let mut rows = self.chat_rows_in(false);
+        if self.settings.remote_apart {
+            rows.retain(|r| !r.phone);
+        }
+        rows
+    }
+
+    /// Those of a list on the Conversations page (`home_list`).
+    fn chat_rows_of(&self, list: &str) -> Vec<ChatRow> {
+        match list {
+            EXTERNAL_TAB => self.chat_rows_in(true),
+            PHONE_TAB => self.chat_rows_in(false).into_iter().filter(|r| r.phone).collect(),
+            _ => self.chat_rows(),
+        }
+    }
+
+    /// Makes conversation `id` a phone conversation, or one of the others.
+    pub(crate) fn set_phone(&mut self, id: &str, on: bool) {
+        if let Some(s) = self.sessions.get(id) {
+            let mut c = s.conv.lock().unwrap();
+            c.phone = on;
+            c.save();
+        }
+    }
+
+    /// Shows the conversations started on a phone.
+    pub(crate) fn go_phone_conversations(&mut self) {
+        self.home_list = PHONE_TAB.into();
+        self.settings_from = None;
+        self.page = Page::Home;
+        if crate::workbench::on() {
+            self.go(crate::workbench::Place::Conversations);
+        } else {
+            self.home_menu = true;
+        }
+    }
 
     pub(crate) fn chat_rows_in(&self, external: bool) -> Vec<ChatRow> {
         let mut rows: Vec<ChatRow> = self
@@ -571,6 +613,7 @@ impl App {
                     renamable: c.parent.is_none(),
                     icon: self.settings.chat_icons.get(id).cloned(),
                     scratch: None,
+                    phone: c.phone,
                 })
             })
             .collect();
@@ -1798,6 +1841,8 @@ pub(crate) struct ChatRow {
     /// Its scratchpad's size, when the list is sorted by it (shown in
     /// place of the date).
     pub(crate) scratch: Option<u64>,
+    /// Started on a phone (`crate::remote`).
+    pub(crate) phone: bool,
 }
 
 /// How Home lists this machine's conversations (`Settings::chat_sort`).
@@ -2300,6 +2345,8 @@ pub(crate) const DUMMY_CHATS: [(&str, &str, i64); 17] = [
 /// Home's tab of this machine's conversations (`App::home_list`; also
 /// what an empty or unknown one shows).
 pub(crate) const LOCAL_TAB: &str = "local";
+/// The conversations started on a phone (opened from Settings).
+pub(crate) const PHONE_TAB: &str = "phone";
 pub(crate) const EXTERNAL_TAB: &str = "external";
 /// Home's tab of Oak's own cloud sessions.
 pub(crate) const CLOUD_TAB: &str = "cloud";
@@ -2879,6 +2926,7 @@ mod search_tests {
             renamable: true,
             icon: None,
             scratch: None,
+            phone: false,
         }
     }
 

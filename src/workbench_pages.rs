@@ -16,6 +16,10 @@ const TILE_H: f32 = 66.0;
 impl App {
     pub(crate) fn bench_conversations(&mut self, ui: &mut Ui, t: &Theme) {
         let area = ui.max_rect();
+        if self.home_list == home::PHONE_TAB {
+            let (body, _) = wb::page_head(ui, t, area, 1100.0, None, "Phone conversations");
+            return self.chats_cell(ui, t, Rect::from_min_max(egui::pos2(body.left() - 8.0, body.top()), egui::pos2(body.right() + 12.0, body.bottom() - 8.0)));
+        }
         let (body, _) = wb::page_head(ui, t, area, 1100.0, None, "Conversations");
         let external = self.sessions.values().any(|s| s.conv.lock().unwrap().external.is_some());
         // The lists: this machine's, oak-worker's (when there are any) and

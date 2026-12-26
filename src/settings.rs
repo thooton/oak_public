@@ -192,6 +192,7 @@ impl App {
             self.look_rows(ui, t);
             self.cache_rows(ui, t);
             self.approve_row(ui, t);
+            self.remote_settings(ui, t);
             self.model_settings(ui, t);
             self.memory_rows(ui, t);
             self.pointer_rows(ui, t);
@@ -214,6 +215,8 @@ impl App {
         group(ui, "Conversations", false);
         self.approve_row(ui, t);
         self.memory_rows(ui, t);
+        group(ui, "Remote control", false);
+        self.remote_settings(ui, t);
         group(ui, "Models", false);
         self.model_settings(ui, t);
         group(ui, "Prompt cache", false);
@@ -477,7 +480,7 @@ impl App {
 
     /// An Off/On row for the switch `field`, which `apply` puts in force
     /// (and which is saved) when flipped.
-    fn on_off_row(
+    pub(crate) fn on_off_row(
         &mut self,
         ui: &mut Ui,
         t: &Theme,

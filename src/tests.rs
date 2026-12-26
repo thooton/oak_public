@@ -76,6 +76,7 @@ fn chat_list_delete_menu() {
             renamable: true,
             icon: None,
             scratch: None,
+            phone: false,
         })
         .collect();
     let mut time = 0.0;

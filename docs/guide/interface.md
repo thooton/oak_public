@@ -83,7 +83,7 @@ The **Oak** theme, the default, has its own layout. A settings file from an earl
 
 ## Settings
 
-Settings opens from the gear in a conversation's bottom left corner or in Home's bottom right corner: one box in the conversation's colors under a **Settings** heading. X or Esc returns to the page it was opened from. In the Oak look it is a page of its own, opened from the foot of the sidebar, with its rows under **Look**, **Conversations**, **Models** and **Prompt cache**. Each control saves its change to `settings.json` as it is made.
+Settings opens from the gear in a conversation's bottom left corner or in Home's bottom right corner: one box in the conversation's colors under a **Settings** heading. X or Esc returns to the page it was opened from. In the Oak look it is a page of its own, opened from the foot of the sidebar, with its rows under **Look**, **Conversations**, **Remote control**, **Models** and **Prompt cache**. Each control saves its change to `settings.json` as it is made.
 
 | Row | What it does |
 | --- | --- |
@@ -106,6 +106,7 @@ Settings opens from the gear in a conversation's bottom left corner or in Home's
 | **Model requests** | Linux only: **Default route** (default), **Outside Mullvad** or a network interface. See [Model requests and VPNs](providers-and-accounts.md#model-requests-and-vpns). |
 | **Account rotation** | On (default): use the account with the most remaining usage at a limit; off: wait for a reset. |
 | **Scratchpads** | Total scratchpad size, clearing progress (percentage, bytes and files, current pad) while idle pads are being cleared, and **Clear when idle for**: **Never** (default), **1 hour**, **12 hours**, **1 day**, **7 days** or **1 month**. |
+| **Remote control** | (Oak look) Off (default) or On: this computer's Oak on a phone, with the phones let in and where **Phone conversations** are listed. See [Oak on a phone](phone.md). |
 | **Image zoom** | **Scroll** (default) or **Click**. |
 | **Touchpad scroll** | Linux only: 1× to 8× slider, default 3×. |
 

@@ -1,0 +1,30 @@
+# Oak on a phone
+
+Remote control puts this computer's Oak on a phone: a web page that looks like Oak's own look, through which you read and answer every conversation and start new ones. Nothing runs on the phone or in the cloud. The conversations, their files and commands stay on the computer, and the page shows what Oak does there as it happens.
+
+It needs a connected command center (a plugin adds one), which hosts the page and passes messages between the phone and Oak.
+
+## Setting it up
+
+1. Turn on **Settings → Remote control**. Under it is whether Oak is connected.
+2. Click **New token** beside **Phones**. The token is shown once, with the address to open.
+3. Open the address in Safari, enter the token, and use Share → **Add to Home Screen**. The app then opens without Safari's bars.
+
+A token opens this computer only, for as long as it is kept: **Remove** beside it in **Phones** signs that phone out. It allows what sitting at the computer allows, including running commands, so give each phone its own and remove those no longer used.
+
+Turning Remote control off, or closing Oak, makes the page show "Oak is closed"; the tokens stay.
+
+## What it does
+
+- **Home, Conversations, folders and pins** are Oak's own, kept current while the page is open.
+- **A conversation** shows the same steps as on the computer, streamed as they arrive. A step opens on its output or its diff. You can send messages with photos and files, queue them while it works, pause, stop, revert, change the model and effort, answer questions and approve requests.
+- **New conversation** has the folder, model and effort. **Phone only** (on at first) makes it a phone conversation.
+- **Settings** has the choices of Oak's that make sense away from it, and the phone's own.
+
+## Phone conversations
+
+A phone conversation runs on the computer like any other. With **Phone conversations** on **Listed apart** (the default) it is in none of Oak's lists on the computer; **Show them** beside that opens the Conversations page with only those. **With the others** lists them everywhere. Their right-click menu, and the menu on the phone, move a conversation either way.
+
+## Music
+
+With the Music plugin, the page has its Music: laid out for a phone, in the plugin's look, with the same library, which both sides may change. It plays on the phone itself and works with Oak closed. Played songs are kept on the phone up to a limit set in the page's Settings; **Download** keeps a song until it is removed, to play with no connection.

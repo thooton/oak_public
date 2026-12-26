@@ -1367,6 +1367,9 @@ pub struct Conversation {
     /// (`tool_calls::run_call`). Unset, a coding conversation.
     #[serde(default, skip_serializing_if = "is_default")]
     pub chat: bool,
+    /// Started on a phone (`crate::remote`): listed apart, when Settings says so.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub phone: bool,
     /// Code Mode (experimental, `crate::code_mode`): a coding conversation
     /// whose one tool is REPL, JavaScript in a persistent context that
     /// calls the other tools as functions. Other calls are refused at run
@@ -2983,6 +2986,12 @@ pub struct Settings {
     /// Compaction waits until the context is nearly full
     /// (`crate::rolling::normal`), instead of smart context's sizes.
     pub normal_compaction: bool,
+    /// Remote control is on (`crate::remote`); the id the command center
+    /// knows this computer by, made the first time; and whether the
+    /// conversations started on a phone are listed apart.
+    pub remote: bool,
+    pub remote_id: String,
+    pub remote_apart: bool,
 }
 
 /// Conversations shown side by side: columns of panes, each with its share
@@ -3081,6 +3090,9 @@ impl Default for Settings {
             session_info: false,
             info_width: crate::workbench_info::WIDTH,
             normal_compaction: false,
+            remote: false,
+            remote_id: String::new(),
+            remote_apart: true,
         }
     }
 }

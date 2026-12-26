@@ -494,6 +494,13 @@ impl App {
                 done = true;
             }
             done |= self.folder_menu(ui, id);
+            if self.settings.remote || row.phone {
+                let label = if row.phone { "Take out of Phone conversations" } else { "Move to Phone conversations" };
+                if ui.button(label).clicked() {
+                    self.set_phone(id, !row.phone);
+                    done = true;
+                }
+            }
             if ui.button("Schedule a message…").on_hover_text("Oak sends it here at the time you set").clicked() {
                 self.new_task(Some(id));
                 done = true;
@@ -578,7 +585,7 @@ impl App {
         // session's way back).
         if std::mem::take(&mut self.home_menu) {
             self.bench.place = match self.home_list.as_str() {
-                "" | home::LOCAL_TAB | home::EXTERNAL_TAB | home::CLOUD_TAB => Place::Conversations,
+                "" | home::LOCAL_TAB | home::EXTERNAL_TAB | home::PHONE_TAB | home::CLOUD_TAB => Place::Conversations,
                 crate::plugins_view::TAB => Place::Plugins,
                 id => Place::Under(id.to_string()),
             };

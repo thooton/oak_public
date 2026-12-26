@@ -37,6 +37,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `conversations-backup-anthropic/` | Copies of conversations before their first upgrade from the Anthropic message format (`store::backup_dir`). |
 | `images/` | Content-addressed image blobs, named `<sha256>.<ext>` with `png`, `jpg`, `gif` or `webp`. |
 | `image-temp/` | Temporary copies of images the user sends in a message; deleted after one minute. |
+| `phone-files/` | Files sent from a phone, a folder for each message. |
 | `settings.json` | Application settings (`store::Settings`). An unreadable file is renamed `settings.json.unreadable`. |
 | `schedule.json` | The schedule (`schedule::Book`): `next_id`, `tasks` and the last 40 `runs`. Oak look only. |
 | `work/` | A folder for each conversation started without one in the Oak look (`workbench_new::work_folder`); removed with the conversation when empty. |
@@ -91,6 +92,9 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `split_views` | `[]` | The split views (Oak look): columns, each with its share of the width and its panes (a conversation and its share of the height). |
 | `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Oak look's sidebar: width, hidden, showing the user's folders. |
 | `chat_folders` | `[]` | Those folders (`ChatFolder`): `name`, `chats` (conversation ids) and `shut`. |
+| `remote` | `false` | [Remote control](remote.md). |
+| `remote_id` | `""` | This computer's id to the command center, made when Remote control is first turned on. |
+| `remote_apart` | `true` | Phone conversations are listed apart. |
 | `temporary` | `[]` | Conversations that are deleted when their tab closes. |
 | `spinner` | `""` | What turns while a conversation works: `""`, `"pi"`, `"oak"` or `"logo"`. |
 | `snow` | `true` | Snow on the Oak look's New tabs. |
@@ -136,7 +140,7 @@ Each conversation is a JSON object serialized from `store::Conversation`. The fi
 
 Top-level fields include:
 
-- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mini_swe`, `mix`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name.
+- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mini_swe`, `mix`, `phone`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name.
 - Transcript and prefix: `messages`, `format`, `prefix`, `rolling`, `cache`, `memory`, `earlier`.
 - Goals, notes and progress: `goal`, `goal_justification`, `goal_finished`, `goal_endless`, `goal_paused`, `pending_ask`, `notes`, `next_note_id`, `heartbeats`, `next_heartbeat_id`, `meters`, `next_meter_id`, `progress_at`, `progress`, `marks`.
 - Relations and orchestration: `parent`, `agent_id`, `side_chat_of`, `spawner`, `swarm`, `agents`, `next_agent_id`, `advisor`, `is_advisor`, `inbox`, `held`, `task_waits`.

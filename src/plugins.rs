@@ -996,6 +996,11 @@ pub(crate) fn shared(name: &str) -> Option<Value> {
     SHARED.lock().unwrap().as_ref().and_then(|m| m.get(name).cloned())
 }
 
+/// `share`, for a value of Oak's own.
+pub(crate) fn share_value(name: &str, value: Option<Value>) {
+    share(name, value);
+}
+
 fn share(name: &str, value: Option<Value>) {
     let mut shared = SHARED.lock().unwrap();
     let map = shared.get_or_insert_with(HashMap::new);

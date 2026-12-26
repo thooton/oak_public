@@ -138,6 +138,7 @@ Every release asset download is checked against its SHA-256 sum. If the release 
 
 - **MCP servers (protocols):** a loaded stdio server is a child process started with the command, arguments, environment and working directory in its protocol file; an HTTP server receives requests at its URL with the headers in its file, including `${VAR}` values taken from Oak's environment. The server sees the tool calls and their results for conversations that load its kit. One connection per server serves every conversation, and a server that exits is started again once. Protocol stderr is kept in `protocol-logs/`.
 - **Vault:** when a plugin vault is connected, Oak sends logins and keys to it and asks it for access tokens. The vault's plugin and server receive those secrets.
+- **Remote control** (off by default): while it is on, the titles, folders and contents of the conversations a signed-in phone opens pass through the command center to it. The command center passes them on without storing them. It keeps each phone token only as a hash, and the Music library the phone shares. Files sent from a phone are in `phone-files/`. See [Oak on a phone](phone.md).
 - **Plugins:** a plugin runs in Oak's process and can read and write files, use the network, call Oak's host functions and draw on the window. It receives the data its hooks and parts are given, which includes conversation and prompt information where its extension point allows.
 
 ## Plugin and protocol trust

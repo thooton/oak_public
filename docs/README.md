@@ -15,6 +15,7 @@ Oak is a coding agent app for Windows and Linux, written in Rust with egui. Its 
 | [guide/providers-and-accounts.md](guide/providers-and-accounts.md) | Users, QA | Every provider, models and effort, signing in, the vault, rotation, usage limits, fallbacks, switching models, AWS Quick and Cloud sessions. |
 | [guide/browser-and-window.md](guide/browser-and-window.md) | Users, QA | The BROWSER kit and Fast browsing, the Windows WINDOW kit, the Blender protocol and add-on, and their trust warnings. |
 | [guide/swarms.md](guide/swarms.md) | Users, QA | `/swarm`, the coordinator and members, SWARM actions, the board and wake rules, member lifecycle, limits and the Swarm view. |
+| [guide/phone.md](guide/phone.md) | Users, QA | Remote control: Oak on a phone, its tokens, phone conversations and Music there. |
 | [guide/data-and-privacy.md](guide/data-and-privacy.md) | Users, QA | The data folder and stored files, the one-window lock, secrets, what leaves the machine, plugin and protocol trust, cleaning data and update verification. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Contributors, AI agents | Core concepts, the life of a user message, the process and thread model, the repository map and cross-cutting invariants. |
 | [development/build-and-test.md](development/build-and-test.md) | Contributors | Requirements, build commands, `build.rs` and bundled ripgrep, CLI flags and modes, `cargo test` and clippy, test organization and environment variables. |
@@ -25,6 +26,7 @@ Oak is a coding agent app for Windows and Linux, written in Rust with egui. Its 
 | [development/providers.md](development/providers.md) | Contributors | The Oak format as common currency, the provider boundary, accounts, vault, rotation, usage limits, each provider's wire quirks, cloud sessions and titles. |
 | [development/quick.md](development/quick.md) | Contributors | AWS Quick internals: sign-in, threads, tools run by Oak, markup, outpost, recovery, compaction, wire protocol, persistence and tests. |
 | [development/ui.md](development/ui.md) | Contributors | The egui app and frame loop, every screen and view, the transcript pipeline, input and text editing, theming, animations, window geometry and UI copy rules. |
+| [development/remote.md](development/remote.md) | Contributors | Remote control: the connection to the command center, the calls a phone makes, and how a conversation is sent. |
 | [development/protocols.md](development/protocols.md) | Contributors | The tools layer, kits and LOAD/UNLOAD, MCP infrastructure, and the Blender, Browser and Window native protocols. |
 | [development/plugins.md](development/plugins.md) | Contributors | Plugin discovery and loading, hooks and extension points, the C ABI, the `oak-sdk` wrapper, plugin state and UI integration. |
 | [PLUGINS.md](PLUGINS.md) | Plugin authors | How to write, build and load plugins, the C interface and its stability rules, `oak-sdk` and its view components. |
@@ -62,6 +64,7 @@ Oak is a coding agent app for Windows and Linux, written in Rust with egui. Its 
 | Browser, Window and Blender tools | [guide/browser-and-window.md](guide/browser-and-window.md), [development/protocols.md](development/protocols.md) |
 | Protocols, MCP servers, Home Protocols tab | [guide/agent-and-tools.md](guide/agent-and-tools.md), [guide/interface.md](guide/interface.md), [development/protocols.md](development/protocols.md) |
 | UI screens, Home, tabs, transcript, themes, UI copy | [guide/interface.md](guide/interface.md), [guide/conversations.md](guide/conversations.md), [development/ui.md](development/ui.md) |
+| Remote control, phone conversations | [guide/phone.md](guide/phone.md), [development/remote.md](development/remote.md) |
 | Storage, conversation format, images, settings, locks | [guide/data-and-privacy.md](guide/data-and-privacy.md), [development/storage.md](development/storage.md) |
 | Plugins, hooks, SDK, plugin UI | [PLUGINS.md](PLUGINS.md), [development/plugins.md](development/plugins.md), [guide/interface.md](guide/interface.md), [development/ui.md](development/ui.md) |
 | Build, build script, CLI flags, tests | [development/build-and-test.md](development/build-and-test.md), [ARCHITECTURE.md](ARCHITECTURE.md) |

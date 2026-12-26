@@ -60,6 +60,7 @@ mod providers;
 mod providers_view;
 mod quick;
 mod refuseless;
+mod remote;
 mod rewrites;
 mod rolling;
 mod rotation;
@@ -439,6 +440,8 @@ struct App {
     fallback_edit: Option<String>,
     /// A conversation on Home waiting for the user to confirm deleting it.
     deleting_chat: Option<String>,
+    /// What the phones were last told of the list (`remote.rs`).
+    remote_list: remote::Listed,
     /// The usage-limit reset whose dialog is open (`resets_view`).
     reset_dialog: Option<resets_view::ResetDialog>,
     /// The conversation being renamed (`rename.rs`).
@@ -626,6 +629,9 @@ impl App {
             app.fetch_models(&cc.egui_ctx);
         }
         // The plugins' turn: the window is up.
+        if !cfg!(test) {
+            remote::apply(&app.settings);
+        }
         plugins::started(&cc.egui_ctx);
         startup::step("plugins told the window is up");
         app
@@ -771,6 +777,7 @@ impl eframe::App for App {
         self.external_requests(ctx);
         self.run_schedule(ctx);
         self.run_asked(ctx);
+        self.run_remote(ctx);
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {

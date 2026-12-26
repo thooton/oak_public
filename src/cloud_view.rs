@@ -50,6 +50,7 @@ pub(crate) fn cloud_list_view(ui: &mut Ui, t: &Theme, provider: cloud::Provider)
             renamable: false,
             icon: None,
             scratch: None,
+            phone: false,
         })
         .collect();
     ui.scope_builder(UiBuilder::new().max_rect(r), |ui| chat_list(ui, t, &rows, false, None)).inner.open

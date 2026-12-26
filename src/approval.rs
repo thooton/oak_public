@@ -127,6 +127,26 @@ pub fn waiting(conv: &str) -> bool {
     PENDING.lock().unwrap().contains_key(conv)
 }
 
+/// Conversation `conv`'s waiting request, for a phone to show.
+pub(crate) fn pending(conv: &str) -> Option<serde_json::Value> {
+    let p = PENDING.lock().unwrap();
+    let r = p.get(conv).filter(|r| r.answer.is_none())?;
+    Some(serde_json::json!({"what": r.what, "why": r.why, "picked": r.picked, "choices": r.choices.iter().map(|c| [&c.label, &c.detail]).collect::<Vec<_>>()}))
+}
+
+/// Answers it from a phone: the choice allowed (None: declined), and from
+/// now on for this conversation (`always`). False when nothing waits.
+pub(crate) fn answer(conv: &str, choice: Option<usize>, always: bool) -> bool {
+    let mut p = PENDING.lock().unwrap();
+    let Some(r) = p.get_mut(conv).filter(|r| r.answer.is_none() && choice.is_none_or(|i| i < r.choices.len())) else { return false };
+    r.answer = Some(choice);
+    drop(p);
+    if always && choice.is_some() {
+        allow_session(conv);
+    }
+    true
+}
+
 /// Conversation `conv`'s waiting request, as a card to answer.
 pub(crate) fn view(ui: &mut Ui, t: &Theme, conv: &str) {
     let mut p = PENDING.lock().unwrap();

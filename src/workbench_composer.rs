@@ -25,38 +25,41 @@ enum Compaction {
 
 /// The context under the message box: what is used, of what, the share of
 /// the input read from the cache (None before a request) and what it cost.
-struct Meter {
-    used: Option<u64>,
-    of: u64,
-    cached: Option<f64>,
-    spent: f64,
+pub(crate) struct Meter {
+    pub(crate) used: Option<u64>,
+    pub(crate) of: u64,
+    pub(crate) cached: Option<f64>,
+    pub(crate) spent: f64,
     off: bool,
 }
 
 impl Meter {
     fn of(session: Option<&Session>, settings: &Settings) -> Meter {
-        let of = |model: &str, off: bool| {
-            let window = api::context_window(model);
-            match off {
-                true => window.unwrap_or(200_000),
-                false if crate::quick::serves(model) => rolling::quick_trigger().min(rolling::max_trigger(window)),
-                false => rolling::config_for(model).trigger,
-            }
-        };
         match session {
-            Some(s) => {
-                let c = s.conv.lock().unwrap();
-                let k = &c.tokens;
-                let input = k.input + k.cache_read + k.cache_write;
-                Meter {
-                    used: Some(c.rolling.context),
-                    of: if crate::overseer::is(&c.id) { rolling::config_of(&c).trigger } else { of(&c.model, c.rolling.off) },
-                    cached: (input > 0).then(|| k.cache_read as f64 / input as f64),
-                    spent: c.spent,
-                    off: c.rolling.off,
-                }
-            }
-            None => Meter { used: None, of: of(&settings.model, !settings.rolling), cached: None, spent: 0.0, off: !settings.rolling },
+            Some(s) => Meter::of_conv(&s.conv.lock().unwrap()),
+            None => Meter { used: None, of: Meter::room(&settings.model, !settings.rolling), cached: None, spent: 0.0, off: !settings.rolling },
+        }
+    }
+
+    pub(crate) fn of_conv(c: &store::Conversation) -> Meter {
+        let k = &c.tokens;
+        let input = k.input + k.cache_read + k.cache_write;
+        Meter {
+            used: Some(c.rolling.context),
+            of: if crate::overseer::is(&c.id) { rolling::config_of(c).trigger } else { Meter::room(&c.model, c.rolling.off) },
+            cached: (input > 0).then(|| k.cache_read as f64 / input as f64),
+            spent: c.spent,
+            off: c.rolling.off,
+        }
+    }
+
+    /// How much context there is room for, with compaction off or on.
+    fn room(model: &str, off: bool) -> u64 {
+        let window = api::context_window(model);
+        match off {
+            true => window.unwrap_or(200_000),
+            false if crate::quick::serves(model) => rolling::quick_trigger().min(rolling::max_trigger(window)),
+            false => rolling::config_for(model).trigger,
         }
     }
 }
