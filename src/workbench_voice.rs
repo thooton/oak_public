@@ -16,10 +16,17 @@ pub(crate) const FOOT_H: f32 = 52.0;
 
 /// The box in the title bar, and where its right end is: by the window's
 /// buttons.
-const WIDGET: egui::Vec2 = vec2(208.0, 32.0);
+const WIDGET: egui::Vec2 = vec2(208.0, 31.0);
 const WIDGET_RIGHT: f32 = 150.0;
-/// What it takes of the title bar's right end, the window's buttons too.
-pub(crate) const WIDGET_ROOM: f32 = WIDGET_RIGHT + WIDGET.x + 12.0;
+const WIDGET_GAP: f32 = 8.0;
+/// How long it takes to come out, and to go.
+const WIDGET_TIME: f32 = 0.24;
+
+/// What is taken of the title bar's right end when the box is `out` (0 to 1)
+/// of the way: the window's buttons, and the box as it pushes in.
+pub(crate) fn widget_room(out: f32) -> f32 {
+    WIDGET_RIGHT + (WIDGET.x + WIDGET_GAP) * out
+}
 
 /// A dictation under way.
 pub(crate) struct Dictation {
@@ -45,6 +52,8 @@ type Installed = Arc<Mutex<Option<Result<(), String>>>>;
 #[derive(Default)]
 pub(crate) struct Voice {
     pub(crate) now: Option<Dictation>,
+    /// How far the box in the title bar is out, 0 to 1.
+    pub(crate) out: f32,
     /// Hex was there when last looked for.
     there: Option<bool>,
     models: Option<Models>,
@@ -262,26 +271,50 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_millis(16));
     }
 
+    /// Whether the box dictated into isn't in sight. (It is drawn each frame
+    /// its box is; a tab just picked draws it in the next one.)
+    fn dictating_away(&self, ctx: &egui::Context) -> bool {
+        self.bench.voice.now.as_ref().is_some_and(|d| ctx.cumulative_pass_nr() >= d.drawn + 3)
+    }
+
+    /// How far the box in the title bar is out in this frame: it comes out of
+    /// the window's right end, and what is left of it moves over as it does.
+    pub(crate) fn dictation_out(&mut self, ctx: &egui::Context) {
+        let away = self.dictating_away(ctx);
+        self.bench.voice.out = ctx.animate_bool_with_time_and_easing(Id::unique("dictation-widget-out"), away, WIDGET_TIME, egui::emath::easing::cubic_out);
+    }
+
     /// While the box dictated into isn't in sight: the scope, how long it
     /// has been and stop, in a small box at the right of the title bar, where no
     /// page has anything. A click goes back to its tab.
     pub(crate) fn dictation_widget(&mut self, ctx: &egui::Context, t: &Theme) {
-        let Some(d) = &mut self.bench.voice.now else { return };
-        // (It is drawn each frame its box is; a tab just picked draws it in
-        // the next one.)
-        if ctx.cumulative_pass_nr() < d.drawn + 3 {
+        let (away, out) = (self.dictating_away(ctx), self.bench.voice.out);
+        if self.bench.voice.now.is_some() && !away {
             ctx.request_repaint();
+        }
+        if out <= 0.0 {
             return;
         }
+        let screen = ctx.content_rect();
+        let full = Rect::from_min_size(egui::pos2(screen.right() - WIDGET_RIGHT - WIDGET.x, screen.top() + 6.0), WIDGET);
+        let shown = full.with_min_x((full.right() - full.width() * out).round());
+        let Some(d) = self.bench.voice.now.as_mut().filter(|_| away) else {
+            // On its way back only the box is left.
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("dictation-widget-back")));
+            p.rect(shown, wb::R, t.bg.gamma_multiply(out), Stroke::new(1.0, t.line.gamma_multiply(out)), egui::StrokeKind::Inside);
+            return;
+        };
         let ended = d.heard.stop.load(Ordering::Acquire);
         let level = if ended { 0.0 } else { d.heard.level() };
         let secs = d.since.elapsed().as_secs();
         let tab = d.tab.clone();
         let (mut back, mut stop) = (false, false);
-        egui::Area::new(Id::unique("dictation-widget")).order(egui::Order::Foreground).anchor(Align2::RIGHT_TOP, vec2(-WIDGET_RIGHT, (wb::TITLE_H - WIDGET.y) / 2.0)).show(ctx, |ui| {
+        egui::Area::new(Id::unique("dictation-widget")).order(egui::Order::Foreground).fixed_pos(full.min).show(ctx, |ui| {
+            ui.shrink_clip_rect(shown);
+            ui.multiply_opacity(out);
             let (r, resp) = ui.allocate_exact_size(WIDGET, Sense::click());
             let lit = resp.hovered();
-            ui.painter().rect(r, wb::R, t.bg, Stroke::new(1.0, if lit { t.accent } else { t.line }), egui::StrokeKind::Inside);
+            ui.painter().rect(shown, wb::R, t.bg, Stroke::new(1.0, if lit { t.accent } else { t.line }), egui::StrokeKind::Inside);
             back = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Still dictating: go back to it").clicked();
             let end = Rect::from_center_size(egui::pos2(r.right() - 17.0, r.center().y), vec2(26.0, 26.0));
             if ended {

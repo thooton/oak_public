@@ -71,12 +71,6 @@ impl App {
         self.settings.side_width.clamp(190.0, (width * 0.4).max(190.0))
     }
 
-    /// Width of the footer's plugin band including the row's hover padding.
-    /// The title bar gives a transplanted row the same width when it fits.
-    pub(crate) fn bench_side_plugin_width(&self, width: f32) -> f32 {
-        self.bench_side_width(width) - 2.0 * PAD
-    }
-
     /// The footer's plugin slot is known before frame hooks run. `area` is
     /// the window below its title bar, the same area the sidebar receives.
     pub(crate) fn bench_inbox_slot(&self, area: Rect) -> Rect {

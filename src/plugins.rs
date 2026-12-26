@@ -669,6 +669,9 @@ fn apply(first: bool) -> Changes {
             h.dictation = info.id == "dictation";
             h.of = (info.id.clone(), name_of(info));
         }
+        for k in parts.tab_kinds.iter_mut().filter_map(Arc::get_mut) {
+            k.of.clone_from(&info.id);
+        }
         for (of, _) in &mut parts.settings {
             of.clone_from(&info.id);
         }

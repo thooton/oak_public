@@ -22,6 +22,10 @@ impl App {
     pub(crate) fn plugin_shown(&self) -> Option<String> {
         match (&self.screen, self.page) {
             (Screen::Chat(id), Page::Chats) => Some(id.clone()),
+            (_, Page::Home) if crate::workbench::on() => match &self.bench.place {
+                crate::workbench::Place::Widget(key) => Some(key.clone()),
+                _ => None,
+            },
             _ => None,
         }
     }

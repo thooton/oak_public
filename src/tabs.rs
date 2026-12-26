@@ -350,6 +350,7 @@ impl App {
         if ui.input_mut(|i| i.consume_key(Modifiers::ALT, Key::H)) {
             self.go_home_or_toggle_menu();
         }
+        self.widget_takes_its_tab();
         let tabs = std::mem::take(&mut self.settings.tabs);
         self.settings.tabs = tabs.into_iter().filter(|id| self.tab_exists(id)).collect();
         // Before Ctrl+T, which Ctrl+Shift+T would match too.

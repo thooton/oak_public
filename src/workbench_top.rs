@@ -9,19 +9,19 @@ use crate::look::{GAP, corner_area, corner_width};
 use crate::session_box::{BoxActions, SessionInfo};
 use crate::workbench::{self as wb, Place};
 
-/// The icons: the first one's left edge, each one's side (a plugin's inbox
-/// button is as large as in the sidebar's foot), and the next one's step.
+/// The icons: the first one's left edge, each one's side (odd, as the bar is
+/// without the line at its foot, so that both have a middle pixel), and the
+/// next one's step.
 const NAV_X: f32 = 88.0;
-const CELL: f32 = 32.0;
+const CELL: f32 = 31.0;
 const STEP: f32 = 36.0;
 /// After the places, before what was in the sidebar's foot.
 const SPLIT: f32 = 14.0;
 /// The places, then Settings, the temporary tab and the plugin's inbox.
 const PLACES: usize = 3;
 const INBOX: usize = PLACES + 2;
-/// The trailing widget stays by dictation, even when dictation isn't showing.
-const WIDGET_H: f32 = 32.0;
-const WIDGET_MIN: f32 = 32.0;
+/// The least room a plugin's widget is offered.
+const WIDGET_MIN: f32 = 31.0;
 const TITLE_GAP: f32 = 8.0;
 /// At least an icon for an update, even in the narrowest window.
 const UPDATE_MIN: f32 = 24.0;
@@ -32,7 +32,8 @@ const ROW: f32 = 26.0;
 /// The most its open tasks take.
 const TASKS_H: f32 = 240.0;
 
-/// The `i`th icon's square, in a title bar from `left` with its middle at `y`.
+/// The `i`th icon's square, in a title bar from `left` with its middle
+/// (`wb::title_mid`) at `y`.
 fn nav_cell(left: f32, y: f32, i: usize) -> Rect {
     let x = left + NAV_X + i as f32 * STEP + if i >= PLACES { SPLIT } else { 0.0 };
     Rect::from_min_size(egui::pos2(x, y - CELL / 2.0), vec2(CELL, CELL))
@@ -40,18 +41,19 @@ fn nav_cell(left: f32, y: f32, i: usize) -> Rect {
 
 /// A plugin's inbox button in the title bar over `area`.
 pub(crate) fn inbox_slot(area: Rect) -> Rect {
-    nav_cell(area.left(), area.top() - wb::TITLE_H / 2.0, INBOX)
+    nav_cell(area.left(), area.top() - (wb::TITLE_H + 1.0) / 2.0, INBOX)
 }
 
-/// The widget's slot and the room for an update when it isn't claimed.
-fn title_slots(bar: Rect, preferred_width: f32) -> (Option<Rect>, Rect) {
-    let y = bar.center().y;
+/// The room for a plugin's widget, from the icons to the window's buttons or
+/// to dictation's box (`dictation`: how far that is out, 0 to 1), and the
+/// room for an update when nothing takes the widget's.
+fn title_slots(bar: Rect, dictation: f32) -> (Option<Rect>, Rect) {
+    let y = wb::title_mid(bar);
     let left = nav_cell(bar.left(), y, INBOX).right() + TITLE_GAP;
-    let right = bar.right() - crate::workbench_voice::WIDGET_ROOM;
-    let width = (right - left - UPDATE_MIN - TITLE_GAP).min(preferred_width);
-    let widget = (width >= WIDGET_MIN).then(|| Rect::from_center_size(egui::pos2(right - width / 2.0, y), vec2(width, WIDGET_H)));
-    let update = Rect::from_x_y_ranges(left..=right, y - 15.0..=y + 15.0);
-    (widget, update)
+    let right = (bar.right() - crate::workbench_voice::widget_room(dictation)).round();
+    let rows = Rangef::new(y - CELL / 2.0, y + CELL / 2.0);
+    let widget = Rect::from_x_y_ranges(left + UPDATE_MIN + TITLE_GAP..=right, rows);
+    ((widget.width() >= WIDGET_MIN).then_some(widget), Rect::from_x_y_ranges(left..=right.max(left), rows))
 }
 
 /// A row that picks something: what it is, and at the right what it is now
@@ -75,28 +77,30 @@ impl App {
     /// The title bar's icons, after the logo and the name.
     pub(crate) fn top_nav(&mut self, ui: &mut Ui, t: &Theme) {
         let r = ui.max_rect();
-        let cell = |i: usize| nav_cell(r.left(), r.center().y, i);
+        let y = wb::title_mid(r);
+        let cell = |i: usize| nav_cell(r.left(), y, i);
         for (i, (icon, label, tip, place)) in wb::PLACES.into_iter().enumerate() {
             // (Home's tip is only its keys: here nothing else names it.)
             let tip = if place == Place::Home { format!("{label} ({tip})") } else { format!("{label}\n{tip}") };
-            if wb::icon_btn(ui, t, cell(i).shrink(1.0), label, icon, self.place_shown(&place), &tip) {
+            if wb::icon_btn(ui, t, cell(i), label, icon, self.place_shown(&place), &tip) {
                 self.show_place(ui, place);
             }
         }
         let line = cell(PLACES).left() - (SPLIT + STEP - CELL) / 2.0;
-        ui.painter().vline(line, r.center().y - 9.0..=r.center().y + 9.0, Stroke::new(1.0, t.line));
-        if wb::icon_btn(ui, t, cell(PLACES).shrink(1.0), "settings", wb::glyph::SETTINGS, self.page == Page::Settings, "Settings") {
+        ui.painter().vline(line, y - 8.5..=y + 8.5, Stroke::new(1.0, t.line));
+        if wb::icon_btn(ui, t, cell(PLACES), "settings", wb::glyph::SETTINGS, self.page == Page::Settings, "Settings") {
             self.toggle_settings();
         }
-        self.temporary_btn(ui, t, cell(PLACES + 1).shrink(1.0));
-        let (widget, mut update) = title_slots(r, self.bench_side_plugin_width(r.width()));
+        self.temporary_btn(ui, t, cell(PLACES + 1));
+        let (widget, mut update) = title_slots(r, self.bench.voice.out);
+        plugins::share_value("title-widget", Some(serde_json::json!({"spot": self.settings.title_spot, "center": r.center().x})));
         self.bench.title_widget = widget.and_then(|slot| {
             plugins::parts().hooks.iter().enumerate().filter(|(_, h)| h.has_title_bar()).find_map(|(i, hook)| {
-                let mut child = ui.new_child(UiBuilder::new().id_salt(("title-widget", i)).max_rect(slot));
+                let mut child = ui.new_child(UiBuilder::new().id_salt(("title-widget", i)).max_rect(slot).layout(Layout::right_to_left(Align::Min)));
                 child.shrink_clip_rect(slot);
                 hook.title_bar(&mut child, self);
                 if child.min_rect().is_positive() {
-                    update.max.x = slot.left() - TITLE_GAP;
+                    update.max.x = child.min_rect().left() - TITLE_GAP;
                     Some(i)
                 } else {
                     None
@@ -105,6 +109,28 @@ impl App {
         });
         if update.is_positive() {
             home::update_tab(ui, t, update, 0.0);
+        }
+    }
+
+    /// Whether tab `key` is the title bar's widget's own page: the widget
+    /// opens it and lights for it, so it isn't a tab too.
+    pub(crate) fn widget_page(&self, key: &str) -> bool {
+        wb::on()
+            && self.settings.top_bar
+            && self.bench.title_widget.and_then(|i| plugins::parts().hooks.get(i)).is_some_and(|h| plugins::tab_kind(key).is_some_and(|k| k.of == h.of.0))
+    }
+
+    /// A tab from before the widget was there (the sidebar has none) goes to
+    /// it.
+    pub(crate) fn widget_takes_its_tab(&mut self) {
+        while let Some(i) = self.settings.tabs.iter().position(|id| self.widget_page(id)) {
+            let id = self.settings.tabs[i].clone();
+            let shown = self.page == Page::Chats && self.current_tab() == Some(id.as_str());
+            self.close_tabs(i, tabs::TabClose::One);
+            self.closed_tabs.retain(|(_, tab)| *tab != id);
+            if shown {
+                self.go(Place::Widget(id));
+            }
         }
     }
 
@@ -249,25 +275,26 @@ mod tests {
     use super::*;
     use crate::app_hover_test::{Headless, click, conv_json, painted, rect_of};
 
+    /// The widget has the room between the icons and the window's buttons,
+    /// less dictation's box as far as that is out.
     #[test]
     fn title_widget_keeps_clear_of_inbox_updates_and_dictation() {
-        for preferred_width in [174.0, 224.0, 320.0] {
-            for width in [crate::geometry::MIN[0], 880.0, 1280.0, 1920.0] {
-                let bar = Rect::from_min_size(egui::pos2(17.0, 0.0), vec2(width, wb::TITLE_H));
-                let (widget, update) = title_slots(bar, preferred_width);
+        for width in [crate::geometry::MIN[0], 880.0, 1280.0, 1920.0] {
+            let bar = Rect::from_min_size(egui::pos2(17.0, 0.0), vec2(width, wb::TITLE_H));
+            let inbox = nav_cell(bar.left(), wb::title_mid(bar), INBOX);
+            let mut last = f32::INFINITY;
+            for out in [0.0, 0.3, 1.0] {
+                let (widget, update) = title_slots(bar, out);
                 let widget = widget.unwrap();
-                let inbox = nav_cell(bar.left(), bar.center().y, INBOX);
                 assert!(update.left() > inbox.right());
                 assert!(widget.left() - TITLE_GAP - update.left() >= UPDATE_MIN - 0.01);
-                assert_eq!(widget.right(), bar.right() - crate::workbench_voice::WIDGET_ROOM);
-                assert!(bar.contains_rect(widget) && widget.width() <= preferred_width);
-                if width >= 1280.0 {
-                    assert_eq!(widget.width(), preferred_width, "matches the sidebar when it fits");
-                }
+                assert!(bar.contains_rect(widget) && widget.right() < last, "moves over as the box comes out");
+                assert_eq!(widget.y_range(), inbox.y_range(), "in line with the icons");
+                last = widget.right();
             }
         }
-        let bar = Rect::from_min_size(egui::Pos2::ZERO, vec2(640.0, wb::TITLE_H));
-        assert!(title_slots(bar, 224.0).0.is_none());
+        let bar = Rect::from_min_size(egui::Pos2::ZERO, vec2(560.0, wb::TITLE_H));
+        assert!(title_slots(bar, 1.0).0.is_none());
     }
 
     /// Without the sidebar: the places, Settings and the temporary tab are
@@ -305,6 +332,13 @@ mod tests {
         assert!(app.page == Page::Settings);
         press(&mut h, &mut app, to);
         assert!(app.page == Page::Home);
+
+        // From the widget's page, Ctrl+T shows its New tab.
+        app.go(Place::Widget("music".into()));
+        let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        h.events(&mut app, vec![egui::Event::Key { key: egui::Key::T, physical_key: None, pressed: true, repeat: false, modifiers: ctrl }]);
+        settle(&mut h, &mut app);
+        assert!(app.page == Page::Chats && app.current_tab().is_some_and(crate::workbench_new::is_new));
 
         app.open("top-a".into());
         let out = settle(&mut h, &mut app);

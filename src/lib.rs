@@ -683,6 +683,9 @@ impl App {
         if workbench_new::is_new(&id) {
             return self.show_new(id);
         }
+        if self.widget_page(&id) {
+            return self.go(workbench::Place::Widget(id));
+        }
         if !self.settings.tabs.contains(&id) {
             match self.blank_new_tab() {
                 Some(i) => {

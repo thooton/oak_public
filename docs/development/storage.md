@@ -92,6 +92,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `split_views` | `[]` | The split views (Oak look): columns, each with its share of the width and its panes (a conversation and its share of the height). |
 | `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Oak look's sidebar: width, hidden, showing the user's folders. |
 | `top_bar`, `top_bar_max` | `false`, `false` | Sidebar when `top_bar` is false; otherwise title-bar navigation. `top_bar_max` opts into the right-hand summary (`src/workbench_info.rs`); without it, use the top-left session box (`src/workbench_top.rs`). |
+| `title_spot` | `"right"` | On trial: where the title bar's plugin widget sits: `right`, `center`, or `grove` (right, with the grove in the center). |
 | `chat_folders` | `[]` | Those folders (`ChatFolder`): `name`, `chats` (conversation ids) and `shut`. |
 | `remote` | `false` | [Remote control](remote.md). |
 | `remote_id` | `""` | This computer's id to the command center, made when Remote control is first turned on. |

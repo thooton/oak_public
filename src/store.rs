@@ -2969,6 +2969,9 @@ pub struct Settings {
     /// Use the right-hand session summary instead of the top-left box.
     /// Kept separately so old `top_bar: true` settings still mean Top bar.
     pub top_bar_max: bool,
+    /// Trial: where the title bar's widget sits ("right", "center" or
+    /// "grove").
+    pub title_spot: String,
     /// Dictation: Hex's model and language (empty: the one it has, in
     /// English), and whether "um" is left out (`crate::dictation`).
     pub dictation_model: String,
@@ -3095,6 +3098,7 @@ impl Default for Settings {
             side_folders: false,
             top_bar: false,
             top_bar_max: false,
+            title_spot: "right".into(),
             dictation_model: String::new(),
             dictation_language: String::new(),
             dictation_no_fillers: false,

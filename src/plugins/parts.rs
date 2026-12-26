@@ -178,12 +178,14 @@ pub(crate) struct TabKind {
     show: Option<OakDrawKey>,
     corner: Option<OakCorner>,
     calls: Calls,
+    /// The plugin's id, once it runs.
+    pub(crate) of: String,
     user: User,
 }
 
 impl TabKind {
     pub(crate) fn new(d: &OakTabKind) -> TabKind {
-        TabKind { owns: d.owns, show: d.show, corner: d.corner, calls: Calls { call: d.call, user: User(d.user) }, user: User(d.user) }
+        TabKind { owns: d.owns, show: d.show, corner: d.corner, calls: Calls { call: d.call, user: User(d.user) }, of: String::new(), user: User(d.user) }
     }
 
     pub(crate) fn owns(&self, key: &str) -> bool {

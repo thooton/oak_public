@@ -215,6 +215,12 @@ impl App {
             self.bench.info.max_expanded = false;
             store::save_settings(&self.settings);
         }
+        if self.settings.top_bar {
+            let spots = [("right".to_string(), "Right"), ("center".to_string(), "Center"), ("grove".to_string(), "Right, with the grove")];
+            if option_row(ui, t, "Music in the top bar", &mut self.settings.title_spot, spots, Some("Being tried out. Right moves aside while dictation shows in the title bar.")) {
+                store::save_settings(&self.settings);
+            }
+        }
         self.spinner_row(ui, t);
         if option_row(ui, t, "Snow", &mut self.settings.snow, OFF_ON, Some("Snow on New tabs. Roll it up and stack it into a snowman.")) {
             store::save_settings(&self.settings);

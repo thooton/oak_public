@@ -149,6 +149,27 @@ pub(crate) fn icon_font(icon: &str, size: f32) -> FontId {
     }
 }
 
+/// The middle of what is seen of the title bar `r`: its last pixel is the
+/// line under it.
+pub(crate) fn title_mid(r: Rect) -> f32 {
+    r.center().y - 0.5
+}
+
+/// Paints `icon` with the middle of its drawing at `at`, on whole pixels.
+/// Where that falls between two they all go the same way: placed by their
+/// line's box instead, icons side by side round apart.
+pub(crate) fn icon_centered(p: &Painter, at: egui::Pos2, icon: &str, font: FontId, color: Color32) {
+    let galley = p.layout_no_wrap(icon.to_owned(), font, color);
+    let ink = galley.mesh_bounds;
+    if !ink.is_finite() {
+        return;
+    }
+    let ppp = p.ctx().pixels_per_point();
+    let snap = |v: f32| (v * ppp - 0.05).round() / ppp;
+    let min = at - ink.size() / 2.0;
+    p.galley(egui::pos2(snap(min.x), snap(min.y)) - ink.min.to_vec2(), galley, color);
+}
+
 /// Paints `icon` with its middle at `at`.
 pub(crate) fn icon(p: &Painter, at: egui::Pos2, icon: &str, size: f32, color: Color32) {
     p.text(at, Align2::CENTER_CENTER, icon, icon_font(icon, size), color);
@@ -208,11 +229,12 @@ pub(crate) fn icon_btn(ui: &mut Ui, t: &Theme, rect: Rect, id: &str, icon: &str,
         p.rect_filled(rect, R, if on { selected() } else { hover() });
     }
     let color = if on || resp.hovered() { t.ink } else { t.ink2 };
-    if icon == glyph::HOME {
-        crate::widgets::ink_centered(p, rect.center(), Align::Center, icon.to_owned(), icon_font(icon, 16.0), color);
-    } else {
-        self::icon(p, rect.center(), icon, 14.0, color);
-    }
+    // (The house is drawn smaller than the others.)
+    let size = if icon == glyph::HOME { 16.0 } else { 14.0 };
+    // (The dashed chat's top row is too faint to count: it goes the other way
+    // when it falls between two pixels.)
+    let nudge = if icon == glyph::CHAT_DASHED { 0.1 } else { 0.0 };
+    icon_centered(p, rect.center() + vec2(0.0, nudge), icon, icon_font(icon, size), color);
     resp.on_hover_text(tip).clicked()
 }
 
@@ -332,6 +354,9 @@ pub(crate) enum Place {
     Plugins,
     /// A page under Plugins: a plugin's Home tab, or Protocols, by its id.
     Under(String),
+    /// The page of the title bar's widget, by its tab's key: the widget is
+    /// what lights, and the page has no tab (`App::widget_page`).
+    Widget(String),
 }
 
 /// The places the sidebar and the title bar have, each with its icon, name
@@ -552,11 +577,14 @@ impl App {
     /// The title bar's left end: the logo, the name and the sidebar's
     /// button, or the places' icons when there is no sidebar, over the bar's own drag area (`window::title_bar`).
     pub(crate) fn bench_title(&mut self, ui: &mut Ui, t: &Theme) {
+        // (Before the bar is laid out, so that it moves with dictation's box.)
+        self.dictation_out(ui.ctx());
         let r = ui.max_rect();
-        let y = r.center().y;
-        let logo = Rect::from_center_size(egui::pos2(r.left() + 25.0, y), vec2(24.0, 24.0));
+        let y = title_mid(r);
+        let logo = Rect::from_center_size(egui::pos2(r.left() + 25.0, r.center().y), vec2(24.0, 24.0));
         self.overseer_logo(ui, logo);
-        let name = bold(ui, egui::pos2(logo.right() + 9.0, y), "Oak", 15.0, 60.0, t.ink);
+        let font = FontId::new(15.0, egui::FontFamily::Name(markdown::BOLD_FAMILY.into()));
+        let name = crate::widgets::ink_centered(ui.painter(), egui::pos2(logo.right() + 9.0, y), Align::Min, "Oak".into(), font, t.ink);
         if self.settings.top_bar {
             return self.top_nav(ui, t);
         }
@@ -634,6 +662,11 @@ impl App {
             Place::Conversations => self.bench_conversations(ui, t),
             Place::Plugins => self.bench_plugins(ui, t),
             Place::Under(id) => self.bench_under(ui, t, &id),
+            Place::Widget(key) => match plugins::tab_kind(&key) {
+                Some(kind) => kind.clone().show(ui, self, &key),
+                // (Its plugin is gone.)
+                None => self.bench.place = Place::Home,
+            },
         }
     }
 }
