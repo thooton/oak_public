@@ -74,6 +74,7 @@ fn chat_list_delete_menu() {
             busy: false,
             paused: false,
             renamable: true,
+            icon: None,
             scratch: None,
         })
         .collect();

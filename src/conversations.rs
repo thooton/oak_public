@@ -83,8 +83,13 @@ impl App {
         if self.goal_edit.as_ref().is_some_and(|g| g.key == id) {
             self.goal_edit = None;
         }
-        if self.settings.tabs.iter().any(|t| t == id) {
+        self.bench.forget_seen();
+        let was_pinned = self.settings.pins.remove(id);
+        let was_open = self.settings.tabs.iter().any(|t| t == id);
+        if was_open {
             self.settings.tabs.retain(|t| t != id);
+        }
+        if was_pinned || was_open {
             store::save_settings(&self.settings);
         }
         if matches!(&self.screen, Screen::Chat(shown) if shown == id) {

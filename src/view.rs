@@ -1706,7 +1706,7 @@ const TOAST_S: f64 = 4.0;
 /// The most shown at once (the oldest go first).
 const TOASTS_SHOWN: usize = 4;
 
-/// A short message in the window's corner that goes by itself. Any thread.
+/// A short app notification, from any thread. The theme decides how it shows.
 pub fn toast(tone: Tone, text: &str) {
     let text = text.trim();
     if text.is_empty() {
@@ -1715,6 +1715,76 @@ pub fn toast(tone: Tone, text: &str) {
     TOASTS.lock().unwrap().push(Toast { tone, text: text.to_string(), shown: None });
     if let Some(ctx) = CONTEXT.get() {
         ctx.request_repaint();
+    }
+}
+
+/// The Windows look's notification history, kept for this run only.
+#[derive(Default)]
+pub(crate) struct Inbox {
+    entries: Vec<Toast>,
+    unread: bool,
+}
+
+impl Inbox {
+    /// Move pending notices into the inbox instead of showing toasts.
+    pub(crate) fn collect(&mut self, ctx: &egui::Context) {
+        const KEEP: usize = 100;
+        let _ = CONTEXT.set(ctx.clone());
+        let mut pending = TOASTS.lock().unwrap();
+        if pending.is_empty() {
+            return;
+        }
+        self.entries.extend(pending.drain(..).inspect(|item| self.unread |= item.shown.is_none()));
+        let excess = self.entries.len().saturating_sub(KEEP);
+        self.entries.drain(..excess);
+    }
+
+    /// An inbox tray beside Settings, with an unread dot and a popup above it.
+    pub(crate) fn button(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) {
+        use crate::workbench as wb;
+        let resp = ui.interact(rect, Id::unique("bench-inbox"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Inbox"));
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+        if open || resp.hovered() {
+            ui.painter().rect_filled(rect, wb::R, if open { wb::selected() } else { wb::hover() });
+        }
+        // Nerd Font's outlined inbox tray.
+        wb::icon(ui.painter(), rect.center(), "\u{f1274}", 16.0, if open || resp.hovered() { t.ink } else { t.ink2 });
+        if self.unread && !open {
+            ui.painter().circle_filled(rect.center() + vec2(8.0, -7.0), 2.5, t.accent);
+        }
+        let resp = if open { resp } else { resp.on_hover_text("Inbox") };
+        egui::Popup::menu(&resp)
+            .align(egui::RectAlign::TOP_START)
+            .gap(6.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                self.unread = false;
+                ui.set_width(320.0_f32.min(ui.ctx().content_rect().width() - 24.0).max(1.0));
+                ui.horizontal(|ui| {
+                    ui.heading("Inbox");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add_enabled(!self.entries.is_empty(), egui::Button::new("Clear all")).clicked() {
+                            self.entries.clear();
+                        }
+                    });
+                });
+                ui.separator();
+                if self.entries.is_empty() {
+                    ui.label(RichText::new("No notifications").color(t.ink3));
+                } else {
+                    let height = (ui.ctx().content_rect().height() - 120.0).clamp(40.0, 340.0);
+                    egui::ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+                        for (i, entry) in self.entries.iter().rev().enumerate() {
+                            if i > 0 {
+                                ui.separator();
+                            }
+                            let color = if entry.tone == Tone::Plain { t.ink } else { tone_color(t, entry.tone) };
+                            ui.add(egui::Label::new(RichText::new(&entry.text).color(color)).wrap());
+                        }
+                    });
+                }
+            });
     }
 }
 

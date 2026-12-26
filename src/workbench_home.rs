@@ -12,6 +12,84 @@ use crate::workbench::{self as wb, Place, Seen};
 
 /// The spots for pinned conversations.
 pub(crate) const PINS: usize = 6;
+
+/// Six independent slots. On disk, keep the old list-of-strings format:
+/// an empty string is a skipped slot and trailing empty slots are omitted.
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
+#[serde(from = "Vec<String>", into = "Vec<String>")]
+pub(crate) struct HomePins([String; PINS]);
+
+impl From<Vec<String>> for HomePins {
+    fn from(ids: Vec<String>) -> Self {
+        let mut pins = Self::default();
+        for (i, id) in ids.into_iter().take(PINS).enumerate() {
+            if !id.is_empty() && !pins.contains(&id) {
+                pins.0[i] = id;
+            }
+        }
+        pins
+    }
+}
+
+impl From<HomePins> for Vec<String> {
+    fn from(pins: HomePins) -> Self {
+        let mut ids = Vec::from(pins.0);
+        ids.truncate(ids.iter().rposition(|id| !id.is_empty()).map_or(0, |i| i + 1));
+        ids
+    }
+}
+
+impl HomePins {
+    fn at(&self, i: usize) -> Option<&str> {
+        let id = &self.0[i];
+        (!id.is_empty()).then_some(id.as_str())
+    }
+
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
+        (0..PINS).filter_map(|i| self.at(i))
+    }
+
+    fn slot_of(&self, id: &str) -> Option<usize> {
+        (0..PINS).find(|&i| self.at(i) == Some(id))
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.slot_of(id).is_some()
+    }
+
+    pub(crate) fn free(&self) -> Option<usize> {
+        self.0.iter().position(String::is_empty)
+    }
+
+    pub(crate) fn remove(&mut self, id: &str) -> bool {
+        let Some(i) = self.slot_of(id) else { return false };
+        self.0[i].clear();
+        true
+    }
+
+    pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        for id in &mut self.0 {
+            if !id.is_empty() && !keep(id) {
+                id.clear();
+            }
+        }
+    }
+
+    /// Move a pin, swapping if necessary. A new pin can land on any slot
+    /// as long as there's room; move the displaced pin to the nearest hole.
+    pub(crate) fn put(&mut self, id: &str, slot: usize) -> bool {
+        if let Some(from) = self.slot_of(id) {
+            self.0.swap(from, slot);
+        } else if let Some(free) = (0..PINS).filter(|&i| self.0[i].is_empty()).min_by_key(|&i| i.abs_diff(slot)) {
+            self.0.swap(free, slot);
+            self.0[slot] = id.to_string();
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
 /// The wallpaper's band, and how far up the page starts over its foot.
 const HERO_H: f32 = 190.0;
 const HERO_FOOT: f32 = 28.0;
@@ -97,44 +175,42 @@ impl App {
         let mut y = y;
         wb::bold(ui, egui::pos2(x.min, y + 10.0), "Pinned", 17.0, x.span(), t.ink);
         y += 30.0;
-        let row_of = |id: &str| seen.rows.iter().find(|r| r.id == id);
-        let mut pins: Vec<&ChatRow> = self.settings.pins.iter().filter_map(|p| row_of(p)).take(PINS).collect();
+        let row_of = |id: &str| seen.rows.iter().chain(&seen.external_pins).find(|r| r.id == id);
+        let mut pins = self.settings.pins.clone();
         let cols = if x.span() >= 560.0 { 3 } else { 2 };
         let gap = 8.0;
         let w = (x.span() - gap * (cols - 1) as f32) / cols as f32;
         let spot = |i: usize| Rect::from_min_size(egui::pos2(x.min + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (PIN_H + gap)), vec2(w, PIN_H));
-        // A conversation held over the grid is shown where it would go, the
-        // others making room.
-        let grid = Rect::from_min_max(spot(0).min, spot(PINS - 1).max).expand(gap / 2.0);
+        // Preview the exact slot under the pointer. Only a release changes
+        // what's saved; moving away or cancelling puts the cards back.
+        let grid = Rect::from_min_max(spot(0).min, spot(PINS - 1).max).expand(gap / 2.0).intersect(ui.clip_rect());
         let mut held = None;
         if let Some((id, at, let_go)) = self.carried(ui, grid)
-            && let Some(row) = row_of(&id).filter(|r| r.renamable && (pins.len() < PINS || pins.iter().any(|p| p.id == r.id)))
+            && row_of(&id).is_some_and(|r| r.renamable)
             && let Some(i) = (0..PINS).find(|&i| spot(i).expand(gap / 2.0).contains(at))
+            && pins.put(&id, i)
         {
-            pins.retain(|p| p.id != id);
-            pins.insert(i.min(pins.len()), row);
             if let_go {
-                let order: Vec<String> = pins.iter().map(|p| p.id.clone()).collect();
-                let rest = self.settings.pins.iter().filter(|p| !order.contains(p)).cloned().collect::<Vec<_>>();
-                self.settings.pins = [order, rest].concat();
+                self.settings.pins = pins.clone();
                 store::save_settings(&self.settings);
             } else {
-                held = Some(id);
+                held = Some(i);
             }
         }
+        let first_free = pins.free();
         for i in 0..PINS {
             let r = spot(i);
-            match pins.get(i).copied() {
+            match pins.at(i).and_then(row_of) {
                 Some(row) => {
                     let clicked = self.pin_card(ui, t, r, row);
-                    if held.as_ref() == Some(&row.id) {
+                    if held == Some(i) {
                         ui.painter().rect(r, wb::R, t.accent.gamma_multiply(0.10), Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
                     }
                     if clicked {
                         open = Some(row.id.clone());
                     }
                 }
-                None => self.empty_pin(ui, t, r, i, i == pins.len(), seen),
+                None => self.empty_pin(ui, t, r, i, first_free == Some(i), seen),
             }
         }
         y += PINS.div_ceil(cols) as f32 * (PIN_H + gap) + 20.0;
@@ -191,7 +267,7 @@ impl App {
         let lit = resp.hovered();
         ui.painter().rect(r, wb::R, if lit { wb::hover() } else { t.bg }, Stroke::new(1.0, if lit { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
         let pic = Rect::from_center_size(egui::pos2(r.left() + 25.0, r.center().y), vec2(18.0, 18.0));
-        wb::paint_sprite(ui.painter(), pic, &row.id, &row.title, self.settings.chat_icons.get(&row.id));
+        wb::paint_sprite(ui.painter(), pic, row);
         let x = pic.right() + 12.0;
         let mut right = r.right() - 12.0;
         if row.busy || row.paused {
@@ -206,20 +282,20 @@ impl App {
         clicked
     }
 
-    /// A free spot: the `next` one offers the latest conversations to pin.
-    fn empty_pin(&mut self, ui: &mut Ui, t: &Theme, r: Rect, i: usize, next: bool, seen: &Seen) {
-        let resp = ui.interact(r, Id::unique(("bench-pin-free", i)), if next { Sense::click() } else { Sense::hover() });
-        let lit = next && resp.hovered();
+    /// A free spot offers the latest conversations to pin; the first has a hint.
+    fn empty_pin(&mut self, ui: &mut Ui, t: &Theme, r: Rect, i: usize, first: bool, seen: &Seen) {
+        let resp = ui.interact(r, Id::unique(("bench-pin-free", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let lit = resp.hovered();
         let line = Stroke::new(1.0, if lit { t.ink4 } else { t.line.gamma_multiply(0.75) });
         let q = r.shrink(0.5);
         ui.painter().extend(egui::Shape::dashed_line(&[q.left_top(), q.right_top(), q.right_bottom(), q.left_bottom(), q.left_top()], line, 4.0, 4.0));
-        if !next {
-            return;
-        }
         let ink = if lit { t.ink } else { t.ink3 };
-        wb::text(ui, egui::pos2(r.left() + 23.0, r.center().y), "+", 18.0, 20.0, ink);
-        wb::text(ui, egui::pos2(r.left() + 53.0, r.center().y), "Pin a conversation, or drag one here", 13.5, r.width() - 60.0, ink);
-        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if first {
+            wb::text(ui, egui::pos2(r.left() + 23.0, r.center().y), "+", 18.0, 20.0, ink);
+            wb::text(ui, egui::pos2(r.left() + 53.0, r.center().y), "Pin a conversation, or drag one here", 13.5, r.width() - 60.0, ink);
+        } else {
+            wb::icon(ui.painter(), r.center(), wb::glyph::ADD, 14.0, ink);
+        }
         let pick = egui::Popup::menu(&resp).width(r.width().max(260.0)).show(|ui| {
             let mut pick = None;
             let mut any = false;
@@ -235,8 +311,10 @@ impl App {
             }
             pick
         });
-        if let Some(id) = pick.and_then(|p| p.inner) {
-            self.set_pinned(&id, true);
+        if let Some(id) = pick.and_then(|p| p.inner)
+            && self.settings.pins.put(&id, i)
+        {
+            store::save_settings(&self.settings);
         }
     }
 
@@ -246,7 +324,7 @@ impl App {
         let resp = wb::joined_row(ui, t, Id::unique(("bench-recent", &row.id)), r, first, last).interact(Sense::click_and_drag());
         self.carry_from(&resp, &row.id, &row.title);
         let pic = Rect::from_center_size(egui::pos2(r.left() + 25.0, r.center().y), vec2(18.0, 18.0));
-        wb::paint_sprite(ui.painter(), pic, &row.id, &row.title, self.settings.chat_icons.get(&row.id));
+        wb::paint_sprite(ui.painter(), pic, row);
         let y = r.center().y;
         let time = wb::text_right(ui, egui::pos2(r.right() - 14.0, y - 9.0), &wb::short_ago(row.at), 12.5, t.ink3);
         let state = match () {
@@ -332,3 +410,33 @@ impl App {
 }
 
 use crate::widgets::clip_width;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_pin_slots_survive_moves_and_settings_round_trips() {
+        let mut pins: HomePins = serde_json::from_str(r#"["a","b"]"#).unwrap();
+        assert_eq!(pins.free(), Some(2));
+        assert!(pins.put("c", 5));
+        assert!(pins.put("b", 5)); // swap two occupied slots
+        assert!(pins.put("a", 3)); // leave the first slot empty
+        assert!(pins.put("d", 3)); // displace a pin without losing it
+        assert_eq!(pins.at(3), Some("d"));
+        assert_eq!(pins.at(2), Some("a"));
+        assert!(pins.remove("c"));
+        assert_eq!(pins.free(), Some(0));
+        let json = serde_json::to_string(&pins).unwrap();
+        assert_eq!(json, r#"["","","a","d","","b"]"#);
+        let mut pins: HomePins = serde_json::from_str(&json).unwrap();
+        assert_eq!(pins.at(5), Some("b"));
+        for (id, slot) in [("e", 0), ("f", 1), ("g", 4)] {
+            assert!(pins.put(id, slot));
+        }
+        assert!(!pins.put("h", 5)); // don't silently unpin anything
+        assert!(pins.put("b", 0)); // moving inside a full grid still works
+        assert_eq!(pins.at(0), Some("b"));
+        assert_eq!(pins.at(5), Some("e"));
+    }
+}

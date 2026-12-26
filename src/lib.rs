@@ -611,6 +611,7 @@ impl App {
             font_job,
             ..App::default()
         };
+        app.settings.pins.retain(|id| app.sessions.contains_key(id));
         // (Not under test: the tests share the real settings.)
         if !cfg!(test) {
             match external_worker::Bridge::start(&cc.egui_ctx) {
@@ -796,12 +797,16 @@ impl eframe::App for App {
         // In Liquid Glass, what this frame paints turns to glass as it ends.
         let _glass = glass::Frame::begin(ui.ctx(), &t, frame.wgpu_render_state());
         plugins::begin_frame(ui.ctx(), &t);
-        // Toasts (`view::toast`), over everything at the top right.
+        // App notices go to the Workbench inbox or toasts in other looks.
         let bench = workbench::is(&t);
         workbench::set_on(bench);
         workbench_work::Spinner::named(&self.settings.spinner).set();
         let title_h = window::title_h();
-        view::show_toasts(ui.ctx(), &t, title_h + TABS_H + 10.0);
+        if bench {
+            self.bench.inbox.collect(ui.ctx());
+        } else {
+            view::show_toasts(ui.ctx(), &t, title_h + TABS_H + 10.0);
+        }
         view::begin_frame();
         let plain = egui::Frame::new().fill(t.bg);
         // Antigravity: the title bar and the sidebar are the shell the

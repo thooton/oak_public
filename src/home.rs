@@ -508,7 +508,7 @@ impl App {
     /// The conversations, the latest first.
     pub(crate) fn chat_rows(&self) -> Vec<ChatRow> { self.chat_rows_in(false) }
 
-    fn chat_rows_in(&self, external: bool) -> Vec<ChatRow> {
+    pub(crate) fn chat_rows_in(&self, external: bool) -> Vec<ChatRow> {
         let mut rows: Vec<ChatRow> = self
             .sessions
             .iter()
@@ -569,6 +569,7 @@ impl App {
                     busy: s.live.lock().unwrap().busy,
                     paused: c.paused,
                     renamable: c.parent.is_none(),
+                    icon: self.settings.chat_icons.get(id).cloned(),
                     scratch: None,
                 })
             })
@@ -1792,6 +1793,8 @@ pub(crate) struct ChatRow {
     pub(crate) paused: bool,
     /// It can be renamed (not a subagent).
     pub(crate) renamable: bool,
+    /// The chosen Workbench picture, if it overrides the title.
+    pub(crate) icon: Option<String>,
     /// Its scratchpad's size, when the list is sorted by it (shown in
     /// place of the date).
     pub(crate) scratch: Option<u64>,
@@ -2019,6 +2022,7 @@ pub(crate) fn chat_list(
     mut menu: Option<RowMenu>,
 ) -> ChatListAction {
     let mut action = ChatListAction::default();
+    let bench = crate::workbench::is(t);
     list_rows(
         ui,
         t,
@@ -2030,7 +2034,14 @@ pub(crate) fn chat_list(
             let p = ui.painter();
             let y = rect.center().y;
             let (mut x, right) = (rect.left() + 12.0, rect.right() - 12.0);
-            if row.busy || row.paused {
+            if bench {
+                let pic = Rect::from_center_size(egui::pos2(x + 10.0, y), vec2(18.0, 18.0));
+                crate::workbench::paint_sprite(p, pic, row);
+                x = pic.right() + 12.0;
+                if row.busy || row.paused {
+                    state_dot(p, t, egui::pos2(pic.right() + 1.0, pic.top()), row.paused);
+                }
+            } else if row.busy || row.paused {
                 state_dot(p, t, egui::pos2(x + 3.0, y - 9.0), row.paused);
                 x += 12.0;
             }
@@ -2866,6 +2877,7 @@ mod search_tests {
             busy: false,
             paused: false,
             renamable: true,
+            icon: None,
             scratch: None,
         }
     }

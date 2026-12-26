@@ -2948,8 +2948,8 @@ pub struct Settings {
     /// The Windows look this file has been moved to (`Settings::take_look`):
     /// 0 from before there was one.
     pub look: u32,
-    /// The conversations pinned to Home, in order (`crate::workbench_home`).
-    pub pins: Vec<String>,
+    /// The conversations pinned in Home's six slots.
+    pub(crate) pins: crate::workbench_home::HomePins,
     /// The conversations shown side by side (`crate::workbench_split`).
     pub split_views: Vec<SplitView>,
     /// The pixel icons picked for conversations, by id
@@ -3065,7 +3065,7 @@ impl Default for Settings {
             mix_effort: "medium".into(),
             mix_max_help: 3,
             look: 0,
-            pins: vec![],
+            pins: Default::default(),
             split_views: vec![],
             chat_icons: Default::default(),
             side_width: 240.0,

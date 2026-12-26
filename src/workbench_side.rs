@@ -1,7 +1,7 @@
 //! The Workbench look's sidebar (`workbench.rs`): Home, Conversations and
 //! Plugins, the conversations (the latest first with their folder under
 //! them, or in the folders the user made), the plugins' rows (such as a music player's), and
-//! at the foot Settings, and an update when there is one.
+//! at the foot Settings, the notification inbox, and an update when there is one.
 
 use super::*;
 use crate::home::ChatRow;
@@ -117,9 +117,11 @@ impl App {
     fn side_foot(&mut self, ui: &mut Ui, t: &Theme, foot: Rect) {
         ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, t.line));
         // A row like the places' at the top, under them in line.
-        let row = Rect::from_min_size(egui::pos2(foot.left() + PAD, foot.bottom() - (FOOT_H + NAV_H) / 2.0), vec2(foot.width() - 2.0 * PAD - 36.0, NAV_H));
-        // A temporary tab, at the row's end.
-        let temporary = Rect::from_center_size(egui::pos2(foot.right() - PAD - 16.0, row.center().y), vec2(32.0, NAV_H));
+        let row = Rect::from_min_size(egui::pos2(foot.left() + PAD, foot.bottom() - (FOOT_H + NAV_H) / 2.0), vec2(foot.width() - 2.0 * PAD - 72.0, NAV_H));
+        // The inbox and temporary tab, at the row's end.
+        let cell = |right: f32| Rect::from_center_size(egui::pos2(foot.right() - PAD - right, row.center().y), vec2(32.0, NAV_H));
+        self.bench.inbox.button(ui, t, cell(52.0));
+        let temporary = cell(16.0);
         let shown = self.page == Page::Chats && self.current_tab().is_some_and(|id| self.is_temporary(id));
         if wb::icon_btn(ui, t, temporary, "temporary", wb::glyph::CHAT_DASHED, shown, "Temporary tab: its conversation is deleted when you close it") {
             self.open_temporary();
@@ -332,12 +334,13 @@ impl App {
         if on || resp.hovered() {
             ui.painter().rect_filled(row, 4.0, if on { wb::selected() } else { wb::hover() });
         }
-        let mut x = row.left() + if tall { 12.0 } else { 28.0 };
+        let pic = Rect::from_center_size(egui::pos2(row.left() + if tall { 20.0 } else { 36.0 }, row.center().y), vec2(16.0, 16.0));
+        wb::paint_sprite(ui.painter(), pic, chat);
+        let x = pic.right() + 9.0;
         let y = if tall { row.top() + 15.0 } else { row.center().y };
         let time = wb::text_right(ui, egui::pos2(row.right() - 8.0, y), &wb::short_ago(chat.at), 12.0, t.ink3);
         if chat.busy || chat.paused {
-            state_dot(ui.painter(), t, egui::pos2(x + 3.0, y), chat.paused);
-            x += 12.0;
+            state_dot(ui.painter(), t, egui::pos2(pic.right() + 1.0, pic.top()), chat.paused);
         }
         let (ink, w) = (if on || resp.hovered() { t.ink } else { t.ink2 }, time.left() - 8.0 - x);
         if on {
@@ -346,7 +349,7 @@ impl App {
             wb::text(ui, egui::pos2(x, y), &chat.title, 14.0, w, ink);
         }
         if tall {
-            wb::text(ui, egui::pos2(row.left() + 12.0, row.top() + 33.0), &chat.folder, 12.5, row.width() - 24.0, t.ink3);
+            wb::text(ui, egui::pos2(x, row.top() + 33.0), &chat.folder, 12.5, row.right() - 12.0 - x, t.ink3);
         }
         self.carry_from(&resp, &chat.id, &chat.title);
         resp.context_menu(|ui| self.conversation_menu(ui, chat));

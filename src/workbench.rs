@@ -127,10 +127,9 @@ pub(crate) fn paint_logo(p: &Painter, rect: Rect) {
     paint_bits(p, rect.shrink(1.0), &OAK, hex(ACCENT_INK));
 }
 
-/// The picture of conversation `id`, titled `title`, in `rect`: the one
-/// picked for it, else its title's (`workbench_icons::of`).
-pub(crate) fn paint_sprite(p: &Painter, rect: Rect, id: &str, title: &str, picked: Option<&String>) {
-    let s = icons::of(id, title, picked.map(String::as_str));
+/// The conversation's chosen picture, else one from its title.
+pub(crate) fn paint_sprite(p: &Painter, rect: Rect, row: &home::ChatRow) {
+    let s = icons::of(&row.id, &row.title, row.icon.as_deref());
     paint_bits(p, rect, &s.bits, hex(s.color));
 }
 
@@ -342,6 +341,8 @@ pub(crate) struct Due {
 #[derive(Default)]
 pub(crate) struct Seen {
     pub(crate) rows: Vec<home::ChatRow>,
+    /// External conversations are shown as pins, not in the local Recents.
+    pub(crate) external_pins: Vec<home::ChatRow>,
     pub(crate) due: Vec<Due>,
 }
 
@@ -377,6 +378,7 @@ pub(crate) struct State {
     pub(crate) voice: crate::workbench_voice::Voice,
     /// The scheduled task being made or changed.
     pub(crate) draft: Option<crate::workbench_schedule::Draft>,
+    pub(crate) inbox: crate::view::Inbox,
     seen: Option<(std::time::Instant, Rc<Seen>)>,
 }
 
@@ -410,7 +412,13 @@ impl App {
             due.push(Due { conv: k.conv.clone(), what: k.name.clone(), title: row.title.clone(), often: crate::schedule::lower(&k.words()), at: k.next_at });
         }
         due.sort_by_key(|d| d.at);
-        let seen = Rc::new(Seen { rows, due });
+        let pins = &self.settings.pins;
+        let external_pins = if pins.ids().any(|id| !rows.iter().any(|r| r.id == id)) {
+            self.chat_rows_in(true).into_iter().filter(|r| pins.contains(&r.id)).collect()
+        } else {
+            vec![]
+        };
+        let seen = Rc::new(Seen { rows, external_pins, due });
         self.bench.seen = Some((std::time::Instant::now(), seen.clone()));
         ctx.request_repaint_after(if seen.rows.iter().any(|r| r.busy) { EVERY } else { Duration::from_secs(5) });
         seen
@@ -425,12 +433,16 @@ impl App {
 
     /// Pins conversation `id` to Home, or takes it off.
     pub(crate) fn set_pinned(&mut self, id: &str, pinned: bool) {
-        self.settings.pins.retain(|p| p != id && self.sessions.contains_key(p));
-        if pinned {
-            self.settings.pins.push(id.to_string());
+        let pins = &mut self.settings.pins;
+        let changed = if pinned {
+            !pins.contains(id) && pins.free().is_some_and(|slot| pins.put(id, slot))
+        } else {
+            pins.remove(id)
+        };
+        if changed {
+            store::save_settings(&self.settings);
+            self.bench.forget_seen();
         }
-        store::save_settings(&self.settings);
-        self.bench.seen = None;
     }
 
     /// A conversation's right-click menu, in the sidebar, on Home and on the
@@ -440,7 +452,7 @@ impl App {
         let mut done = false;
         if row.renamable {
             let pinned = self.settings.pins.contains(id);
-            let room = pinned || self.settings.pins.len() < crate::workbench_home::PINS;
+            let room = pinned || self.settings.pins.free().is_some();
             let label = if pinned { "Unpin from Home" } else { "Pin to Home" };
             if ui.add_enabled(room, Button::new(label)).on_disabled_hover_text("Home's six spots are taken").clicked() {
                 self.set_pinned(id, !pinned);
@@ -478,6 +490,7 @@ impl App {
                     self.settings.chat_icons.insert(id.clone(), name);
                 }
                 store::save_settings(&self.settings);
+                self.bench.forget_seen();
                 done = true;
             }
             done |= self.folder_menu(ui, id);

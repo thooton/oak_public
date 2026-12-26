@@ -86,7 +86,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `theme` | `"oak"` | Theme id (`"oak"`, `"workbench"`, `"antigravity"`, `"glass"` or a plugin's). |
 | `font` | `"plex"` | Interface font id (`"plex"`, `"niphra"` or a plugin's). |
 | `look` | `0` | The Windows look the file was moved to (`Settings::take_look`); `1` once moved, so picking Oak Classic later sticks. |
-| `pins` | `[]` | Conversations pinned to Home, in order. |
+| `pins` | `[]` | Conversation ids by slot on Home. An empty string leaves that slot open; trailing empty slots are omitted. An older dense list fills the first slots in its original order. |
 | `chat_icons` | `{}` | Pixel icons picked for conversations, by id. |
 | `split_views` | `[]` | The split views (Windows look): columns, each with its share of the width and its panes (a conversation and its share of the height). |
 | `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Windows look's sidebar: width, hidden, showing the user's folders. |

@@ -356,7 +356,7 @@ impl App {
                     c.save();
                 }
                 if let Some(on) = input["pinned"].as_bool() {
-                    if on && !self.settings.pins.contains(&id) && self.settings.pins.len() >= crate::workbench_home::PINS {
+                    if on && !self.settings.pins.contains(&id) && self.settings.pins.free().is_none() {
                         return Err(format!("Home's {} spots for pinned conversations are taken.", crate::workbench_home::PINS));
                     }
                     self.set_pinned(&id, on);

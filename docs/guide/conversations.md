@@ -141,7 +141,7 @@ The Stop button stops everything at once: it discards the reply streaming in, ki
 
 ### Dictation
 
-In the Windows look, the microphone beside send (or Ctrl+D) writes down what you say, at the cursor. The words show in grey italics while you speak and may still change until a pause. **Stop** (Ctrl+D again) makes them part of the message, the arrow (Enter) also sends it, and the X (Esc) drops them. It goes on in its tab while you are elsewhere in Oak: a small box in the title bar, left of the window's buttons, then shows the sound and the time. Click it to go back, or its stop button to end it there; the words wait in the tab they were for.
+In the Windows look, the microphone beside send (or Ctrl+D) writes down what you say, at the cursor. The words show in grey italics while you speak and may still change until a pause. **Stop** (Ctrl+D again) makes them part of the message, the arrow (Enter) also sends it, and the X (Esc) drops them. It goes on in its tab while you are elsewhere in Oak: a box in the title bar, left of the window's buttons, then shows a waveform and the elapsed time. Click it to go back, or its stop button to end it there; the words wait in the tab they were for.
 
 The words are written by Hex (from anoma.ly) on this computer; nothing said leaves it. Without Hex, the microphone offers to install it. The first dictation downloads its speech model (about 730 MB), and what you say meanwhile is kept and written after. Right-click the microphone to pick another model or language, or to leave out "um" and "uh".
 

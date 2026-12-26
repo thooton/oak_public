@@ -55,8 +55,8 @@ impl Spinner {
             Spinner::Normal => crate::look::paint_spinner(p, rect, t.ink3),
             Spinner::Pi => comet(p, rect),
             Spinner::Logo => {
-                logo_seasons(p, rect, (p.ctx().input(|i| i.time) / 4.6).fract() as f32);
-                p.ctx().request_repaint_after(Duration::from_millis(40));
+                logo_seasons(p, rect, p.ctx().input(|i| i.time));
+                p.ctx().request_repaint_after(Duration::from_millis(16));
             }
             Spinner::Oak => {
                 // A year in twelve seconds, a step every tenth of one.
@@ -204,56 +204,86 @@ fn seasons(p: &Painter, rect: Rect, year: f32) {
 /// (`workbench_icons::OAK`).
 const BARE: [&str; 9] = [".........", "..1...1..", ".1..1..1.", "..1.1.1..", "...111...", "....1....", "....1....", "...111...", "..11.11.."];
 
-/// The logo at `turn` of its year, 0 to 1: its leaves come out from the
-/// trunk one after the other, then drop one after the other, and so on,
-/// never standing still and always at the same pace. Every pixel is the
-/// logo's own dark one, on a tile whose color goes evenly through the
-/// seasons'.
-fn logo_seasons(p: &Painter, rect: Rect, turn: f32) {
-    // How much of the year all leaves take to come out, and to let go; the
-    // rest is the last one's way down.
-    const OUT: f32 = 0.41;
-    const DROP: f32 = 0.41;
-    let tiles = [0xc9dea6, crate::workbench::ACCENT, 0xe0a862, 0xa9bfd0].map(hex);
-    let season = turn * 4.0;
-    let s = (season as usize).min(3);
-    p.rect_filled(rect, 0.0, mix(tiles[s], tiles[(s + 1) % 4], season.fract()));
-    let of = |x: usize, y: usize, k: u32| (crate::hash_of(&(x, y, k)) % 1009) as f32 / 1009.0;
-    let mut bits = [[b'0'; 9]; 9];
+/// One visible change of the logo every 60 ms. The old spinner's quick
+/// bursts changed several pixels every 100 ms, but between bursts (most
+/// notably before spring) it could sit still for seconds.
+const LOGO_BEAT: f64 = 0.060;
+type LogoFrame = [[u8; 9]; 9];
+
+static LOGO_FRAMES: std::sync::LazyLock<Vec<LogoFrame>> = std::sync::LazyLock::new(logo_frames);
+
+fn logo_frames() -> Vec<LogoFrame> {
+    let mut bare = [[b'0'; 9]; 9];
     let mut leaves = vec![];
     for (y, row) in crate::workbench_icons::OAK.iter().enumerate() {
         for (x, c) in row.bytes().enumerate().filter(|c| c.1 == b'1') {
             if BARE[y].as_bytes()[x] == b'1' {
-                bits[y][x] = c;
+                bare[y][x] = c;
             } else {
                 leaves.push((x, y));
             }
         }
     }
-    let n = leaves.len() as f32;
-    // From the trunk out, and down in any order: each its own turn.
-    leaves.sort_by(|a, b| {
-        let far = |l: &(usize, usize)| (l.0 as f32 - 4.0).hypot(l.1 as f32 - 4.0) + 0.75 * of(l.0, l.1, 0);
-        far(a).total_cmp(&far(b))
+    let of = |x: usize, y: usize, k: u32| (crate::hash_of(&(x, y, k)) % 1009) as f32 / 1009.0;
+    // Grow from the trunk, one pixel at a time.
+    leaves.sort_by(|&(ax, ay), &(bx, by)| {
+        let far = |x: usize, y: usize| (x as f32 - 4.0).hypot(y as f32 - 4.0) + 0.75 * of(x, y, 0);
+        far(ax, ay).total_cmp(&far(bx, by))
     });
-    let mut order: Vec<usize> = (0..leaves.len()).collect();
-    order.sort_by_key(|&i| crate::hash_of(&(leaves[i], 1)));
-    for (k, &i) in order.iter().enumerate() {
-        let (x, y) = leaves[i];
-        let (out, drop) = (OUT * i as f32 / n, OUT + DROP * k as f32 / n);
-        if (out..drop).contains(&turn) {
-            bits[y][x] = b'1';
-        } else if turn >= drop {
-            // On its way down, swaying a pixel to a side.
-            let since = (turn - drop) / (1.0 - OUT - DROP);
-            let down = y as f32 + (since * 9.0).floor();
-            let aside = x as f32 + ((since * 5.0 + 6.0 * of(x, y, 2)).sin() * 1.2).round();
-            if down < 9.0 && (0.0..9.0).contains(&aside) {
-                bits[down as usize][aside as usize] = b'1';
+    let mut frames = vec![bare];
+    let mut bits = bare;
+    for &(x, y) in &leaves {
+        bits[y][x] = b'1';
+        frames.push(bits);
+    }
+    // One leaf lets go on each beat and speeds up as it drops. Do not
+    // hold a frame where a moving leaf is hidden by one already lit.
+    leaves.sort_by_key(|leaf| crate::hash_of(&(leaf, 1)));
+    const FALL: [usize; 4] = [1, 2, 4, 7];
+    for tick in 0..leaves.len() + FALL.len() - 1 {
+        let mut bits = bare;
+        for (i, &(x, y)) in leaves.iter().enumerate() {
+            if let Some(age) = tick.checked_sub(i) {
+                let Some(&down) = FALL.get(age) else { continue };
+                let aside = ((age as f32 * 0.8 + 6.0 * of(x, y, 2)).sin() * 1.2).round() as isize;
+                let x = x.saturating_add_signed(aside).min(8);
+                if y + down < 9 {
+                    bits[y + down][x] = b'1';
+                }
+            } else {
+                bits[y][x] = b'1';
             }
         }
+        if frames.last() != Some(&bits) {
+            frames.push(bits);
+        }
     }
-    let rows = bits.each_ref().map(|r| std::str::from_utf8(r).unwrap_or_default());
+    // The opening frame is already bare: use it at the seam instead of
+    // showing a second bare frame (or waiting out an empty fall tail).
+    if frames.last() == Some(&bare) {
+        frames.pop();
+    }
+    frames
+}
+
+fn logo_at(time: f64) -> (usize, f32) {
+    let n = LOGO_FRAMES.len() as f64;
+    let frame = (time / LOGO_BEAT).rem_euclid(n);
+    (frame as usize, (frame / n) as f32)
+}
+
+fn logo_tile(turn: f32) -> Color32 {
+    let tiles = [0xc9dea6, crate::workbench::ACCENT, 0xe0a862, 0xa9bfd0].map(hex);
+    let season = turn * 4.0;
+    let s = season as usize % 4;
+    mix(tiles[s], tiles[(s + 1) % 4], season.fract())
+}
+
+/// The dark logo pixels over a continuous loop of seasonal tile colors.
+fn logo_seasons(p: &Painter, rect: Rect, time: f64) {
+    let (frame, turn) = logo_at(time);
+    p.rect_filled(rect, 0.0, logo_tile(turn));
+    let rows = LOGO_FRAMES[frame].each_ref().map(|r| std::str::from_utf8(r).unwrap_or_default());
     crate::workbench::paint_bits(p, rect.shrink(1.0), &rows, hex(crate::workbench::ACCENT_INK));
 }
 
@@ -339,6 +369,27 @@ pub(crate) fn line(ui: &mut Ui, t: &Theme, status: &str, tokens: u64) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logo_spinner_has_an_even_cadence_and_a_live_seam() {
+        let frames = &*LOGO_FRAMES;
+        let cycle = frames.len() as f64 * LOGO_BEAT;
+        assert!(cycle <= 3.0, "{cycle:.2}s per loop");
+        let changes = |a: &LogoFrame, b: &LogoFrame| a.iter().flatten().zip(b.iter().flatten()).filter(|(a, b)| a != b).count();
+        for i in 0..frames.len() {
+            assert_eq!(logo_at((i as f64 + 0.5) * LOGO_BEAT).0, i);
+            assert_eq!(logo_at(cycle + (i as f64 + 0.5) * LOGO_BEAT).0, i);
+            let n = changes(&frames[i], &frames[(i + 1) % frames.len()]);
+            assert!((1..=8).contains(&n), "frame {i} changes {n} pixels");
+        }
+        assert!((1..=4).contains(&changes(frames.last().unwrap(), &frames[0])));
+        assert_eq!(changes(&frames[0], &frames[1]), 1);
+        let spring = logo_tile(0.0);
+        assert_eq!(logo_tile(1.0), spring);
+        for (winter, spring) in logo_tile(0.999).to_array().into_iter().zip(spring.to_array()) {
+            assert!(winter.abs_diff(spring) <= 1);
+        }
+    }
 
     #[test]
     fn statuses_read_as_plain_words() {
