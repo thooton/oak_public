@@ -131,7 +131,7 @@ impl App {
             };
             let to = match k {
                 TabKey::Close if self.side_chat_focused() => {
-                    self.close_pane();
+                    self.close_side_chat();
                     continue;
                 }
                 TabKey::Close => {
@@ -208,7 +208,11 @@ impl App {
         });
         store::save_settings(&self.settings);
         self.tab_drag = None;
-        if let Some(next) = next {
+        // (Of a split, another of its panes is worked in.)
+        let pane = next.and_then(|_| self.shown_view()?.ids().find(|id| self.settings.tabs.iter().any(|t| t == id)).map(str::to_string));
+        if let Some(id) = pane {
+            self.screen = Screen::Chat(id);
+        } else if let Some(next) = next {
             match self.settings.tabs.get(next.min(self.settings.tabs.len().saturating_sub(1))) {
                 Some(id) if crate::workbench_new::is_new(id) => {
                     let (id, page) = (id.clone(), self.page);
@@ -296,7 +300,6 @@ impl App {
                     self.settings.session_info = !on;
                     store::save_settings(&self.settings);
                 }
-                self.split_button(ui, t, cell());
             }
             if self.browser_conv().is_some() {
                 self.side_chat_button(ui, t, cell());
@@ -432,18 +435,19 @@ impl App {
                     self.settings.tabs.insert(to, id);
                 }
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                // (Workbench: held over the page's right half, letting go
-                // puts it beside the conversation shown.)
-                let shown = matches!(&self.screen, Screen::Chat(c) if *c != id && self.sessions.contains_key(c));
-                self.bench.drop = crate::workbench::on() && shown && self.page == Page::Chats && self.sessions.contains_key(&id) && pointer.y > s.r.bottom() + 40.0;
+                // (Workbench: pulled off the strip, it is carried, as from
+                // the sidebar: `workbench_split.rs`.)
+                if crate::workbench::on() {
+                    self.bench.panes.carry = None;
+                    if (pointer.y - s.r.center().y).abs() > s.r.height() + 6.0 {
+                        self.carry(&id, &self.tab_look(&id).0);
+                    }
+                }
                 Some((to, Rect::from_min_size(egui::pos2(left, s.r.top()), vec2(w, s.r.height() - 1.0))))
             }
-            (Some((id, _)), _) => {
+            (Some(_), _) => {
                 self.tab_drag = None;
                 store::save_settings(&self.settings);
-                if std::mem::take(&mut self.bench.drop) {
-                    self.split_with(&id);
-                }
                 None
             }
             (None, _) => None,
@@ -468,13 +472,14 @@ impl App {
         let (can_reopen, mut reopen) = (!self.closed_tabs.is_empty(), false);
         let mut rename = None;
         let mut fork = None;
-        let mut beside = None;
         let bench = crate::workbench::is(t);
         for i in order {
             let id = &self.settings.tabs[i];
             let lifted = dragged.is_some_and(|d| d.0 == i);
             let (title, paused, busy, icon) = self.tab_look(id);
             let on = current.as_deref() == Some(id.as_str());
+            // (In view too, in another pane.)
+            let beside = !on && current.is_some() && self.shown_view().is_some_and(|v| v.has(id));
             let tab = dragged.filter(|d| d.0 == i).map_or(s.slot(i, self.tab_scroll), |d| d.1);
             // A tab half scrolled out answers only where it shows.
             let resp = ui.interact(tab.intersect(area), Id::unique(("tab", id)), Sense::click_and_drag()).on_hover_text(&title);
@@ -486,10 +491,6 @@ impl App {
                         ui.close();
                     }
                     ui.separator();
-                }
-                if bench && !on && current.is_some() && self.sessions.contains_key(id) && ui.button("Open beside").on_hover_text("Shows it at the right of this conversation").clicked() {
-                    beside = Some(id.clone());
-                    ui.close();
                 }
                 // A fork is a conversation of its own: Oak's, not a cloud
                 // session's or a plugin's tab.
@@ -513,10 +514,10 @@ impl App {
                 // Solid, so the tabs under it don't show through.
                 p.rect_filled(tab, 0.0, t.bg);
                 p.vline(tab.left(), tab.y_range(), Stroke::new(1.0, t.line));
-            } else if on && crate::workbench::is(t) {
+            } else if (on || beside) && crate::workbench::is(t) {
                 // One with the page under it, an accent line along its top.
                 p.rect_filled(Rect::from_min_max(tab.min, tab.max + vec2(0.0, 1.0)), 0.0, t.bg);
-                p.hline(tab.x_range(), tab.top() + 1.0, Stroke::new(2.0, t.accent));
+                p.hline(tab.x_range(), tab.top() + 1.0, Stroke::new(2.0, if on { t.accent } else { t.accent.gamma_multiply(0.45) }));
                 if i > 0 {
                     p.vline(tab.left(), tab.y_range(), Stroke::new(1.0, t.line));
                 }
@@ -536,7 +537,7 @@ impl App {
                 p.text(egui::pos2(tx, tab.center().y), Align2::LEFT_CENTER, icon, font, if on { t.accent } else { t.ink3 });
                 tx += if bench { 21.0 } else { 18.0 };
             }
-            let color = if on || resp.hovered() { t.ink } else { t.ink3 };
+            let color = if on || resp.hovered() { t.ink } else if beside { t.ink2 } else { t.ink3 };
             p.text(egui::pos2(tx, tab.center().y), Align2::LEFT_CENTER, clip_width(ui, &title, &font, xr.left() - tx - 6.0), font.clone(), color);
             if on || resp.hovered() || x_resp.hovered() {
                 if x_resp.hovered() {
@@ -572,41 +573,7 @@ impl App {
         if let Some(id) = fork {
             self.fork_conversation(&id, None, ui.ctx());
         }
-        if let Some(id) = beside {
-            self.split_with(&id);
-        }
         (show, close, reopen)
-    }
-
-    /// Split view's button: closes it, or picks the conversation to put at
-    /// the right of this one.
-    fn split_button(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) {
-        use crate::workbench as wb;
-        let on = self.shown_split().is_some() && self.shown_side_chat().is_none();
-        let resp = ui.interact(rect, Id::unique("bench-split"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-        if resp.hovered() || open {
-            ui.painter().rect_filled(rect, wb::R, wb::hover());
-        }
-        // Two pages side by side.
-        let c = if on { t.accent } else if resp.hovered() || open { t.ink } else { t.ink2 };
-        let r = Rect::from_center_size(rect.center(), vec2(16.0, 12.0));
-        for half in [Rect::from_min_max(r.min, egui::pos2(r.center().x - 1.0, r.bottom())), Rect::from_min_max(egui::pos2(r.center().x + 1.0, r.top()), r.max)] {
-            ui.painter().rect_stroke(half, 1.0, Stroke::new(1.3, c), egui::StrokeKind::Inside);
-        }
-        let resp = resp.on_hover_text(if on { "Close split view" } else { "Split view: another conversation beside this one" });
-        if on {
-            if resp.clicked() {
-                self.close_split();
-            }
-            return;
-        }
-        let seen = self.seen(ui.ctx());
-        let Screen::Chat(shown) = &self.screen else { return };
-        let pick = egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| wb::pick_chat(ui, t, "split", &seen.rows, "", shown));
-        if let Some(id) = pick.and_then(|p| p.inner) {
-            self.split_with(&id);
-        }
     }
 
     /// The + tab: a new conversation, after the tabs (at the right end when

@@ -136,8 +136,23 @@ pub fn serving_model() -> bool {
     SERVING.get()
 }
 
+/// `tcp` to `host`, encrypted.
+pub fn tls(host: &str, tcp: TcpStream) -> Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>, String> {
+    use std::sync::{Arc, LazyLock};
+    static CONFIG: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
+        // The provider reqwest's clients use too (ring).
+        crate::api::tls_provider();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        Arc::new(rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth())
+    });
+    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| format!("the host name is unusual: {host}"))?;
+    let conn = rustls::ClientConnection::new(CONFIG.clone(), name).map_err(|e| e.to_string())?;
+    Ok(rustls::StreamOwned::new(conn, tcp))
+}
+
 /// A connection to `host` the way model requests go, for what speaks its
-/// own protocol (Quick's socket).
+/// own protocol (Quick's socket, `dictation::claude`).
 pub fn connect(host: &str, port: u16) -> Result<TcpStream, String> {
     match way().map_err(|e| e.to_string())? {
         Way::Default => TcpStream::connect((host, port)).map_err(|e| e.to_string()),

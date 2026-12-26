@@ -148,8 +148,10 @@ mod workbench_composer;
 mod workbench_glyphs;
 mod workbench_new;
 mod workbench_voice;
+mod workbench_split;
 mod workbench_work;
 mod workbench_home;
+mod workbench_info;
 mod workbench_icons;
 mod workbench_schedule;
 mod workbench_pages;
@@ -918,6 +920,7 @@ impl eframe::App for App {
         } else {
             self.show_page(ui, &t, plain);
         }
+        self.carry_end(ui.ctx(), &t);
     }
 }
 
@@ -952,7 +955,10 @@ impl App {
                     self.page = Page::Home;
                 }
             }
-            Page::Chats => self.chats_page(ui, t, plain),
+            Page::Chats => {
+                self.chats_page(ui, t, plain);
+                self.split_end(ui.ctx());
+            }
             Page::Plugin => match plugins::parts()
                 .home_tabs
                 .iter()
@@ -973,6 +979,24 @@ impl App {
             self.background_browser = None;
         }
     }
+    /// The conversation shown over its message box.
+    fn chat_main(&mut self, ui: &mut Ui, t: &Theme, plain: egui::Frame) -> egui::InnerResponse<Option<QueueAction>> {
+        // A plugin's tab may be a dashboard: no message box. (The new
+        // look's New tab has it in the page's middle.)
+        if !(workbench::is(t) && matches!(self.screen, Screen::New))
+            && !matches!(&self.screen, Screen::Chat(id) if plugins::tab_kind(id).is_some_and(|k| !k.composer(id)))
+        {
+            composer::dock(ui, "composer", t, |ui| {
+                if workbench::is(t) {
+                    self.bench_composer(ui, t);
+                } else {
+                    self.composer(ui, t, &plugins::parts().hooks);
+                }
+            });
+        }
+        egui::CentralPanel::default().frame(plain).show(ui, |ui| self.screen_view(ui, t))
+    }
+
     /// The chats page: the side chat's pane right of the chat and its
     /// message box, what's open, its box at the corner and the browser's
     /// preview beside it (or the browser expanded over it all); then what
@@ -989,23 +1013,22 @@ impl App {
             self.bench_info(ui, t);
             self.temporary_bar(ui, t);
         }
-        // A plugin's tab may be a dashboard: no message box. (The new
-        // look's New tab has it in the page's middle.)
-        if !(workbench::is(t) && matches!(self.screen, Screen::New))
-            && !matches!(&self.screen, Screen::Chat(id) if plugins::tab_kind(id).is_some_and(|k| !k.composer(id)))
-        {
-            composer::dock(ui, "composer", t, |ui| {
-                if workbench::is(t) {
-                    self.bench_composer(ui, t);
-                } else {
-                    self.composer(ui, t, &plugins::parts().hooks);
-                }
-            });
-        }
-        let central = egui::CentralPanel::default()
-            .frame(plain)
-            .show(ui, |ui| self.screen_view(ui, t));
-        self.split_drop(&ctx, t);
+        // Split view: the panes beside the one worked in, which gets the
+        // room left for it (`workbench_split.rs`).
+        let area = ui.available_rect_before_wrap();
+        let central = match (self.split_panes(ui, t, area), &self.screen) {
+            (Some(r), Screen::Chat(id)) => {
+                let build = UiBuilder::new().max_rect(r).id_salt(("split", id));
+                ui.scope_builder(build, |ui| {
+                    ui.shrink_clip_rect(r);
+                    self.chat_main(ui, t, plain)
+                })
+                .inner
+            }
+            _ => self.chat_main(ui, t, plain),
+        };
+        self.bench.salt.clear();
+        self.split_drop(ui, t, area);
         find::keyboard_target(ui.ctx(), None);
         self.session_box(&ctx, t, central.response.rect);
         let browser = self.browser_preview(&ctx, t, central.response.rect);

@@ -40,7 +40,7 @@ pub(crate) fn slash(text: &str) -> Option<(Slash, &str)> {
 }
 
 /// Dock a composer to the bottom, including on the frame its content resizes.
-pub(crate) fn dock(ui: &mut Ui, id: &'static str, t: &Theme, contents: impl FnOnce(&mut Ui)) -> Rect {
+pub(crate) fn dock(ui: &mut Ui, id: impl egui::AsIdSalt, t: &Theme, contents: impl FnOnce(&mut Ui)) -> Rect {
     let room = ui.available_rect_before_wrap();
     let visible_top = room.top().max(ui.clip_rect().top());
     let mut clip_top = visible_top;

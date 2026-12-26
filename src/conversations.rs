@@ -133,7 +133,7 @@ impl App {
                 self.input = if self.input.trim().is_empty() { text } else { format!("{text}\n\n{}", self.input) };
             }
             self.attachments.splice(0..0, attachments);
-            let side = s.conv.lock().unwrap().side_chat_of.is_some() || (self.side_active && self.shown_split().is_some());
+            let side = s.conv.lock().unwrap().side_chat_of.is_some() || self.bench.panes.drawing;
             let composer = if side { Id::unique(("side-composer", id)) } else { Id::unique("composer") };
             ctx.memory_mut(|m| m.request_focus(composer));
         }

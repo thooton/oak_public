@@ -2,8 +2,10 @@
 //! machine by Hex (`hex`), as it is said. A dictation is a thread (`run`)
 //! that hears (`mic`), cuts what it hears at pauses (`listen`) and has each
 //! piece written; whoever started it reads `Heard` every frame. The message
-//! box's part is `workbench_voice.rs`.
+//! box's part is `workbench_voice.rs`. Anthropic can write it down in
+//! Hex's place, when the user picks that (`claude`).
 
+pub(crate) mod claude;
 pub(crate) mod hex;
 mod listen;
 #[cfg_attr(not(windows), path = "dictation/no_mic.rs")]
@@ -119,6 +121,16 @@ fn get_ready(how: &How, h: &Heard, ctx: &eframe::egui::Context) -> Result<Ready,
 
 fn run(h: &Arc<Heard>, how: How, ctx: &eframe::egui::Context) -> Result<(), String> {
     let mut mic = mic::Mic::open(h.clone())?;
+    if how.model == claude::ID {
+        let hear = |last: bool| {
+            if last {
+                mic.close();
+            }
+            mic.take()
+        };
+        let language = how.language.clone();
+        return claude::run(h, &how, ctx, hear, move || claude::open(&language));
+    }
     let (tx, rx) = mpsc::channel();
     {
         let (h, how, ctx) = (h.clone(), how.clone(), ctx.clone());

@@ -145,6 +145,8 @@ In the Windows look, the microphone beside send (or Ctrl+D) writes down what you
 
 The words are written by Hex (from anoma.ly) on this computer; nothing said leaves it. Without Hex, the microphone offers to install it. The first dictation downloads its speech model (about 730 MB), and what you say meanwhile is kept and written after. Right-click the microphone to pick another model or language, or to leave out "um" and "uh".
 
+Its menu also has **Claude**, which sends what you say to Anthropic on your Claude login (a subscription, not an API key), as Claude Code's voice mode does. It downloads nothing, but it is not a public service: it may change or stop working, and Anthropic may not want it used from other apps.
+
 The Dictation plugin's own microphone is not shown in this look.
 
 ### Revert and rewind

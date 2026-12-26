@@ -1,5 +1,5 @@
 //! What the Workbench look shows under a conversation that is working
-//! (`workbench.rs`): one of three spinners (Settings), what Oak is doing in
+//! (`workbench.rs`): one of four spinners (Settings), what Oak is doing in
 //! plain words, and how many tokens the model wrote this turn.
 
 use super::*;
@@ -17,12 +17,16 @@ pub(crate) enum Spinner {
     Pi,
     /// Oak's tree through the seasons.
     Oak,
+    /// Oak's logo through them: its own dark pixels, only the tile's color
+    /// changes.
+    Logo,
 }
 
 static SPINNER: AtomicU8 = AtomicU8::new(0);
 
 impl Spinner {
-    pub(crate) const ALL: [(Spinner, &str, &str); 3] = [(Spinner::Normal, "", "Normal"), (Spinner::Pi, "pi", "Pi"), (Spinner::Oak, "oak", "Oak through the seasons")];
+    pub(crate) const ALL: [(Spinner, &str, &str); 4] =
+        [(Spinner::Normal, "", "Normal"), (Spinner::Pi, "pi", "Pi"), (Spinner::Oak, "oak", "Oak through the seasons"), (Spinner::Logo, "logo", "Oak's logo through the seasons")];
 
     /// The one the settings name (one they don't know is the normal one).
     pub(crate) fn named(name: &str) -> Spinner {
@@ -39,17 +43,22 @@ impl Spinner {
 
     /// How wide and tall it is.
     pub(crate) fn size(self) -> f32 {
-        if self == Spinner::Oak { 26.0 } else { 16.0 }
+        match self {
+            Spinner::Oak => 26.0,
+            Spinner::Logo => 24.0,
+            _ => 16.0,
+        }
     }
 
     pub(crate) fn paint(self, p: &Painter, rect: Rect, t: &Theme) {
         match self {
             Spinner::Normal => crate::look::paint_spinner(p, rect, t.ink3),
             Spinner::Pi => comet(p, rect),
-            Spinner::Oak => {
+            Spinner::Oak | Spinner::Logo => {
                 // A year in twelve seconds, a step every tenth of one.
                 let step = (p.ctx().input(|i| i.time) * 10.0).floor();
-                seasons(p, rect, (step / 30.0).rem_euclid(4.0) as f32);
+                let year = (step / 30.0).rem_euclid(4.0) as f32;
+                if self == Spinner::Oak { seasons(p, rect, year) } else { logo_seasons(p, rect, year) }
                 p.ctx().request_repaint_after(Duration::from_millis(100));
             }
         }
@@ -185,6 +194,44 @@ fn seasons(p: &Painter, rect: Rect, year: f32) {
         }
     }
     p.add(mesh);
+}
+
+/// What of the logo's tree stands in winter, in its own pixels
+/// (`workbench_icons::OAK`).
+const BARE: [&str; 9] = [".........", "..1...1..", ".1..1..1.", "..1.1.1..", "...111...", "....1....", "....1....", "...111...", "..11.11.."];
+
+/// The logo at `year` (as `seasons`): its leaves come out from the trunk in
+/// spring and drop one by one in autumn, every pixel the logo's own dark
+/// one, on a tile whose color is the season's.
+fn logo_seasons(p: &Painter, rect: Rect, year: f32) {
+    let tiles = [0xc9dea6, crate::workbench::ACCENT, 0xe0a862, 0xa9bfd0].map(hex);
+    let s = (year as usize).min(3);
+    p.rect_filled(rect, 0.0, mix(tiles[s], tiles[(s + 1) % 4], (year.fract() - 0.7) / 0.3));
+    let of = |x: usize, y: usize, k: u32| (crate::hash_of(&(x, y, k)) % 1009) as f32 / 1009.0;
+    let mut bits = [[b'0'; 9]; 9];
+    for (y, row) in crate::workbench_icons::OAK.iter().enumerate() {
+        for (x, c) in row.bytes().enumerate().filter(|c| c.1 == b'1') {
+            if BARE[y].as_bytes()[x] == b'1' {
+                bits[y][x] = c;
+                continue;
+            }
+            let far = ((x as f32 - 4.0).powi(2) + (y as f32 - 4.0).powi(2)).sqrt() / 5.0;
+            let (out, drop) = (0.05 + 0.6 * far + 0.15 * of(x, y, 0), 2.25 + 0.6 * of(x, y, 1));
+            if (out..drop).contains(&year) {
+                bits[y][x] = c;
+            } else if year >= drop {
+                // On its way down, swaying a pixel to a side.
+                let since = year - drop;
+                let down = y as f32 + (since * 16.0).floor();
+                let aside = x as f32 + ((since * 12.0 + 6.0 * of(x, y, 2)).sin() * 1.2).round();
+                if down < 9.0 && (0.0..9.0).contains(&aside) {
+                    bits[down as usize][aside as usize] = c;
+                }
+            }
+        }
+    }
+    let rows = bits.each_ref().map(|r| std::str::from_utf8(r).unwrap_or_default());
+    crate::workbench::paint_bits(p, rect.shrink(1.0), &rows, hex(crate::workbench::ACCENT_INK));
 }
 
 /// A status ("Running EXECUTE", "Writing EDIT", `agent::Live::status`) in

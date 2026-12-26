@@ -111,6 +111,7 @@ A model request includes the conversation's messages from the current summary cu
 - **OpenRouter:** the request goes to OpenRouter, which routes it to a model provider. OpenRouter chooses the provider under Oak's price ceiling and routing setting; OpenRouter sees the conversation and keeps its own logs under its policies.
 - **Muse Code, NodeClub, Refuseless, Freebuff:** requests go to Meta's API, NodeClub, Refuseless and Codebuff's service with the account's key or login. Muse Code Contributor explicitly allows Meta to train on what is sent.
 - **AWS Quick:** the message goes to Amazon Quick's service over its WebSocket. Quick keeps its own thread history and runs its own agent; Oak runs Quick's requested tools locally and returns their results. Long messages are uploaded to Quick's thread workspace by handoff.
+- **Dictation** (Windows look) is written down on this machine by Hex, unless **Claude** is picked in the microphone's menu: then what you say goes to Anthropic on your Claude login.
 - **Cloud sessions:** the session runs in Anthropic's cloud on a Claude account. Messages, attachments, tool activity and kit files go to that cloud service. A plugin's cloud backend sends data to its own service.
 - **Local llama.cpp:** the request goes only to your own server at the URL you configured; nothing goes to an external model provider for that conversation.
 - **Plugin-provided models:** the request goes to the plugin that serves the model, which decides what to do with it. A plugin is code with all of Oak's rights (see below).

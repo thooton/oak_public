@@ -772,6 +772,31 @@ fn token_request(body: Value) -> Result<Auth, String> {
     Ok(Auth::Oauth { access, refresh, expires_at })
 }
 
+pub(crate) fn user_agent() -> String {
+    format!("claude-cli/{CLAUDE_CODE_VERSION} (external, {CLAUDE_CODE_ENTRYPOINT})")
+}
+
+/// The Claude login dictation goes through (`dictation::claude`): the one in
+/// use, or another when that one is an API key, which speech isn't open to.
+fn voice_account() -> Option<u64> {
+    let a = ACCOUNTS.lock().unwrap();
+    let login = |s: &&Stored| !matches!(s.auth, Auth::ApiKey { .. });
+    a.get(a.current).filter(login).or_else(|| a.list.iter().find(login)).map(|s| s.id)
+}
+
+pub(crate) fn has_voice_login() -> bool {
+    voice_account().is_some()
+}
+
+/// Its access token, a fresh one when the last was refused (`renew`).
+pub(crate) fn voice_login(renew: bool) -> Result<String, String> {
+    let id = voice_account().ok_or("Sign in to a Claude subscription on Home to dictate with Claude")?;
+    match credentials(id, renew)? {
+        Auth::Oauth { access, .. } | Auth::Remote { access, .. } => Ok(access),
+        Auth::ApiKey { .. } => Err("Claude's speech service takes a subscription's login, not an API key".into()),
+    }
+}
+
 /// Account `id`'s credentials, renewing its OAuth access token when it is
 /// close to expiring.
 fn credentials(id: u64, force_refresh: bool) -> Result<Auth, String> {
@@ -840,7 +865,7 @@ fn request(
     let mut req = http()
         .request(method, format!("{}{path}", crate::bench::api_base()))
         .header("anthropic-version", "2023-06-01")
-        .header("user-agent", format!("claude-cli/{CLAUDE_CODE_VERSION} (external, {CLAUDE_CODE_ENTRYPOINT})"))
+        .header("user-agent", user_agent())
         .header("x-app", "cli")
         .header("x-claude-code-session-id", SESSION.as_str())
         .header("anthropic-dangerous-direct-browser-access", "true");

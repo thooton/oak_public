@@ -97,16 +97,40 @@ impl App {
         let mut y = y;
         wb::bold(ui, egui::pos2(x.min, y + 10.0), "Pinned", 17.0, x.span(), t.ink);
         y += 30.0;
-        let pins: Vec<Option<&ChatRow>> = self.settings.pins.iter().filter_map(|p| seen.rows.iter().find(|r| r.id == *p)).take(PINS).map(Some).collect();
+        let row_of = |id: &str| seen.rows.iter().find(|r| r.id == id);
+        let mut pins: Vec<&ChatRow> = self.settings.pins.iter().filter_map(|p| row_of(p)).take(PINS).collect();
         let cols = if x.span() >= 560.0 { 3 } else { 2 };
         let gap = 8.0;
         let w = (x.span() - gap * (cols - 1) as f32) / cols as f32;
+        let spot = |i: usize| Rect::from_min_size(egui::pos2(x.min + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (PIN_H + gap)), vec2(w, PIN_H));
+        // A conversation held over the grid is shown where it would go, the
+        // others making room.
+        let grid = Rect::from_min_max(spot(0).min, spot(PINS - 1).max).expand(gap / 2.0);
+        let mut held = None;
+        if let Some((id, at, let_go)) = self.carried(ui, grid)
+            && let Some(row) = row_of(&id).filter(|r| r.renamable && (pins.len() < PINS || pins.iter().any(|p| p.id == r.id)))
+            && let Some(i) = (0..PINS).find(|&i| spot(i).expand(gap / 2.0).contains(at))
+        {
+            pins.retain(|p| p.id != id);
+            pins.insert(i.min(pins.len()), row);
+            if let_go {
+                let order: Vec<String> = pins.iter().map(|p| p.id.clone()).collect();
+                let rest = self.settings.pins.iter().filter(|p| !order.contains(p)).cloned().collect::<Vec<_>>();
+                self.settings.pins = [order, rest].concat();
+                store::save_settings(&self.settings);
+            } else {
+                held = Some(id);
+            }
+        }
         for i in 0..PINS {
-            let at = egui::pos2(x.min + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (PIN_H + gap));
-            let r = Rect::from_min_size(at, vec2(w, PIN_H));
-            match pins.get(i).copied().flatten() {
+            let r = spot(i);
+            match pins.get(i).copied() {
                 Some(row) => {
-                    if self.pin_card(ui, t, r, row) {
+                    let clicked = self.pin_card(ui, t, r, row);
+                    if held.as_ref() == Some(&row.id) {
+                        ui.painter().rect(r, wb::R, t.accent.gamma_multiply(0.10), Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
+                    }
+                    if clicked {
                         open = Some(row.id.clone());
                     }
                 }
@@ -162,7 +186,8 @@ impl App {
 
     /// A pinned conversation's box: its picture, title and folder.
     fn pin_card(&mut self, ui: &mut Ui, t: &Theme, r: Rect, row: &ChatRow) -> bool {
-        let resp = ui.interact(r, Id::unique(("bench-pin", &row.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = ui.interact(r, Id::unique(("bench-pin", &row.id)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        self.carry_from(&resp, &row.id, &row.title);
         let lit = resp.hovered();
         ui.painter().rect(r, wb::R, if lit { wb::hover() } else { t.bg }, Stroke::new(1.0, if lit { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
         let pic = Rect::from_center_size(egui::pos2(r.left() + 25.0, r.center().y), vec2(18.0, 18.0));
@@ -193,7 +218,7 @@ impl App {
         }
         let ink = if lit { t.ink } else { t.ink3 };
         wb::text(ui, egui::pos2(r.left() + 23.0, r.center().y), "+", 18.0, 20.0, ink);
-        wb::text(ui, egui::pos2(r.left() + 53.0, r.center().y), "Pin a conversation", 13.5, r.width() - 60.0, ink);
+        wb::text(ui, egui::pos2(r.left() + 53.0, r.center().y), "Pin a conversation, or drag one here", 13.5, r.width() - 60.0, ink);
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         let pick = egui::Popup::menu(&resp).width(r.width().max(260.0)).show(|ui| {
             let mut pick = None;
@@ -218,7 +243,8 @@ impl App {
     /// A row of Recents: picture, title with the folder, model and kind
     /// under it, and when it was last at work.
     fn recent_row(&mut self, ui: &mut Ui, t: &Theme, r: Rect, row: &ChatRow, first: bool, last: bool) -> bool {
-        let resp = wb::joined_row(ui, t, Id::unique(("bench-recent", &row.id)), r, first, last);
+        let resp = wb::joined_row(ui, t, Id::unique(("bench-recent", &row.id)), r, first, last).interact(Sense::click_and_drag());
+        self.carry_from(&resp, &row.id, &row.title);
         let pic = Rect::from_center_size(egui::pos2(r.left() + 25.0, r.center().y), vec2(18.0, 18.0));
         wb::paint_sprite(ui.painter(), pic, &row.id, &row.title, self.settings.chat_icons.get(&row.id));
         let y = r.center().y;

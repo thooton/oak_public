@@ -6,7 +6,7 @@
 //! another is shown.
 
 use super::*;
-use crate::dictation::{Heard, How, hex, scope::Scope};
+use crate::dictation::{Heard, How, claude, hex, scope::Scope};
 use crate::workbench::{self as wb, glyph};
 use std::sync::atomic::Ordering;
 
@@ -63,6 +63,11 @@ impl App {
     /// The message box being drawn is dictated into.
     pub(crate) fn dictating_here(&self) -> bool {
         self.bench.voice.now.as_ref().is_some_and(|d| d.tab == self.draft_key)
+    }
+
+    /// Whether Claude writes dictations down, in Hex's place.
+    fn by_claude(&self) -> bool {
+        self.settings.dictation_model == claude::ID
     }
 
     /// Starts dictating at the cursor of message box `id`.
@@ -161,7 +166,7 @@ impl App {
         if key(Key::D, Modifiers::COMMAND) {
             match here {
                 true => self.stop_dictation(false),
-                false if hex::exe().is_some() => self.start_dictation(ui.ctx(), id),
+                false if self.by_claude() || hex::exe().is_some() => self.start_dictation(ui.ctx(), id),
                 false => {}
             }
         } else if here && key(Key::Enter, Modifiers::NONE) {
@@ -210,7 +215,7 @@ impl App {
     pub(crate) fn dictation_foot(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) {
         let y = rect.bottom() - FOOT_H / 2.0;
         let cell = |x: f32| Rect::from_center_size(egui::pos2(x, y), vec2(28.0, 28.0));
-        let pane = if self.bench.pane { "pane-" } else { "" };
+        let pane = format!("{}-", self.bench.salt);
         let ended = self.bench.voice.now.as_ref().is_some_and(|d| d.heard.stop.load(Ordering::Acquire));
         if wb::icon_btn(ui, t, cell(rect.left() + 23.0), &format!("{pane}voice-cancel"), glyph::CLOSE, false, "Drop it (Esc)") {
             return self.cancel_dictation();
@@ -223,7 +228,7 @@ impl App {
             if wb::icon_btn(ui, t, stop, &format!("{pane}voice-stop"), glyph::STOP, false, "Stop, and keep the words (Ctrl+D)") {
                 self.stop_dictation(false);
             }
-            let resp = ui.interact(send, Id::unique(("voice-send", pane)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let resp = ui.interact(send, Id::unique(("voice-send", &pane)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             ui.painter().rect_filled(send, wb::R, if resp.hovered() { t.accent.gamma_multiply(0.85) } else { t.accent });
             wb::icon(ui.painter(), send.center(), glyph::ARROW_UPWARD, 14.0, t.bg);
             if resp.on_hover_text("Stop and send (Enter)").clicked() {
@@ -244,8 +249,8 @@ impl App {
     /// The microphone, left of send: a click starts dictating, a right
     /// click picks how. Without Hex, a click offers to install it.
     pub(crate) fn mic_button(&mut self, ui: &mut Ui, t: &Theme, r: Rect, id: Id) {
-        let resp = ui.interact(r, Id::unique(("bench-mic", self.bench.pane)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let there = *self.bench.voice.there.get_or_insert_with(|| hex::exe().is_some());
+        let resp = ui.interact(r, Id::unique(("bench-mic", &self.bench.salt)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let there = self.by_claude() || *self.bench.voice.there.get_or_insert_with(|| hex::exe().is_some());
         let installing = self.installing_hex();
         if resp.hovered() {
             ui.painter().rect_filled(r, wb::R, wb::hover());
@@ -255,18 +260,11 @@ impl App {
             let resp = resp.on_hover_text("Dictate");
             egui::Popup::menu(&resp).width(270.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 ui.set_max_width(270.0);
-                ui.add(egui::Label::new("Dictation uses Hex, a free program that turns speech into text on this computer. Nothing you say leaves it.").wrap());
+                self.install_hex(ui, t, installing);
                 ui.add_space(6.0);
-                if installing {
-                    crate::widgets::working(ui, t, "Installing Hex…");
-                } else if ui.button("Install Hex").on_hover_text("Runs its installer from anoma.ly, for you only").clicked() {
-                    let (done, ctx) = (Arc::new(Mutex::new(None)), ui.ctx().clone());
-                    self.bench.voice.install = Some(done.clone());
-                    std::thread::spawn(move || {
-                        let r = hex::install();
-                        *done.lock().unwrap() = Some(r);
-                        ctx.request_repaint();
-                    });
+                ui.separator();
+                if self.claude_row(ui, t) {
+                    ui.close();
                 }
             });
             return;
@@ -290,8 +288,63 @@ impl App {
         false
     }
 
-    /// The speech model, its language, and whether "um" is left out.
-    fn voice_menu(&mut self, ui: &mut Ui, t: &Theme) {
+    fn install_hex(&mut self, ui: &mut Ui, t: &Theme, installing: bool) {
+        ui.add(egui::Label::new("Dictation uses Hex, a free program that turns speech into text on this computer. Nothing you say leaves it.").wrap().halign(egui::Align::LEFT));
+        ui.add_space(6.0);
+        if installing {
+            crate::widgets::working(ui, t, "Installing Hex…");
+        } else if ui.button("Install Hex").on_hover_text("Runs its installer from anoma.ly, for you only").clicked() {
+            let (done, ctx) = (Arc::new(Mutex::new(None)), ui.ctx().clone());
+            self.bench.voice.install = Some(done.clone());
+            std::thread::spawn(move || {
+                let r = hex::install();
+                *done.lock().unwrap() = Some(r);
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    /// The choice of Claude to write dictations down; true when it was just
+    /// picked.
+    fn claude_row(&mut self, ui: &mut Ui, t: &Theme) -> bool {
+        let there = crate::api::has_voice_login();
+        let on = self.by_claude();
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().min(312.0), 30.0), if there { Sense::click() } else { Sense::hover() });
+        if on || resp.hovered() && there {
+            ui.painter().rect_filled(r, 4.0, if on { wb::selected() } else { t.tool_hover });
+        }
+        let side = wb::text_right(ui, egui::pos2(r.right() - 10.0, r.center().y), if there { "Online" } else { "Needs a Claude plan" }, 12.0, if there { t.accent } else { t.ink4 });
+        wb::text(ui, egui::pos2(r.left() + 10.0, r.center().y), "Claude", 13.5, side.left() - r.left() - 20.0, if there { t.ink } else { t.ink4 });
+        let resp = resp.on_hover_text("What you say goes to Anthropic, the way Claude Code's voice mode sends it, on your Claude login. It isn't a public service, so it may stop working");
+        if there && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
+            self.settings.dictation_model = claude::ID.into();
+            store::save_settings(&self.settings);
+            return true;
+        }
+        false
+    }
+
+    /// The language dictated in, out of `knows`; true when it changed.
+    fn language_menu(&mut self, ui: &mut Ui, knows: &[String]) -> bool {
+        let now = if knows.contains(&self.settings.dictation_language) { self.settings.dictation_language.clone() } else { "en".into() };
+        let mut changed = false;
+        ui.menu_button(format!("Language: {now}"), |ui| {
+            ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for l in knows {
+                    if ui.selectable_label(*l == now, l).clicked() {
+                        self.settings.dictation_language = l.clone();
+                        changed = true;
+                    }
+                }
+            });
+        });
+        changed
+    }
+
+    /// Hex's speech models and the picked one's language; true when either
+    /// changed.
+    fn hex_models(&mut self, ui: &mut Ui, t: &Theme, by_claude: bool) -> bool {
+        let mut changed = false;
         let models = self.bench.voice.models.get_or_insert_with(|| {
             let (got, ctx) = (Models::default(), ui.ctx().clone());
             let to = got.clone();
@@ -303,9 +356,6 @@ impl App {
             got
         });
         let models = models.lock().unwrap().clone();
-        ui.set_width(320.0);
-        caption(ui, "Speech model, on this computer", t.ink3);
-        let mut changed = false;
         match models {
             None => crate::widgets::working(ui, t, "Asking Hex…"),
             Some(Err(e)) => {
@@ -313,7 +363,7 @@ impl App {
                 self.bench.voice.models = None;
             }
             Some(Ok(list)) => {
-                let on = hex::pick(&list, &self.settings.dictation_model);
+                let on = if by_claude { String::new() } else { hex::pick(&list, &self.settings.dictation_model) };
                 // (The ones that are here first.)
                 let mut order: Vec<&hex::Model> = list.iter().collect();
                 order.sort_by_key(|m| !m.installed);
@@ -337,19 +387,34 @@ impl App {
                 let knows = list.iter().find(|m| m.id == on).map(|m| m.languages.clone()).unwrap_or_default();
                 if knows.len() > 1 {
                     ui.separator();
-                    let now = if knows.contains(&self.settings.dictation_language) { self.settings.dictation_language.clone() } else { "en".into() };
-                    ui.menu_button(format!("Language: {now}"), |ui| {
-                        ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                            for l in &knows {
-                                if ui.selectable_label(*l == now, l).clicked() {
-                                    self.settings.dictation_language = l.clone();
-                                    changed = true;
-                                }
-                            }
-                        });
-                    });
+                    changed |= self.language_menu(ui, &knows);
                 }
             }
+        }
+        changed
+    }
+
+    /// The speech model, its language, and whether "um" is left out.
+    fn voice_menu(&mut self, ui: &mut Ui, t: &Theme) {
+        ui.set_width(320.0);
+        let mut changed = false;
+        caption(ui, "Written down by", t.ink3);
+        self.claude_row(ui, t);
+        let by_claude = self.by_claude();
+        if by_claude {
+            ui.add(egui::Label::new(RichText::new("What you say goes to Anthropic. Claude Code's voice mode works this way, but it isn't a public service and may stop working.").small().color(t.ink3)).wrap().halign(egui::Align::LEFT));
+        }
+        ui.add_space(4.0);
+        caption(ui, "Or on this computer, by Hex", t.ink3);
+        if !*self.bench.voice.there.get_or_insert_with(|| hex::exe().is_some()) {
+            let installing = self.installing_hex();
+            self.install_hex(ui, t, installing);
+        } else {
+            changed |= self.hex_models(ui, t, by_claude);
+        }
+        if by_claude {
+            ui.separator();
+            changed |= self.language_menu(ui, &claude::LANGUAGES.map(String::from));
         }
         ui.separator();
         changed |= ui.checkbox(&mut self.settings.dictation_no_fillers, "Leave out um and uh").changed();

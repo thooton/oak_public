@@ -540,7 +540,8 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
 /// shown while the pointer is over the box, that copies `text`. It reads
 /// "copied" for a moment after. Drawn over the box, so selection stays.
 fn copy_corner(ui: &mut Ui, t: &Theme, inner: Rect, text: &str) {
-    let id = ui.scope_id().with("box_copy");
+    // (Its own: a call's boxes share their `scope_id`, so one's button was the other's.)
+    let id = ui.unique_id().with("box_copy");
     let at = ui.data(|d| d.get_temp::<f64>(id));
     let now = ui.input(|i| i.time);
     let copied = at.is_some_and(|a| now - a < 1.5);
@@ -1657,7 +1658,7 @@ fn notice_row(
 }
 
 /// Text as the model got it: in the code font, unformatted, selectable.
-fn verbatim_block(ui: &mut Ui, t: &Theme, text: &str) {
+pub(crate) fn verbatim_block(ui: &mut Ui, t: &Theme, text: &str) {
     let at = text
         .char_indices()
         .nth(20_000)
@@ -2370,6 +2371,9 @@ fn tool_row(ui: &mut Ui, t: &Theme, b: &Value, results: &Results, name_w: f32) {
         return;
     }
     row_details(ui, NAME_X, |ui| {
+        if crate::workbench::on() && streaming.is_none() && model_view(ui, t, id, b, result) {
+            return;
+        }
         tool_input_view(ui, t, name, input);
         match result {
             Some(r) => tool_output_view(ui, t, name, input, r, ui.scope_id().with(id)),
@@ -2384,6 +2388,56 @@ fn tool_row(ui: &mut Ui, t: &Theme, b: &Value, results: &Results, name_w: f32) {
             }
         }
     });
+}
+
+/// The switch at the top right of an opened call: as Oak shows it, or as
+/// the model wrote it and was answered, word for word. Draws the latter and
+/// gives true while it is picked.
+fn model_view(ui: &mut Ui, t: &Theme, id: &str, b: &Value, result: Option<&ToolOut>) -> bool {
+    let key = Id::unique(("model-view", id));
+    let on = crate::widgets::is_open(ui, key, false);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let mut x = r.right();
+    for (label, model) in [("Model view", true), ("Readable", false)] {
+        let font = FontId::proportional(12.5);
+        let w = crate::widgets::text_width(ui, label, &font);
+        let word = Rect::from_min_max(egui::pos2(x - w, r.top()), egui::pos2(x, r.bottom()));
+        let resp = ui.interact(word.expand2(vec2(6.0, 0.0)), key.with(model), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.painter().text(word.left_center(), Align2::LEFT_CENTER, label, font, if on == model || resp.hovered() { t.ink } else { t.ink4 });
+        if on == model {
+            ui.painter().hline(word.x_range(), word.bottom() - 2.0, Stroke::new(1.5, t.accent));
+        }
+        if resp.clicked() {
+            crate::widgets::set_open(ui, key, model);
+        }
+        x -= w + 16.0;
+    }
+    if !on {
+        return false;
+    }
+    caption(ui, "What the model sent", t.ink3);
+    ui.add_space(2.0);
+    let input = serde_json::to_string_pretty(&b["input"]).unwrap_or_default();
+    ui.push_id("sent", |ui| verbatim_block(ui, t, &format!("{}\n{input}", b["name"].as_str().unwrap_or(""))));
+    ui.add_space(6.0);
+    caption(ui, "What it got back", t.ink3);
+    ui.add_space(2.0);
+    let Some(r) = result else {
+        ui.label(RichText::new("Nothing yet").color(t.ink3));
+        return true;
+    };
+    let text = if r.cleared { rolling::CLEARED } else { &r.text };
+    ui.push_id("got", |ui| verbatim_block(ui, t, if text.trim().is_empty() && r.images.is_empty() { "(nothing)" } else { text }));
+    if r.error {
+        caption(ui, "Marked as an error", t.error);
+    }
+    if !r.images.is_empty() && !r.cleared {
+        caption(ui, &format!("And {} image{}", r.images.len(), crate::plural(r.images.len())), t.ink3);
+        for img in &r.images {
+            images::show(ui, img, 240.0);
+        }
+    }
+    true
 }
 
 /// The file path a tool row shows, for Copy path.
@@ -3324,11 +3378,12 @@ fn catch_up_view(
     );
 }
 
-/// In the Workbench look, where the steps of a finished turn end, when they
-/// start at item `i`: its tool calls, its thinking and what it wrote between
-/// them, up to its last text (which ends the turn, `mark_turn_ends`) or a
-/// file it displayed. The transcript shows them as one closed line
-/// (`steps_view`). None while the turn is under way.
+/// In the Workbench look, where a run of steps ends, when it starts at item
+/// `i`: tool calls and the thinking between them, up to what the model says
+/// next (or a file it displayed). The transcript shows it as one closed
+/// line (`steps_view`), so what a turn says stays in view, each run of
+/// steps before it a line of its own. None while they may still go on, and
+/// for thinking alone, which is one line already.
 pub(crate) fn steps_end(items: &[Item], i: usize) -> Option<usize> {
     if !crate::workbench::on() {
         return None;
@@ -3336,19 +3391,17 @@ pub(crate) fn steps_end(items: &[Item], i: usize) -> Option<usize> {
     let step = |x: &Item| match x {
         Item::Tool(b, _) => !crate::quick::reads_handoff(b),
         Item::Thinking(_, _, streaming, _) => !streaming,
-        Item::Text(.., end) => !end,
         _ => false,
     };
     let end = (i..items.len()).find(|&j| !step(&items[j])).unwrap_or(items.len());
-    let worked = items[i..end].iter().any(|x| matches!(x, Item::Tool(..) | Item::Thinking(..)));
-    // (A message read in the middle of a turn ends what came before it.)
-    let ended = || items[end..].iter().any(|x| matches!(x, Item::Text(.., true) | Item::UserText(..)));
+    let worked = items[i..end].iter().any(|x| matches!(x, Item::Tool(..)));
+    let ended = || items[end..].iter().any(|x| matches!(x, Item::Text(..) | Item::UserText(..)));
     (worked && ended()).then_some(end)
 }
 
-/// The steps of a turn under way (or one that ended without a reply),
-/// which can be closed into one line as a finished turn's are
-/// (`steps_end`): open until the user closes them.
+/// Steps still going on (or that nothing was said after), which can be
+/// closed into one line as those before are (`steps_end`): open until the
+/// user closes them.
 pub(crate) struct Fold {
     at: std::ops::Range<usize>,
     id: Id,
@@ -3360,19 +3413,22 @@ pub(crate) struct Fold {
 thread_local! {
     /// The folds of the transcript being drawn (`with_folds`).
     static FOLDS: std::cell::RefCell<Vec<Fold>> = const { std::cell::RefCell::new(vec![]) };
+    /// What its conversation used, shown under its last reply.
+    static USED: std::cell::RefCell<Option<crate::store::Tokens>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Draws with these folds.
-pub(crate) fn with_folds<R>(folds: Vec<Fold>, f: impl FnOnce() -> R) -> R {
+/// Draws with these folds, of a conversation that used `used` so far.
+pub(crate) fn with_folds<R>(folds: Vec<Fold>, used: &crate::store::Tokens, f: impl FnOnce() -> R) -> R {
     FOLDS.set(folds);
+    USED.set(crate::workbench::on().then(|| used.clone()));
     let r = f();
     FOLDS.take();
+    USED.take();
     r
 }
 
 /// The folds of `items`, whose conversation is `conv` with `len` messages
-/// (the reply streaming in will be the next). What the model writes last
-/// stays out, as it may be its reply.
+/// (the reply streaming in will be the next).
 pub(crate) fn folds(ctx: &egui::Context, conv: &str, items: &[Item], len: usize, busy: bool) -> Vec<Fold> {
     let mut out = vec![];
     if !crate::workbench::on() {
@@ -3381,11 +3437,9 @@ pub(crate) fn folds(ctx: &egui::Context, conv: &str, items: &[Item], len: usize,
     let step = |x: &Item| match x {
         Item::Tool(b, _) => !crate::quick::reads_handoff(b),
         Item::Thinking(..) => true,
-        Item::Text(.., end) => !end,
         _ => false,
     };
-    let work = |x: &Item| matches!(x, Item::Tool(..) | Item::Thinking(..));
-    let mut i = items.iter().rposition(|x| matches!(x, Item::UserText(..) | Item::Text(.., true))).map_or(0, |i| i + 1);
+    let mut i = items.iter().rposition(|x| matches!(x, Item::UserText(..) | Item::Text(..))).map_or(0, |i| i + 1);
     while i < items.len() {
         if let Some(end) = catch_up_end(items, i) {
             i = end;
@@ -3396,16 +3450,12 @@ pub(crate) fn folds(ctx: &egui::Context, conv: &str, items: &[Item], len: usize,
             i += 1;
             continue;
         }
-        let last = run.end == items.len();
-        let end = if last { run.clone().rev().find(|&j| work(&items[j])).map_or(run.start, |j| j + 1) } else { run.end };
-        if items[run.start..end].iter().any(work) {
-            // (The reply streaming in gets its place once it is in.)
-            let key = model_key(&items[run.start]).map(|(m, b)| (if m == usize::MAX { len } else { m }, b));
-            let id = Id::unique(("steps-shut", conv, key));
-            let open = crate::find::active() || !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-            out.push(Fold { at: run.start..end, id, open, going: busy && last });
-        }
+        // (The reply streaming in gets its place once it is in.)
+        let key = model_key(&items[run.start]).map(|(m, b)| (if m == usize::MAX { len } else { m }, b));
+        let id = Id::unique(("steps-shut", conv, key));
+        let open = crate::find::active() || !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
         i = run.end;
+        out.push(Fold { going: busy && run.end == items.len(), at: run, id, open });
     }
     out
 }
@@ -3472,7 +3522,7 @@ fn steps_label(items: &[Item], at: &std::ops::Range<usize>, going: bool) -> Stri
     }
 }
 
-/// A finished turn's steps (`steps_end`, unit `u`): "Worked for 5s", which
+/// Steps that are over (`steps_end`, unit `u`): "Worked for 5s", which
 /// opens them in place, as rows. Open too while Ctrl+F searches.
 fn steps_view(
     ui: &mut Ui,
@@ -3827,6 +3877,7 @@ fn unit_view(
                         || turn_text(items, u.start),
                         *at,
                         None,
+                        None,
                     );
                 }
             }
@@ -3882,6 +3933,7 @@ fn unit_view(
                         || turn_text(items, u.start),
                         *at,
                         *tps,
+                        USED.with_borrow(|used| used.clone().filter(|_| !items[u.end..].iter().any(|x| models(x) || users(x)))),
                     );
                 }
             }
@@ -4144,7 +4196,9 @@ const BAR_H: f32 = 22.0;
 /// pointer is over the message or the bar. The
 /// room is kept either way, so nothing moves when it shows. The time is in
 /// words ("3 days ago"); hovering it gives the full date and time. A
-/// reply also shows its output speed (`tps`), only here, never pinned.
+/// reply also shows its output speed (`tps`), only here, never pinned. In
+/// the Workbench look the last one has instead, always in view, what the
+/// model wrote in the whole conversation (`used`).
 pub(crate) fn message_bar(
     ui: &mut Ui,
     t: &Theme,
@@ -4153,11 +4207,27 @@ pub(crate) fn message_bar(
     copy_text: impl FnOnce() -> String,
     at: Option<i64>,
     tps: Option<f64>,
+    used: Option<crate::store::Tokens>,
 ) {
     // Tucked right under the message, not a full item gap below it.
     ui.add_space(2.0 - ui.spacing().item_spacing.y);
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_H), Sense::hover());
     shown_end(msg.bottom(), bar.bottom());
+    let mut left = bar.left();
+    if let Some(used) = used.filter(|u| u.output > 0) {
+        let text = format!("{} token{}", crate::workbench_work::count(used.output), crate::plural(used.output));
+        let r = ui.painter().text(egui::pos2(left, bar.center().y), Align2::LEFT_CENTER, text, FontId::proportional(12.5), t.ink4);
+        left = r.right() + 8.0;
+        let n = crate::rolling::fmt_tokens;
+        let tip = format!(
+            "What the model wrote in this conversation so far, thinking and tool calls too.\n\nWritten: {}\nRead: {} new, {} from its cache\nRequests: {}",
+            n(used.output),
+            n(used.input + used.cache_write),
+            n(used.cache_read),
+            used.requests
+        );
+        ui.interact(r.expand(3.0), id.with("used"), Sense::hover()).on_hover_text(tip);
+    }
     let now = ui.input(|i| i.time);
     // A copy shows its check mark for a moment, pointer or not.
     let copied = ui
@@ -4173,7 +4243,7 @@ pub(crate) fn message_bar(
     let fade = |c: Color32| c.gamma_multiply(shown);
     let p = ui.painter();
     let copy = Rect::from_min_size(
-        egui::pos2(bar.left(), bar.center().y - 11.0),
+        egui::pos2(left, bar.center().y - 11.0),
         vec2(22.0, 22.0),
     );
     let resp = ui.interact(copy, id.with("copy"), Sense::click());
@@ -4917,8 +4987,8 @@ mod tests {
     }
 
     /// The steps of a turn under way fold into one unit when they are
-    /// closed; what the model writes after them stays out, and steps before
-    /// a message read meanwhile are a fold of their own.
+    /// closed; what the model says ends them, closed by itself, and is
+    /// never inside.
     #[test]
     #[ignore]
     fn whole_app_steps_under_way_can_be_closed() {
@@ -4930,23 +5000,30 @@ mod tests {
         let text = json!({"type": "text", "text": "Looking."});
         let messages = vec![user("go"), json!({"role": "assistant", "content": [call("a")]}), result("a"), json!({"role": "assistant", "content": [text, call("b")]}), result("b")];
         let conv = Conversation { id: "unit-folds".into(), messages: messages.into(), ..Default::default() };
-        let mut live = Live::default();
-        (live.busy, live.blocks) = (true, vec![json!({"type": "text", "text": "So far"})]);
-        let (items, _, results) = items_at(&conv, &live);
         let ctx = egui::Context::default();
-        let split = |folds: &[Fold]| {
-            let mut us = units(&items);
-            let mut sigs = us.iter().map(|u| unit_sig(&items[u.clone()], &results)).collect();
-            fold_units(folds, &items, &results, &mut us, &mut sigs);
+        let split = |items: &[Item], results: &Results| {
+            let folds = folds(&ctx, &conv.id, items, conv.messages.len(), true);
+            let mut us = units(items);
+            let mut sigs = us.iter().map(|u| unit_sig(&items[u.clone()], results)).collect();
+            fold_units(&folds, items, results, &mut us, &mut sigs);
             assert_eq!(us.len(), sigs.len());
-            us
+            (us, folds.into_iter().map(|f| (f.id, f.at, f.open, f.going)).collect::<Vec<_>>())
         };
-        let open = folds(&ctx, &conv.id, &items, conv.messages.len(), true);
-        assert_eq!(open.iter().map(|f| (f.at.clone(), f.open, f.going)).collect::<Vec<_>>(), [(1..4, true, true)], "its text comes after them");
-        assert_eq!(split(&open), [0..1, 1..2, 2..3, 3..4, 4..5]);
-        ctx.data_mut(|d| d.insert_temp(open[0].id, true));
-        let shut = folds(&ctx, &conv.id, &items, conv.messages.len(), true);
-        assert_eq!(split(&shut), [0..1, 1..4, 4..5]);
+        // Another call is being written: "go", a, "Looking.", then b and c.
+        let mut live = Live::default();
+        (live.busy, live.blocks) = (true, vec![call("c")]);
+        let (items, _, results) = items_at(&conv, &live);
+        assert_eq!((steps_end(&items, 1), steps_end(&items, 3)), (Some(2), None), "what came before its words is over");
+        let (us, folds) = split(&items, &results);
+        assert_eq!(us, [0..1, 1..2, 2..3, 3..5]);
+        assert_eq!(folds.iter().map(|f| (f.1.clone(), f.2, f.3)).collect::<Vec<_>>(), [(3..5, true, true)]);
+        ctx.data_mut(|d| d.insert_temp(folds[0].0, true));
+        assert!(!split(&items, &results).1[0].2, "closed by the user");
+        // It says something: those are over too.
+        live.blocks = vec![json!({"type": "text", "text": "So far"})];
+        let (items, _, results) = items_at(&conv, &live);
+        let (us, folds) = split(&items, &results);
+        assert_eq!((us, folds.len(), steps_end(&items, 3)), (vec![0..1, 1..2, 2..3, 3..4, 4..5], 0, Some(4)));
         crate::workbench::set_on(false);
     }
 

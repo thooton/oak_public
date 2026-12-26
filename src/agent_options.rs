@@ -504,6 +504,21 @@ pub(crate) struct ToolsResponse {
     pub(crate) opened: bool,
 }
 
+/// The tools a conversation in `mode` can be allowed, by group: a key
+/// (`tools::Policy`) and a name each.
+pub(crate) fn tool_groups(mode: &ToolMode) -> std::collections::BTreeMap<String, Vec<(String, String)>> {
+    let mut catalog = if mode.mini_swe {
+        [("Commands".into(), vec![(agent::mini_swe::POLICY_TOOL.into(), agent::mini_swe::TOOL.into())])].into()
+    } else {
+        tools::catalog(mode.chat, mode.code, mode.local, mode.agy.as_ref())
+    };
+    if mode.mix {
+        let name = crate::mix::TOOL;
+        catalog.entry("Mix".into()).or_default().push((name.into(), name.into()));
+    }
+    catalog
+}
+
 /// Collapsed by default; the search and individual groups remember their UI state.
 /// A check means allowed, not that the tool is already loaded or usable with this model.
 pub(crate) fn allowed_tools(
@@ -533,18 +548,7 @@ pub(crate) fn allowed_tools(
             );
             ui.data_mut(|d| d.insert_temp(search_id, search.clone()));
             let query = search.trim().to_lowercase();
-            let mut catalog = if mode.mini_swe {
-                [("Commands".into(), vec![(agent::mini_swe::POLICY_TOOL.into(), agent::mini_swe::TOOL.into())])].into()
-            } else {
-                tools::catalog(mode.chat, mode.code, mode.local, mode.agy.as_ref())
-            };
-            if mode.mix {
-                let name = crate::mix::TOOL;
-                catalog
-                    .entry("Mix".into())
-                    .or_default()
-                    .push((name.into(), name.into()));
-            }
+            let catalog = tool_groups(mode);
             let kits = catalog.get("MCP kits").cloned().unwrap_or_default();
             ScrollArea::vertical()
                 .id_salt("tool-list")

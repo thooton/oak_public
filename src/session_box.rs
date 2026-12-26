@@ -79,6 +79,12 @@ pub(crate) struct SessionNotes {
     conv: Option<Arc<store::Shared>>,
 }
 
+impl SessionInfo {
+    pub(crate) fn has_advisor(&self) -> bool {
+        self.advisor.is_some()
+    }
+}
+
 impl SessionNotes {
     pub(crate) fn is_empty(&self) -> bool {
         self.count == 0
@@ -323,7 +329,7 @@ const CHAT_FOLDER: &str = "Chat, no files or commands";
 /// file manager (Explorer, or the desktop's through xdg-open); the
 /// right-click menu opens it or copies its path. Without a folder the row
 /// is plain text, and a folder that no longer exists can't be opened.
-fn folder_row(ui: &mut Ui, info: &SessionInfo, text: RichText) {
+pub(crate) fn folder_row(ui: &mut Ui, info: &SessionInfo, text: RichText) {
     let Some(path) = &info.folder_path else {
         ui.add(egui::Label::new(text).truncate())
             .on_hover_text(&info.folder);
@@ -384,17 +390,17 @@ pub(crate) struct BoxActions {
     goal: Option<(String, bool)>,
     /// Pause (true) or resume the goal's auto-continue.
     goal_pause: Option<bool>,
-    stop_beat: Option<u64>,
+    pub(crate) stop_beat: Option<u64>,
     remove_meter: Option<u64>,
     /// A subagent (or a subagent's main session) to open in its tab.
     open: Option<String>,
-    edit_start: bool,
+    pub(crate) edit_start: bool,
     edit_end: bool,
     /// Rename the conversation (`rename.rs`).
-    rename: bool,
+    pub(crate) rename: bool,
     /// Open the fallbacks dialog (`fallback_dialog`).
     fallbacks: bool,
-    tool_policy: Option<tools::Policy>,
+    pub(crate) tool_policy: Option<tools::Policy>,
     advisor_nudges: Option<bool>,
 }
 
@@ -1050,6 +1056,26 @@ fn provider_row(ui: &mut Ui, t: &Theme, p: api::Provider) -> (egui::Response, bo
     (resp.on_hover_cursor(egui::CursorIcon::PointingHand), open)
 }
 
+/// What there is to know about how a conversation runs, a sentence each.
+pub(crate) fn about(info: &SessionInfo) -> impl Iterator<Item = &'static str> {
+    [
+        // Freebuff (and the cloud sessions) run their own agent and system
+        // prompt: Oak is only the pipe to them.
+        info.freebuff_native.then_some("Uses only Freebuff’s prompt and tools; no Oak setup briefing"),
+        ((info.provider == api::Provider::Freebuff && !info.freebuff_native) || info.note_separate_system).then_some("Uses its own agent and system prompt"),
+        // A model on the user's own server gets the basics only (`local`).
+        (info.provider == api::Provider::Local && !info.chat && !info.mini_swe).then_some("Limited tools; no notes, heartbeats, progress meters, subagents, or screenshots."),
+        info.code_mode.then_some("Code Mode (experimental): the model runs JavaScript in a Node.js REPL, with Oak's tools as functions"),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// Whether it can have a goal. (A chat has none: `tools::CHAT_TOOLS`.)
+pub(crate) fn takes_goal(info: &SessionInfo) -> bool {
+    !info.external && !info.chat && !info.mini_swe && (!info.freebuff_native || !info.goal.is_empty())
+}
+
 /// The session box's rows.
 pub(crate) fn session_rows(
     ui: &mut Ui,
@@ -1066,22 +1092,12 @@ pub(crate) fn session_rows(
     if !crate::workbench::is(t) {
         model_rows(ui, t, info, act);
     }
-    let notes = [
-        // Freebuff (and the cloud sessions) run their own agent and system
-        // prompt: Oak is only the pipe to them.
-        info.freebuff_native.then_some("Uses only Freebuff’s prompt and tools; no Oak setup briefing"),
-        ((info.provider == api::Provider::Freebuff && !info.freebuff_native) || info.note_separate_system).then_some("Uses its own agent and system prompt"),
-        // A model on the user's own server gets the basics only (`local`).
-        (info.provider == api::Provider::Local && !info.chat && !info.mini_swe).then_some("Limited tools; no notes, heartbeats, progress meters, subagents, or screenshots."),
-        info.code_mode.then_some("Code Mode (experimental): the model runs JavaScript in a Node.js REPL, with Oak's tools as functions"),
-    ];
-    for note in notes.into_iter().flatten() {
+    for note in about(info) {
         ui.add_space(3.0);
         ui.add(egui::Label::new(RichText::new(note).small().color(t.ink3)).wrap());
     }
     ui.add_space(4.0);
-    // (A chat has no goals: `tools::CHAT_TOOLS`.)
-    if !info.external && !info.chat && !info.mini_swe && (!info.freebuff_native || !info.goal.is_empty()) {
+    if takes_goal(info) {
         goal_rows(ui, t, info, &font, editing, act);
     }
     if !info.meters.is_empty() {
@@ -1292,6 +1308,13 @@ fn effort_and_fallbacks(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut Bo
 
 /// The session box's links: the parent, the subagents and the heartbeats.
 fn link_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, font: &FontId, act: &mut BoxActions) {
+    agent_links(ui, t, info, font, act);
+    beat_rows(ui, t, info, font, act);
+}
+
+/// Its swarm, the session that started it, the agents it started, and
+/// Advisor's nudges.
+pub(crate) fn agent_links(ui: &mut Ui, t: &Theme, info: &SessionInfo, font: &FontId, act: &mut BoxActions) {
     // In a swarm: the coordinator's swarm, or the member's seat (a click
     // opens its coordinator, which its parent row would too).
     if let Some((text, tip, open)) = &info.swarm {
@@ -1341,7 +1364,9 @@ fn link_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, font: &FontId, act: &mu
             }
         });
     }
+}
 
+fn beat_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, font: &FontId, act: &mut BoxActions) {
     for h in &info.heartbeats {
         let text = format!(
             "{}, {}",
@@ -1382,7 +1407,7 @@ pub(crate) struct GoalEdit {
 
 /// The session box's goal: a click edits it (`editing`); under it,
 /// pausing it.
-fn goal_rows(
+pub(crate) fn goal_rows(
     ui: &mut Ui,
     t: &Theme,
     info: &SessionInfo,
@@ -1524,7 +1549,7 @@ fn agent_row(ui: &mut Ui, t: &Theme, font: &FontId, n: Option<u64>, name: &str, 
 /// on the right (a red "!" before it when the last run failed), and a thin
 /// bar under x/y and N% values. Hover one for its note, error and command;
 /// right-click to remove it.
-fn meter_rows(ui: &mut Ui, t: &Theme, meters: &[store::Meter], act: &mut BoxActions) {
+pub(crate) fn meter_rows(ui: &mut Ui, t: &Theme, meters: &[store::Meter], act: &mut BoxActions) {
     let font = egui::TextStyle::Small.resolve(ui.style());
     for m in meters {
         let bar = m.value.as_ref().and_then(|v| v.fraction);
@@ -1760,7 +1785,7 @@ pub(crate) fn notes_box(ui: &mut Ui, t: &Theme, w: f32, info: &SessionInfo, max_
 
 /// The notes in a scrollable list; only the rows in view are laid out (their
 /// heights are kept as they are measured, with an estimate until then).
-fn notes_list(ui: &mut Ui, t: &Theme, notes: &[store::Note], own: bool, max_h: f32) {
+pub(crate) fn notes_list(ui: &mut Ui, t: &Theme, notes: &[store::Note], own: bool, max_h: f32) {
     const GAP: f32 = 6.0;
     ScrollArea::vertical()
         .id_salt("side-notes")
@@ -1910,7 +1935,7 @@ fn tasks_box(
 
 /// The tasks in a scrollable list; only the rows in view are laid out. Closed
 /// rows are 20 points tall, open ones vary with their command and output.
-fn tasks_list(
+pub(crate) fn tasks_list(
     ui: &mut Ui,
     t: &Theme,
     conv: &str,

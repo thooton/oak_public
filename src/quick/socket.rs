@@ -285,37 +285,17 @@ pub(crate) fn take_message(buf: &mut Vec<u8>) -> Option<(u8, Vec<u8>)> {
     }
 }
 
-fn tls_config() -> Arc<rustls::ClientConfig> {
-    use rustls::RootCertStore;
-    static CONFIG: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
-        // The provider reqwest's clients use too (ring).
-        crate::api::tls_provider();
-        let mut roots = RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let config = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        Arc::new(config)
-    });
-    CONFIG.clone()
-}
-
 impl Socket {
     /// Connects to `host` (no scheme) at `path` (which carries the query),
     /// as Quick's desktop app does: `Origin: file://`.
     pub(crate) fn connect(host: &str, path: &str) -> Result<Socket, String> {
-        use rustls::pki_types::ServerName;
         let addr = format!("{host}:443");
         let tcp =
             crate::route::connect(host, 443).map_err(|e| format!("Couldn't reach Quick ({addr}): {e}"))?;
         let _ = tcp.set_nodelay(true);
         let _ = tcp.set_read_timeout(Some(Duration::from_secs(600)));
-        let name = ServerName::try_from(host.to_string())
-            .map_err(|_| format!("Quick's host name is unusual: {host}"))?;
-        let conn = rustls::ClientConnection::new(tls_config(), name)
-            .map_err(|e| format!("TLS to Quick failed: {e}"))?;
         let mut s = Socket {
-            tls: rustls::StreamOwned::new(conn, tcp),
+            tls: crate::route::tls(host, tcp).map_err(|e| format!("TLS to Quick failed: {e}"))?,
             closed: Arc::new(AtomicBool::new(false)),
             held: std::collections::VecDeque::new(),
             replay: Replay::default(),

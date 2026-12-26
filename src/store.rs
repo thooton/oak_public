@@ -2950,8 +2950,8 @@ pub struct Settings {
     pub look: u32,
     /// The conversations pinned to Home, in order (`crate::workbench_home`).
     pub pins: Vec<String>,
-    /// Split view: the conversation shown beside another, by that other's id.
-    pub splits: std::collections::BTreeMap<String, String>,
+    /// The conversations shown side by side (`crate::workbench_split`).
+    pub split_views: Vec<SplitView>,
     /// The pixel icons picked for conversations, by id
     /// (`crate::workbench_icons`); one without has its title's.
     pub chat_icons: std::collections::BTreeMap<String, String>,
@@ -2975,9 +2975,34 @@ pub struct Settings {
     pub temporary: Vec<String>,
     /// Session info is pulled out beside a conversation.
     pub session_info: bool,
+    /// How wide it is (`crate::workbench_info`).
+    pub info_width: f32,
     /// Compaction waits until the context is nearly full
     /// (`crate::rolling::normal`), instead of smart context's sizes.
     pub normal_compaction: bool,
+}
+
+/// Conversations shown side by side: columns of panes, each with its share
+/// (0 to 1) of the page's width, or of its column's height. A conversation
+/// is in one split at most, and has a tab.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SplitView {
+    pub columns: Vec<SplitColumn>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SplitColumn {
+    pub share: f32,
+    pub panes: Vec<SplitPane>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SplitPane {
+    pub conv: String,
+    pub share: f32,
 }
 
 /// A folder of conversations the user made in the sidebar: only a list,
@@ -3038,7 +3063,7 @@ impl Default for Settings {
             mix_max_help: 3,
             look: 0,
             pins: vec![],
-            splits: Default::default(),
+            split_views: vec![],
             chat_icons: Default::default(),
             side_width: 240.0,
             side_shut: false,
@@ -3050,6 +3075,7 @@ impl Default for Settings {
             chat_folders: vec![],
             temporary: vec![],
             session_info: false,
+            info_width: crate::workbench_info::WIDTH,
             normal_compaction: false,
         }
     }

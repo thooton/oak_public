@@ -10,7 +10,8 @@
 //! - the message box has its controls inside and the model, effort, context
 //!   and cost under it (`workbench_composer.rs`), and session info is
 //!   pulled out at the right;
-//! - a finished turn's steps are one closed line (`transcript::steps_end`).
+//! - steps that are over are one closed line, up to what the model says
+//!   next (`transcript::steps_end`).
 //!
 //! It is offered on Windows only, where it is the default
 //! (`store::Settings::take_look`); Oak Classic is the look Oak had.
@@ -29,9 +30,9 @@ pub(crate) const NAME: &str = "Oak";
 pub(crate) const FONT: &str = "niphra";
 
 const BG: u32 = 0x1b1b1b;
-const ACCENT: u32 = 0xb9d49e;
+pub(crate) const ACCENT: u32 = 0xb9d49e;
 /// Dark ink on the accent: the logo's oak.
-const ACCENT_INK: u32 = 0x20281a;
+pub(crate) const ACCENT_INK: u32 = 0x20281a;
 
 /// Its corners.
 pub(crate) const R: f32 = 6.0;
@@ -100,10 +101,10 @@ pub(crate) fn visuals(v: &mut egui::Visuals, t: &Theme) {
 
 // ---------------------------------------------------------------- pictures
 
-use crate::workbench_icons::{self as icons, Bits, OAK, SPRITES};
+use crate::workbench_icons::{self as icons, OAK, SPRITES};
 
 /// Paints `bits` in `rect` (square), each pixel whole on the screen's grid.
-fn paint_bits(p: &Painter, rect: Rect, bits: &Bits, color: Color32) {
+pub(crate) fn paint_bits(p: &Painter, rect: Rect, bits: &[&str; 9], color: Color32) {
     let ppp = p.ctx().pixels_per_point();
     let px = (rect.width() * ppp / 9.0).floor().max(1.0);
     let at = |v: f32| (v * ppp).round();
@@ -355,11 +356,18 @@ pub(crate) struct State {
     /// The sidebar's folder being named (its place), its name so far, and
     /// whether the field is to take the keyboard.
     pub(crate) naming: Option<(usize, String, bool)>,
-    /// The message box being drawn is the right-hand pane's (side chat or
-    /// split view), so its parts have ids of their own.
+    /// The message box being drawn isn't that of the conversation shown: a
+    /// side chat's, or a pane's of split view.
     pub(crate) pane: bool,
-    /// A tab is held where letting go opens split view.
-    pub(crate) drop: bool,
+    /// What the ids of its parts are made from, so that two shown at once
+    /// have their own: "" when there is one, a pane's conversation, "side".
+    pub(crate) salt: String,
+    /// Split view, and the dragging of conversations (`workbench_split.rs`).
+    pub(crate) panes: crate::workbench_split::Panes,
+    /// Session info's tabs (`workbench_info.rs`).
+    pub(crate) info: crate::workbench_info::Panel,
+    /// The search over the sidebar's conversations.
+    pub(crate) side_filter: String,
     /// The New tab `Screen::New` shows, the one the settings hold the
     /// choices of, and the others' choices (`workbench_new.rs`).
     pub(crate) new_tab: String,
@@ -468,11 +476,6 @@ impl App {
                 done = true;
             }
             done |= self.folder_menu(ui, id);
-            let beside = matches!(&self.screen, Screen::Chat(shown) if shown != id && self.sessions.contains_key(shown));
-            if beside && self.page == Page::Chats && ui.button("Open beside").on_hover_text("Shows it at the right of the conversation shown").clicked() {
-                self.split_with(id);
-                done = true;
-            }
             if ui.button("Schedule a message…").on_hover_text("Oak sends it here at the time you set").clicked() {
                 self.new_task(Some(id));
                 done = true;
@@ -516,6 +519,7 @@ impl App {
     /// The sidebar and the tab strip, and the dialogs their menus open.
     pub(crate) fn bench_shell(&mut self, ui: &mut Ui, t: &Theme) {
         self.tab_bar_keys(ui);
+        self.tidy_splits();
         if !self.settings.side_shut {
             let w = self.settings.side_width.clamp(190.0, (ui.available_width() * 0.4).max(190.0));
             let r = egui::Panel::left("bench-side")

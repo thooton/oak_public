@@ -27,13 +27,19 @@ enum Line {
 }
 
 /// The user's folders in their order, each one's conversations under it,
-/// the latest first, unless it is shut.
-fn in_folders(rows: &[ChatRow], folders: &[store::ChatFolder]) -> Vec<Line> {
-    let mut out = vec![Line::New];
+/// the latest first, unless it is shut. With `words` searched for, only
+/// what has them: a folder by its name, whole, else its conversations.
+fn in_folders(rows: &[ChatRow], folders: &[store::ChatFolder], words: &[String]) -> Vec<Line> {
+    let mut out = if words.is_empty() { vec![Line::New] } else { vec![] };
     for (i, f) in folders.iter().enumerate() {
-        let has: Vec<usize> = (0..rows.len()).filter(|&r| f.chats.contains(&rows[r].id)).collect();
+        let name = f.name.to_lowercase();
+        let named = words.iter().all(|w| name.contains(w));
+        let has: Vec<usize> = (0..rows.len()).filter(|&r| f.chats.contains(&rows[r].id) && (named || home::row_matches(&rows[r], words))).collect();
+        if !named && has.is_empty() {
+            continue;
+        }
         out.push(Line::Folder(i, has.len()));
-        if !f.shut {
+        if !f.shut || !words.is_empty() {
             out.extend(has.into_iter().map(|r| Line::Chat(r, false)));
         }
     }
@@ -84,7 +90,11 @@ impl App {
             self.settings.side_folders = i == 1;
             store::save_settings(&self.settings);
         }
-        y += 36.0;
+        y += 34.0;
+        let field = Rect::from_min_max(egui::pos2(r.left() + PAD + 4.0, y), egui::pos2(r.right() - PAD - 4.0, y + 27.0));
+        let hint = if self.settings.side_folders { "Search your folders" } else { "Search conversations" };
+        let enter = home::search_field_as(ui, t, field, &mut self.bench.side_filter, "bench-side-search", hint);
+        y += 33.0;
         // (An update has a row of its own over Settings.)
         let update = if matches!(crate::update::status().phase, crate::update::Phase::None) { 0.0 } else { NAV_H + 4.0 };
         let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - FOOT_H - update), r.max);
@@ -100,7 +110,7 @@ impl App {
             ui.ctx().request_repaint();
         }
         let list = Rect::from_min_max(egui::pos2(r.left(), y), egui::pos2(r.right() - 1.0, foot.top() - drawn - 8.0));
-        self.side_list(ui, t, list);
+        self.side_list(ui, t, list, enter);
         self.side_foot(ui, t, foot);
     }
 
@@ -129,21 +139,23 @@ impl App {
     }
 
     /// The conversations, scrolling: a click opens one, a right click has
-    /// its menu.
-    fn side_list(&mut self, ui: &mut Ui, t: &Theme, area: Rect) {
+    /// its menu, and dragged it goes where it is let go
+    /// (`workbench_split.rs`). `first`: the first one found is opened.
+    fn side_list(&mut self, ui: &mut Ui, t: &Theme, area: Rect, first: bool) {
         let seen = self.seen(ui.ctx());
         // (A subagent is found from the conversation that started it.)
         let shown: Vec<usize> = (0..seen.rows.len()).filter(|&i| seen.rows[i].renamable).collect();
+        let words: Vec<String> = self.bench.side_filter.split_whitespace().map(str::to_lowercase).collect();
         let lines: Vec<Line> = if self.settings.side_folders {
-            in_folders(&seen.rows, &self.settings.chat_folders)
+            in_folders(&seen.rows, &self.settings.chat_folders, &words)
         } else {
-            shown.iter().map(|&i| Line::Chat(i, true)).collect()
+            shown.iter().filter(|&&i| home::row_matches(&seen.rows[i], &words)).map(|&i| Line::Chat(i, true)).collect()
         };
         let current = match (&self.screen, self.page) {
             (Screen::Chat(id), Page::Chats) => Some(id.clone()),
             _ => None,
         };
-        let mut open = None;
+        let mut open = lines.iter().find_map(|l| if let Line::Chat(i, _) = l { Some(seen.rows[*i].id.clone()) } else { None }).filter(|_| first && !words.is_empty());
         ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ScrollArea::vertical().id_salt("bench-side-list").auto_shrink([false, false]).show_viewport(ui, |ui, view| {
@@ -181,9 +193,10 @@ impl App {
                     }
                 }
                 if lines.is_empty() {
-                    wb::text(ui, egui::pos2(area.left() + 20.0, top + 12.0), "No conversations yet", 13.0, area.width() - 30.0, t.ink4);
+                    let note = if words.is_empty() { "No conversations yet" } else { "Nothing found" };
+                    wb::text(ui, egui::pos2(area.left() + 20.0, top + 12.0), note, 13.0, area.width() - 30.0, t.ink4);
                 } else if lines.len() == 1 && matches!(lines[0], Line::New) {
-                    let note = "Folders are yours to make. Right-click a conversation to add it to one.";
+                    let note = "Folders are yours to make. Drag a conversation onto one, or right-click it, to add it.";
                     let g = ui.painter().layout(note.into(), FontId::proportional(13.0), t.ink4, area.width() - 40.0);
                     ui.painter().galley(egui::pos2(area.left() + 20.0, top + SHORT_H + 8.0), g, t.ink4);
                 }
@@ -219,8 +232,16 @@ impl App {
             return;
         }
         let resp = ui.interact(row, Id::unique(("bench-folder", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        if resp.hovered() {
+        let held = self.carried(ui, row).filter(|_| ui.clip_rect().contains(row.center()));
+        if resp.hovered() || held.is_some() {
             ui.painter().rect_filled(row, 4.0, wb::hover());
+        }
+        // A conversation held over it goes in it.
+        if let Some((id, _, let_go)) = held {
+            ui.painter().rect_stroke(row, 4.0, Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
+            if let_go && !f.chats.contains(&id) {
+                self.put_in_folder(&id, Some(i));
+            }
         }
         let ink = if resp.hovered() { t.ink } else { t.ink2 };
         crate::widgets::chevron(ui.painter(), egui::pos2(row.left() + 16.0, row.center().y), !f.shut, ink);
@@ -307,7 +328,7 @@ impl App {
     /// One conversation of the list; true when it was clicked.
     fn side_row(&mut self, ui: &mut Ui, t: &Theme, row: Rect, chat: &ChatRow, tall: bool, current: Option<&str>) -> bool {
         let on = current == Some(chat.id.as_str());
-        let resp = ui.interact(row, Id::unique(("bench-chat", &chat.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = ui.interact(row, Id::unique(("bench-chat", &chat.id)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
         if on || resp.hovered() {
             ui.painter().rect_filled(row, 4.0, if on { wb::selected() } else { wb::hover() });
         }
@@ -327,6 +348,7 @@ impl App {
         if tall {
             wb::text(ui, egui::pos2(row.left() + 12.0, row.top() + 33.0), &chat.folder, 12.5, row.width() - 24.0, t.ink3);
         }
+        self.carry_from(&resp, &chat.id, &chat.title);
         resp.context_menu(|ui| self.conversation_menu(ui, chat));
         let clicked = resp.clicked();
         resp.on_hover_text(format!("{}\n{}\n{}", chat.title, chat.folder_path, chat.model));
@@ -343,17 +365,22 @@ mod tests {
     /// conversation doesn't show it.
     #[test]
     fn folders_list_their_conversations() {
-        let rows = ["a", "b", "c"].map(|id| ChatRow { id: id.into(), renamable: true, ..Default::default() });
+        let rows = ["a", "b", "c"].map(|id| ChatRow { id: id.into(), title: format!("Title {id}"), renamable: true, ..Default::default() });
         let folder = |name: &str, chats: &[&str], shut| store::ChatFolder { name: name.into(), chats: chats.iter().map(|c| c.to_string()).collect(), shut };
         let folders = [folder("Work", &["c", "a", "gone"], false), folder("Games", &["b"], true), folder("Empty", &[], false)];
-        let said: Vec<String> = in_folders(&rows, &folders)
-            .iter()
-            .map(|l| match l {
-                Line::Folder(i, n) => format!("{} {n}", folders[*i].name),
-                Line::Chat(i, _) => rows[*i].id.clone(),
-                Line::New => "new".into(),
-            })
-            .collect();
-        assert_eq!(said, ["new", "Work 2", "a", "c", "Games 1", "Empty 0"]);
+        let said = |words: &[&str]| -> Vec<String> {
+            in_folders(&rows, &folders, &words.iter().map(|w| w.to_string()).collect::<Vec<_>>())
+                .iter()
+                .map(|l| match l {
+                    Line::Folder(i, n) => format!("{} {n}", folders[*i].name),
+                    Line::Chat(i, _) => rows[*i].id.clone(),
+                    Line::New => "new".into(),
+                })
+                .collect()
+        };
+        assert_eq!(said(&[]), ["new", "Work 2", "a", "c", "Games 1", "Empty 0"]);
+        // Searched, by a folder's name or a conversation's, shut or not.
+        assert_eq!(said(&["game"]), ["Games 1", "b"]);
+        assert_eq!(said(&["title", "c"]), ["Work 1", "c"]);
     }
 }

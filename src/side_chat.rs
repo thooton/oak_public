@@ -1,8 +1,8 @@
 //! Retained side chats are ordinary Sessions with a `side_chat_of` link, not
 //! subagents: they never report back or inherit running work. The bubble
 //! reopens the same fork in a resizable right-hand pane. It draws the normal transcript and composer controls, without
-//! the session box. The Workbench look's split view shows any other
-//! conversation in the same pane (`App::shown_split`).
+//! the session box. The Workbench look's split view draws its panes the
+//! same way (`App::pane_contents`, `workbench_split.rs`).
 //! Drafts, queued edits, reverts, tasks, shutdown and files use the same paths
 //! as other conversations. Closing the pane only hides it.
 
@@ -211,75 +211,7 @@ impl App {
     }
 
     pub(crate) fn side_chat_focused(&self) -> bool {
-        self.side_active && self.shown_pane().is_some()
-    }
-
-    /// The conversation beside the one shown (split view), kept with the
-    /// tab it was opened beside.
-    pub(crate) fn shown_split(&self) -> Option<String> {
-        let Screen::Chat(id) = &self.screen else { return None };
-        if self.page != Page::Chats {
-            return None;
-        }
-        self.settings.splits.get(id).filter(|other| *other != id && self.sessions.contains_key(*other)).cloned()
-    }
-
-    /// What the right-hand pane shows: the side chat, else split view's
-    /// conversation. True for a side chat.
-    pub(crate) fn shown_pane(&self) -> Option<(String, bool)> {
-        self.shown_side_chat().map(|id| (id, true)).or_else(|| self.shown_split().map(|id| (id, false)))
-    }
-
-    /// Puts conversation `other` beside the one shown; with none shown,
-    /// opens it.
-    pub(crate) fn split_with(&mut self, other: &str) {
-        let shown = match (&self.screen, self.page) {
-            (Screen::Chat(id), Page::Chats) if self.sessions.contains_key(id) => id.clone(),
-            _ => return self.open(other.to_string()),
-        };
-        if shown == other || !self.sessions.contains_key(other) {
-            return;
-        }
-        self.close_side_chat();
-        self.side_hint = None;
-        self.side_editing = None;
-        self.settings.splits.retain(|a, b| self.sessions.contains_key(a) && self.sessions.contains_key(b));
-        self.settings.splits.insert(shown, other.to_string());
-        store::save_settings(&self.settings);
-        self.side_focus = true;
-        self.side_active = true;
-    }
-
-    /// Takes split view's conversation away. Its own tab, if any, stays.
-    pub(crate) fn close_split(&mut self) {
-        if let Screen::Chat(id) = &self.screen
-            && self.settings.splits.remove(id).is_some()
-        {
-            store::save_settings(&self.settings);
-        }
-        self.side_active = false;
-    }
-
-    /// Closes what the pane shows.
-    pub(crate) fn close_pane(&mut self) {
-        match self.shown_pane() {
-            Some((_, false)) => self.close_split(),
-            _ => self.close_side_chat(),
-        }
-    }
-
-    /// A tab held over the page: the half it would take, in which letting go
-    /// puts it beside the conversation shown.
-    pub(crate) fn split_drop(&self, ctx: &egui::Context, t: &Theme) {
-        if !self.bench.drop {
-            return;
-        }
-        let page = ctx.content_rect();
-        let left = if self.settings.side_shut { page.left() } else { page.left() + self.settings.side_width };
-        let r = Rect::from_min_max(egui::pos2((left + page.right()) / 2.0, page.top() + window::title_h() + TABS_H + 2.0), page.max).shrink(8.0);
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("split-drop")));
-        p.rect(r, crate::workbench::R, t.accent.gamma_multiply(0.12), Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
-        p.text(r.center(), Align2::CENTER_CENTER, "Open beside", FontId::proportional(15.0), t.ink);
+        self.side_active && self.shown_side_chat().is_some()
     }
 
     pub(crate) fn close_side_chat(&mut self) {
@@ -288,17 +220,16 @@ impl App {
         self.side_active = false;
     }
 
-    /// The resizable right-hand pane of the side chat or split view, when
-    /// one is open.
+    /// The resizable right-hand pane of the side chat, when it is open.
     pub(crate) fn conversation_pane(&mut self, ui: &mut Ui, t: &Theme) {
-        let Some((side, side_chat)) = self.shown_pane() else {
+        let Some(side) = self.shown_side_chat() else {
             return;
         };
         let w = ui.available_width();
         let max = (w - 380.0).max(320.0);
-        egui::Panel::right(if side_chat { "side-chat-pane" } else { "split-pane" })
+        egui::Panel::right("side-chat-pane")
             .resizable(true)
-            .default_size(if side_chat { PANE_DEFAULT_W } else { w / 2.0 }.clamp(320.0, max))
+            .default_size(PANE_DEFAULT_W.clamp(320.0, max))
             .size_range(320.0..=max)
             .frame(egui::Frame::new().fill(t.bg))
             .show(ui, |ui| {
@@ -318,12 +249,10 @@ impl App {
                     }
                 };
                 find::keyboard_target(ui.ctx(), target);
-                if side_chat {
-                    self.side_chat_bar(ui, t, &side);
-                } else {
-                    self.split_bar(ui, t, &side);
-                }
-                self.side_chat_contents(ui, t, &side);
+                self.side_chat_bar(ui, t, &side);
+                self.bench.salt = "side".into();
+                self.pane_contents(ui, t, &side);
+                self.bench.salt.clear();
             });
     }
 
@@ -368,31 +297,9 @@ impl App {
             });
     }
 
-    /// Split view's heading: whose conversation it is, and its X.
-    fn split_bar(&mut self, ui: &mut Ui, t: &Theme, id: &str) {
-        egui::Panel::top("split-bar")
-            .exact_size(34.0)
-            .frame(egui::Frame::new().fill(t.panel))
-            .show(ui, |ui| {
-                let r = ui.max_rect();
-                let close = Rect::from_min_size(egui::pos2(r.right() - 34.0, r.top() + 2.0), vec2(30.0, 30.0));
-                let (title, ..) = self.tab_look(id);
-                let name = Rect::from_min_max(r.min, egui::pos2(close.left() - 6.0, r.bottom()));
-                let resp = ui.interact(name, Id::unique("split-title"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                let font = FontId::proportional(13.0);
-                let shown = widgets::clip_width(ui, &title, &font, name.width() - 14.0);
-                ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, shown, font, if resp.hovered() { t.ink } else { t.ink2 });
-                if resp.on_hover_text("Open in its own tab").clicked() {
-                    self.close_split();
-                    self.open(id.to_string());
-                }
-                if widgets::icon_button(ui, t, close, Id::unique("split-close"), "Close split view", widgets::draw_x) {
-                    self.close_split();
-                }
-            });
-    }
-
-    fn side_chat_contents(&mut self, ui: &mut Ui, t: &Theme, id: &str) {
+    /// Conversation `id` with a message box of its own, beside the one shown:
+    /// the side chat, or a pane of split view.
+    pub(crate) fn pane_contents(&mut self, ui: &mut Ui, t: &Theme, id: &str) {
         // Reuse the ordinary composer/actions with the fork's draft, hint
         // and queued edit. Restore the main conversation before drawing it.
         let main_screen = std::mem::replace(&mut self.screen, Screen::Chat(id.into()));
@@ -423,7 +330,7 @@ impl App {
                 self.side_deleting = false;
             }
         }
-        composer::dock(ui, "side-composer", t, |ui| {
+        composer::dock(ui, Id::unique(("side-dock", id)), t, |ui| {
             if crate::workbench::is(t) {
                 self.bench.pane = true;
                 self.bench_composer(ui, t);
@@ -759,61 +666,6 @@ mod tests {
         assert!(!app.sessions.contains_key(&side) && app.sessions.contains_key(&source));
         assert_eq!(app.input, "Main draft");
         app.delete_conversation(&source);
-    }
-
-    /// Split view: each side has its own message box and draft, Ctrl+W
-    /// closes the side that has the keyboard, and it goes with its
-    /// conversation.
-    #[test]
-    fn split_view_shows_another_conversation_with_its_own_draft() {
-        use crate::app_hover_test::{key, run_frame, test_ctx};
-        let (ctx, _) = test_ctx(false, true);
-        let t = crate::workbench::theme();
-        let ids = ["left", "right"].map(|s| format!("unit-split-{s}-{:016x}", rand::random::<u64>()));
-        let [left, right] = &ids;
-        let mut app = App { screen: Screen::Chat(left.clone()), page: Page::Chats, draft_key: left.clone(), ..Default::default() };
-        app.settings.tabs = ids.to_vec();
-        for id in &ids {
-            let conv = Conversation { id: id.clone(), title: id.clone(), folder: crate::temp_dir(), ..Default::default() };
-            app.sessions.insert(id.clone(), Session::start(conv, ctx.clone()));
-        }
-        assert_eq!(app.shown_pane(), None);
-        app.split_with(left);
-        assert_eq!(app.shown_pane(), None, "never beside itself");
-        app.split_with(right);
-        assert_eq!(app.shown_pane(), Some((right.clone(), false)));
-        let mut time = 0.0;
-        let mut frame = |app: &mut App, events| {
-            run_frame(&ctx, vec2(1400.0, 800.0), &mut time, 0.05, events, |ui| {
-                egui::Panel::top("test-tabs").exact_size(TABS_H).show(ui, |ui| app.tab_bar(ui, &t));
-                app.conversation_pane(ui, &t);
-                composer::dock(ui, "test-composer", &t, |ui| app.bench_composer(ui, &t));
-                egui::CentralPanel::default().show(ui, |ui| {
-                    app.screen_view(ui, &t);
-                });
-            })
-        };
-        for _ in 0..3 {
-            frame(&mut app, vec![]);
-        }
-        frame(&mut app, vec![egui::Event::Text("To the right".into())]);
-        assert_eq!((app.drafts[right].0.as_str(), app.input.as_str()), ("To the right", ""));
-        let main = ctx.read_response(Id::unique("composer")).unwrap().rect;
-        let pane = ctx.read_response(Id::unique(("side-composer", right.as_str()))).unwrap().rect;
-        assert!(pane.left() > main.right() && (pane.width() - main.width()).abs() < 40.0, "side by side, about as wide: {main:?} {pane:?}");
-        ctx.memory_mut(|m| m.request_focus(Id::unique("composer")));
-        frame(&mut app, vec![]);
-        frame(&mut app, vec![egui::Event::Text("To the left".into())]);
-        assert_eq!((app.drafts[right].0.as_str(), app.input.as_str()), ("To the right", "To the left"));
-        ctx.memory_mut(|m| m.request_focus(Id::unique(("side-composer", right.as_str()))));
-        frame(&mut app, vec![]);
-        frame(&mut app, vec![key(Key::W, Modifiers::COMMAND)]);
-        assert_eq!(app.shown_pane(), None);
-        assert_eq!(app.settings.tabs, ids, "only the pane closed");
-        app.split_with(right);
-        app.delete_conversation(right);
-        assert_eq!(app.shown_pane(), None);
-        app.delete_conversation(left);
     }
 
     #[test]
