@@ -49,6 +49,7 @@ mod reply;
 mod rewrite;
 pub(crate) mod advisor;
 mod subagents;
+pub(crate) use subagents::on_model;
 pub(crate) mod swarm;
 pub(crate) mod title;
 mod external;
@@ -3576,7 +3577,7 @@ fn cache_choice(
     let limit = if c.rolling.off {
         window
     } else {
-        rolling::config_for(&c.model).trigger.min(window)
+        rolling::config_of(c).trigger.min(window)
     };
     let choice = c
         .cache

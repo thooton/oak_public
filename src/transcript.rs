@@ -262,6 +262,9 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
             s("label"),
             agent::every(input["interval_minutes"].as_u64().unwrap_or(0))
         ),
+        "OAK_DO" => format!("{} {} {}", s("plugin"), s("name"), input["with"].as_object().into_iter().flatten().filter_map(|(_, v)| v.as_str()).collect::<Vec<_>>().join(" ")).trim().to_string(),
+        "OAK_SET" => format!("{}: {}", s("name"), s("value")),
+        _ if name.starts_with("OAK_") => ["what", "id", "about", "message", "percent"].iter().map(|k| s(k)).filter(|v| !v.is_empty()).collect::<Vec<_>>().join(": "),
         "PROGRESS_REMOVE" => format!("meter {}", input["id"]),
         "FETCH" | "SCREENSHOT" | "BROWSER_GOTO" | "BROWSER_NEW_TAB" => s("url"),
         "BROWSER_SWITCH_TAB" => format!("tab {}", input["id"]),

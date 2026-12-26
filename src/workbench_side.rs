@@ -283,7 +283,7 @@ impl App {
 
     /// Conversation `id` goes in folder `to`, out of the one it was in; or
     /// in none.
-    fn put_in_folder(&mut self, id: &str, to: Option<usize>) {
+    pub(crate) fn put_in_folder(&mut self, id: &str, to: Option<usize>) {
         for f in &mut self.settings.chat_folders {
             f.chats.retain(|c| c != id);
         }

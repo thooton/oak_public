@@ -97,7 +97,7 @@ impl App {
     }
 
     /// Ends the dictation; its words come once the last are written.
-    fn stop_dictation(&mut self, send: bool) {
+    pub(crate) fn stop_dictation(&mut self, send: bool) {
         if let Some(d) = &mut self.bench.voice.now {
             d.send |= send;
             d.heard.stop.store(true, Ordering::Release);

@@ -51,6 +51,7 @@ mod nodeclub;
 mod oak;
 mod oom;
 mod openrouter;
+mod overseer;
 mod prefix;
 mod progress;
 mod provided;
@@ -492,6 +493,8 @@ struct App {
     schedule: schedule::State,
     /// The Workbench look's own state: its place, lists and searches.
     bench: workbench::State,
+    /// The Oak agent the logo calls (`overseer.rs`).
+    overseer: overseer::State,
     /// The New screen starts what a plugin adds (`oak_sdk::NewKind`): its id.
     new_kind: Option<String>,
     /// A cloud session being started or moved: whose draft it was, and the
@@ -763,6 +766,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.external_requests(ctx);
         self.run_schedule(ctx);
+        self.run_asked(ctx);
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -906,6 +910,7 @@ impl eframe::App for App {
         self.switch_draft();
         self.dictation_tick(ui.ctx());
         self.dictation_widget(ui.ctx(), &t);
+        self.overseer_board(ui.ctx());
         self.rename_dialog(ui.ctx(), &t);
         if let Some(r) = cloud::take_started() {
             self.cloud_started(r);

@@ -1304,6 +1304,11 @@ impl Worker {
                 self.ctx.request_repaint();
                 r
             }
+            _ if name.starts_with("OAK_") => {
+                // (It waits for the window: nothing may be locked.)
+                let has = tools::kit_loaded(&self.conv.lock().unwrap().prefix.kits, crate::overseer::kit::KIT);
+                if has { crate::overseer::kit::ask(&self.ctx, name, input) } else { Err("OAK is only for Oak's own conversations.".into()) }
+            }
             "PROGRESS_SET" => {
                 let r = match self.edit(|c| memory_tool(c, name, input, api::now_ms())) {
                     Ok(r) => r,

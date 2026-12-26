@@ -115,6 +115,15 @@ pub fn config_for(model: &str) -> Config {
     c
 }
 
+/// The sizes for conversation `c`: Oak's own (`crate::overseer`) stays
+/// small whatever the settings say.
+pub fn config_of(c: &crate::store::Conversation) -> Config {
+    if crate::overseer::is(&c.id) {
+        return capped(crate::overseer::SIZES, max_trigger(crate::api::context_window(&c.model)));
+    }
+    config_for(&c.model)
+}
+
 /// What normal compaction keeps word for word.
 const NORMAL_KEEP: u64 = 20_000;
 

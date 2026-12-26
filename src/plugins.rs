@@ -667,6 +667,7 @@ fn apply(first: bool) -> Changes {
         let mut parts = REGISTERING.lock().unwrap().take().unwrap_or_default();
         for h in parts.hooks.iter_mut().filter_map(Arc::get_mut) {
             h.dictation = info.id == "dictation";
+            h.of = (info.id.clone(), name_of(info));
         }
         for (of, _) in &mut parts.settings {
             of.clone_from(&info.id);

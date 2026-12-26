@@ -28,6 +28,9 @@ pub fn run_definitions(agent: bool, spawner: bool, local: bool, goal: bool) -> V
             "eager_input_streaming": true,
         }));
     }
+    if !agent && !local {
+        all.extend(crate::overseer::kit::definitions());
+    }
     if agent {
         all.retain(|d| allowed(d["name"].as_str().unwrap_or(""), agent, spawner));
     }
@@ -186,6 +189,11 @@ pub fn kit_of(tool: &str, agent: bool) -> Option<&'static str> {
             return Some("ACCOUNTS");
         }
     }
+    // (No session can load it: Oak's own conversations have it from their
+    // start, `crate::overseer`.)
+    if tool.starts_with("OAK_") {
+        return Some(crate::overseer::kit::KIT);
+    }
     if tool.starts_with("SWARM_") {
         return Some("SWARM");
     }
@@ -269,6 +277,7 @@ fn family_intro(family: &str, agent: bool) -> String {
         "TIME" => "Messages by the clock, while Oak is open: to yourself, or for the user at times they asked for. A reminder to yourself without a check waits until you are idle. To wait, end your turn: never sleep or poll. The user sees all of it on Home and can change it. What the user or another conversation set, change or stop only when the user asks; don't set up recurring work they didn't ask for.".into(),
         "PROGRESS" if LEAN => "Live progress meters shown to the user under the goal.".into(),
         "PROGRESS" => "Only when the user asks for one.".into(),
+        "OAK" => "Oak itself, the app the user is looking at: what it shows, its tabs and conversations, its settings, its plugins (music) and the computer's volume. The user sees each change at once.".into(),
         "GOAL" => "Only while a goal is set. A goal is separate from the user's ordinary requests: the user sets it explicitly, it arrives in a <goal> message and stays listed under \"Goal\" in your system prompt until finished. With no goal listed there, there is none: don't use this tool, even for a big task.".into(),
         "BROWSER" if LEAN => FAST_INTRO_LEAN.into(),
         "BROWSER" => FAST_INTRO.into(),

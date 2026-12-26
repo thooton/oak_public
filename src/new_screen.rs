@@ -34,6 +34,9 @@ pub(crate) enum Here {
     Code,
     /// A mini-SWE-agent-style coding conversation using native bash calls.
     MiniSwe,
+    /// Oak in an ordinary conversation: the logo's agent (`crate::overseer`),
+    /// with its prompt and the OAK kit.
+    Oak,
     /// A Skydive live desktop control conversation (`Conversation::skydive`, Windows).
     Skydive,
 }
@@ -403,6 +406,8 @@ impl App {
                 return;
             }
             Some((agent::prompt::SUPER_ROLE.to_string(), name))
+        } else if self.new_here == Here::Oak {
+            Some((crate::overseer::ROLE.to_string(), String::new()))
         } else {
             None
         };
@@ -518,6 +523,9 @@ impl App {
             ..Default::default()
         };
         let id = conv.id.clone();
+        if conv.role == crate::overseer::ROLE {
+            conv.prefix.kits.push(crate::overseer::kit::KIT.into());
+        }
         if skydive {
             conv.prefix.kits.push("WINDOW".into());
             if conv.title.is_empty() && text.is_empty() {

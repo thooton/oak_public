@@ -348,6 +348,17 @@ pub trait Gate: Send + Sync {
     fn show(&self, ui: &mut Ui, app: &mut dyn App);
 }
 
+/// Something a plugin does when the Oak agent asks (`Hooks::actions`).
+#[derive(Clone, Debug, Default)]
+pub struct Action {
+    /// A short word ("play").
+    pub name: &'static str,
+    /// What it does, in a few words.
+    pub about: &'static str,
+    /// What it takes: each field's name and what it is.
+    pub with: &'static [(&'static str, &'static str)],
+}
+
 /// Calls at the turns of Oak's life.
 pub trait Hooks: Send + Sync {
     /// The window is up (before its first frame; for a plugin a reload
@@ -376,6 +387,17 @@ pub trait Hooks: Send + Sync {
     /// Each plugin's goes left of the one before; draw nothing to have no
     /// button there. `App::insert_input` puts text at the box's cursor.
     fn composer_button(&self, _ui: &mut Ui, _app: &mut dyn App) {}
+    /// What the Oak agent (the one the logo calls) can do with the plugin
+    /// for the user (interface version 22): always the same list.
+    fn actions(&self) -> Vec<Action> { vec![] }
+    /// What the user would see of the plugin now, in a line, for that
+    /// agent (empty: nothing to say). Asked on a thread of Oak's, with
+    /// each of its messages: answer quickly.
+    fn state(&self) -> String { String::new() }
+    /// Does action `name` with what the agent gave it (an object with the
+    /// fields its `Action::with` names), on a thread of Oak's; it may take
+    /// a few seconds. What came of it, or why it couldn't.
+    fn act(&self, _name: &str, _with: &Value) -> Result<String, String> { Err("It can't do that.".into()) }
     /// Oak is closing, or a reload is stopping this plugin (it was
     /// rebuilt, removed or switched off): end what it started, its threads
     /// first. Its library stays loaded either way.
@@ -764,6 +786,29 @@ unsafe extern "C" fn hooks_composer_button(user: *mut c_void, ui: *mut OakUi) {
     outer(|| (), || unsafe { part::<Life>(user) }.composer_button(&mut Ui::raw(ui), &mut Window::default()))
 }
 
+unsafe extern "C" fn hooks_call(user: *mut c_void, method: OakStr, args: OakStr, data: OakBytes, out: OakSink, out_user: *mut c_void) -> i64 {
+    unsafe {
+        called::<Life>(user, method, args, data, out, out_user, |h, method, a, _| match method {
+            "actions" => Value::from(
+                h.actions()
+                    .iter()
+                    .map(|x| {
+                        let with: serde_json::Map<String, Value> = x.with.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+                        json!({"name": x.name, "about": x.about, "with": with})
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .into(),
+            "state" => h.state().into(),
+            "act" => match h.act(text(a, "name"), &a["with"]) {
+                Ok(said) => Reply::Text(said),
+                Err(why) => Reply::Failed(why),
+            },
+            _ => Reply::Unknown,
+        })
+    }
+}
+
 unsafe extern "C" fn hooks_exiting(user: *mut c_void) {
     outer(|| (), || unsafe { part::<Life>(user) }.exiting())
 }
@@ -995,6 +1040,7 @@ impl Registrar {
             home_scene: Some(hooks_home_scene),
             chat_scene: Some(hooks_chat_scene),
             composer_button: Some(hooks_composer_button),
+            call: Some(hooks_call),
         };
         unsafe { (api().add_hooks)(&d) };
     }

@@ -91,7 +91,7 @@ impl App {
 
     /// Opens what a tile stands for: a page under Plugins, a page of its
     /// own, or a tab.
-    fn open_tile(&mut self, id: &str, link: bool) {
+    pub(crate) fn open_tile(&mut self, id: &str, link: bool) {
         if !link {
             self.bench.place = Place::Under(id.to_string());
             return;

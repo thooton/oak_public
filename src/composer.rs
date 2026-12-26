@@ -1902,6 +1902,7 @@ mod tests {
                 size: size_of::<OakHooks>() as u32, flags: 0, user: std::ptr::null_mut(),
                 started: None, frame: None, providers_top: None, exiting: None,
                 composer_corner: Some(body), home_scene: None, chat_scene: None, composer_button: None,
+                call: None,
             }))
         }
         unsafe extern "C" fn empty(_: *mut c_void, _: *mut OakUi) {}

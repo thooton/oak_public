@@ -50,7 +50,7 @@ impl Meter {
                 let input = k.input + k.cache_read + k.cache_write;
                 Meter {
                     used: Some(c.rolling.context),
-                    of: of(&c.model, c.rolling.off),
+                    of: if crate::overseer::is(&c.id) { rolling::config_of(&c).trigger } else { of(&c.model, c.rolling.off) },
                     cached: (input > 0).then(|| k.cache_read as f64 / input as f64),
                     spent: c.spent,
                     off: c.rolling.off,

@@ -601,6 +601,9 @@ pub(crate) struct Hooks {
     home_scene: Option<OakBody>,
     chat_scene: Option<OakBody>,
     composer_button: Option<OakBody>,
+    calls: Calls,
+    /// The plugin's id and name, once it runs.
+    pub(crate) of: (String, String),
     /// The Dictation plugin's: its microphone stays out of the look that
     /// has one of its own (`workbench_voice.rs`).
     pub(crate) dictation: bool,
@@ -609,7 +612,25 @@ pub(crate) struct Hooks {
 
 impl Hooks {
     pub(crate) fn new(d: &OakHooks) -> Hooks {
-        Hooks { started: d.started, frame: d.frame, providers_top: d.providers_top, exiting: d.exiting, composer_corner: d.composer_corner, home_scene: d.home_scene, chat_scene: d.chat_scene, composer_button: d.composer_button, dictation: false, user: User(d.user) }
+        Hooks { started: d.started, frame: d.frame, providers_top: d.providers_top, exiting: d.exiting, composer_corner: d.composer_corner, home_scene: d.home_scene, chat_scene: d.chat_scene, composer_button: d.composer_button, calls: Calls { user: User(d.user), call: d.call }, of: Default::default(), dictation: false, user: User(d.user) }
+    }
+
+    /// What the Oak agent can do with the plugin (`Hooks::actions`).
+    pub(crate) fn actions(&self) -> Vec<Value> {
+        self.calls.json("actions", Value::Null).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+    }
+
+    /// And what there is to say of it now.
+    pub(crate) fn state(&self) -> String {
+        self.calls.text("state", Value::Null)
+    }
+
+    pub(crate) fn act(&self, name: &str, with: &Value) -> Result<String, String> {
+        match self.calls.ask("act", json!({"name": name, "with": with})) {
+            Answer::Ok(_, out) => Ok(String::from_utf8_lossy(&out).into_owned()),
+            Answer::Failed(why) => Err(why),
+            Answer::Unknown => Err("The plugin can't do that.".into()),
+        }
     }
 
     pub(crate) fn started(&self, _ctx: &egui::Context) {

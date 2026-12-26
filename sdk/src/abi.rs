@@ -39,7 +39,7 @@ use std::ffi::{c_char, c_void};
 /// Changes only if the interface is ever broken (never, by intent).
 pub const OAK_ABI: u32 = 1;
 /// Counts up whenever functions are added at the table's end.
-pub const OAK_API_VERSION: u32 = 21;
+pub const OAK_API_VERSION: u32 = 22;
 /// The symbol a plugin exports: `const OakPlugin *oak_plugin(void)`.
 pub const ENTRY_SYMBOL: &[u8] = b"oak_plugin\0";
 
@@ -741,6 +741,14 @@ c_structs! {
         /// plugin's goes left of the one before, and the box's text keeps
         /// clear of them. `app_insert_input` puts text at its cursor.
         pub composer_button: Option<OakBody>,
+        /// What the Oak agent can do with the plugin (version 22), asked
+        /// on threads of Oak's. "actions": JSON [{name, about, with}],
+        /// `with` naming what the action takes and what each is; always
+        /// the same answer. "state": what the user would see of it now, in
+        /// a line of text (empty: nothing to say); answer quickly.
+        /// "act" {name, with}: does it, and says what came of it; it may
+        /// take a few seconds.
+        pub call: Option<OakCall>,
     }
 
     /// A page (`oak_page`): a column in the middle of what scrolls, its

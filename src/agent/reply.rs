@@ -1365,7 +1365,7 @@ impl Worker {
             drop(c);
             return self.compact_quick(false);
         }
-        let cfg = rolling::config_for(&c.model);
+        let cfg = rolling::config_of(&c);
         if !rolling::applies(body.provider) || c.rolling.off || c.rolling.base() != base || c.rolling.context < cfg.trigger {
             return;
         }
@@ -1525,7 +1525,7 @@ impl Worker {
                     context,
                 )
             });
-        let keep = rolling::config_for(&c.model).keep;
+        let keep = rolling::config_of(&c).keep;
         let plan = match plan_summary(&mut c, n, base, total, keep) {
             Some(plan) => plan,
             // One could be made, but not in one request on this model.

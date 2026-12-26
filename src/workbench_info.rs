@@ -653,7 +653,7 @@ impl App {
         let (counted, trigger, off, summary) = {
             let c = s.conv.lock().unwrap();
             let summary = c.rolling.active().map(|s| s.text.clone());
-            (c.rolling.context, crate::rolling::config_for(&c.model).trigger, c.rolling.off, summary)
+            (c.rolling.context, crate::rolling::config_of(&c).trigger, c.rolling.off, summary)
         };
         let sizes = report.sizes();
         let total: u64 = sizes.iter().map(|p| p.1).sum();

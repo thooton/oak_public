@@ -16,6 +16,7 @@ fn main() {
             ("normal", "Normal", "", true),
             ("normal-codex", "Normal codex", "", true),
             ("super", "Super agent", "\u{f1bb}", false),
+            ("oak", "Oak", "", false),
         ] {
             let path = dir.join(format!("{id}{suffix}.md"));
             let path = path.to_str().expect("a prompt's path isn't UTF-8");

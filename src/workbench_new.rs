@@ -203,6 +203,7 @@ impl App {
         let mut out: Vec<(Kind, String, String, Option<String>)> = [
             (Here::Folder, "Agent", "Works with files, commands and tools"),
             (Here::Chat, "Chat", "Web search only, no files or commands"),
+            (Here::Oak, "Oak", "Controls Oak itself, as the logo's does"),
             (Here::Super, "Super agent", "Has a name and runs agents of its own"),
             (Here::Code, "Code Mode", "Works by running JavaScript"),
             (Here::MiniSwe, "Mini SWE", "One Bash tool and a short prompt"),
@@ -446,6 +447,7 @@ impl App {
                 self.freebuff_tools_row(ui, t);
                 return;
             }
+            Kind::Here(Here::Oak) => return,
             Kind::Here(Here::Folder | Here::Code | Here::MiniSwe) => {}
         }
         // Who it is and which tools it has: rarely changed, so shut until

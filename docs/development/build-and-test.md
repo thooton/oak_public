@@ -52,7 +52,7 @@ Commit before running it: `build.rs` stamps the version from `git rev-list --cou
 
 ### Roles
 
-`build.rs` embeds `prompts/normal-win.md`, `prompts/normal-codex-win.md` and `prompts/super-win.md` on Windows (`#[cfg(windows)]`) and `prompts/normal.md`, `prompts/normal-codex.md` and `prompts/super.md` on Linux (`#[cfg(not(windows))]`) into `OUT_DIR/roles.rs` as the built-in `Role` entries (`normal` offered, `normal-codex` offered, `super` not offered). `cargo:rerun-if-changed=prompts` reruns the script when a prompt changes. `src/agent/prompt.rs` includes `prompts/tools.md` and `prompts/chat.md` directly and includes the generated `roles.rs`.
+`build.rs` embeds `prompts/normal-win.md`, `prompts/normal-codex-win.md` and `prompts/super-win.md` on Windows (`#[cfg(windows)]`) and `prompts/normal.md`, `prompts/normal-codex.md` and `prompts/super.md` on Linux (`#[cfg(not(windows))]`) into `OUT_DIR/roles.rs` as the built-in `Role` entries (`normal` offered, `normal-codex` offered, `super` not offered, and `oak`, the Oak agent's, from `prompts/oak-win.md` or `prompts/oak.md`, not offered). `cargo:rerun-if-changed=prompts` reruns the script when a prompt changes. `src/agent/prompt.rs` includes `prompts/tools.md` and `prompts/chat.md` directly and includes the generated `roles.rs`.
 
 ### Ripgrep
 

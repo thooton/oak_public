@@ -77,6 +77,10 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ("WEB", &[("search", "SEARCH"), ("fetch", "FETCH"), ("screenshot", "SCREENSHOT")]),
     ("TIME", &[("set", "TIME_SET"), ("change", "TIME_CHANGE"), ("stop", "TIME_STOP"), ("run", "TIME_RUN"), ("list", "TIME_LIST")]),
     ("PROGRESS", &[("set", "PROGRESS_SET"), ("remove", "PROGRESS_REMOVE")]),
+    ("OAK", &[
+        ("look", "OAK_LOOK"), ("show", "OAK_SHOW"), ("close", "OAK_CLOSE"), ("start", "OAK_START"), ("send", "OAK_SEND"), ("read", "OAK_READ"),
+        ("stop", "OAK_STOP"), ("resume", "OAK_RESUME"), ("change", "OAK_CHANGE"), ("delete", "OAK_DELETE"), ("set", "OAK_SET"), ("volume", "OAK_VOLUME"), ("do", "OAK_DO"),
+    ]),
     ("GOAL", &[("justify", "GOAL_JUSTIFICATION"), ("finish", "GOAL_FINISH")]),
     ("SWARM", &[
         ("status", "SWARM_STATUS"), ("models", "SWARM_MODELS"), ("add", "SWARM_ADD"), ("model", "SWARM_MODEL"), ("kill", "SWARM_KILL"), ("title", "SWARM_TITLE"),
@@ -100,6 +104,10 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
     ("NOTE", &[("new", "NOTE_NEW"), ("update", "NOTE_UPDATE"), ("edit", "NOTE_EDIT"), ("append", "NOTE_APPEND"), ("delete", "NOTE_DELETE"), ("list", "NOTE_LIST")]),
     ("HEARTBEAT", &[("start", "HEARTBEAT_START"), ("stop", "HEARTBEAT_STOP")]),
     ("PROGRESS", &[("set", "PROGRESS_SET"), ("remove", "PROGRESS_REMOVE")]),
+    ("OAK", &[
+        ("look", "OAK_LOOK"), ("show", "OAK_SHOW"), ("close", "OAK_CLOSE"), ("start", "OAK_START"), ("send", "OAK_SEND"), ("read", "OAK_READ"),
+        ("stop", "OAK_STOP"), ("resume", "OAK_RESUME"), ("change", "OAK_CHANGE"), ("delete", "OAK_DELETE"), ("set", "OAK_SET"), ("volume", "OAK_VOLUME"), ("do", "OAK_DO"),
+    ]),
     ("GOAL", &[("justify", "GOAL_JUSTIFICATION"), ("finish", "GOAL_FINISH")]),
     ("SWARM", &[
         ("status", "SWARM_STATUS"), ("models", "SWARM_MODELS"), ("add", "SWARM_ADD"), ("model", "SWARM_MODEL"), ("kill", "SWARM_KILL"), ("title", "SWARM_TITLE"),
@@ -214,7 +222,8 @@ pub(crate) fn catalog(chat: bool, code: bool, local: bool, agy: Option<&crate::a
     }
     for d in defs::run_definitions(false, false, local, true) {
         let Some(name) = d["name"].as_str() else { continue };
-        if chat && !chat_allows(name) { continue; }
+        // (The Oak agent's own kit isn't one to pick.)
+        if (chat && !chat_allows(name)) || defs::kit_of(name, false) == Some(crate::overseer::kit::KIT) { continue; }
         if let Some((family, action)) = family_of(name) {
             add(family, name, action);
         } else {
@@ -346,6 +355,8 @@ pub fn read_only(name: &str, input: &Value) -> bool {
             | "SWARM_READ"
             | "MONITOR_LIST"
             | "BROWSER_HELP"
+            | "OAK_LOOK"
+            | "OAK_READ"
     )
 }
 

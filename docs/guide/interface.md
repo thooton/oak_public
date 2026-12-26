@@ -168,3 +168,11 @@ On Windows, when Oak closes with background tasks left running, a taskbar notifi
 ## What updates live
 
 The window redraws as replies stream, sessions change state, and tool rows and task output grow. Usage countdowns refresh at least every 30 seconds, and plugin folders are checked every two seconds while the Plugins tab is shown. Provider requests, tool execution, summaries, task output and update checks run on worker threads; the window does not block on them.
+
+## Talking to Oak
+
+In the Windows look, click the Oak logo at the top left. A board comes down on two chains with Clawd on the phone, and it listens at once: say what you want ("turn the music down", "put the parser fix beside this one"). A pause sends it; Enter or a click sends it sooner. Typing works too. He does it, says so, and the board goes up again. When he asks something he listens for your answer, and a longer job goes on with the board up until he comes back with the result. Esc or another click on the logo hangs up.
+
+Dictation is the one set for message boxes. The agent is GPT-6.1 Terra at high effort, so it needs a Codex login, and it keeps its context small (smart context from 60K tokens).
+
+Right-click the logo for **Show transcript**, which opens its conversation as a tab, and **Restart conversation**, which makes it forget what was said. The same agent is also on a New tab as **Oak**: an ordinary conversation with the model you pick.

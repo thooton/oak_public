@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 21
+#define OAK_API_VERSION 22
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -679,6 +679,15 @@ struct OakHooks {
      * clear of them. `app_insert_input` puts text at its cursor.
      */
     OakBody composer_button;
+    /* What the Oak agent can do with the plugin (version 22), asked
+     * on threads of Oak's. "actions": JSON [{name, about, with}],
+     * `with` naming what the action takes and what each is; always
+     * the same answer. "state": what the user would see of it now, in
+     * a line of text (empty: nothing to say); answer quickly.
+     * "act" {name, with}: does it, and says what came of it; it may
+     * take a few seconds.
+     */
+    OakCall call;
 };
 
 /* A page (`oak_page`): a column in the middle of what scrolls, its

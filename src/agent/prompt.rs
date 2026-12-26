@@ -474,8 +474,8 @@ mod tests {
         ]);
         assert_eq!((role("coordinator").name, role("coordinator").icon), ("Coordinator", "x"));
         assert_eq!(role("normal").name, "Normal");
-        // A super agent's, only through the New screen's Super agent.
-        assert!(offered().all(|r| r.id != "coordinator" && r.id != SUPER_ROLE) && offered().count() == ROLES.len() - 1);
+        // A super agent's and Oak's own are had only through the New screen's kinds.
+        assert!(offered().all(|r| r.id != "coordinator" && r.id != SUPER_ROLE) && offered().all(|r| r.id != crate::overseer::ROLE) && offered().count() == ROLES.len() - 2);
         assert_eq!((role(SUPER_ROLE).id, role(SUPER_ROLE).name), (SUPER_ROLE, "Super agent"));
         let p = system_prompt(Path::new("F"), Path::new("S"), "claude-opus-5-5", None, false, SUPER_ROLE);
         assert!(p.starts_with("You are a super agent") && p.contains("Load the AGENT kit"));
