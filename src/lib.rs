@@ -1033,9 +1033,20 @@ impl App {
         find::keyboard_target(ui.ctx(), None);
         let ctx = ui.ctx().clone();
         self.browser_lightbox(&ctx, t);
-        self.conversation_pane(ui, t);
-        if workbench::is(t) {
-            self.bench_info(ui, t);
+        let bench = workbench::is(t);
+        let max = bench && self.settings.navigation() == store::Navigation::TopBarMax;
+        if max {
+            // Dock at the window's right edge, not inside or over the chat.
+            if !self.bench_info(ui, t) {
+                self.conversation_pane(ui, t);
+            }
+        } else {
+            self.conversation_pane(ui, t);
+            if bench {
+                self.bench_info(ui, t);
+            }
+        }
+        if bench {
             self.temporary_bar(ui, t);
         }
         // Split view: the panes beside the one worked in, which gets the

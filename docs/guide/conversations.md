@@ -88,7 +88,9 @@ A plugin can add a choice to the New screen that starts its own kind of conversa
 
 ## The session box
 
-The session box sits at the top of a conversation, left of the transcript. It holds:
+The session box sits at the top of a conversation, left of the transcript. **Top bar (Max)** instead has a right-hand summary with the title, folder, goal and background tasks. **More session info** replaces the summary with the full panel; its Overview includes the same Tasks dropdown. Meanwhile model, effort and fallbacks stay available below the message box. See [the Oak layout](interface.md#the-oak-look).
+
+The full session box holds:
 
 - The title, with double-click or right-click `Rename…` to rename the conversation.
 - The folder. A click opens it in the system file manager; the right-click menu has `Open folder` and `Copy path`. A folder that no longer exists can only be copied.

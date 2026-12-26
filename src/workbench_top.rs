@@ -111,7 +111,7 @@ impl App {
     /// The conversation shown has its box in the corner, and so its column
     /// leaves room for one (`look::chat_column`).
     pub(crate) fn has_bench_box(&self) -> bool {
-        wb::on() && self.settings.top_bar && self.info_key().is_some()
+        wb::on() && self.settings.navigation() == store::Navigation::TopBar && !self.bench.info.docked && self.info_key().is_some()
     }
 
     /// The session box of conversation `key`, in the corner of `area`.
@@ -182,8 +182,9 @@ impl App {
             };
             act.fallbacks |= pick_row(ui, t, id("fallbacks"), "Fallbacks", &shown).on_hover_text("Models to move to when this one fails").clicked();
         }
-        self.overview_state(ui, t, key, info, act, true);
-        self.box_tasks(ui, t, key);
+        self.info_goal(ui, t, key, info, act);
+        self.info_extras(ui, t, key, info, act);
+        self.box_tasks(ui, t, key, false);
 
         // Plugins' rows: in the sidebar when there is one. A hook already
         // shown in the title bar doesn't repeat here.
@@ -203,15 +204,19 @@ impl App {
     }
 
     /// Its background tasks, when it has any, in a row that opens.
-    fn box_tasks(&mut self, ui: &mut Ui, t: &Theme, key: &str) {
+    pub(crate) fn box_tasks(&mut self, ui: &mut Ui, t: &Theme, key: &str, show_empty: bool) {
         let Some(tasks) = self.sessions.get(key).map(|s| s.tasks.clone()) else { return };
         let sum = tasks.summary();
         if sum.total == 0 {
+            if show_empty {
+                ui.add_space(12.0);
+                crate::workbench_info::fact(ui, t, "Tasks", "None");
+            }
             return;
         }
         ui.add_space(12.0);
         let count = if sum.running > 0 { format!("{} running of {}", sum.running, sum.total) } else { sum.total.to_string() };
-        if crate::workbench_info::opens(ui, t, Id::unique("bench-box-tasks"), None, "Tasks", &count) {
+        if crate::workbench_info::opens(ui, t, Id::unique(("bench-box-tasks", key)), None, "Tasks", &count) {
             if sum.running > 0 {
                 // Running times and output keep moving.
                 ui.ctx().request_repaint_after(Duration::from_millis(500));

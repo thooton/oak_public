@@ -237,23 +237,28 @@ impl App {
                 ui.expand_to_include_rect(r);
                 ui.painter()
                     .vline(r.left(), r.y_range(), Stroke::new(1.0, t.line));
-                if ui.input(|i| i.pointer.any_pressed()) {
-                    self.side_active = ui.rect_contains_pointer(r);
-                }
-                let target = if self.side_active {
-                    Some(side.clone())
-                } else {
-                    match &self.screen {
-                        Screen::Chat(id) => Some(id.clone()),
-                        Screen::New => None,
-                    }
-                };
-                find::keyboard_target(ui.ctx(), target);
-                self.side_chat_bar(ui, t, &side);
-                self.bench.salt = "side".into();
-                self.pane_contents(ui, t, &side);
-                self.bench.salt.clear();
+                self.side_chat_content(ui, t, &side);
             });
+    }
+
+    /// Also used below the Max session panel when three columns won't fit.
+    pub(crate) fn side_chat_content(&mut self, ui: &mut Ui, t: &Theme, side: &str) {
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.side_active = ui.rect_contains_pointer(ui.max_rect());
+        }
+        let target = if self.side_active {
+            Some(side.to_owned())
+        } else {
+            match &self.screen {
+                Screen::Chat(id) => Some(id.clone()),
+                Screen::New => None,
+            }
+        };
+        find::keyboard_target(ui.ctx(), target);
+        self.side_chat_bar(ui, t, side);
+        self.bench.salt = "side".into();
+        self.pane_contents(ui, t, side);
+        self.bench.salt.clear();
     }
 
     fn side_chat_bar(&mut self, ui: &mut Ui, t: &Theme, id: &str) {

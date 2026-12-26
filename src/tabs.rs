@@ -295,7 +295,7 @@ impl App {
                 x -= 32.0;
                 b
             };
-            if self.info_key().is_some() {
+            if self.settings.navigation() != store::Navigation::TopBarMax && self.info_key().is_some() {
                 let on = self.settings.session_info;
                 if crate::workbench::panel_btn(ui, t, cell(), "info", true, on, if on { "Hide session info" } else { "Show session info" }) {
                     self.settings.session_info = !on;

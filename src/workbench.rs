@@ -14,7 +14,8 @@
 //!   next (`transcript::steps_end`).
 //!
 //! Without its sidebar (`Settings::top_bar`) the places are icons in the
-//! title bar, and a conversation has a session box (`workbench_top.rs`).
+//! title bar. Top bar has a session box (`workbench_top.rs`); Top bar (Max)
+//! has a slim right-hand summary that opens into session info (`workbench_info.rs`).
 //!
 //! It is the default (`store::Settings::take_look`); Oak Classic is the look Oak had.
 

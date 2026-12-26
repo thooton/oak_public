@@ -26,6 +26,10 @@ pub(crate) const WIDTH: f32 = 340.0;
 const WIDE: f32 = 640.0;
 /// The conversation keeps at least this.
 const ROOM: f32 = 420.0;
+const MIN_WIDTH: f32 = 280.0;
+const MAX_MODE_MIN: f32 = 248.0;
+/// Side chat's minimum plus the room it leaves for the main conversation.
+const TWO_CHATS: f32 = 700.0;
 const ROW: f32 = 26.0;
 const PAD: f32 = 16.0;
 
@@ -219,9 +223,10 @@ pub(crate) struct Panel {
     made: Option<Instant>,
     tools_filter: String,
     trace_filter: String,
-    /// The conversation has its session box too (`App::bench_box`), which
-    /// is then where the goal is written.
-    boxed: bool,
+    /// Session info took the place of the floating box this frame.
+    pub(crate) docked: bool,
+    /// Max opens details from the short summary, independently of the tab-strip toggle.
+    pub(crate) max_expanded: bool,
 }
 
 // ------------------------------------------------------------------- parts
@@ -310,20 +315,26 @@ fn tokens(n: u64) -> String {
 }
 
 impl App {
-    /// Session info, at the right of a conversation. (The model, effort and
-    /// context's fill are under the message box.)
-    pub(crate) fn bench_info(&mut self, ui: &mut Ui, t: &Theme) {
-        // (As last drawn: the box comes after the panel.)
-        self.bench.info.boxed = !self.session_boxes.is_empty();
+    /// Session info, at the right of a conversation. Returns whether it also
+    /// drew the side chat, stacked below the info when three columns don't fit.
+    pub(crate) fn bench_info(&mut self, ui: &mut Ui, t: &Theme) -> bool {
+        let max = self.settings.navigation() == store::Navigation::TopBarMax;
+        self.bench.info.docked = false;
         self.session_boxes.clear();
-        let Some(key) = self.info_key().filter(|_| self.settings.session_info) else { return };
-        // (Never at the cost of a readable conversation.)
-        let most = ui.available_width() - ROOM;
-        if most < 280.0 {
-            return;
+        let Some(key) = self.info_key().filter(|_| max || self.settings.session_info) else { return false };
+        let side = if max { self.shown_side_chat() } else { None };
+        let available = ui.available_width();
+        let stacked = side.is_some() && available < TWO_CHATS + MAX_MODE_MIN;
+        let room = if side.is_some() && !stacked { TWO_CHATS } else { ROOM };
+        let most = if max { (available - room).max(MAX_MODE_MIN.min(available * 0.4)) } else { available - room };
+        if !max && most < MIN_WIDTH {
+            return false;
         }
-        let w = self.settings.info_width.clamp(280.0, most);
-        let r = egui::Panel::right("bench-info")
+        let least = if max { MAX_MODE_MIN.min(most) } else { MIN_WIDTH };
+        let w = self.settings.info_width.clamp(least, most);
+        let id = if max { "bench-info-max" } else { "bench-info" };
+        self.bench.info.docked = true;
+        let r = egui::Panel::right(id)
             .exact_size(w)
             .resizable(false)
             .frame(egui::Frame::new().fill(t.bg))
@@ -331,69 +342,137 @@ impl App {
             .show(ui, |ui| {
                 let r = ui.max_rect();
                 ui.expand_to_include_rect(r);
-                // (What is shared with the other look sets small text here.)
-                ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
-                self.info_panel(ui, t, r, &key);
+                if let Some(side) = side.as_deref().filter(|_| stacked) {
+                    // Fit both in a common right rail, rather than squeeze or
+                    // hide either conversation at smaller window widths.
+                    let h = r.height() * if self.bench.info.max_expanded { 0.54 } else { 0.40 };
+                    egui::Panel::top("bench-max-over-side-chat").exact_size(h).frame(egui::Frame::NONE).show_separator_line(false).show(ui, |ui| {
+                        let r = ui.max_rect();
+                        ui.expand_to_include_rect(r);
+                        self.info_content(ui, t, r, &key, max);
+                    });
+                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.side_chat_content(ui, t, side));
+                } else {
+                    self.info_content(ui, t, r, &key, max);
+                }
             })
             .response
             .rect;
-        // Its edge: a line, dragged to resize it.
+        // The continuous drag handle stays in the same place when switching
+        // between the summary and details. Keep the chosen width on release.
         ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0, t.line));
         let edge = Rect::from_x_y_ranges(r.left() - 4.0..=r.left() + 4.0, r.y_range());
-        let resp = ui.interact(edge, Id::unique("bench-info-edge"), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        let resp = ui.interact(edge, Id::unique((id, "edge")), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         if resp.hovered() || resp.dragged() {
             ui.painter().vline(r.left() + 1.0, r.y_range(), Stroke::new(2.0, t.accent.gamma_multiply(0.7)));
         }
-        if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
-            self.settings.info_width = (r.right() - p.x).clamp(280.0, most.max(280.0));
+        if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.drag_stopped()) {
+            self.settings.info_width = (r.right() - p.x).clamp(least, most);
         }
         if resp.drag_stopped() {
             store::save_settings(&self.settings);
         }
+        stacked
     }
 
-    fn info_panel(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str) {
-        let info = self.session_info(key, ui.ctx());
-        let mut act = BoxActions::default();
-        // Its title, and the button that opens the panel out.
-        let wide = r.width() > (WIDTH + WIDE) / 2.0;
-        let b = Rect::from_center_size(egui::pos2(r.right() - 22.0, r.top() + 24.0), vec2(26.0, 26.0));
-        let resp = ui.interact(b, Id::unique("bench-info-wide"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        if resp.hovered() {
-            ui.painter().rect_filled(b, wb::R, wb::hover());
+    fn info_content(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str, max: bool) {
+        ui.shrink_clip_rect(r);
+        ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
+        if max && !self.bench.info.max_expanded {
+            self.info_summary(ui, t, r, key);
+        } else {
+            self.info_panel(ui, t, r, key, max);
         }
-        let way = if wide { 1.0 } else { -1.0 };
-        for dx in [-2.5, 2.5] {
-            let c = b.center() + vec2(dx, 0.0);
-            let line = vec![c + vec2(-way * 2.0, -4.0), c + vec2(way * 2.0, 0.0), c + vec2(-way * 2.0, 4.0)];
-            ui.painter().add(egui::Shape::line(line, Stroke::new(1.4, if resp.hovered() { t.ink } else { t.ink3 })));
-        }
-        if resp.on_hover_text(if wide { "Make it narrow" } else { "Make it wide" }).clicked() {
-            self.settings.info_width = if wide { WIDTH } else { WIDE };
-            store::save_settings(&self.settings);
-        }
-        let name = Rect::from_min_max(egui::pos2(r.left() + PAD, r.top() + 12.0), egui::pos2(b.left() - 6.0, r.top() + 36.0));
+    }
+
+    fn info_title(ui: &mut Ui, t: &Theme, name: Rect, info: &SessionInfo) -> bool {
         let resp = ui.interact(name, Id::unique("bench-info-title"), Sense::click());
         wb::bold(ui, name.left_center(), &info.title, 15.0, name.width(), t.ink);
-        if resp.on_hover_text(format!("{}\nDouble-click to rename", info.title)).double_clicked() && info.parent.is_none() {
-            act.rename = true;
+        let can_rename = info.parent.is_none();
+        let tip = if can_rename { format!("{}\nDouble-click to rename", info.title) } else { info.title.clone() };
+        resp.on_hover_text(tip).double_clicked() && can_rename
+    }
+
+    fn info_summary(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str) {
+        let info = self.session_info(key, ui.ctx());
+        let mut act = BoxActions::default();
+        let name = Rect::from_min_max(r.min + vec2(PAD, 12.0), egui::pos2(r.right() - PAD, r.top() + 36.0));
+        act.rename = Self::info_title(ui, t, name, &info);
+        let body = Rect::from_min_max(egui::pos2(name.left(), name.bottom()), r.max - vec2(4.0, 0.0));
+        ui.scope_builder(UiBuilder::new().max_rect(body).id_salt("bench-max-summary"), |ui| {
+            ScrollArea::vertical().id_salt(key).auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_width((body.width() - PAD + 4.0).max(0.0));
+                ui.spacing_mut().item_spacing.y = 0.0;
+                crate::session_box::folder_row(ui, &info, RichText::new(&info.folder).size(13.0).color(t.ink3));
+                self.info_goal(ui, t, key, &info, &mut act);
+                self.box_tasks(ui, t, key, true);
+                ui.add_space(10.0);
+                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+                ui.painter().hline(row.x_range(), row.top(), Stroke::new(1.0, t.line));
+                if wb::link(ui, t, row.right_center() + vec2(-4.0, 2.0), "More session info") {
+                    self.bench.info.tab = 0;
+                    self.bench.info.max_expanded = true;
+                }
+                ui.add_space(8.0);
+            });
+        });
+        self.box_actions(ui.ctx(), t, key, &info, act);
+    }
+
+    fn info_panel(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str, max: bool) {
+        let info = self.session_info(key, ui.ctx());
+        let mut act = BoxActions::default();
+        let b = Rect::from_center_size(egui::pos2(r.right() - 22.0, r.top() + 24.0), vec2(26.0, 26.0));
+        if max {
+            if wb::panel_btn(ui, t, b, "max-info-collapse", true, true, "Collapse session info") {
+                self.bench.info.max_expanded = false;
+            }
+        } else {
+            let wide = r.width() > (WIDTH + WIDE) / 2.0;
+            let resp = ui.interact(b, Id::unique("bench-info-wide"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                ui.painter().rect_filled(b, wb::R, wb::hover());
+            }
+            let way = if wide { 1.0 } else { -1.0 };
+            for dx in [-2.5, 2.5] {
+                let c = b.center() + vec2(dx, 0.0);
+                let line = vec![c + vec2(-way * 2.0, -4.0), c + vec2(way * 2.0, 0.0), c + vec2(-way * 2.0, 4.0)];
+                ui.painter().add(egui::Shape::line(line, Stroke::new(1.4, if resp.hovered() { t.ink } else { t.ink3 })));
+            }
+            if resp.on_hover_text(if wide { "Make it narrow" } else { "Make it wide" }).clicked() {
+                self.settings.info_width = if wide { WIDTH } else { WIDE };
+                store::save_settings(&self.settings);
+            }
         }
+        let name = Rect::from_min_max(egui::pos2(r.left() + PAD, r.top() + 12.0), egui::pos2(b.left() - 6.0, r.top() + 36.0));
+        act.rename = Self::info_title(ui, t, name, &info);
 
         // The tabs, as far apart as they fit.
         let font = FontId::proportional(13.5);
         let widths = TABS.map(|s| crate::widgets::text_width(ui, s, &font));
-        let gap = ((r.width() - 2.0 * PAD - widths.iter().sum::<f32>()) / (TABS.len() - 1) as f32).clamp(6.0, 20.0);
+        let content_w = (r.width() - 2.0 * PAD).max(0.0);
+        let total = widths.iter().sum::<f32>();
+        let wrap = max && total + 6.0 * (TABS.len() - 1) as f32 > content_w;
+        let gap = ((content_w - total) / (TABS.len() - 1) as f32).clamp(6.0, 20.0);
         let y = r.top() + 44.0;
         let mut x = r.left() + PAD;
-        let line = y + 28.0;
+        let line = y + if wrap { 56.0 } else { 28.0 };
         ui.painter().hline(r.x_range(), line, Stroke::new(1.0, t.line));
         for (i, (name, w)) in TABS.iter().zip(widths).enumerate() {
-            let tab = Rect::from_min_size(egui::pos2(x, y), vec2(w, 28.0));
+            let (tab, hit) = if wrap {
+                let cell = content_w / 3.0;
+                let at = egui::pos2(r.left() + PAD + (i % 3) as f32 * cell, y + (i / 3) as f32 * 28.0);
+                let hit = Rect::from_min_size(at, vec2(cell, 28.0));
+                (Rect::from_min_size(at, vec2(w.min((cell - 4.0).max(0.0)), 28.0)), hit)
+            } else {
+                let tab = Rect::from_min_size(egui::pos2(x, y), vec2(w, 28.0));
+                (tab, tab.expand2(vec2(gap / 2.0, 0.0)))
+            };
             let on = self.bench.info.tab == i;
-            let resp = ui.interact(tab.expand2(vec2(gap / 2.0, 0.0)), Id::unique(("bench-info-tab", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            wb::text(ui, tab.left_center(), name, 13.5, w + 2.0, if on || resp.hovered() { t.ink } else { t.ink3 });
+            let resp = ui.interact(hit, Id::unique(("bench-info-tab", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            wb::text(ui, tab.left_center(), name, 13.5, tab.width() + 2.0, if on || resp.hovered() { t.ink } else { t.ink3 });
             if on {
-                ui.painter().hline(tab.x_range(), line - 0.5, Stroke::new(2.0, t.accent));
+                ui.painter().hline(tab.x_range(), tab.bottom() - 0.5, Stroke::new(2.0, t.accent));
             }
             if resp.clicked() {
                 self.bench.info.tab = i;
@@ -425,11 +504,13 @@ impl App {
     fn info_overview(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
         ui.add_space(10.0);
         crate::session_box::folder_row(ui, info, RichText::new(&info.folder).size(13.0).color(t.ink3));
+        self.info_goal(ui, t, key, info, act);
+        self.box_tasks(ui, t, key, true);
         for s in crate::session_box::about(info) {
             ui.add_space(8.0);
             note(ui, t, s);
         }
-        self.overview_state(ui, t, key, info, act, !self.bench.info.boxed);
+        self.info_extras(ui, t, key, info, act);
 
         let Some(s) = self.sessions.get(key) else { return };
         let (k, spent) = {
@@ -451,13 +532,11 @@ impl App {
         }
     }
 
-    /// Its goal (written here when `edits`), agents, schedule and meters,
-    /// those there are: in Overview and in the session box.
-    pub(crate) fn overview_state(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions, edits: bool) {
+    pub(crate) fn info_goal(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
         // (A chat has no goals: `tools::CHAT_TOOLS`.)
         if crate::session_box::takes_goal(info) {
             head(ui, t, "Goal");
-            let editing = self.goal_edit.as_mut().filter(|g| edits && g.key == key);
+            let editing = self.goal_edit.as_mut().filter(|g| g.key == key);
             if editing.is_none() && info.goal.trim().is_empty() {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
                 wb::text(ui, r.left_center(), "None", 13.5, 100.0, t.ink2);
@@ -469,7 +548,10 @@ impl App {
                 });
             }
         }
+    }
 
+    /// Agents, schedule and meters, in Overview and the floating box.
+    pub(crate) fn info_extras(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
         if info.swarm.is_some() || info.parent.is_some() || !info.agents.is_empty() || info.has_advisor() {
             head(ui, t, "Agents");
             ui.scope(|ui| {

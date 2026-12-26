@@ -542,11 +542,19 @@ impl App {
                 return Ok(format!("The zoom is {}%.", p.clamp(50.0, 300.0).round()));
             }
             "snow" => self.settings.snow = on_off(value)?,
-            "top_bar" => self.settings.top_bar = on_off(value)?,
+            "top_bar" => {
+                if !on_off(value)? {
+                    self.settings.set_navigation(store::Navigation::Sidebar);
+                } else if !self.settings.top_bar {
+                    self.settings.set_navigation(store::Navigation::TopBar);
+                }
+            }
             "sidebar" => {
                 self.settings.side_shut = !on_off(value)?;
                 // (Asked for, it is there.)
-                self.settings.top_bar &= self.settings.side_shut;
+                if !self.settings.side_shut {
+                    self.settings.set_navigation(store::Navigation::Sidebar);
+                }
             }
             "folders" => self.settings.side_folders = on_off(value)?,
             "session_info" => self.settings.session_info = on_off(value)?,

@@ -2966,6 +2966,9 @@ pub struct Settings {
     /// The Workbench look has no sidebar, but icons in the title bar and a
     /// session box (`crate::workbench_top`).
     pub top_bar: bool,
+    /// Use the right-hand session summary instead of the top-left box.
+    /// Kept separately so old `top_bar: true` settings still mean Top bar.
+    pub top_bar_max: bool,
     /// Dictation: Hex's model and language (empty: the one it has, in
     /// English), and whether "um" is left out (`crate::dictation`).
     pub dictation_model: String,
@@ -2995,6 +2998,13 @@ pub struct Settings {
     pub remote: bool,
     pub remote_id: String,
     pub remote_apart: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Navigation {
+    Sidebar,
+    TopBar,
+    TopBarMax,
 }
 
 /// Conversations shown side by side: columns of panes, each with its share
@@ -3084,6 +3094,7 @@ impl Default for Settings {
             side_shut: false,
             side_folders: false,
             top_bar: false,
+            top_bar_max: false,
             dictation_model: String::new(),
             dictation_language: String::new(),
             dictation_no_fillers: false,
@@ -3143,6 +3154,19 @@ impl Settings {
         }
     }
 
+    pub(crate) fn navigation(&self) -> Navigation {
+        match (self.top_bar, self.top_bar_max) {
+            (true, true) => Navigation::TopBarMax,
+            (true, false) => Navigation::TopBar,
+            (false, _) => Navigation::Sidebar,
+        }
+    }
+
+    pub(crate) fn set_navigation(&mut self, mode: Navigation) {
+        self.top_bar = mode != Navigation::Sidebar;
+        self.top_bar_max = mode == Navigation::TopBarMax;
+    }
+
     /// The Workbench look's sidebar is there, and not shut.
     pub(crate) fn side_shown(&self) -> bool {
         !self.top_bar && !self.side_shut
@@ -3197,6 +3221,19 @@ mod tests {
 
     /// Settings from before themes had ids keep their theme; new ones
     /// start with Oak's.
+    #[test]
+    fn navigation_keeps_legacy_top_bar_settings() {
+        let mut s: Settings = serde_json::from_str(r#"{"top_bar":true}"#).unwrap();
+        assert_eq!(s.navigation(), Navigation::TopBar);
+        for mode in [Navigation::TopBarMax, Navigation::Sidebar, Navigation::TopBar] {
+            s.set_navigation(mode);
+            let saved = serde_json::to_string(&s).unwrap();
+            s = serde_json::from_str(&saved).unwrap();
+            assert_eq!(s.navigation(), mode);
+            assert_eq!(s.side_shown(), mode == Navigation::Sidebar);
+        }
+    }
+
     #[test]
     fn old_settings_keep_their_theme() {
         let read = |text: &str| {
