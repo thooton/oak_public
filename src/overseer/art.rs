@@ -4,7 +4,7 @@
 //! little figure of boxes, seen from the same side, holding the handset of
 //! an old black telephone to his ear.
 
-use super::ink::{Color, Ink, P, noise, round, wide};
+use super::ink::{Color, Ink, P, letter, noise, round, wide};
 
 /// The canvas: the board, with room for the chains above (`HEAD`), of
 /// which `HANG` shows while it hangs still.
@@ -55,8 +55,11 @@ pub(super) struct Look {
 }
 
 /// Lines of text that fit, and their pitch as a share of the board's height.
-pub(super) const LINES: usize = 7;
+const LINES: usize = 6;
 const PITCH: f32 = 0.106;
+const MIC_X: f32 = 263.0;
+const MIC_V: f32 = 0.81;
+const NOTE_END: f32 = MIC_X - 16.0;
 
 fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
@@ -133,7 +136,7 @@ pub(super) fn draw(ink: &mut Ink, l: &Look, other: &dyn Fn(char) -> Option<Vec<u
     ink.hatch(&[s1, (s1.0 - 34.0, bottom(s1.0 - 34.0)), (split(0.72), down(split(0.72), 0.72))], 4, FAINT);
     // The floor Clawd stands on.
     ink.stroke((11.0, down(11.0, 0.86)), (split(0.86) - 2.0, down(split(0.86), 0.86)), FAINT, 1.0);
-    clawd(ink, l);
+    ink.clip_left(s0, s1, |ink| clawd(ink, l));
     ink.line(s0, s1, INK);
     for (p, q) in [(a, b), (b, c), (c, d), (d, a)] {
         ink.line(p, q, INK);
@@ -185,8 +188,33 @@ fn words(ink: &mut Ink, l: &Look, other: &dyn Fn(char) -> Option<Vec<u16>>) {
     }
     if !l.note.is_empty() {
         let v = 0.865;
-        ink.write(&l.note, split(v) + 7.0, |x| down(x, v), DIM, other);
+        let x = split(v) + 7.0;
+        let width = NOTE_END - x;
+        let note = fit_note(&l.note, width, other);
+        ink.write(&note, x, |x| down(x, v), DIM, other);
     }
+}
+
+/// Keep the status line clear of the microphone, using actual glyph widths.
+fn fit_note(s: &str, width: f32, other: &dyn Fn(char) -> Option<Vec<u16>>) -> String {
+    if wide(s, other) <= width {
+        return s.to_string();
+    }
+    let mut left = width - wide("...", other);
+    let mut end = 0;
+    for (i, c) in s.char_indices() {
+        left -= letter(c, other).len() as f32 + 1.0;
+        if left < 0.0 {
+            break;
+        }
+        end = i + c.len_utf8();
+    }
+    format!("{}...", s[..end].trim_end())
+}
+
+/// The microphone's center in canvas pixels, for its button.
+pub(super) fn mic_center(ink: &Ink) -> P {
+    ink.at((MIC_X, down(MIC_X, MIC_V) + 1.0))
 }
 
 /// At the board's lower right, drawn on it as the words are (narrower and
@@ -195,11 +223,11 @@ fn words(ink: &mut Ink, l: &Look, other: &dyn Fn(char) -> Option<Vec<u16>>) {
 fn microphone(ink: &mut Ink, l: &Look) {
     // `u` along the board and `v` down it from the microphone's middle.
     let on = |u: f32, v: f32| {
-        let x = 263.0 + u * 0.78;
-        (x, down(x, 0.79) + v)
+        let x = MIC_X + u * 0.78;
+        (x, down(x, MIC_V) + v)
     };
     let ring = |r: f32, from: f32, to: f32| -> Vec<P> { (0..=7).map(|i| from + (to - from) * i as f32 / 7.0).map(|a| on(a.cos() * r, a.sin() * r)).collect() };
-    let c = if l.mic { INK } else { FAINT };
+    let c = if l.mic { INK } else { DIM };
     let head: Vec<P> = [(-3.6, -6.0), (-1.8, -8.5), (1.8, -8.5), (3.6, -6.0), (3.6, 0.5), (1.8, 3.0), (-1.8, 3.0), (-3.6, 0.5)].map(|(u, v)| on(u, v)).to_vec();
     if l.mic {
         // It fills with the voice.
@@ -249,16 +277,21 @@ impl View {
         (self.at.0 + x * near * self.size, self.at.1 - y * near * self.size)
     }
 
-    /// A box of his: its top, the side nearer to us and its front.
+    /// A box of his. Project the corners, then ink only the faces whose
+    /// winding is clockwise on screen. A far edge never shows through.
     fn solid(&self, ink: &mut Ink, x: (f32, f32), y: (f32, f32), z: (f32, f32)) {
-        let up = [self.on(x.0, y.1, z.0), self.on(x.1, y.1, z.0), self.on(x.1, y.1, z.1), self.on(x.0, y.1, z.1)];
-        let side = [self.on(x.0, y.1, z.0), self.on(x.0, y.1, z.1), self.on(x.0, y.0, z.1), self.on(x.0, y.0, z.0)];
-        let front = [self.on(x.0, y.1, z.1), self.on(x.1, y.1, z.1), self.on(x.1, y.0, z.1), self.on(x.0, y.0, z.1)];
-        for (face, c) in [(up, TOP), (side, SIDE), (front, GREEN)] {
-            ink.fill(&face, c);
-        }
-        ink.hatch(&side, 4, EDGE);
-        for face in [up, side, front] {
+        let (a, b, c, d) = (self.on(x.0, y.1, z.0), self.on(x.1, y.1, z.0), self.on(x.1, y.1, z.1), self.on(x.0, y.1, z.1));
+        let (e, f, g, h) = (self.on(x.0, y.0, z.0), self.on(x.1, y.0, z.0), self.on(x.1, y.0, z.1), self.on(x.0, y.0, z.1));
+        let faces = [([a, b, c, d], TOP), ([a, d, h, e], SIDE), ([d, c, g, h], GREEN), ([b, a, e, f], SIDE), ([c, b, f, g], SIDE), ([h, g, f, e], SIDE)];
+        for (face, color) in faces {
+            let [(ax, ay), (bx, by), (cx, cy), _] = face;
+            if (bx - ax) * (cy - ay) <= (by - ay) * (cx - ax) {
+                continue;
+            }
+            ink.fill(&face, color);
+            if color == SIDE {
+                ink.hatch(&face, 4, EDGE);
+            }
             ink.lines(&face, true, EDGE, 0.4);
         }
     }
@@ -320,10 +353,8 @@ fn clawd(ink: &mut Ink, l: &Look) {
     let ear = v.on(-9.0, 15.6 - d + shake, -1.0);
     let mouth = v.on(-9.0, 5.6 - d + shake, 5.6);
     cord(ink, (18.0, down(29.0, 0.965) - 7.0), mouth, t);
-    // (The arm comes up from under it; the hand is behind the grip, its
-    // fingers around it.)
-    v.solid(ink, (-12.2, -8.0), (7.0 - d, 9.4 - d), (-2.6, -0.4));
-    v.solid(ink, (-13.8, -11.8), (7.8 - d, 11.2 - d), (-2.0, 0.6));
+    // A slim arm behind the grip, then the fingers in front of it.
+    v.solid(ink, (-13.4, -7.6), (8.2 - d, 10.1 - d), (-0.8, 1.4));
     handset(ink, ear, mouth);
     v.solid(ink, (-13.6, -12.0), (8.6 - d, 10.8 - d), (2.0, 3.4));
     // What goes through it.

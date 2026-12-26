@@ -16,6 +16,7 @@ pub(super) struct Ink {
     pub(super) turn: f32,
     pub(super) sway: f32,
     pub(super) mid: f32,
+    left_of: Option<(P, P)>,
 }
 
 /// -1 to 1, the same for the same three numbers.
@@ -28,18 +29,32 @@ pub(super) fn noise(a: u32, b: u32, c: u32) -> f32 {
 
 impl Ink {
     pub(super) fn new(w: i32, h: i32) -> Ink {
-        Ink { w, h, px: vec![[0; 4]; (w * h) as usize], take: 0, turn: 0.0, sway: 0.0, mid: w as f32 / 2.0 }
+        Ink { w, h, px: vec![[0; 4]; (w * h) as usize], take: 0, turn: 0.0, sway: 0.0, mid: w as f32 / 2.0, left_of: None }
     }
 
     pub(super) fn clear(&mut self) {
         self.px.fill([0; 4]);
     }
 
-    fn at(&self, p: P) -> P {
+    pub(super) fn at(&self, p: P) -> P {
         (p.0 + self.sway, p.1 + (p.0 - self.mid) * self.turn)
     }
 
+    /// Draw only to the left of the line from `top` to `bottom`. Transform
+    /// the clip along with the strokes so it follows the board's swing.
+    pub(super) fn clip_left(&mut self, top: P, bottom: P, draw: impl FnOnce(&mut Self)) {
+        let clip = (self.at(top), self.at(bottom));
+        let previous = self.left_of.replace(clip);
+        draw(self);
+        self.left_of = previous;
+    }
+
     fn put(&mut self, x: i32, y: i32, c: Color) {
+        if let Some(((ax, ay), (bx, by))) = self.left_of
+            && (x as f32 - ax) * (by - ay) >= (y as f32 - ay) * (bx - ax)
+        {
+            return;
+        }
         if (0..self.w).contains(&x) && (0..self.h).contains(&y) {
             self.px[(y * self.w + x) as usize] = c;
         }

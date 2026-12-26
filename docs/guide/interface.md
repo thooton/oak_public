@@ -171,8 +171,8 @@ The window redraws as replies stream, sessions change state, and tool rows and t
 
 ## Talking to Oak
 
-In the Windows look, click the Oak logo at the top left. A board comes down on two chains with Clawd on the phone, and it listens at once: say what you want ("turn the music down", "put the parser fix beside this one"). A pause sends it; Enter or a click sends it sooner. Typing works too. He does it, says so, and the board goes up again. When he asks something he listens for your answer, and a longer job goes on with the board up until he comes back with the result. Esc or another click on the logo hangs up.
+In the Windows look, click the Oak logo at the top left. A small board comes down on two chains with Clawd on the phone. Click the microphone in the lower right to talk ("turn the music down", "put the parser fix beside this one"). A pause sends it; Enter or another click on the microphone sends it sooner. You can also type and press Enter. He does it, says so, and the board goes up again. If he asks a question, the board stays down so you can click the microphone or type your answer. Click elsewhere on the board, press Esc or click the logo again to put it away. Work already sent goes on, and the board comes back with the result.
 
-Dictation is the one set for message boxes. The agent is GPT-6.1 Terra at high effort, so it needs a Codex login, and it keeps its context small (smart context from 60K tokens).
+Dictation is the one set for message boxes. The agent is GPT-6.1 Terra, with medium effort by default, so it needs a Codex login, and it keeps its context small (smart context from 60K tokens).
 
 Right-click the logo for **Show transcript**, which opens its conversation as a tab, and **Restart conversation**, which makes it forget what was said. The same agent is also on a New tab as **Oak**: an ordinary conversation with the model you pick.

@@ -3029,7 +3029,7 @@ impl Default for Settings {
             folder: String::new(),
             provider: None,
             model: String::new(),
-            effort: "high".into(),
+            effort: "medium".into(),
             role: String::new(),
             custom_prompts: vec![],
             tool_policy: Default::default(),

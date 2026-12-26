@@ -24,7 +24,7 @@ use std::sync::atomic::Ordering;
 /// The prompt's role (prompts/oak.md), and what its conversation runs on.
 pub(crate) const ROLE: &str = "oak";
 const MODEL: &str = "gpt-6.1-terra";
-const EFFORT: &str = "high";
+const EFFORT: &str = "medium";
 /// Its context stays small: it has little to remember.
 pub(crate) const SIZES: rolling::Config = rolling::Config { trigger: 60_000, keep: 12_000 };
 const ID: &str = "oak-overseer-";
@@ -183,13 +183,9 @@ impl App {
 
     /// The logo in the title bar: a click calls Oak or hangs up; the menu
     /// has its transcript and starts it over.
-    pub(crate) fn overseer_logo(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) {
+    pub(crate) fn overseer_logo(&mut self, ui: &mut Ui, rect: Rect) {
         let resp = ui.interact(rect.expand(4.0), Id::unique("oak-logo"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let lit = resp.hovered() || self.overseer.open;
         wb::paint_logo(ui.painter(), rect);
-        if lit {
-            ui.painter().rect_stroke(rect.expand(2.5), wb::R, Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
-        }
         if resp.clicked() {
             self.overseer_toggle(ui.ctx());
         }
@@ -219,8 +215,9 @@ impl App {
             }
             self.overseer.call = None;
             if self.overseer.open {
+                self.overseer.cancel_ear();
+                (self.overseer.typed, self.overseer.hello) = (None, true);
                 self.overseer_say("Fresh start. What's up?");
-                self.overseer_listen(ui.ctx());
             }
             ui.close();
         }
@@ -236,19 +233,17 @@ impl App {
         o.greeted += 1;
         let hello = if o.call.is_some() { "Still on it. What else?" } else { HELLO[(o.greeted - 1) % HELLO.len()] };
         self.overseer_say(hello);
-        // (The keyboard is the board's while it listens: Enter, Esc, typing.)
+        // (The keyboard is the board's while it is down: Enter, Esc, typing.)
         if let Some(id) = ctx.memory(|m| m.focused()) {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
-        self.overseer_listen(ctx);
+        ctx.request_repaint();
     }
 
     /// The board goes up. What was asked goes on.
     fn overseer_hang_up(&mut self, ctx: &egui::Context) {
         let o = &mut self.overseer;
-        if let Some(e) = o.ear.take() {
-            e.heard.cancel.store(true, Ordering::Release);
-        }
+        o.cancel_ear();
         (o.open, o.at, o.typed, o.said) = (false, ctx.input(|i| i.time), None, None);
         ctx.request_repaint();
     }
@@ -259,9 +254,6 @@ impl App {
     }
 
     fn overseer_listen(&mut self, ctx: &egui::Context) {
-        if let Some(e) = self.overseer.ear.take() {
-            e.heard.cancel.store(true, Ordering::Release);
-        }
         let s = &self.settings;
         if s.dictation_model != claude::ID && hex::exe().is_none() {
             // (Nothing here writes speech down yet.)
@@ -318,10 +310,8 @@ impl App {
             })
         });
         if !new.is_empty() {
-            if let Some(e) = self.overseer.ear.take() {
-                e.heard.cancel.store(true, Ordering::Release);
-            }
             let o = &mut self.overseer;
+            o.cancel_ear();
             o.typed.get_or_insert_default().push_str(&new.replace(['\n', '\r'], " "));
             (o.said, o.hello) = (None, false);
         }
@@ -333,21 +323,17 @@ impl App {
                 let words = typed.trim().to_string();
                 self.overseer_ask(ctx, &words);
             }
-        } else if key(Key::Enter) {
-            self.overseer_click(ctx);
+        } else if let Some(e) = &self.overseer.ear && key(Key::Enter) {
+            e.heard.stop.store(true, Ordering::Release);
         }
     }
 
-    /// The board was clicked: what is heard goes off, what is being written
-    /// is all there, or it listens again.
-    fn overseer_click(&mut self, ctx: &egui::Context) {
-        let o = &mut self.overseer;
-        if let Some(e) = &o.ear {
+    /// Only the microphone starts listening; clicking it again sends.
+    fn overseer_mic(&mut self, ctx: &egui::Context) {
+        if let Some(e) = &self.overseer.ear {
             e.heard.stop.store(true, Ordering::Release);
-        } else if o.written < o.text.chars().count() as f32 {
-            o.written = f32::MAX;
         } else {
-            o.said = None;
+            self.overseer.said = None;
             self.overseer_listen(ctx);
         }
     }
@@ -380,7 +366,7 @@ impl App {
                 self.overseer_say(&format!("I can't hear you: {why}. Type it instead."));
                 self.overseer.typed = Some(String::new());
             }
-            Ok(()) if words.trim().is_empty() => self.overseer_say("I didn't catch that. Click to say it again, or type."),
+            Ok(()) if words.trim().is_empty() => self.overseer_say("I didn't catch that. Click the mic to try again, or type."),
             Ok(()) => self.overseer_ask(ctx, words.trim()),
         }
     }
@@ -470,9 +456,10 @@ impl App {
     fn overseer_draw(&mut self, ctx: &egui::Context, dt: f32, still: bool) {
         let screen = ctx.content_rect();
         let ppp = ctx.pixels_per_point();
-        // Whole pixels, about two points each, fewer in a small window.
+        // Aim for about 30% of the old footprint. Keep whole pixels so the
+        // lettering stays readable, even at the minimum of one pixel.
         let fit = (screen.width() * 0.62 / art::W as f32).min(screen.height() * 0.6 / (art::H as f32 - art::HEAD));
-        let cell = (2.0f32.min(fit) * ppp).round().max(1.0) / ppp;
+        let cell = (2.0f32.min(fit) * 0.55 * ppp).round().max(1.0) / ppp;
         let size = vec2(art::W as f32, art::H as f32) * cell;
         // Its middle at three quarters of the window's width.
         let x = (screen.left() + screen.width() * 0.75 - size.x / 2.0).min(screen.right() - size.x - 4.0).max(screen.left());
@@ -510,17 +497,17 @@ impl App {
         let mood = match () {
             _ if working && o.ear.is_none() => Mood::Thinking,
             _ if !yours && !written && !o.hello => Mood::Talking,
-            _ if o.hello && t < 2.2 => Mood::Hello,
             _ if o.ear.is_some() => Mood::Listening,
+            _ if o.hello && t < 2.2 => Mood::Hello,
             _ => Mood::Idle,
         };
         let note = match () {
-            _ if !note.is_empty() => note.head(30),
+            _ if !note.is_empty() => note,
             _ if ending => "got it".into(),
             _ if o.ear.is_some() => "listening".into(),
             _ if o.typed.is_some() => "type, then Enter".into(),
             _ if working => phase.map_or("", |(p, tool)| doing(p, &tool)).into(),
-            _ if written && o.call.is_none() => "click to talk".into(),
+            _ if written && o.call.is_none() => "click mic or type".into(),
             _ => String::new(),
         };
         let moving = !still || !written || o.ear.is_some();
@@ -542,36 +529,56 @@ impl App {
         }
         // The answer is read: up it goes, unless it asked something, or the
         // pointer is on it.
-        if o.open && written && !o.yours && !o.hello && o.call.is_none() && o.ear.is_none() && o.typed.is_none() {
+        if o.open && written && !o.yours && !o.hello && o.call.is_none() && o.ear.is_none() && o.typed.is_none()
+            && !o.text.trim_end().ends_with('?')
+        {
             let since = *o.said.get_or_insert_with(Instant::now);
-            let asked = o.text.trim_end().ends_with('?');
             if hovered {
-                o.said = Some(Instant::now().max(since));
-            } else if asked && since.elapsed() > Duration::from_millis(500) {
-                o.said = None;
-                self.overseer_listen(ctx);
-            } else if !asked && since.elapsed().as_secs_f32() > 2.6 + letters * 0.045 {
+                o.said = Some(Instant::now());
+            } else if since.elapsed().as_secs_f32() > 2.6 + letters * 0.045 {
                 self.overseer_hang_up(ctx);
             }
         }
-        let Some(tex) = self.overseer.texture.as_ref().map(|t| t.id()) else { return };
+        let o = &self.overseer;
+        let (Some(tex), Some(ink)) = (&o.texture, &o.ink) else { return };
+        let tex = tex.id();
+        let (mx, my) = art::mic_center(ink);
+        let mic_rect = Rect::from_center_size(rect.min + vec2(mx, my) * cell, vec2(24.0, 28.0) * cell);
+        let mic_label = if o.ear.is_some() { "Send dictation" } else { "Start dictation" };
         let area = egui::Area::new(Id::unique("oak-board")).order(egui::Order::Foreground).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
-            // (Only the board takes the pointer: beside the chains the title
-            // bar is under it.)
+            // Only the board takes the pointer; the chains don't. Register
+            // the microphone last so its button takes priority over the board.
             let board = rect.with_min_y(rect.top() + art::HEAD * cell);
             ui.painter().image(tex, rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-            ui.allocate_rect(board, Sense::click())
+            let board = ui.allocate_rect(board, Sense::click());
+            let mic = ui.interact(mic_rect, Id::unique("oak-board-mic"), Sense::click());
+            (board, mic)
         });
-        let resp = area.inner.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if resp.clicked() && self.overseer.open {
-            self.overseer_click(ctx);
+        let (board, mic) = area.inner;
+        let board = board.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let mic = mic.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(mic_label);
+        mic.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, mic_label));
+        if self.overseer.open {
+            if mic.clicked() {
+                mic.surrender_focus();
+                self.overseer_mic(ctx);
+            } else if board.clicked() {
+                self.overseer_hang_up(ctx);
+            }
         }
-        resp.context_menu(|ui| self.overseer_menu(ui));
+        board.context_menu(|ui| self.overseer_menu(ui));
+        mic.context_menu(|ui| self.overseer_menu(ui));
         ctx.request_repaint_after(every);
     }
 }
 
 impl State {
+    fn cancel_ear(&mut self) {
+        if let Some(e) = self.ear.take() {
+            e.heard.cancel.store(true, Ordering::Release);
+        }
+    }
+
     /// Lets it fall on its chains (or pulls it up) for `dt` seconds; true
     /// once it hangs still.
     fn fall(&mut self, dt: f32) -> bool {
@@ -617,6 +624,37 @@ mod tests {
         assert!(most > 1.01 && most < 1.25, "{most}");
         s.open = false;
         assert!((0..120).any(|_| s.fall(1.0 / 60.0)) && s.drop == 0.0);
+    }
+
+    /// Use a fake recording to exercise the two click targets without
+    /// opening a microphone or contacting a dictation service.
+    #[test]
+    #[ignore]
+    fn board_and_microphone_have_separate_clicks() {
+        use crate::app_hover_test::{Headless, click, key};
+        let name = "oak-board-clicks";
+        let dir = crate::temp_dir().join(format!("oak-{name}-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), r#"{"look": 1, "theme": "workbench"}"#).unwrap();
+        let (dir, mut h, mut app) = Headless::start(name, &[]);
+        h.events(&mut app, vec![]);
+        let logo = h.ctx.read_response(Id::unique("oak-logo")).unwrap().rect.center();
+        h.events(&mut app, click(logo, egui::PointerButton::Primary));
+        assert!(app.overseer.open && app.overseer.ear.is_none() && app.overseer.typed.is_none());
+        h.events(&mut app, vec![key(Key::Enter, Modifiers::NONE)]);
+        assert!(app.overseer.ear.is_none() && app.overseer.typed.is_none());
+        for _ in 0..120 {
+            h.events(&mut app, vec![]);
+        }
+        let mic = h.ctx.read_response(Id::unique("oak-board-mic")).unwrap().rect.center();
+        let heard = Arc::new(Heard::default());
+        let now = Instant::now();
+        app.overseer.ear = Some(Ear { heard: heard.clone(), since: now, words: String::new(), still: now });
+        h.events(&mut app, click(mic, egui::PointerButton::Primary));
+        assert!(app.overseer.open && heard.stop.load(Ordering::Acquire));
+        h.events(&mut app, click(mic - vec2(70.0, 20.0), egui::PointerButton::Primary));
+        assert!(!app.overseer.open && app.overseer.ear.is_none() && heard.cancel.load(Ordering::Acquire));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

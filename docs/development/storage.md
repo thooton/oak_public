@@ -98,7 +98,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `session_info`, `info_width` | `false`, `340` | Session info is open beside conversations (Windows look), and its width. |
 | `normal_compaction` | `false` | Compaction waits until the context is nearly full (`rolling::normal`). |
 | `folder` | `""` | Last chosen working folder. |
-| `provider`, `model`, `effort` | unset / `""` / `"high"` | Model choices for new conversations. |
+| `provider`, `model`, `effort` | unset / `""` / `"medium"` | Model choices for new conversations. |
 | `role` | `""` | System prompt role id for new conversations. |
 | `custom_prompts` | `[]` | User-created prompt presets, copied into conversations at creation. |
 | `tool_policy` | default | Default Allowed tools for new folder conversations. |

@@ -510,7 +510,7 @@ impl App {
         let r = ui.max_rect();
         let y = r.center().y;
         let logo = Rect::from_center_size(egui::pos2(r.left() + 25.0, y), vec2(24.0, 24.0));
-        self.overseer_logo(ui, t, logo);
+        self.overseer_logo(ui, logo);
         let name = bold(ui, egui::pos2(logo.right() + 9.0, y), "Oak", 15.0, 60.0, t.ink);
         let btn = Rect::from_center_size(egui::pos2(name.right() + 26.0, y), vec2(28.0, 28.0));
         let open = !self.settings.side_shut;
