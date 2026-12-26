@@ -359,6 +359,8 @@ pub(crate) struct Seen {
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) place: Place,
+    /// The hook already shown in the title bar this frame, if any.
+    pub(crate) title_widget: Option<usize>,
     /// The model the Conversations page is narrowed to ("": every one).
     pub(crate) model: String,
     /// The searches of Home's recents and the Plugins page.

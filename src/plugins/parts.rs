@@ -598,6 +598,7 @@ pub(crate) struct Hooks {
     providers_top: Option<OakBody>,
     exiting: Option<OakDo>,
     composer_corner: Option<OakBody>,
+    title_bar: Option<OakBody>,
     home_scene: Option<OakBody>,
     chat_scene: Option<OakBody>,
     composer_button: Option<OakBody>,
@@ -612,7 +613,7 @@ pub(crate) struct Hooks {
 
 impl Hooks {
     pub(crate) fn new(d: &OakHooks) -> Hooks {
-        Hooks { started: d.started, frame: d.frame, providers_top: d.providers_top, exiting: d.exiting, composer_corner: d.composer_corner, home_scene: d.home_scene, chat_scene: d.chat_scene, composer_button: d.composer_button, calls: Calls { user: User(d.user), call: d.call }, of: Default::default(), dictation: false, user: User(d.user) }
+        Hooks { started: d.started, frame: d.frame, providers_top: d.providers_top, exiting: d.exiting, composer_corner: d.composer_corner, title_bar: d.title_bar, home_scene: d.home_scene, chat_scene: d.chat_scene, composer_button: d.composer_button, calls: Calls { user: User(d.user), call: d.call }, of: Default::default(), dictation: false, user: User(d.user) }
     }
 
     /// What the Oak agent can do with the plugin (`Hooks::actions`).
@@ -658,6 +659,14 @@ impl Hooks {
     /// Whether it draws above a message box's Settings link.
     pub(crate) fn has_composer_corner(&self) -> bool {
         self.composer_corner.is_some()
+    }
+
+    pub(crate) fn title_bar(&self, ui: &mut Ui, app: &mut App) {
+        api::draw(self.title_bar, self.user, ui, app);
+    }
+
+    pub(crate) fn has_title_bar(&self) -> bool {
+        self.title_bar.is_some()
     }
 
     pub(crate) fn composer_button(&self, ui: &mut Ui, app: &mut App) {

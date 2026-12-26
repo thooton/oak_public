@@ -950,7 +950,11 @@ pub(crate) fn composer_corner(ui: &mut eframe::egui::Ui, app: &mut App, hooks: &
     const ROW_GAP: f32 = 6.0;
     let mut height = 0.0;
     let layer = ui.layer_id();
+    let up_top = (crate::workbench::on() && app.settings.top_bar).then_some(app.bench.title_widget).flatten();
     for (i, hook) in hooks.iter().enumerate().filter(|(_, h)| h.has_composer_corner()) {
+        if up_top == Some(i) {
+            continue;
+        }
         let y = top + height;
         let area = Rect::from_x_y_ranges(x, y..=y + ROW_H);
         // Even an empty bottom-up UI has an origin. Do not allocate it

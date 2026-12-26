@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 23
+#define OAK_API_VERSION 24
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -688,6 +688,10 @@ struct OakHooks {
      * take a few seconds.
      */
     OakCall call;
+    /* The trailing widget slot in Workbench's Top bar navigation (version
+     * 24), left of dictation. Allocate a widget to claim the slot.
+     */
+    OakBody title_bar;
 };
 
 /* A page (`oak_page`): a column in the middle of what scrolls, its

@@ -39,7 +39,7 @@ use std::ffi::{c_char, c_void};
 /// Changes only if the interface is ever broken (never, by intent).
 pub const OAK_ABI: u32 = 1;
 /// Counts up whenever functions are added at the table's end.
-pub const OAK_API_VERSION: u32 = 23;
+pub const OAK_API_VERSION: u32 = 24;
 /// The symbol a plugin exports: `const OakPlugin *oak_plugin(void)`.
 pub const ENTRY_SYMBOL: &[u8] = b"oak_plugin\0";
 
@@ -749,6 +749,9 @@ c_structs! {
         /// "act" {name, with}: does it, and says what came of it; it may
         /// take a few seconds.
         pub call: Option<OakCall>,
+        /// The trailing widget slot in Workbench's Top bar navigation (version
+        /// 24), left of dictation. Allocate a widget to claim the slot.
+        pub title_bar: Option<OakBody>,
     }
 
     /// A page (`oak_page`): a column in the middle of what scrolls, its

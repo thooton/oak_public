@@ -373,6 +373,11 @@ pub trait Hooks: Send + Sync {
     /// message. Keep it one row tall, or two at most: the room above the
     /// link is small, and the box grows (upwards) to make it.
     fn composer_corner(&self, _ui: &mut Ui, _app: &mut dyn App) {}
+    /// The trailing widget slot in Top bar navigation (interface version
+    /// 24), left of dictation. Its width varies; draw within `ui.max_rect()`.
+    /// The first hook to allocate a widget claims it and takes the place of
+    /// that hook's `composer_corner` row for this frame.
+    fn title_bar(&self, _ui: &mut Ui, _app: &mut dyn App) {}
     /// Draws over Home's wallpaper and under its menu, every frame Home
     /// shows; `ui` is the whole page. Ask for the next frame
     /// (`Context::request_repaint_after`) to move.
@@ -774,6 +779,10 @@ unsafe extern "C" fn hooks_composer_corner(user: *mut c_void, ui: *mut OakUi) {
     outer(|| (), || unsafe { part::<Life>(user) }.composer_corner(&mut Ui::raw(ui), &mut Window::default()))
 }
 
+unsafe extern "C" fn hooks_title_bar(user: *mut c_void, ui: *mut OakUi) {
+    outer(|| (), || unsafe { part::<Life>(user) }.title_bar(&mut Ui::raw(ui), &mut Window::default()))
+}
+
 unsafe extern "C" fn hooks_home_scene(user: *mut c_void, ui: *mut OakUi) {
     outer(|| (), || unsafe { part::<Life>(user) }.home_scene(&mut Ui::raw(ui), &mut Window::default()))
 }
@@ -1041,6 +1050,7 @@ impl Registrar {
             chat_scene: Some(hooks_chat_scene),
             composer_button: Some(hooks_composer_button),
             call: Some(hooks_call),
+            title_bar: Some(hooks_title_bar),
         };
         unsafe { (api().add_hooks)(&d) };
     }

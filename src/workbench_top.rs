@@ -19,6 +19,12 @@ const SPLIT: f32 = 14.0;
 /// The places, then Settings, the temporary tab and the plugin's inbox.
 const PLACES: usize = 3;
 const INBOX: usize = PLACES + 2;
+/// The trailing widget stays by dictation, even when dictation isn't showing.
+const WIDGET_SIZE: egui::Vec2 = vec2(244.0, 32.0);
+const WIDGET_MIN: f32 = 32.0;
+const TITLE_GAP: f32 = 8.0;
+/// At least an icon for an update, even in the narrowest window.
+const UPDATE_MIN: f32 = 24.0;
 
 /// The box's padding, and a row of it.
 const PAD: f32 = 14.0;
@@ -35,6 +41,17 @@ fn nav_cell(left: f32, y: f32, i: usize) -> Rect {
 /// A plugin's inbox button in the title bar over `area`.
 pub(crate) fn inbox_slot(area: Rect) -> Rect {
     nav_cell(area.left(), area.top() - wb::TITLE_H / 2.0, INBOX)
+}
+
+/// The widget's slot and the room for an update when it isn't claimed.
+fn title_slots(bar: Rect) -> (Option<Rect>, Rect) {
+    let y = bar.center().y;
+    let left = nav_cell(bar.left(), y, INBOX).right() + TITLE_GAP;
+    let right = bar.right() - crate::workbench_voice::WIDGET_ROOM;
+    let width = (right - left - UPDATE_MIN - TITLE_GAP).min(WIDGET_SIZE.x);
+    let widget = (width >= WIDGET_MIN).then(|| Rect::from_center_size(egui::pos2(right - width / 2.0, y), vec2(width, WIDGET_SIZE.y)));
+    let update = Rect::from_x_y_ranges(left..=right, y - 15.0..=y + 15.0);
+    (widget, update)
 }
 
 /// A row that picks something: what it is, and at the right what it is now
@@ -72,10 +89,22 @@ impl App {
             self.toggle_settings();
         }
         self.temporary_btn(ui, t, cell(PLACES + 1).shrink(1.0));
-        // An update, clear of the inbox and of dictation's box at the right.
-        let head = Rect::from_x_y_ranges(cell(INBOX).right() + 8.0..=r.right() - crate::workbench_voice::WIDGET_ROOM, r.center().y - 15.0..=r.center().y + 15.0);
-        if head.is_positive() {
-            home::update_tab(ui, t, head, 0.0);
+        let (widget, mut update) = title_slots(r);
+        self.bench.title_widget = widget.and_then(|slot| {
+            plugins::parts().hooks.iter().enumerate().filter(|(_, h)| h.has_title_bar()).find_map(|(i, hook)| {
+                let mut child = ui.new_child(UiBuilder::new().id_salt(("title-widget", i)).max_rect(slot));
+                child.shrink_clip_rect(slot);
+                hook.title_bar(&mut child, self);
+                if child.min_rect().is_positive() {
+                    update.max.x = slot.left() - TITLE_GAP;
+                    Some(i)
+                } else {
+                    None
+                }
+            })
+        });
+        if update.is_positive() {
+            home::update_tab(ui, t, update, 0.0);
         }
     }
 
@@ -156,8 +185,8 @@ impl App {
         self.overview_state(ui, t, key, info, act, true);
         self.box_tasks(ui, t, key);
 
-        // The plugins' rows, such as the song playing: in the sidebar when
-        // there is one.
+        // Plugins' rows: in the sidebar when there is one. A hook already
+        // shown in the title bar doesn't repeat here.
         let top = ui.cursor().top() + 14.0;
         let drawn = plugins::composer_corner(ui, self, &plugins::parts().hooks, ui.max_rect().x_range(), top);
         if drawn > 0.0 {
@@ -197,6 +226,22 @@ impl App {
 mod tests {
     use super::*;
     use crate::app_hover_test::{Headless, click, conv_json, painted, rect_of};
+
+    #[test]
+    fn title_widget_keeps_clear_of_inbox_updates_and_dictation() {
+        for width in [crate::geometry::MIN[0], 880.0, 1280.0, 1920.0] {
+            let bar = Rect::from_min_size(egui::pos2(17.0, 0.0), vec2(width, wb::TITLE_H));
+            let (widget, update) = title_slots(bar);
+            let widget = widget.unwrap();
+            let inbox = nav_cell(bar.left(), bar.center().y, INBOX);
+            assert!(update.left() > inbox.right());
+            assert!(widget.left() - TITLE_GAP - update.left() >= UPDATE_MIN - 0.01);
+            assert_eq!(widget.right(), bar.right() - crate::workbench_voice::WIDGET_ROOM);
+            assert!(bar.contains_rect(widget) && widget.width() <= WIDGET_SIZE.x);
+        }
+        let bar = Rect::from_min_size(egui::Pos2::ZERO, vec2(640.0, wb::TITLE_H));
+        assert!(title_slots(bar).0.is_none());
+    }
 
     /// Without the sidebar: the places, Settings and the temporary tab are
     /// in the title bar; a conversation has its box, clear of its transcript

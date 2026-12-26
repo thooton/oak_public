@@ -2776,7 +2776,7 @@ pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect, reserve: f32) -> f3
     };
     let font = FontId::proportional(12.5);
     let width = |text: &str| 42.0 + crate::widgets::text_width(ui, text, &font);
-    let room = head.width() - if cfg!(windows) { reserve } else { 160.0 };
+    let room = head.width() - reserve;
     #[cfg(windows)]
     let alternative =
         checkout.filter(|_| building.is_none() && !matches!(s.phase, Phase::None) && room >= 44.0);
@@ -2809,7 +2809,7 @@ pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect, reserve: f32) -> f3
     let room = room - alt_w;
     let (label, w) = if width(&label) <= room {
         (label.as_str(), width(&label))
-    } else if !cfg!(windows) {
+    } else if !cfg!(windows) && reserve > 0.0 {
         return 0.0;
     } else if width(short) <= room {
         (short, width(short))
