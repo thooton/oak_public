@@ -456,11 +456,11 @@ impl App {
     fn overseer_draw(&mut self, ctx: &egui::Context, dt: f32, still: bool) {
         let screen = ctx.content_rect();
         let ppp = ctx.pixels_per_point();
-        // Scale both dimensions to 70% of the full-size board. Don't round
-        // again after scaling: at 100% DPI that would drop 1.4 pixels to 1.
+        // Scale both dimensions to 90% of the full-size board. Don't round
+        // again after scaling: at 100% DPI that would round 1.8 pixels back to 2.
         let fit = (screen.width() * 0.62 / art::W as f32).min(screen.height() * 0.6 / (art::H as f32 - art::HEAD));
         let full_cell_px = (2.0f32.min(fit) * ppp).round();
-        let cell = (full_cell_px * 0.70).max(1.0) / ppp;
+        let cell = (full_cell_px * 0.90).max(1.0) / ppp;
         let size = vec2(art::W as f32, art::H as f32) * cell;
         // Its middle at three quarters of the window's width.
         let x = (screen.left() + screen.width() * 0.75 - size.x / 2.0).min(screen.right() - size.x - 4.0).max(screen.left());
