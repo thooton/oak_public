@@ -736,7 +736,7 @@ impl List {
     }
 
     /// Paints the scroll bar (after the frame is laid out).
-    pub fn bar_paint(&self, ui: &mut Ui, t: &Theme, track: Rect) {
+    pub fn bar_paint(&self, ui: &mut Ui, t: &Theme, track: Rect, left: bool) {
         if self.total() <= self.view_h + 0.5 {
             return;
         }
@@ -749,7 +749,8 @@ impl List {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("transcript-bar-handle"), handle));
         let lit = ui.rect_contains_pointer(track) || self.bar_grab.is_some();
         let w = if lit { BAR_W_HOVER } else { BAR_W };
-        let draw = Rect::from_min_max(pos2(track.right() - w, handle.top()), pos2(track.right(), handle.bottom()));
+        let x = if left { track.left() } else { track.right() - w };
+        let draw = Rect::from_x_y_ranges(x..=x + w, handle.y_range());
         if lit {
             ui.painter().rect_filled(Rect::from_x_y_ranges(draw.x_range(), track.y_range()), 0.0, t.panel);
         }

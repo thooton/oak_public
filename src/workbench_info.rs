@@ -223,10 +223,12 @@ pub(crate) struct Panel {
     made: Option<Instant>,
     tools_filter: String,
     trace_filter: String,
-    /// Session info took the place of the floating box this frame.
+    /// Session info (including Max's card) was handled before the transcript.
     pub(crate) docked: bool,
     /// Max opens details from the short summary, independently of the tab-strip toggle.
     pub(crate) max_expanded: bool,
+    /// Right limit for a centered chat beside a floating card (not a dock).
+    pub(crate) chat_right: Option<f32>,
 }
 
 impl Panel {
@@ -324,15 +326,31 @@ fn tokens(n: u64) -> String {
     crate::workbench_work::count(n)
 }
 
+fn max_card_room(room: Rect, multiple_panes: bool) -> (Rect, bool) {
+    let margin = room.width() / 2.0 - look::MIN_CHAT_W / 2.0;
+    let min = look::INFO_MIN_W + 2.0 * look::GAP;
+    let beside = !multiple_panes && margin >= min;
+    let free = room.right() - look::transcript_x(room.x_range()).max;
+    let width = free.clamp(min, look::INFO_W + 2.0 * look::GAP);
+    let height = if beside { room.height() } else { room.height() * 0.45 };
+    (Rect::from_min_size(egui::pos2(room.right() - width, room.top()), vec2(width, height)), beside)
+}
+
 impl App {
     /// Session info, at the right of a conversation. Returns whether it also
     /// drew the side chat, stacked below the info when three columns don't fit.
     pub(crate) fn bench_info(&mut self, ui: &mut Ui, t: &Theme) -> bool {
         let max = self.settings.navigation() == store::Navigation::TopBarMax;
         self.bench.info.docked = false;
+        self.bench.info.chat_right = None;
         self.session_boxes.clear();
         let Some(key) = self.info_key().filter(|_| max || self.settings.session_info) else { return false };
         let side = if max { self.shown_side_chat() } else { None };
+        if max && !self.bench.info.max_expanded {
+            self.bench.info.docked = true;
+            self.floating_max_card(ui, t, &key, side.is_some() || self.shown_view().is_some());
+            return false;
+        }
         let available = ui.available_width();
         let stacked = side.is_some() && available < TWO_CHATS + MAX_MODE_MIN;
         let room = if side.is_some() && !stacked { TWO_CHATS } else { ROOM };
@@ -341,22 +359,8 @@ impl App {
             return false;
         }
         let least = if max { MAX_MODE_MIN.min(most) } else { MIN_WIDTH };
-        let card = max && !self.bench.info.max_expanded;
-        let w = if card {
-            let mut room = ui.available_rect_before_wrap();
-            if side.is_some() && !stacked {
-                room.max.x -= 320.0;
-            }
-            let card = look::corner_width_for(room, true).unwrap_or(look::INFO_MIN_W);
-            (card + 2.0 * look::GAP).min(most)
-        } else {
-            self.settings.info_width.clamp(least, most)
-        };
-        let id = match (max, card) {
-            (_, true) => "bench-info-card-room",
-            (true, false) => "bench-info-max",
-            (false, false) => "bench-info",
-        };
+        let w = self.settings.info_width.clamp(least, most);
+        let id = if max { "bench-info-max" } else { "bench-info" };
         self.bench.info.docked = true;
         let r = egui::Panel::right(id)
             .exact_size(w)
@@ -369,24 +373,19 @@ impl App {
                 if let Some(side) = side.as_deref().filter(|_| stacked) {
                     // Fit both in a common right rail, rather than squeeze or
                     // hide either conversation at smaller window widths.
-                    let h = r.height() * if card { 0.48 } else { 0.54 };
+                    let h = r.height() * 0.54;
                     egui::Panel::top("bench-max-over-side-chat").exact_size(h).frame(egui::Frame::NONE).show_separator_line(false).show(ui, |ui| {
                         let r = ui.max_rect();
                         ui.expand_to_include_rect(r);
-                        self.info_content(ui, t, r, &key, max, card);
+                        self.info_content(ui, t, r, &key, max);
                     });
                     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.side_chat_content(ui, t, side));
                 } else {
-                    self.info_content(ui, t, r, &key, max, card);
+                    self.info_content(ui, t, r, &key, max);
                 }
             })
             .response
             .rect;
-        if card {
-            // This is just space for the same floating session box. Only the
-            // full inspector has a divider or a drag handle.
-            return stacked;
-        }
         // Keep the inspector's chosen width on release.
         ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0, t.line));
         let edge = Rect::from_x_y_ranges(r.left() - 4.0..=r.left() + 4.0, r.y_range());
@@ -403,14 +402,31 @@ impl App {
         stacked
     }
 
-    fn info_content(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str, max: bool, card: bool) {
-        if card {
-            self.bench_box(ui.ctx(), t, r, key);
-        } else {
-            ui.shrink_clip_rect(r);
-            ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
-            self.info_panel(ui, t, r, key, max);
+    /// Float the original card in the right margin. If the room is narrow
+    /// or split between panes, use only the height of the card above them.
+    fn floating_max_card(&mut self, ui: &mut Ui, t: &Theme, key: &str, multiple_panes: bool) {
+        let room = ui.available_rect_before_wrap();
+        let (card, beside) = max_card_room(room, multiple_panes);
+        if beside {
+            // `bench_box` starts the card GAP points inside this rectangle.
+            self.bench.info.chat_right = Some(card.left());
         }
+        self.bench_box(ui.ctx(), t, card, key);
+        if !beside && let Some(r) = self.session_boxes.last() {
+            let height = (r.bottom() + look::GAP - room.top()).clamp(0.0, card.height());
+            egui::Panel::top("max-card-height")
+                .exact_size(height)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(t.bg))
+                .show(ui, |ui| ui.expand_to_include_rect(ui.max_rect()));
+        }
+    }
+
+    fn info_content(&mut self, ui: &mut Ui, t: &Theme, r: Rect, key: &str, max: bool) {
+        ui.shrink_clip_rect(r);
+        ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
+        self.info_panel(ui, t, r, key, max);
     }
 
     fn info_title(ui: &mut Ui, t: &Theme, name: Rect, info: &SessionInfo) -> bool {
@@ -852,6 +868,36 @@ fn verbatim(ui: &mut Ui, t: &Theme, text: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn max_card_keeps_transcript_and_composer_centered() {
+        for width in [crate::geometry::MIN[0], 980.0, 988.0, 1200.0, 1440.0, 1920.0] {
+            let view = Rect::from_min_size(egui::pos2(7.0, 80.0), vec2(width, 530.0));
+            let (card, beside) = max_card_room(view, false);
+            assert!(!max_card_room(view, true).1);
+            assert!(view.contains_rect(card) && card.right() == view.right());
+            assert_eq!(beside, width >= 988.0);
+            look::with_max_chat(beside.then_some(card.left()), || {
+                let composer = look::chat_column(view.x_range());
+                let frame = chat_view::Frame::new(view);
+                assert_eq!(frame.col, composer);
+                assert_eq!(frame.col.center(), view.center().x);
+                assert!(frame.col.span() >= look::MIN_CHAT_W);
+                assert_eq!(frame.track.left(), view.left() + 2.0);
+                assert!(frame.track.right() < composer.min);
+                if let Some(map) = frame.map {
+                    assert!(map.left() > frame.track.right() && map.right() < composer.min);
+                }
+                if beside {
+                    assert!(frame.col.max <= card.left());
+                }
+                if width >= 1440.0 {
+                    assert_eq!(frame.col.span(), look::TRANSCRIPT_W);
+                }
+            });
+            assert!(!look::left_chat_scrollbar());
+        }
+    }
 
     #[test]
     fn a_prompt_is_cut_at_its_headings() {

@@ -1,5 +1,5 @@
 //! A transcript in its tab: a list (`vlist`) in the panel, its scroll bar at
-//! the right edge and the minimap beside it (when there is room), and the bar
+//! the edge and the minimap beside it (when there is room), and the bar
 //! to jump back to the end when far up. A conversation's (`chat_view`), and a
 //! cloud session's or an Oak agent's (`read_only_view`), are drawn the same
 //! way.
@@ -16,6 +16,7 @@ pub(crate) struct Frame {
     pub col: Rangef,
     /// The minimap, when there is room for it.
     pub map: Option<Rect>,
+    left: bool,
 }
 
 /// What a plugin drawing over a transcript (`chat_scene`) is told of it
@@ -71,15 +72,23 @@ pub(crate) fn scene_now() -> Option<Scene> {
 
 impl Frame {
     pub fn new(view: Rect) -> Frame {
-        let track = Rect::from_min_max(egui::pos2(view.right() - vlist::BAR_W_HOVER - 2.0, view.top() + 2.0), egui::pos2(view.right() - 2.0, view.bottom() - 2.0));
+        let left = look::left_chat_scrollbar();
+        let x = if left { view.left() + 2.0 } else { view.right() - vlist::BAR_W_HOVER - 2.0 };
+        let track = Rect::from_x_y_ranges(x..=x + vlist::BAR_W_HOVER, view.top() + 2.0..=view.bottom() - 2.0);
         let mut col = chat_column(view.x_range());
+        if left {
+            let x = track.right() + 6.0;
+            let map = (view.width() >= 640.0 && x + vlist::MINIMAP_W + 4.0 <= col.min)
+                .then(|| Rect::from_x_y_ranges(x..=x + vlist::MINIMAP_W, view.y_range()));
+            return Frame { view, track, col, map, left };
+        }
         let map_on = view.width() >= 640.0;
         let limit = track.left() - if map_on && !crate::workbench::on() { vlist::MINIMAP_W + 16.0 } else { 4.0 };
         if col.max > limit {
             col = Rangef::new(col.min.min((limit - 100.0).max(view.left())), limit);
         }
         let map = map_on.then(|| Rect::from_min_max(egui::pos2(track.left() - 6.0 - vlist::MINIMAP_W, view.top()), egui::pos2(track.left() - 6.0, view.bottom())));
-        Frame { view, track, col, map }
+        Frame { view, track, col, map, left }
     }
 
     /// Shows the list (already `sync`ed): its `units` of `items`, then `tail`
@@ -102,7 +111,7 @@ impl Frame {
         cut: impl FnOnce(&Ui) -> Option<usize>,
         cleared: Option<usize>,
     ) {
-        let Frame { view, track, col, map } = *self;
+        let Frame { view, track, col, map, left } = *self;
         list.input(ui, t, view);
         list.bar_input(ui, track);
         if let Some(map) = map {
@@ -111,7 +120,7 @@ impl Frame {
         let cut = cut(ui);
         // Where the line marking the summarized part ends: at the minimap
         // (its cut line goes on from there), else at the scroll bar.
-        let mark_end = map.map_or(track.left(), |m| m.left()) - 4.0;
+        let mark_end = if left { col.max } else { map.map_or(track.left(), |m| m.left()) - 4.0 };
         // The empty room under what the last unit shows, for the tail: the
         // list's spacing and what the unit leaves empty at its end
         // (`transcript::shown_end`), a message's bar too (it shows only on
@@ -155,11 +164,16 @@ impl Frame {
         };
         list.show(ui, view, col, &mut render);
         ui.data_mut(|d| d.insert_temp(room_id, room));
-        list.scene_view = Rect::from_min_max(view.min, egui::pos2(map.map_or(track.left(), |m| m.left()), view.bottom()));
-        list.bar_paint(ui, t, track);
+        let scene_x = if left {
+            Rangef::new(map.map_or(track.right(), |m| m.right()), view.right())
+        } else {
+            Rangef::new(view.left(), map.map_or(track.left(), |m| m.left()))
+        };
+        list.scene_view = Rect::from_x_y_ranges(scene_x, view.y_range());
+        list.bar_paint(ui, t, track, left);
         if let Some(map) = map {
             // (Workbench: it shows while the pointer is over it or the bar.)
-            let near = Rect::from_min_max(map.min, track.max).expand(6.0);
+            let near = map.union(track).expand(6.0);
             let shown = if crate::workbench::is(t) {
                 ui.ctx().animate_bool_with_time(room_id.with("map"), ui.rect_contains_pointer(near), 0.15)
             } else {

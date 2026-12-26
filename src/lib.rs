@@ -1036,7 +1036,7 @@ impl App {
         let bench = workbench::is(t);
         let max = bench && self.settings.navigation() == store::Navigation::TopBarMax;
         if max {
-            // Dock at the window's right edge, not inside or over the chat.
+            // The closed card floats; only the expanded inspector is a dock.
             if !self.bench_info(ui, t) {
                 self.conversation_pane(ui, t);
             }
@@ -1055,16 +1055,21 @@ impl App {
         let split = self.split_panes(ui, t, area);
         // (Only the conversation worked in has a session box to clear.)
         look::set_boxed(self.has_bench_box());
-        let central = match (split, &self.screen) {
+        let chat_right = self.bench.info.chat_right;
+        let mut draw_main = || match (split, &self.screen) {
             (Some(r), Screen::Chat(id)) => {
                 let build = UiBuilder::new().max_rect(r).id_salt(("split", id));
                 ui.scope_builder(build, |ui| {
                     ui.shrink_clip_rect(r);
                     self.chat_main(ui, t, plain)
-                })
-                .inner
+                }).inner
             }
             _ => self.chat_main(ui, t, plain),
+        };
+        let central = if max {
+            look::with_max_chat(chat_right, draw_main)
+        } else {
+            draw_main()
         };
         self.bench.salt.clear();
         self.split_drop(ui, t, area);

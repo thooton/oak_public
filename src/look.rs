@@ -45,26 +45,54 @@ pub fn transcript_x(area: Rangef) -> Rangef {
 }
 
 /// A conversation's column: `transcript_x`, moved right (and narrowed, down
-/// to `MIN_CHAT_W`) when the room left of it is too small for the session
-/// box, so the box shows at Oak's default window size too.
+/// to `MIN_CHAT_W`) to fit the left-hand session box. Top bar (Max)
+/// keeps the center fixed and narrows both sides to clear its right-hand box.
 pub fn chat_column(area: Rangef) -> Rangef {
-    chat_column_for(area, BOXED.get())
-}
-
-fn chat_column_for(area: Rangef, boxed: bool) -> Rangef {
+    if let Some(max) = MAX_CHAT.get() {
+        let col = transcript_x(area);
+        let half = max.card_left.map_or(col.span() / 2.0, |right| (right - area.center()).clamp(0.0, col.span() / 2.0));
+        return Rangef::new(area.center() - half, area.center() + half);
+    }
     let col = transcript_x(area);
     let x = area.min + GAP + INFO_MIN_W + 8.0;
     // (Workbench: with its sidebar, session info is a panel of its own, not
     // a box here.)
-    if col.min >= x || (crate::workbench::on() && !boxed) {
+    if col.min >= x || (crate::workbench::on() && !BOXED.get()) {
         return col;
     }
     let w = (col.max - col.min).min(area.max - 16.0 - x);
     if w >= MIN_CHAT_W { Rangef::new(x, x + w) } else { col }
 }
 
+/// The ordinary centered column, symmetrically narrowed only if the card
+/// would cover it. The composer and transcript use the same geometry.
+pub(crate) fn centered_before(area: Rangef, right: f32) -> Rangef {
+    let col = transcript_x(area);
+    let half = (right - area.center()).clamp(0.0, col.span() / 2.0);
+    Rangef::new(area.center() - half, area.center() + half)
+}
+
+/// For the main Max conversation only. A card beside it can limit its width,
+/// but never moves its center; its scroll controls sit at the left edge.
+pub(crate) fn with_max_chat<R>(right: Option<f32>, draw: impl FnOnce() -> R) -> R {
+    let was = MAX_CHAT.replace(Some(MaxChat { card_left: right }));
+    let result = draw();
+    MAX_CHAT.set(was);
+    result
+}
+
+pub(crate) fn left_chat_scrollbar() -> bool {
+    MAX_CHAT.get().is_some()
+}
+
+#[derive(Clone, Copy)]
+struct MaxChat {
+    card_left: Option<f32>,
+}
+
 thread_local! {
     static BOXED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MAX_CHAT: std::cell::Cell<Option<MaxChat>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether the conversation drawn next has a session box in the Workbench
@@ -76,12 +104,7 @@ pub(crate) fn set_boxed(on: bool) {
 /// How wide a box in a chat's top left corner is, in `area` (the chat's):
 /// None when the window is too narrow for one beside the transcript.
 pub fn corner_width(area: Rect) -> Option<f32> {
-    corner_width_for(area, BOXED.get())
-}
-
-/// Size the same card before reserving room for it on either side.
-pub(crate) fn corner_width_for(area: Rect, boxed: bool) -> Option<f32> {
-    let room = chat_column_for(area.x_range(), boxed).min - 8.0 - (area.left() + GAP);
+    let room = chat_column(area.x_range()).min - 8.0 - (area.left() + GAP);
     (room >= INFO_MIN_W).then(|| room.min(INFO_W))
 }
 
