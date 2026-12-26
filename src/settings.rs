@@ -73,7 +73,7 @@ impl App {
     /// closes a picker, else goes back to where it was opened.
     fn bench_settings(&mut self, ui: &mut Ui, t: &Theme) {
         let area = ui.max_rect();
-        let (body, _) = crate::workbench::page_head(ui, t, area, 860.0, None, "Settings");
+        let (body, _) = crate::workbench::page_head(ui, t, area, 1240.0, None, "Settings");
         if ui.memory(|m| m.focused().is_none()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             if self.wallpaper_picker || self.or_picker.is_some() {
                 self.wallpaper_picker = false;
@@ -90,7 +90,7 @@ impl App {
             ui.spacing_mut().interact_size.y = 28.0;
             ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
             ScrollArea::vertical().id_salt("settings-scroll").auto_shrink([false, false]).show(ui, |ui| {
-                egui::Grid::new("settings-grid").num_columns(2).spacing(vec2(36.0, 14.0)).min_col_width(70.0).show(ui, |ui| self.settings_rows(ui, t));
+                egui::Grid::new("settings-grid").num_columns(2).spacing(vec2(40.0, 16.0)).min_col_width(240.0).show(ui, |ui| self.settings_rows(ui, t));
                 ui.add_space(28.0);
             });
         });
@@ -206,6 +206,7 @@ impl App {
         };
         group(ui, "Look", true);
         self.look_rows(ui, t);
+        self.spinner_row(ui, t);
         self.pointer_rows(ui, t);
         group(ui, "Conversations", false);
         self.approve_row(ui, t);
@@ -224,6 +225,31 @@ impl App {
 
         caption(ui, "Zoom", t.ink3);
         zoom_row(ui, self.settings.zoom);
+        ui.end_row();
+    }
+
+    /// The Workbench look's spinners, each as it looks.
+    fn spinner_row(&mut self, ui: &mut Ui, t: &Theme) {
+        use crate::workbench_work::Spinner;
+        caption(ui, "While working", t.ink3);
+        let now = Spinner::named(&self.settings.spinner);
+        ui.horizontal_wrapped(|ui| {
+            for (spinner, name, label) in Spinner::ALL {
+                let font = FontId::proportional(14.0);
+                let side = spinner.size();
+                let w = crate::widgets::text_width(ui, label, &font) + side + 30.0;
+                let (r, resp) = ui.allocate_exact_size(vec2(w, 38.0), Sense::click());
+                if now == spinner || resp.hovered() {
+                    ui.painter().rect_filled(r, 4.0, if now == spinner { ui.visuals().selection.bg_fill } else { t.tool_hover });
+                }
+                spinner.paint(ui.painter(), Rect::from_center_size(egui::pos2(r.left() + 10.0 + side / 2.0, r.center().y), vec2(side, side)), t);
+                ui.painter().text(egui::pos2(r.left() + 20.0 + side, r.center().y), Align2::LEFT_CENTER, label, font, t.ink);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("What turns under a conversation while it works").clicked() {
+                    self.settings.spinner = name.into();
+                    store::save_settings(&self.settings);
+                }
+            }
+        });
         ui.end_row();
     }
 

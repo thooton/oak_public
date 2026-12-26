@@ -443,16 +443,17 @@ impl App {
 
     /// Runs `task` now and notes it. The tabs stay as they are.
     pub(crate) fn run_task(&mut self, task: &Task, now: i64, ctx: &egui::Context) {
-        // What a model wrote isn't the user's word: its message says so.
-        let text = if task.by.is_empty() {
-            task.prompt.clone()
+        // It comes from the schedule, not as a message the user typed now;
+        // and what a model wrote isn't the user's word, so it says so.
+        let whose = if task.by.is_empty() {
+            "set by the user".to_string()
+        } else if task.by == task.conv {
+            "set by you in this conversation, not by the user".to_string()
         } else {
-            let whose = if task.by == task.conv { "you set in this conversation".to_string() } else {
-                let title = self.sessions.get(&task.by).map(|s| s.conv.lock().unwrap().title.clone()).unwrap_or_default();
-                format!("the agent of another conversation set ({title})")
-            };
-            format!("[Oak, not the user: the schedule \"{}\", {}, which {whose}]\n{}", task.name, lower(&task.when.words()), task.prompt)
+            let title = self.sessions.get(&task.by).map(|s| s.conv.lock().unwrap().title.clone()).unwrap_or_default();
+            format!("set by the agent of another conversation, not by the user: {title}")
         };
+        let text = format!("{}{} ({}, {whose}): {}</schedule>", crate::agent::SCHEDULE_TAG, task.name, lower(&task.when.words()), task.prompt);
         let sent = if task.conv.is_empty() {
             // (One without a folder works in one of its own, not in the
             // New tab's.)
@@ -465,7 +466,6 @@ impl App {
             };
             let new = NewConversation {
                 title: task.name.clone(),
-                text,
                 folder,
                 provider: task.provider.clone(),
                 model: task.model.clone(),
@@ -474,15 +474,14 @@ impl App {
             };
             let role = self.settings.role.clone();
             self.make_conversation(new, role, ctx)
+        } else if self.sessions.contains_key(&task.conv) {
+            Ok(task.conv.clone())
         } else {
-            match self.sessions.get(&task.conv) {
-                Some(s) => {
-                    s.send(text, vec![]);
-                    Ok(task.conv.clone())
-                }
-                None => Err("Its conversation was deleted".to_string()),
-            }
+            Err("Its conversation was deleted".to_string())
         };
+        if let Some(s) = sent.as_ref().ok().and_then(|id| self.sessions.get(id)) {
+            s.deliver(text);
+        }
         let mut run = Run { task: task.id, name: task.name.clone(), at: now, ..Default::default() };
         match sent {
             Ok(conv) => run.conv = conv,
@@ -519,7 +518,7 @@ impl App {
             _ if asks || !c.pending_ask.is_null() => Stand::Asking,
             _ if c.paused => Stand::Paused,
             _ if c.limit_wait.is_some() => Stand::Limit,
-            _ if busy => Stand::Working,
+            _ if busy || !c.inbox.is_empty() => Stand::Working,
             _ => Stand::Done,
         }
     }

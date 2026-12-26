@@ -352,8 +352,9 @@ pub(crate) struct State {
     /// The searches of Home's recents and the Plugins page.
     pub(crate) home_filter: String,
     pub(crate) plugin_filter: String,
-    /// Folders shut in the sidebar's list.
-    pub(crate) shut: std::collections::HashSet<String>,
+    /// The sidebar's folder being named (its place), its name so far, and
+    /// whether the field is to take the keyboard.
+    pub(crate) naming: Option<(usize, String, bool)>,
     /// The message box being drawn is the right-hand pane's (side chat or
     /// split view), so its parts have ids of their own.
     pub(crate) pane: bool,
@@ -466,6 +467,7 @@ impl App {
                 store::save_settings(&self.settings);
                 done = true;
             }
+            done |= self.folder_menu(ui, id);
             let beside = matches!(&self.screen, Screen::Chat(shown) if shown != id && self.sessions.contains_key(shown));
             if beside && self.page == Page::Chats && ui.button("Open beside").on_hover_text("Shows it at the right of the conversation shown").clicked() {
                 self.split_with(id);

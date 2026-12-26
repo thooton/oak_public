@@ -275,15 +275,18 @@ impl Streaming {
         }
     }
 
-    /// Brings the status line up to what the reply is doing: the model
-    /// writing a block ("Thinking", "Writing EDIT"), else the calls running
-    /// (the provider's, and those that started while the reply streams
-    /// in), else, once those are done, waiting for the model. `force`: a
+    /// Brings the status line up to what the reply is doing: the calls
+    /// running (the provider's, and those that started while the reply
+    /// streams in, also while the model writes on), else the block the model
+    /// is writing ("Thinking", "Writing EDIT"), else, once those are done,
+    /// waiting for the model. `force`: a
     /// block began, so it is said even if something else set the status
     /// line since.
     fn refresh(&mut self, l: &mut Live, batch: &mut Batch, force: bool) {
         self.seen = batch.generation();
+        let running = batch.running_names();
         let status = match &self.writing {
+            Some(_) if !running.is_empty() => format!("Running {}", running.join(", ")),
             Some((_, what)) => what.clone(),
             None => {
                 let named = |quiet: bool| -> Vec<String> {
@@ -297,7 +300,7 @@ impl Streaming {
                 // A snippet's calls are named, not the snippet (it shows
                 // only when it has none running).
                 let mut names = named(false);
-                names.extend(batch.running_names());
+                names.extend(running);
                 if names.is_empty() {
                     names = named(true);
                 }
@@ -922,6 +925,8 @@ impl Worker {
         let steer = self.steers_to();
         self.set(|l| {
             l.blocks.clear();
+            // The reply before is in: its tokens stay counted.
+            l.tokens = (l.tokens.0 + l.tokens.1, 0);
             batch.show(l, "Waiting for the model".into(), true);
         });
         let mut s = Streaming {
@@ -935,6 +940,8 @@ impl Worker {
         };
         // Output speed, from the provider's output token count only.
         let mut rate = crate::token_rate::TokenRate::default();
+        // What it wrote, in characters, for a count while it streams in.
+        let mut written = 0usize;
         let mut bench = BenchReply::default();
         let mut quick_stop: Option<(crate::quick::turn::StopKind, Instant)> = None;
         // Quick's reply grows its thread for as long as it runs, and a
@@ -1097,6 +1104,12 @@ impl Worker {
                 }
             }
             rate.observe(&ev, Instant::now());
+            match &ev {
+                Event::Text { text: x, .. } | Event::Reasoning { text: x, .. } | Event::Input { json: x, .. } => written += x.len(),
+                // Tried again: what the attempt before wrote is gone.
+                Event::Retry { .. } | Event::ThreadRestart(_) => written = 0,
+                _ => {}
+            }
             let delta = matches!(
                 ev,
                 Event::Text { .. }
@@ -1113,6 +1126,7 @@ impl Worker {
             let (drawn, viewport, fast_browser, fast_window, skydive_text) = {
                 let mut l = self.live.lock().unwrap();
                 s.apply(&mut l, batch, ev);
+                l.tokens.1 = s.usage.output.max(rolling::estimate(written));
                 l.mark_phase();
                 let skydive_text = if is_text_delta {
                     l.blocks
@@ -1181,7 +1195,15 @@ impl Worker {
         {
             crate::quick::turn::wait_stopped(t);
         }
-        let blocks = std::mem::take(&mut self.live.lock().unwrap().blocks);
+        let blocks = {
+            let mut l = self.live.lock().unwrap();
+            // The provider's own count, thinking and all. (Quick's is of its
+            // last step only.)
+            if quick.is_none() && s.usage.output > 0 {
+                l.tokens.1 = s.usage.output;
+            }
+            std::mem::take(&mut l.blocks)
+        };
         if blocks.is_empty() {
             if let Some((kind, _)) = quick_stop {
                 return match kind {
@@ -1620,9 +1642,9 @@ mod status_line {
             b.pump(false, oak::stop::TOOL_CALLS);
             st.calls_changed(&w, &mut b);
             assert_eq!(status(&w), running, "it runs while the reply streams in");
-            // The model writes on meanwhile, then only the call is left.
+            // The model writes on meanwhile: the call still runs.
             feed(&w, &mut st, &mut b, Event::Block { index: 2, block: oak::text("") });
-            assert_eq!(status(&w), "Writing");
+            assert_eq!(status(&w), running);
             feed(&w, &mut st, &mut b, Event::BlockEnd { index: 2 });
             assert_eq!(status(&w), running);
             let until = Instant::now() + Duration::from_secs(30);

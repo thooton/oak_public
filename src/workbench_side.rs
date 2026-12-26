@@ -1,6 +1,6 @@
 //! The Workbench look's sidebar (`workbench.rs`): Home, Conversations and
 //! Plugins, the conversations (the latest first with their folder under
-//! them, or by folder), the plugins' rows (such as a music player's), and
+//! them, or in the folders the user made), the plugins' rows (such as a music player's), and
 //! at the foot Settings, and an update when there is one.
 
 use super::*;
@@ -17,30 +17,24 @@ const FOOT_H: f32 = 44.0;
 /// A line of the list.
 enum Line {
     /// A conversation (its place in `Seen::rows`), with its folder under it
-    /// or, in a folder's list, without.
+    /// or, in one of the user's folders, without.
     Chat(usize, bool),
-    /// A folder: its path, name, how many it has, whether it is open.
-    Folder(String, String, usize, bool),
+    /// One of the user's folders: its place in the settings, and how many
+    /// it has.
+    Folder(usize, usize),
+    /// Makes a folder.
+    New,
 }
 
-/// The list by folder, the folder used last first, each one's
-/// conversations under it unless it is in `shut`.
-fn by_folder(rows: &[ChatRow], shown: &[usize], shut: &std::collections::HashSet<String>) -> Vec<Line> {
-    let mut folders: Vec<(&str, Vec<usize>)> = vec![];
-    for &i in shown {
-        let path = rows[i].folder_path.as_str();
-        match folders.iter_mut().find(|f| f.0.eq_ignore_ascii_case(path)) {
-            Some(f) => f.1.push(i),
-            None => folders.push((path, vec![i])),
-        }
-    }
-    let mut out = vec![];
-    for (path, list) in folders {
-        let open = !shut.contains(path);
-        let name = std::path::Path::new(path).file_name().map_or(path.to_string(), |n| n.to_string_lossy().into_owned());
-        out.push(Line::Folder(path.to_string(), if name.is_empty() { "No folder".into() } else { name }, list.len(), open));
-        if open {
-            out.extend(list.into_iter().map(|i| Line::Chat(i, false)));
+/// The user's folders in their order, each one's conversations under it,
+/// the latest first, unless it is shut.
+fn in_folders(rows: &[ChatRow], folders: &[store::ChatFolder]) -> Vec<Line> {
+    let mut out = vec![Line::New];
+    for (i, f) in folders.iter().enumerate() {
+        let has: Vec<usize> = (0..rows.len()).filter(|&r| f.chats.contains(&rows[r].id)).collect();
+        out.push(Line::Folder(i, has.len()));
+        if !f.shut {
+            out.extend(has.into_iter().map(|r| Line::Chat(r, false)));
         }
     }
     out
@@ -114,11 +108,11 @@ impl App {
         ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, t.line));
         // A row like the places' at the top, under them in line.
         let row = Rect::from_min_size(egui::pos2(foot.left() + PAD, foot.bottom() - (FOOT_H + NAV_H) / 2.0), vec2(foot.width() - 2.0 * PAD - 36.0, NAV_H));
-        // The temporary chat, at the row's end.
+        // A temporary tab, at the row's end.
         let temporary = Rect::from_center_size(egui::pos2(foot.right() - PAD - 16.0, row.center().y), vec2(32.0, NAV_H));
-        let shown = self.page == Page::Chats && self.current_tab().is_some_and(crate::workbench_new::is_temporary);
-        if wb::icon_btn(ui, t, temporary, "temporary", wb::glyph::CHAT_DASHED, shown, "Temporary chat: stays out of your conversations") {
-            self.open_temporary(ui.ctx());
+        let shown = self.page == Page::Chats && self.current_tab().is_some_and(|id| self.is_temporary(id));
+        if wb::icon_btn(ui, t, temporary, "temporary", wb::glyph::CHAT_DASHED, shown, "Temporary tab: its conversation is deleted when you close it") {
+            self.open_temporary();
         }
         let on = self.page == Page::Settings;
         if nav_row(ui, t, row, wb::glyph::SETTINGS, "Settings", on).clicked() {
@@ -141,7 +135,7 @@ impl App {
         // (A subagent is found from the conversation that started it.)
         let shown: Vec<usize> = (0..seen.rows.len()).filter(|&i| seen.rows[i].renamable).collect();
         let lines: Vec<Line> = if self.settings.side_folders {
-            by_folder(&seen.rows, &shown, &self.bench.shut)
+            in_folders(&seen.rows, &self.settings.chat_folders)
         } else {
             shown.iter().map(|&i| Line::Chat(i, true)).collect()
         };
@@ -166,14 +160,17 @@ impl App {
                         continue;
                     }
                     match line {
-                        Line::Folder(path, name, n, is_open) => {
-                            let resp = ui.interact(row, Id::unique(("bench-folder", path)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                            let ink = if resp.hovered() { t.ink } else { t.ink2 };
-                            crate::widgets::chevron(ui.painter(), egui::pos2(row.left() + 16.0, row.center().y), *is_open, ink);
-                            wb::bold(ui, egui::pos2(row.left() + 28.0, row.center().y), name, 13.0, row.width() - 70.0, ink);
-                            wb::text_right(ui, egui::pos2(row.right() - 8.0, row.center().y), &n.to_string(), 12.0, t.ink4);
-                            if resp.on_hover_text(path).clicked() && !self.bench.shut.remove(path) {
-                                self.bench.shut.insert(path.clone());
+                        Line::Folder(i, n) => self.side_folder(ui, t, row, *i, *n),
+                        Line::New => {
+                            let resp = ui.interact(row, Id::unique("bench-new-folder"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if resp.hovered() {
+                                ui.painter().rect_filled(row, 4.0, wb::hover());
+                            }
+                            let ink = if resp.hovered() { t.ink } else { t.ink3 };
+                            wb::icon(ui.painter(), egui::pos2(row.left() + 16.0, row.center().y), wb::glyph::ADD, 12.0, ink);
+                            wb::text(ui, egui::pos2(row.left() + 28.0, row.center().y), "New folder", 13.5, row.width() - 36.0, ink);
+                            if resp.clicked() {
+                                self.new_folder(None);
                             }
                         }
                         Line::Chat(i, tall) => {
@@ -185,12 +182,126 @@ impl App {
                 }
                 if lines.is_empty() {
                     wb::text(ui, egui::pos2(area.left() + 20.0, top + 12.0), "No conversations yet", 13.0, area.width() - 30.0, t.ink4);
+                } else if lines.len() == 1 && matches!(lines[0], Line::New) {
+                    let note = "Folders are yours to make. Right-click a conversation to add it to one.";
+                    let g = ui.painter().layout(note.into(), FontId::proportional(13.0), t.ink4, area.width() - 40.0);
+                    ui.painter().galley(egui::pos2(area.left() + 20.0, top + SHORT_H + 8.0), g, t.ink4);
                 }
             });
         });
         if let Some(id) = open {
             self.open(id);
         }
+    }
+
+    /// One of the user's folders: a click opens or shuts it, a right click
+    /// renames or deletes it. Its name is a field while it is being named.
+    fn side_folder(&mut self, ui: &mut Ui, t: &Theme, row: Rect, i: usize, n: usize) {
+        let Some(f) = self.settings.chat_folders.get(i).cloned() else { return };
+        if let Some((_, name, focus)) = self.bench.naming.as_mut().filter(|x| x.0 == i) {
+            let id = Id::unique("bench-folder-name");
+            let field = Rect::from_min_max(egui::pos2(row.left() + 22.0, row.top() + 2.0), egui::pos2(row.right() - 4.0, row.bottom() - 2.0));
+            let resp = crate::text_menu::put(ui, field, TextEdit::singleline(name).id(id).font(FontId::proportional(13.0)).char_limit(60).margin(Margin::symmetric(6, 3)));
+            if std::mem::take(focus) {
+                // Its name whole, to type over.
+                let mut state = egui::text_edit::TextEditState::default();
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(name.chars().count()))));
+                state.store(ui.ctx(), id);
+                resp.request_focus();
+            } else if resp.lost_focus() {
+                let name = crate::look::one_line(name.trim());
+                self.bench.naming = None;
+                if !name.is_empty() && !crate::widgets::left_with(ui, &resp, Key::Escape) {
+                    self.settings.chat_folders[i].name = name;
+                    store::save_settings(&self.settings);
+                }
+            }
+            return;
+        }
+        let resp = ui.interact(row, Id::unique(("bench-folder", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.hovered() {
+            ui.painter().rect_filled(row, 4.0, wb::hover());
+        }
+        let ink = if resp.hovered() { t.ink } else { t.ink2 };
+        crate::widgets::chevron(ui.painter(), egui::pos2(row.left() + 16.0, row.center().y), !f.shut, ink);
+        wb::bold(ui, egui::pos2(row.left() + 28.0, row.center().y), &f.name, 13.5, row.width() - 70.0, ink);
+        wb::text_right(ui, egui::pos2(row.right() - 8.0, row.center().y), &n.to_string(), 12.0, t.ink4);
+        if resp.clicked() {
+            self.settings.chat_folders[i].shut = !f.shut;
+            store::save_settings(&self.settings);
+        }
+        resp.context_menu(|ui| {
+            if ui.button("Rename…").clicked() {
+                self.bench.naming = Some((i, f.name.clone(), true));
+                ui.close();
+            }
+            if ui.button("Delete folder").on_hover_text("Its conversations stay").clicked() {
+                self.settings.chat_folders.remove(i);
+                self.bench.naming = None;
+                store::save_settings(&self.settings);
+                ui.close();
+            }
+        });
+    }
+
+    /// Makes a folder, with conversation `id` in it, and shows it with its
+    /// name ready to be typed.
+    fn new_folder(&mut self, id: Option<&str>) {
+        let taken = |n: &str| self.settings.chat_folders.iter().any(|f| f.name == n);
+        let name = (1..).map(|i| if i == 1 { "New folder".to_string() } else { format!("New folder {i}") }).find(|n| !taken(n)).unwrap_or_default();
+        self.settings.chat_folders.push(store::ChatFolder { name: name.clone(), ..Default::default() });
+        let at = self.settings.chat_folders.len() - 1;
+        if let Some(id) = id {
+            self.put_in_folder(id, Some(at));
+        }
+        self.settings.side_folders = true;
+        self.settings.side_shut = false;
+        self.bench.naming = Some((at, name, true));
+        store::save_settings(&self.settings);
+    }
+
+    /// Conversation `id` goes in folder `to`, out of the one it was in; or
+    /// in none.
+    fn put_in_folder(&mut self, id: &str, to: Option<usize>) {
+        for f in &mut self.settings.chat_folders {
+            f.chats.retain(|c| c != id);
+        }
+        if let Some(f) = to.and_then(|i| self.settings.chat_folders.get_mut(i)) {
+            f.chats.push(id.to_string());
+        }
+        store::save_settings(&self.settings);
+    }
+
+    /// The folder choices of a conversation's right-click menu; true when
+    /// one was picked.
+    pub(crate) fn folder_menu(&mut self, ui: &mut Ui, id: &str) -> bool {
+        let now = self.settings.chat_folders.iter().position(|f| f.chats.iter().any(|c| c == id));
+        let names: Vec<String> = self.settings.chat_folders.iter().map(|f| f.name.clone()).collect();
+        let mut done = false;
+        ui.menu_button(if now.is_some() { "Move to folder" } else { "Add to folder" }, |ui| {
+            ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for (i, name) in names.iter().enumerate() {
+                    if ui.add(Button::selectable(now == Some(i), name)).clicked() && now != Some(i) {
+                        self.put_in_folder(id, Some(i));
+                        done = true;
+                    }
+                }
+            });
+            if !names.is_empty() {
+                ui.separator();
+            }
+            if ui.button("New folder…").clicked() {
+                self.new_folder(Some(id));
+                done = true;
+            }
+        });
+        if let Some(i) = now
+            && ui.button(format!("Remove from {}", names[i])).clicked()
+        {
+            self.put_in_folder(id, None);
+            done = true;
+        }
+        done
     }
 
     /// One conversation of the list; true when it was clicked.
@@ -227,24 +338,22 @@ impl App {
 mod tests {
     use super::*;
 
-    /// Folders come in the order of their latest conversation, whatever case
-    /// their path is written in, and a shut one shows only itself.
+    /// Folders come in the user's order with their conversations, the
+    /// latest first; a shut one shows only itself, and one that lost a
+    /// conversation doesn't show it.
     #[test]
-    fn folders_group_their_conversations() {
-        let row = |id: &str, path: &str| ChatRow { id: id.into(), folder_path: path.into(), renamable: true, ..Default::default() };
-        let rows = [row("a", "C:\\work\\oak"), row("b", "C:\\work\\site"), row("c", "c:\\Work\\Oak")];
-        let say = |shut: &[&str]| -> Vec<String> {
-            by_folder(&rows, &[0, 1, 2], &shut.iter().map(|s| s.to_string()).collect())
-                .iter()
-                .map(|l| match l {
-                    Line::Folder(_, name, n, open) => format!("{name} {n} {open}"),
-                    Line::Chat(i, _) => rows[*i].id.clone(),
-                })
-                .collect()
-        };
-        if cfg!(windows) {
-            assert_eq!(say(&[]), ["oak 2 true", "a", "c", "site 1 true", "b"]);
-            assert_eq!(say(&["C:\\work\\oak"]), ["oak 2 false", "site 1 true", "b"]);
-        }
+    fn folders_list_their_conversations() {
+        let rows = ["a", "b", "c"].map(|id| ChatRow { id: id.into(), renamable: true, ..Default::default() });
+        let folder = |name: &str, chats: &[&str], shut| store::ChatFolder { name: name.into(), chats: chats.iter().map(|c| c.to_string()).collect(), shut };
+        let folders = [folder("Work", &["c", "a", "gone"], false), folder("Games", &["b"], true), folder("Empty", &[], false)];
+        let said: Vec<String> = in_folders(&rows, &folders)
+            .iter()
+            .map(|l| match l {
+                Line::Folder(i, n) => format!("{} {n}", folders[*i].name),
+                Line::Chat(i, _) => rows[*i].id.clone(),
+                Line::New => "new".into(),
+            })
+            .collect();
+        assert_eq!(said, ["new", "Work 2", "a", "c", "Games 1", "Empty 0"]);
     }
 }

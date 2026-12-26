@@ -883,7 +883,7 @@ pub(crate) enum Item<'a> {
         cut: usize,
         time: i64,
     },
-    /// A task notification and a heartbeat, as sent to the model, and when
+    /// A task notification, and a heartbeat or a scheduled message, as sent to the model, and when
     /// (none from before OAK kept the time).
     Note(&'a str, Option<i64>),
     Beat(&'a str, Option<i64>),
@@ -1088,6 +1088,7 @@ impl<'a> UserBlock<'a> {
                         || text.starts_with(NOTE_TAG)
                         || text.starts_with(agent::ALERT_TAG)
                         || text.starts_with(BEAT_TAG)
+                        || text.starts_with(agent::SCHEDULE_TAG)
                         || text.starts_with(agent::AGENT_TAG)
                         || text.starts_with(agent::ASK_TAG)
                         || text.starts_with(agent::ANSWERS_TAG))
@@ -1259,7 +1260,7 @@ pub(crate) fn conv_items<'a>(conv: &'a Conversation) -> (Vec<Item<'a>>, Vec<usiz
                     out.push(
                         if text.starts_with(NOTE_TAG) || text.starts_with(agent::ALERT_TAG) {
                             Item::Note(text, f.at)
-                        } else if text.starts_with(BEAT_TAG) {
+                        } else if text.starts_with(BEAT_TAG) || text.starts_with(agent::SCHEDULE_TAG) {
                             Item::Beat(text, f.at)
                         } else if text.starts_with(agent::ASK_TAG)
                             || text.starts_with(agent::ANSWERS_TAG)
@@ -3340,13 +3341,135 @@ pub(crate) fn steps_end(items: &[Item], i: usize) -> Option<usize> {
     };
     let end = (i..items.len()).find(|&j| !step(&items[j])).unwrap_or(items.len());
     let worked = items[i..end].iter().any(|x| matches!(x, Item::Tool(..) | Item::Thinking(..)));
-    let ended = || {
-        items[end..]
-            .iter()
-            .take_while(|x| !matches!(x, Item::UserText(..)))
-            .any(|x| matches!(x, Item::Text(.., true)))
-    };
+    // (A message read in the middle of a turn ends what came before it.)
+    let ended = || items[end..].iter().any(|x| matches!(x, Item::Text(.., true) | Item::UserText(..)));
     (worked && ended()).then_some(end)
+}
+
+/// The steps of a turn under way (or one that ended without a reply),
+/// which can be closed into one line as a finished turn's are
+/// (`steps_end`): open until the user closes them.
+pub(crate) struct Fold {
+    at: std::ops::Range<usize>,
+    id: Id,
+    open: bool,
+    /// They are still going on.
+    going: bool,
+}
+
+thread_local! {
+    /// The folds of the transcript being drawn (`with_folds`).
+    static FOLDS: std::cell::RefCell<Vec<Fold>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// Draws with these folds.
+pub(crate) fn with_folds<R>(folds: Vec<Fold>, f: impl FnOnce() -> R) -> R {
+    FOLDS.set(folds);
+    let r = f();
+    FOLDS.take();
+    r
+}
+
+/// The folds of `items`, whose conversation is `conv` with `len` messages
+/// (the reply streaming in will be the next). What the model writes last
+/// stays out, as it may be its reply.
+pub(crate) fn folds(ctx: &egui::Context, conv: &str, items: &[Item], len: usize, busy: bool) -> Vec<Fold> {
+    let mut out = vec![];
+    if !crate::workbench::on() {
+        return out;
+    }
+    let step = |x: &Item| match x {
+        Item::Tool(b, _) => !crate::quick::reads_handoff(b),
+        Item::Thinking(..) => true,
+        Item::Text(.., end) => !end,
+        _ => false,
+    };
+    let work = |x: &Item| matches!(x, Item::Tool(..) | Item::Thinking(..));
+    let mut i = items.iter().rposition(|x| matches!(x, Item::UserText(..) | Item::Text(.., true))).map_or(0, |i| i + 1);
+    while i < items.len() {
+        if let Some(end) = catch_up_end(items, i) {
+            i = end;
+            continue;
+        }
+        let run = i..(i..items.len()).find(|&j| !step(&items[j])).unwrap_or(items.len());
+        if run.is_empty() {
+            i += 1;
+            continue;
+        }
+        let last = run.end == items.len();
+        let end = if last { run.clone().rev().find(|&j| work(&items[j])).map_or(run.start, |j| j + 1) } else { run.end };
+        if items[run.start..end].iter().any(work) {
+            // (The reply streaming in gets its place once it is in.)
+            let key = model_key(&items[run.start]).map(|(m, b)| (if m == usize::MAX { len } else { m }, b));
+            let id = Id::unique(("steps-shut", conv, key));
+            let open = crate::find::active() || !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+            out.push(Fold { at: run.start..end, id, open, going: busy && last });
+        }
+        i = run.end;
+    }
+    out
+}
+
+/// `units` and their signatures with the closed `folds` each one unit.
+pub(crate) fn fold_units(folds: &[Fold], items: &[Item], results: &Results, units: &mut Vec<std::ops::Range<usize>>, sigs: &mut Vec<u64>) {
+    for f in folds.iter().filter(|f| !f.open) {
+        let a = units.iter().position(|u| u.start == f.at.start);
+        let b = units.iter().position(|u| u.end == f.at.end);
+        if let (Some(a), Some(b)) = (a, b)
+            && a <= b
+        {
+            units.splice(a..=b, [f.at.clone()]);
+            sigs.splice(a..=b, [unit_sig(&items[f.at.clone()], results) ^ 1]);
+        }
+    }
+}
+
+/// The line steps are closed into: `label`, how many failed, and a chevron.
+/// True when it was clicked.
+fn steps_head(ui: &mut Ui, t: &Theme, label: &str, failed: usize, open: bool) -> bool {
+    ui.add_space(4.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    let color = if resp.hovered() { t.ink } else { t.ink3 };
+    let y = mid_y(ui, rect);
+    let g = ui.painter().text(egui::pos2(rect.left(), y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), color);
+    chevron(ui.painter(), egui::pos2(g.right() + 13.0, y), open, color);
+    if failed > 0 {
+        let note = format!("{failed} failed");
+        ui.painter().text(egui::pos2(g.right() + 28.0, y), Align2::LEFT_CENTER, note, FontId::proportional(12.5), t.ink4);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// How far in steps are under their line.
+const NESTED: f32 = 22.0;
+
+/// Draws steps as what is under their line (`steps_head`): further in, by a
+/// line down their left, and with quieter text than a reply's.
+fn nested(ui: &mut Ui, t: &Theme, f: impl FnOnce(&mut Ui, &Theme)) {
+    let t = &Theme { ink: t.ink2, ink2: t.ink2.lerp_to_gamma(t.ink3, 0.5), ..t.clone() };
+    let r = ui.available_rect_before_wrap();
+    let inner = Rect::from_min_max(r.min + vec2(NESTED, 0.0), r.max);
+    let used = ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| f(ui, t)).response.rect;
+    let gap = ui.spacing().item_spacing.y;
+    ui.painter().vline(r.left() + 5.5, r.top() - gap..=used.bottom(), Stroke::new(1.0, t.line));
+}
+
+/// How many calls of `run` failed.
+fn failures(run: &[Item], results: &Results) -> usize {
+    run.iter().filter(|x| matches!(x, Item::Tool(b, _) if b["id"].as_str().and_then(|id| results.get(id)).is_some_and(|r| r.error))).count()
+}
+
+/// How long the steps `at` took: from the user's message (or the first of
+/// them) to what came after, or to now while they go on.
+fn steps_label(items: &[Item], at: &std::ops::Range<usize>, going: bool) -> String {
+    let run = &items[at.clone()];
+    let from = at.start.checked_sub(1).and_then(|i| item_at(&items[i])).or_else(|| run.iter().find_map(item_at));
+    let to = if going { Some(api::now_ms()) } else { items.get(at.end).and_then(item_at).or_else(|| run.iter().rev().find_map(item_at)) };
+    let word = if going { "Working" } else { "Worked" };
+    match (from, to) {
+        (Some(a), Some(b)) if b - a >= 1000 => format!("{word} for {}", crate::tasks::fmt_duration(std::time::Duration::from_millis((b - a) as u64))),
+        _ => word.to_string(),
+    }
 }
 
 /// A finished turn's steps (`steps_end`, unit `u`): "Worked for 5s", which
@@ -3360,34 +3483,17 @@ fn steps_view(
     revert: Option<&[Value]>,
 ) {
     let run = &items[u.clone()];
-    // From the user's message (or the first step) to what came after.
-    let from = u.start.checked_sub(1).and_then(|i| item_at(&items[i])).or_else(|| run.iter().find_map(item_at));
-    let to = items.get(u.end).and_then(item_at).or_else(|| run.iter().rev().find_map(item_at));
-    let label = match (from, to) {
-        (Some(a), Some(b)) if b > a => format!("Worked for {}", crate::tasks::fmt_duration(std::time::Duration::from_millis((b - a) as u64))),
-        _ => "Worked".to_string(),
-    };
-    let failed = run.iter().filter(|x| matches!(x, Item::Tool(b, _) if b["id"].as_str().and_then(|id| results.get(id)).is_some_and(|r| r.error))).count();
     let id = Id::unique(("steps-open", SALT.with(|c| c.get()), run.iter().find_map(model_key)));
     let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    ui.add_space(4.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
-    let color = if resp.hovered() { t.ink } else { t.ink3 };
-    let y = mid_y(ui, rect);
-    let g = ui.painter().text(egui::pos2(rect.left(), y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), color);
-    chevron(ui.painter(), egui::pos2(g.right() + 13.0, y), open, color);
-    if failed > 0 {
-        let note = format!("{failed} failed");
-        ui.painter().text(egui::pos2(g.right() + 28.0, y), Align2::LEFT_CENTER, note, FontId::proportional(12.5), t.ink4);
-    }
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.clicked() {
+    if steps_head(ui, t, &steps_label(items, &u, false), failures(run, results), open) {
         ui.data_mut(|d| d.insert_temp(id, !open));
     }
     if open || crate::find::active() {
-        for s in units_of(run, None, false) {
-            unit_view(ui, t, items, s.start + u.start..s.end + u.start, results, revert);
-        }
+        nested(ui, t, |ui, t| {
+            for s in units_of(run, None, false) {
+                unit_view(ui, t, items, s.start + u.start..s.end + u.start, results, revert);
+            }
+        });
     }
     ui.add_space(4.0);
 }
@@ -3509,6 +3615,17 @@ pub(crate) fn transcript_unit(
     if catch_up_end(items, u.start) == Some(u.end) {
         return catch_up_view(ui, t, items, u, results, revert);
     }
+    // Steps of a turn under way: their line over the first of them.
+    let fold = FOLDS.with_borrow(|f| f.iter().find(|f| f.at.contains(&u.start)).map(|f| (f.at.clone(), f.id, f.open, f.going)));
+    if let Some((at, id, open, going)) = fold {
+        if u.start == at.start && steps_head(ui, t, &steps_label(items, &at, going), failures(&items[at.clone()], results), open) {
+            ui.data_mut(|d| d.insert_temp(id, open));
+        }
+        if open {
+            nested(ui, t, |ui, t| unit_view(ui, t, items, u, results, revert));
+        }
+        return;
+    }
     if steps_end(items, u.start) == Some(u.end) {
         return steps_view(ui, t, items, u, results, revert);
     }
@@ -3566,6 +3683,15 @@ fn unit_view(
                 TASK_NOTE_ICON,
                 (agent::ALERT_TAG, "</usage-alert>"),
                 Some((NOTE_TAG, "</task-notification>")),
+            ),
+            Item::Beat(beat, _) if beat.starts_with(agent::SCHEDULE_TAG) => notice(
+                ui,
+                t,
+                beat,
+                "schedule-open",
+                "\u{f073}",
+                (agent::SCHEDULE_TAG, "</schedule>"),
+                None,
             ),
             Item::Beat(beat, _) => notice(
                 ui,
@@ -4083,7 +4209,7 @@ pub(crate) fn message_bar(
         let (now_ms, off) = (api::now_ms(), local_offset_ms());
         label(time_ago(at, now_ms, off), "time", full_time(at, off));
     }
-    if let Some(tps) = tps {
+    if let Some(tps) = tps.filter(|_| !crate::workbench::on()) {
         label(
             format!("{tps:.1} tok/s"),
             "speed",
@@ -4448,6 +4574,10 @@ fn status_line(ui: &mut Ui, t: &Theme, conv: &Conversation, live: &Live, agents_
         } else {
             live.status.as_str()
         };
+        if crate::workbench::on() {
+            let r = crate::workbench_work::line(ui, t, status, live.tokens.0 + live.tokens.1);
+            return Some(StatusEnd { bottom: r.bottom(), pad });
+        }
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(RichText::new(status).color(t.ink3));
@@ -4784,6 +4914,40 @@ mod tests {
         assert!(out.is_empty());
         push_assistant(&mut out, &read, (0, 1), false, false);
         assert!(matches!(out[..], [Item::Tool(b, _)] if b["name"] == "READ"));
+    }
+
+    /// The steps of a turn under way fold into one unit when they are
+    /// closed; what the model writes after them stays out, and steps before
+    /// a message read meanwhile are a fold of their own.
+    #[test]
+    #[ignore]
+    fn whole_app_steps_under_way_can_be_closed() {
+        use serde_json::json;
+        crate::workbench::set_on(true);
+        let user = |s: &str| json!({"role": "user", "content": [{"type": "text", "text": s}]});
+        let call = |id: &str| json!({"type": "tool_call", "id": id, "name": "READ", "input": {"path": "a"}});
+        let result = |id: &str| json!({"role": "user", "content": [{"type": "tool_result", "call_id": id, "content": "x"}]});
+        let text = json!({"type": "text", "text": "Looking."});
+        let messages = vec![user("go"), json!({"role": "assistant", "content": [call("a")]}), result("a"), json!({"role": "assistant", "content": [text, call("b")]}), result("b")];
+        let conv = Conversation { id: "unit-folds".into(), messages: messages.into(), ..Default::default() };
+        let mut live = Live::default();
+        (live.busy, live.blocks) = (true, vec![json!({"type": "text", "text": "So far"})]);
+        let (items, _, results) = items_at(&conv, &live);
+        let ctx = egui::Context::default();
+        let split = |folds: &[Fold]| {
+            let mut us = units(&items);
+            let mut sigs = us.iter().map(|u| unit_sig(&items[u.clone()], &results)).collect();
+            fold_units(folds, &items, &results, &mut us, &mut sigs);
+            assert_eq!(us.len(), sigs.len());
+            us
+        };
+        let open = folds(&ctx, &conv.id, &items, conv.messages.len(), true);
+        assert_eq!(open.iter().map(|f| (f.at.clone(), f.open, f.going)).collect::<Vec<_>>(), [(1..4, true, true)], "its text comes after them");
+        assert_eq!(split(&open), [0..1, 1..2, 2..3, 3..4, 4..5]);
+        ctx.data_mut(|d| d.insert_temp(open[0].id, true));
+        let shut = folds(&ctx, &conv.id, &items, conv.messages.len(), true);
+        assert_eq!(split(&shut), [0..1, 1..4, 4..5]);
+        crate::workbench::set_on(false);
     }
 
     /// Quick catching up on a fresh thread (what it said first, then its

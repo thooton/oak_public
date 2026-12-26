@@ -142,7 +142,7 @@ impl App {
             .iter()
             .filter_map(|(id, s)| {
                 let c = s.conv.lock().unwrap();
-                if c.side_chat_of.is_some() || c.parent.is_some() || c.external.is_some() || crate::workbench_new::is_temporary(id) {
+                if c.side_chat_of.is_some() || c.parent.is_some() || c.external.is_some() || self.is_temporary(id) {
                     return None;
                 }
                 Some(oak_sdk::host::Conversation {

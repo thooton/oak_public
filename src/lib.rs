@@ -148,6 +148,7 @@ mod workbench_composer;
 mod workbench_glyphs;
 mod workbench_new;
 mod workbench_voice;
+mod workbench_work;
 mod workbench_home;
 mod workbench_icons;
 mod workbench_schedule;
@@ -787,6 +788,7 @@ impl eframe::App for App {
         // Toasts (`view::toast`), over everything at the top right.
         let bench = workbench::is(&t);
         workbench::set_on(bench);
+        workbench_work::Spinner::named(&self.settings.spinner).set();
         let title_h = window::title_h();
         view::show_toasts(ui.ctx(), &t, title_h + TABS_H + 10.0);
         view::begin_frame();

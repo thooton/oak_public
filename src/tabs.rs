@@ -186,6 +186,15 @@ impl App {
                 self.closed_tabs.push((i, id.clone()));
             }
         }
+        // A temporary conversation goes with its tab; one at work is asked
+        // about first, or stays when it isn't the one closed.
+        let gone: Vec<String> = (0..closes.len()).filter(|&i| closes[i]).map(|i| self.settings.tabs[i].clone()).filter(|id| self.sessions.contains_key(id) && self.is_temporary(id)).collect();
+        if let Some(busy) = gone.iter().find(|id| self.sessions[*id].live.lock().unwrap().busy) {
+            self.closed_tabs.retain(|(_, id)| self.settings.tabs.iter().all(|t| t != id));
+            self.deleting_chat = Some(busy.clone());
+            return;
+        }
+        self.closed_tabs.retain(|(_, id)| !gone.contains(id));
         let extra = self.closed_tabs.len().saturating_sub(CLOSED_KEPT);
         self.closed_tabs.drain(..extra);
         let selected = self.current_tab().and_then(|id| self.settings.tabs.iter().position(|tab| tab == id));
@@ -215,6 +224,9 @@ impl App {
                 }
             }
         }
+        for id in gone {
+            self.delete_conversation(&id);
+        }
     }
 
     /// Whether `id`'s tab is inactive: not the one shown, and its work
@@ -229,7 +241,8 @@ impl App {
     /// session's provider, a plugin tab's, or its role's.
     pub(crate) fn tab_look(&self, id: &str) -> (String, bool, bool, Option<(String, FontId)>) {
         if crate::workbench_new::is_new(id) {
-            return ("New tab".into(), false, false, None);
+            let icon = crate::workbench::glyph::CHAT_DASHED;
+            return ("New tab".into(), false, false, self.is_temporary(id).then(|| (icon.to_string(), crate::workbench::icon_font(icon, 12.0))));
         }
         if let Some(s) = self.sessions.get(id) {
             let c = s.conv.lock().unwrap();
@@ -239,7 +252,7 @@ impl App {
             let icon = if c.chat { CHAT_ICON } else { crate::agent::prompt::role(&c.role).icon };
             let icon = match () {
                 _ if !crate::workbench::on() => icon,
-                _ if crate::workbench_new::is_temporary(id) => crate::workbench::glyph::CHAT_DASHED,
+                _ if self.is_temporary(id) => crate::workbench::glyph::CHAT_DASHED,
                 _ if c.chat => crate::workbench::glyph::CHAT_BUBBLE,
                 _ => icon,
             };
@@ -521,7 +534,7 @@ impl App {
             }
             if let Some((icon, font)) = icon {
                 p.text(egui::pos2(tx, tab.center().y), Align2::LEFT_CENTER, icon, font, if on { t.accent } else { t.ink3 });
-                tx += 18.0;
+                tx += if bench { 21.0 } else { 18.0 };
             }
             let color = if on || resp.hovered() { t.ink } else { t.ink3 };
             p.text(egui::pos2(tx, tab.center().y), Align2::LEFT_CENTER, clip_width(ui, &title, &font, xr.left() - tx - 6.0), font.clone(), color);

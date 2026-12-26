@@ -159,6 +159,35 @@ impl App {
         self.go(Place::Schedule);
     }
 
+    /// Session info's schedules: those that write to conversation `id`, and
+    /// those its model set. A click changes one.
+    pub(crate) fn info_schedules(&mut self, ui: &mut Ui, t: &Theme, w: f32, id: &str) {
+        let tasks: Vec<Task> = schedule::book().tasks.iter().filter(|k| k.conv == id || k.by == id).cloned().collect();
+        if tasks.is_empty() {
+            return;
+        }
+        ui.add_space(12.0);
+        caption(ui, "Schedules", t.ink3);
+        ui.add_space(2.0);
+        for k in tasks {
+            let (r, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(r.expand2(vec2(6.0, 0.0)), 4.0, wb::hover());
+            }
+            let time = if k.off || k.next_at == 0 { "off".to_string() } else { due_in(k.next_at) };
+            let y = r.center().y;
+            let ink = if k.off { t.ink4 } else { t.ink };
+            let side = wb::text_right(ui, egui::pos2(r.right(), y - 8.0), &time, 12.5, t.ink3);
+            wb::text(ui, egui::pos2(r.left(), y - 8.0), &k.name, 13.5, side.left() - r.left() - 8.0, ink);
+            wb::text(ui, egui::pos2(r.left(), y + 9.0), &k.when.words(), 12.5, w, t.ink3);
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{}\n\nClick to change it", k.prompt));
+            if resp.clicked() {
+                self.bench.draft = Some(Draft::of(k));
+                self.go(Place::Schedule);
+            }
+        }
+    }
+
     /// The due list and Activity on Home, across `x` from `y`; gives where
     /// they end.
     pub(crate) fn home_schedule(&mut self, ui: &mut Ui, t: &Theme, x: Rangef, y: f32, seen: &Seen) -> f32 {

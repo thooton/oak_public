@@ -1,4 +1,4 @@
-//! The Workbench look's New tabs and the temporary chat (`workbench.rs`).
+//! The Workbench look's New tabs, temporary ones too (`workbench.rs`).
 //!
 //! `+` makes a tab of its own, "New tab", as a browser does: there can be
 //! several, each with what is being written in it and what it would start
@@ -6,8 +6,9 @@
 //! are `new:<n>` in `settings.tabs`; `State::new_tab` is the one
 //! `Screen::New` shows.
 //!
-//! The temporary chat is one chat (`TEMPORARY` starts its id) kept out of
-//! every list of conversations until it is cleared.
+//! A temporary tab is a New tab like the others (its id ends in `TEMP`),
+//! but what it starts is in no list of conversations, and goes when its tab
+//! closes (`Settings::temporary`).
 
 use super::*;
 use crate::composer::transcript_x;
@@ -17,17 +18,12 @@ use crate::workbench::{self as wb, glyph};
 use std::path::{Path, PathBuf};
 
 const NEW: &str = "new:";
-/// How the temporary chat's id starts.
-const TEMPORARY: &str = "temporary-";
+/// How a temporary New tab's id ends.
+const TEMP: &str = "-temporary";
 
 /// `id` is a New tab's.
 pub(crate) fn is_new(id: &str) -> bool {
     id.starts_with(NEW)
-}
-
-/// `id` is the temporary chat's.
-pub(crate) fn is_temporary(id: &str) -> bool {
-    id.starts_with(TEMPORARY)
 }
 
 /// Where conversations without a folder of the user's work: each in a
@@ -124,8 +120,12 @@ impl App {
 
     /// + and Ctrl+T: one more New tab, shown.
     pub(crate) fn add_new_tab(&mut self) {
-        let n = self.settings.tabs.iter().filter_map(|t| t.strip_prefix(NEW)?.parse::<u64>().ok()).max().unwrap_or(0) + 1;
-        let key = format!("{NEW}{n}");
+        self.add_tab(false);
+    }
+
+    fn add_tab(&mut self, temporary: bool) {
+        let n = self.settings.tabs.iter().filter_map(|t| t.strip_prefix(NEW)?.trim_end_matches(TEMP).parse::<u64>().ok()).max().unwrap_or(0) + 1;
+        let key = format!("{NEW}{n}{}", if temporary { TEMP } else { "" });
         // (A closed one's leftovers aren't this one's.)
         self.closed_tabs.retain(|(_, id)| *id != key);
         self.drafts.remove(&key);
@@ -161,7 +161,16 @@ impl App {
     /// New tab `key` became `id` (its message was sent): the conversation's
     /// tab takes its place.
     pub(crate) fn fill_new_tab(&mut self, key: &str, id: &str) {
-        if !is_new(key) || is_new(id) || !self.settings.tabs.iter().any(|t| t == key) {
+        if !is_new(key) || is_new(id) {
+            return;
+        }
+        if key.ends_with(TEMP) {
+            self.settings.temporary.push(id.to_string());
+            self.bench.forget_seen();
+            store::save_settings(&self.settings);
+        }
+        // (Opening it may have put it there already, `blank_new_tab`.)
+        if !self.settings.tabs.iter().any(|t| t == key) {
             return;
         }
         self.settings.tabs.retain(|t| t != id);
@@ -187,8 +196,10 @@ impl App {
     }
 
     /// The kinds, each with its name, what it is and why it can't be
-    /// picked, if it can't.
+    /// picked, if it can't. (What a temporary tab starts has to be Oak's to
+    /// delete, in a tab.)
     fn kinds(&self, ctx: &egui::Context) -> Vec<(Kind, String, String, Option<String>)> {
+        let temporary = self.bench.new_tab.ends_with(TEMP);
         let mut out: Vec<(Kind, String, String, Option<String>)> = [
             (Here::Folder, "Agent", "Works with files, commands and tools"),
             (Here::Chat, "Chat", "Web search only, no files or commands"),
@@ -198,11 +209,15 @@ impl App {
             (Here::Skydive, "Skydive", "Controls your desktop, by voice too"),
         ]
         .into_iter()
+        .filter(|k| !temporary || k.0 != Here::Skydive)
         .map(|(h, name, what)| {
             let off = (h == Here::Code && !crate::code_mode::available(ctx)).then(|| format!("Needs Node.js {} or later", crate::code_mode::NODE_MIN));
             (Kind::Here(h), name.to_string(), what.to_string(), off)
         })
         .collect();
+        if temporary {
+            return out;
+        }
         out.extend(cloud::Provider::all().into_iter().map(|p| (Kind::Cloud(p), p.name().to_string(), p.tip().to_string(), None)));
         out.extend(plugins::parts().new_kinds.iter().map(|k| (Kind::Plugin(k.id()), k.label(), k.tip(), None)));
         out
@@ -449,97 +464,60 @@ impl App {
         self.new_tools(ui, height);
     }
 
-    // ------------------------------------------------------ temporary chat
+    // ------------------------------------------------------ temporary tabs
 
-    /// Shows the temporary chat, starting it when there is none.
-    pub(crate) fn open_temporary(&mut self, ctx: &egui::Context) {
-        let there = self.sessions.keys().find(|id| is_temporary(id)).cloned();
-        let id = match there {
-            Some(id) => id,
-            None => {
-                let (provider, model) = self.temporary_model();
-                self.start_temporary(provider, model, self.settings.effort.clone(), ctx)
-            }
-        };
-        self.open(id);
+    /// `id` is a temporary New tab, or a conversation one started that goes
+    /// when its tab closes. (One whose tab went some other way is listed
+    /// like the others, rather than lost. The first temporary chats had
+    /// ids of their own.)
+    pub(crate) fn is_temporary(&self, id: &str) -> bool {
+        id.ends_with(TEMP) || ((self.settings.temporary.iter().any(|t| t == id) || id.starts_with("temporary-")) && self.settings.tabs.iter().any(|t| t == id))
     }
 
-    /// The model it starts with: the last one picked, if chats can have it.
-    fn temporary_model(&self) -> (api::Provider, String) {
-        let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
-        if agent::chat_refuses_provider(true, provider).is_some()
-            && let Some(Ok(list)) = &*self.models.lock().unwrap()
-            && let Some(m) = list.iter().find(|m| agent::chat_refuses_provider(true, m.provider).is_none())
-        {
-            return (m.provider, m.id.clone());
+    /// Shows the temporary New tab nothing is written in, or a new one.
+    pub(crate) fn open_temporary(&mut self) {
+        let blank = self.settings.tabs.iter().find(|t| is_new(t) && t.ends_with(TEMP) && !self.new_tab_written(t)).cloned();
+        match blank {
+            Some(key) => self.show_new(key),
+            None => self.add_tab(true),
         }
-        (provider, self.settings.model.clone())
     }
 
-    fn start_temporary(&mut self, provider: api::Provider, model: String, effort: String, ctx: &egui::Context) -> String {
-        let now = api::now_ms();
-        let conv = Conversation {
-            id: format!("{TEMPORARY}{now}"),
-            title: "Temporary chat".into(),
-            titled: true,
-            provider: Some(provider),
-            effort: agent::effort_for(&model, &effort),
-            model,
-            chat: true,
-            last_message_at: now,
-            rolling: rolling::State { off: !self.settings.rolling, ..Default::default() },
-            ..Default::default()
-        };
-        let id = conv.id.clone();
-        self.sessions.insert(id.clone(), Session::start(conv, ctx.clone()));
-        id
+    /// The conversation of tab `id` is no longer temporary: it is listed,
+    /// and stays when its tab closes.
+    fn keep_temporary(&mut self, id: &str) {
+        self.settings.temporary.retain(|t| t != id);
+        store::save_settings(&self.settings);
+        self.bench.forget_seen();
     }
 
-    /// The line over the temporary chat: what it is, and clearing it.
+    /// The line over a temporary tab: what that means, and keeping its
+    /// conversation after all.
     pub(crate) fn temporary_bar(&mut self, ui: &mut Ui, t: &Theme) {
-        let Some(id) = self.current_tab().filter(|id| is_temporary(id) && self.sessions.contains_key(*id)).map(str::to_string) else { return };
-        let mut clear = false;
+        let Some(id) = self.current_tab().filter(|id| self.is_temporary(id)).map(str::to_string) else { return };
+        // (The first ones can't be kept: their ids say what they are.)
+        let started = self.sessions.contains_key(&id) && self.settings.temporary.contains(&id);
+        let mut keep = false;
         egui::Panel::top("bench-temporary").exact_size(40.0).frame(egui::Frame::new().fill(t.bg)).show_separator_line(false).show(ui, |ui| {
             let r = ui.max_rect();
             ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, t.line));
             wb::icon(ui.painter(), egui::pos2(r.left() + 26.0, r.center().y), glyph::CHAT_DASHED, 13.0, t.ink2);
-            let b = Rect::from_min_max(egui::pos2(r.right() - 92.0, r.center().y - 14.0), egui::pos2(r.right() - 12.0, r.center().y + 14.0));
-            let resp = ui.interact(b, Id::unique("bench-temporary-clear"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            if resp.hovered() {
-                ui.painter().rect_filled(b, 4.0, wb::hover());
+            let mut end = r.right() - 12.0;
+            if started {
+                let b = Rect::from_min_max(egui::pos2(r.right() - 72.0, r.center().y - 14.0), egui::pos2(r.right() - 12.0, r.center().y + 14.0));
+                let resp = ui.interact(b, Id::unique("bench-temporary-keep"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.hovered() {
+                    ui.painter().rect_filled(b, 4.0, wb::hover());
+                }
+                ui.painter().text(b.center(), Align2::CENTER_CENTER, "Keep", FontId::proportional(13.5), t.accent);
+                keep = resp.on_hover_text("Makes it a conversation like the others").clicked();
+                end = b.left() - 12.0;
             }
-            wb::icon(ui.painter(), egui::pos2(b.left() + 16.0, b.center().y), glyph::DELETE, 13.0, t.accent);
-            wb::text(ui, egui::pos2(b.left() + 30.0, b.center().y), "Clear", 13.5, 48.0, t.accent);
-            clear = resp.on_hover_text("Deletes this chat for good and starts it anew").clicked();
-            wb::text(ui, egui::pos2(r.left() + 44.0, r.center().y), "Your one temporary chat. It stays out of your conversations.", 13.5, b.left() - r.left() - 56.0, t.ink3);
+            wb::text(ui, egui::pos2(r.left() + 44.0, r.center().y), "Temporary. It stays out of your conversations and is deleted when you close its tab.", 13.5, end - r.left() - 44.0, t.ink3);
         });
-        if clear {
-            self.clear_temporary(&id, ui.ctx());
+        if keep {
+            self.keep_temporary(&id);
         }
-    }
-
-    /// Deletes the temporary chat and starts another in its tab, with the
-    /// same model.
-    pub(crate) fn clear_temporary(&mut self, id: &str, ctx: &egui::Context) {
-        let Some((provider, model, effort)) = self.sessions.get(id).map(|s| {
-            let c = s.conv.lock().unwrap();
-            (c.provider(), c.model.clone(), c.effort.clone())
-        }) else { return };
-        let at = self.settings.tabs.iter().position(|t| t == id);
-        self.delete_conversation(id);
-        // (Two in one millisecond would share a file.)
-        let mut new = self.start_temporary(provider, model, effort, ctx);
-        if new == id {
-            self.sessions.remove(&new);
-            std::thread::sleep(Duration::from_millis(2));
-            let c = self.temporary_model();
-            new = self.start_temporary(c.0, c.1, self.settings.effort.clone(), ctx);
-        }
-        if let Some(at) = at {
-            self.settings.tabs.insert(at.min(self.settings.tabs.len()), new.clone());
-        }
-        self.open(new);
-        store::save_settings(&self.settings);
     }
 }
 
@@ -566,64 +544,151 @@ fn menu_row(ui: &mut Ui, t: &Theme, w: f32, icon: Option<&str>, name: &str, what
     can && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-/// The folder picker's list: a search (a path typed there can be picked
-/// too), no folder, the folders conversations worked in (the latest
-/// first), and any other. Gives the folder picked ("" for none).
+/// What the folder picker keeps while it is open.
+#[derive(Clone, Default)]
+struct Places {
+    /// The passes it was last drawn in and opened in.
+    pass: u64,
+    opened: u64,
+    query: String,
+    /// The path field, which starts as the folder picked.
+    path: String,
+    /// The folders in one, for finishing the path: read when it changes.
+    inside: (PathBuf, std::sync::Arc<Vec<String>>),
+}
+
+/// The folders to finish `path` with: those in the folder it names up to
+/// its last separator, that start with the rest of it.
+fn finish_path(path: &str, inside: &mut (PathBuf, std::sync::Arc<Vec<String>>)) -> Vec<String> {
+    let cut = path.rfind(['\\', '/']).map_or(0, |i| i + 1);
+    let (dir, start) = path.split_at(cut);
+    let dir = instructions::expand_home(dir, &instructions::user_home());
+    if !dir.is_absolute() {
+        return vec![];
+    }
+    if inside.0 != dir {
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        *inside = (dir.clone(), std::sync::Arc::new(names));
+    }
+    let start = start.to_lowercase();
+    // (Hidden ones only once asked for.)
+    inside.1.iter().filter(|n| n.to_lowercase().starts_with(&start) && (!start.is_empty() || !n.starts_with(['.', '$']))).map(|n| dir.join(n).display().to_string()).collect()
+}
+
+/// The folder picker: a search over no folder and the folders conversations
+/// worked in (the latest first), the path of the one picked to change, and
+/// any other. While the path is being changed, the list has the folders
+/// that finish it. Gives the folder picked ("" for none).
 fn places(ui: &mut Ui, t: &Theme, rows: &[home::ChatRow], folder: &str) -> Option<String> {
-    let w = 380.0;
+    let w = 400.0;
     ui.set_width(w);
     ui.spacing_mut().item_spacing.y = 0.0;
     let key = Id::unique("bench-places");
+    let path_id = Id::unique("bench-places-path");
     let pass = ui.ctx().cumulative_pass_nr();
-    let (last, mut query) = ui.data(|d| d.get_temp::<(u64, String)>(key)).unwrap_or_default();
-    if last + 1 < pass {
-        query.clear();
-        ui.memory_mut(|m| m.request_focus(Id::unique("bench-places-search")));
+    let mut s = ui.data(|d| d.get_temp::<Places>(key)).unwrap_or_default();
+    if s.pass + 1 < pass {
+        s = Places { path: folder.to_string(), opened: pass, ..Default::default() };
     }
-    let (field, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
-    let enter = home::search_field_as(ui, t, field, &mut query, "bench-places-search", "Search folders, or type a path");
-    ui.add_space(6.0);
-    let typed = query.trim().trim_matches('"').to_string();
-    let find = typed.to_lowercase();
-    let mut folders: Vec<&str> = vec![];
-    for r in rows {
-        let p = r.folder_path.as_str();
-        if Path::new(p).is_absolute() && !folders.iter().any(|f| f.eq_ignore_ascii_case(p)) {
-            folders.push(p);
+    // Ready to be changed from its end; with no folder, to search. (Asked
+    // for twice: a popup's first pass only measures it.)
+    if pass <= s.opened + 1 {
+        if folder.is_empty() {
+            ui.memory_mut(|m| m.request_focus(Id::unique("bench-places-search")));
+        } else {
+            let mut state = egui::text_edit::TextEditState::default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(folder.chars().count()))));
+            state.store(ui.ctx(), path_id);
+            ui.memory_mut(|m| m.request_focus(path_id));
         }
     }
-    folders.retain(|f| f.to_lowercase().contains(&find));
+    s.pass = pass;
     let mut pick = None;
-    if typed.is_empty() && menu_row(ui, t, w, Some(if folder.is_empty() { glyph::CHECK } else { glyph::FOLDER_OFF }), "No folder", "It gets a folder of its own, among Oak's files", folder.is_empty(), true) {
-        pick = Some(String::new());
-    }
-    let path = instructions::expand_home(&typed, &instructions::user_home());
-    let new = path.is_absolute() && !folders.iter().any(|f| Path::new(f) == path);
-    if new && (menu_row(ui, t, w, Some(glyph::FOLDER), &format!("Use {typed}"), "", false, true) || (enter && folders.is_empty())) {
-        pick = Some(path.display().to_string());
-    }
-    if enter && pick.is_none() && !typed.is_empty() {
-        pick = folders.first().map(|f| f.to_string());
-    }
-    ScrollArea::vertical().id_salt("bench-places-list").max_height(46.0 * 6.0).auto_shrink([false, true]).show_rows(ui, 46.0, folders.len(), |ui, range| {
-        for f in &folders[range] {
-            let name = Path::new(f).file_name().map_or(f.to_string(), |n| n.to_string_lossy().into_owned());
-            let on = f.eq_ignore_ascii_case(folder);
-            if menu_row(ui, t, w - 8.0, Some(if on { glyph::CHECK } else { glyph::FOLDER }), &name, f, on, true) {
-                pick = Some(f.to_string());
+    let (field, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
+    let enter = home::search_field_as(ui, t, field, &mut s.query, "bench-places-search", "Search folders");
+    ui.add_space(6.0);
+    let find = s.query.trim().to_lowercase();
+    let typed = s.path.trim().trim_matches('"').to_string();
+    let changing = typed != folder && find.is_empty();
+    let folders: Vec<String> = if changing && !typed.is_empty() {
+        finish_path(&typed, &mut s.inside)
+    } else {
+        let mut out: Vec<String> = vec![];
+        for r in rows {
+            let p = &r.folder_path;
+            if Path::new(p).is_absolute() && p.to_lowercase().contains(&find) && !out.iter().any(|f| f.eq_ignore_ascii_case(p)) {
+                out.push(p.clone());
             }
         }
+        out
+    };
+    // (As tall whatever it lists, so the path field under it stays put.)
+    ui.allocate_ui(vec2(w, 46.0 * 6.0), |ui| {
+        ui.set_min_height(46.0 * 6.0);
+        ScrollArea::vertical().id_salt(("bench-places-list", changing)).max_height(46.0 * 6.0).auto_shrink([false, false]).show(ui, |ui| {
+            if !changing && find.is_empty() && menu_row(ui, t, w - 8.0, Some(if folder.is_empty() { glyph::CHECK } else { glyph::FOLDER_OFF }), "No folder", "It gets a folder of its own, among Oak's files", folder.is_empty(), true) {
+                pick = Some(String::new());
+            }
+            for f in folders.iter().take(200) {
+                let name = Path::new(f).file_name().map_or(f.clone(), |n| n.to_string_lossy().into_owned());
+                let on = f.eq_ignore_ascii_case(folder);
+                if menu_row(ui, t, w - 8.0, Some(if on { glyph::CHECK } else { glyph::FOLDER }), &name, f, on, true) {
+                    pick = Some(f.clone());
+                }
+            }
+            if folders.is_empty() && (changing || !find.is_empty()) {
+                ui.add_space(8.0);
+                caption(ui, if changing { "No folders there" } else { "None found" }, t.ink3);
+            }
+        });
     });
+    if enter && !find.is_empty() {
+        pick = pick.or(folders.first().cloned());
+    }
     ui.add_space(4.0);
     ui.separator();
-    ui.add_space(4.0);
+    ui.add_space(6.0);
+    // The path, to type or change.
+    let path = instructions::expand_home(&typed, &instructions::user_home());
+    let there = path.is_absolute() && path.is_dir();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
+    let use_w = if changing && there { 56.0 } else { 0.0 };
+    let edit = TextEdit::singleline(&mut s.path).id(path_id).font(FontId::proportional(13.0)).hint_text("Path of a folder").margin(Margin::symmetric(10, 8));
+    let edit = if changing && !there { edit.text_color(t.ink2) } else { edit };
+    let field = Rect::from_min_max(r.min, egui::pos2(r.right() - use_w, r.bottom()));
+    let resp = crate::text_menu::put(ui, field, edit);
+    ui.painter().rect_stroke(field, 4.0, Stroke::new(1.0, if resp.has_focus() { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
+    if resp.gained_focus() || resp.changed() {
+        s.query.clear();
+    }
+    let mut take = crate::widgets::left_with(ui, &resp, Key::Enter);
+    if use_w > 0.0 {
+        let b = Rect::from_min_max(egui::pos2(r.right() - use_w + 6.0, r.top() + 2.0), egui::pos2(r.right(), r.bottom() - 2.0));
+        take |= ui.put(b, Button::new("Use")).on_hover_text("Or press Enter").clicked();
+    }
+    if take && typed.is_empty() {
+        pick = Some(String::new());
+    } else if take && there {
+        // (Without the separator it was typed up to.)
+        pick = Some(path.components().collect::<PathBuf>().display().to_string());
+    } else if take {
+        ui.memory_mut(|m| m.request_focus(path_id));
+    }
+    ui.add_space(6.0);
     if menu_row(ui, t, w, Some(glyph::FOLDER_OPEN), "Choose a folder…", "", false, true) {
         ui.close();
         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
             pick = Some(dir.display().to_string());
         }
     }
-    ui.data_mut(|d| d.insert_temp(key, (pass, query)));
+    ui.data_mut(|d| d.insert_temp(key, s));
     if pick.is_some() {
         ui.close();
     }
@@ -667,10 +732,10 @@ mod tests {
 
     /// `+` makes a tab each time, and each keeps its own words and choices;
     /// what one starts takes its place, and so does what is opened from a
-    /// blank one. The temporary chat is one, and in no list.
+    /// blank one.
     #[test]
     #[ignore]
-    fn whole_app_new_tabs_and_the_temporary_chat() {
+    fn whole_app_new_tabs_and_temporary_ones() {
         let name = "new-tabs";
         let dir = crate::temp_dir().join(format!("oak-{name}-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -737,21 +802,94 @@ mod tests {
         h.events(&mut app, vec![]);
         assert_eq!((app.current_tab(), app.input.as_str(), app.new_here), (Some("new:1"), "first", Here::Chat));
 
-        let ctx = h.ctx.clone();
-        app.open_temporary(&ctx);
+        // A temporary tab starts any kind, in no list, gone with its tab
+        // unless it is kept.
+        app.open_temporary();
         h.events(&mut app, vec![]);
-        let one = app.current_tab().unwrap().to_string();
-        assert!(is_temporary(&one) && app.sessions[&one].conv.lock().unwrap().chat);
-        assert!(app.chat_rows().iter().all(|r| r.id != one));
+        let tab = app.current_tab().unwrap().to_string();
         app.go(wb::Place::Home);
-        app.open_temporary(&ctx);
-        assert_eq!(app.current_tab(), Some(one.as_str()));
-        let at = app.settings.tabs.iter().position(|t| *t == one);
-        app.clear_temporary(&one, &ctx);
-        let two = app.current_tab().unwrap().to_string();
-        assert!(two != one && is_temporary(&two) && !app.sessions.contains_key(&one));
-        assert_eq!(app.settings.tabs.iter().position(|t| *t == two), at);
-        assert_eq!(app.sessions.keys().filter(|id| is_temporary(id)).count(), 1);
+        app.open_temporary();
+        assert_eq!(app.current_tab(), Some(tab.as_str()), "the blank one");
+        assert!(app.is_temporary(&tab) && app.kinds(&h.ctx).iter().all(|k| matches!(k.0, Kind::Here(_))));
+        let start = |h: &mut Headless, app: &mut App| {
+            app.settings.folder.clear();
+            *app.models.lock().unwrap() = Some(Ok(vec![api::Model { id: "claude-opus-5-6".into(), name: "Opus 5.6".into(), provider: api::Provider::Claude }]));
+            app.settings.model = "claude-opus-5-6".into();
+            app.start_conversation(String::new(), vec![], None, &h.ctx.clone());
+            h.events(app, vec![]);
+            app.current_tab().unwrap().to_string()
+        };
+        let one = start(&mut h, &mut app);
+        assert!(app.is_temporary(&one) && !app.sessions[&one].conv.lock().unwrap().chat);
+        assert!(app.chat_rows().iter().all(|r| r.id != one));
+        let at = app.settings.tabs.iter().position(|t| *t == one).unwrap();
+        app.close_tabs(at, tabs::TabClose::One);
+        assert!(!app.sessions.contains_key(&one) && app.settings.temporary.is_empty());
+        app.reopen_tab();
+        assert_ne!(app.current_tab(), Some(one.as_str()));
+        app.open_temporary();
+        let two = start(&mut h, &mut app);
+        app.keep_temporary(&two);
+        assert!(!app.is_temporary(&two) && app.chat_rows().iter().any(|r| r.id == two));
+        let at = app.settings.tabs.iter().position(|t| *t == two).unwrap();
+        app.close_tabs(at, tabs::TabClose::One);
+        assert!(app.sessions.contains_key(&two));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The folder picker opens ready to change the path from its end: cut
+    /// back, it lists what is there, and Enter takes what was typed.
+    #[test]
+    #[ignore]
+    fn whole_app_folder_picker_changes_the_path() {
+        use crate::app_hover_test::{click, painted, rect_of};
+        let name = "place-picker";
+        let dir = crate::temp_dir().join(format!("oak-{name}-test-{}", std::process::id()));
+        for n in ["code/one", "code/two"] {
+            std::fs::create_dir_all(dir.join(n)).unwrap();
+        }
+        std::fs::write(dir.join("settings.json"), r#"{"look": 1, "theme": "workbench"}"#).unwrap();
+        let (dir, mut h, mut app) = Headless::start(name, &[]);
+        let one = dir.join("code").join("one").display().to_string();
+        app.settings.folder = one.clone();
+        app.add_new_tab();
+        for _ in 0..3 {
+            h.events(&mut app, vec![]);
+        }
+        let at = rect_of(&painted(&h.events(&mut app, vec![])), "one").center();
+        h.events(&mut app, click(at, egui::PointerButton::Primary));
+        for _ in 0..3 {
+            h.events(&mut app, vec![]);
+        }
+        for _ in 0..3 {
+            h.events(&mut app, vec![key(Key::Backspace, Modifiers::NONE)]);
+        }
+        let texts: Vec<String> = painted(&h.events(&mut app, vec![])).into_iter().map(|x| x.0).collect();
+        assert!(texts.iter().any(|x| *x == one[..one.len() - 3]), "the path cut back: {texts:?}");
+        assert!(texts.iter().any(|x| x == "two"), "what is there: {texts:?}");
+        h.events(&mut app, vec![egui::Event::Text("two".into())]);
+        h.events(&mut app, vec![key(Key::Enter, Modifiers::NONE)]);
+        h.events(&mut app, vec![]);
+        assert_eq!(app.settings.folder, dir.join("code").join("two").display().to_string());
+        assert!(app.input.is_empty(), "nothing went to the message box");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A path cut back to a folder is finished with what is in it.
+    #[test]
+    fn a_path_is_finished_with_the_folders_there() {
+        let dir = crate::temp_dir().join(format!("oak-finish-path-{}", std::process::id()));
+        for n in ["oak_public", "oak", "site", ".git"] {
+            std::fs::create_dir_all(dir.join(n)).unwrap();
+        }
+        let mut inside = Default::default();
+        let mut names = |typed: &str| -> Vec<String> {
+            finish_path(&format!("{}{}{typed}", dir.display(), std::path::MAIN_SEPARATOR), &mut inside).iter().map(|p| Path::new(p).file_name().unwrap().to_string_lossy().into_owned()).collect()
+        };
+        assert_eq!(names(""), ["oak", "oak_public", "site"]);
+        assert_eq!(names("OAK"), ["oak", "oak_public"]);
+        assert_eq!(names(".g"), [".git"]);
+        assert!(names("nothing").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -232,7 +232,7 @@ pub(crate) fn chat_view(ui: &mut Ui, t: &Theme, id: &str, s: &Session, list: &mu
     // The first message the view shows.
     let shown_from;
     {
-        let (items, msgs, results, units, mut sigs, split) = if let Some(early) = &live.early {
+        let (items, msgs, results, mut units, mut sigs, split) = if let Some(early) = &live.early {
             let (items, msgs, mut results) = items_at(&conv, &live);
             crate::transcript::add_results(&mut results, early);
             let split = transcript::cleared_split(&conv, &items, &msgs, &results);
@@ -243,6 +243,8 @@ pub(crate) fn chat_view(ui: &mut Ui, t: &Theme, id: &str, s: &Session, list: &mu
         } else {
             built.insert(Built::take(id, &conv)).frame(&conv, &live)
         };
+        let folds = transcript::folds(ui.ctx(), id, items, conv.messages.len(), live.busy);
+        transcript::fold_units(&folds, items, results, &mut units, &mut sigs);
         let mut tail = tail_sig(&conv, &live, editing) ^ agents_pausing as u64 ^ transcript::MemberRow::sig(&running);
         if let Some(a) = &ask {
             // (Another ASK can replace them, as many questions or not.)
@@ -299,7 +301,7 @@ pub(crate) fn chat_view(ui: &mut Ui, t: &Theme, id: &str, s: &Session, list: &mu
         // File links in replies are relative to the working folder (a chat
         // has none).
         crate::markdown::set_link_base(ui.ctx(), (!conv.chat).then_some(conv.folder.as_path()));
-        crate::transcript::for_conversation(id, || frame.show(ui, t, list, items, &units, results, Some(&conv.messages), tail, cut, cleared));
+        transcript::with_folds(folds, || transcript::for_conversation(id, || frame.show(ui, t, list, items, &units, results, Some(&conv.messages), tail, cut, cleared)));
         crate::markdown::set_link_base(ui.ctx(), None);
         let right = frame.map.map_or(frame.track.left(), |m| m.left()) - 4.0;
         crate::find::end(ui, t, id, find, list, frame.view, right);

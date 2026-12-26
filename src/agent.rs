@@ -68,6 +68,8 @@ pub(crate) use tool_calls::CUT_SHORT;
 pub const NOTE_TAG: &str = "<task-notification>";
 /// A heartbeat the model started, arriving.
 pub const BEAT_TAG: &str = "<heartbeat>";
+/// A scheduled message arriving (`schedule`), whoever set it.
+pub const SCHEDULE_TAG: &str = "<schedule>";
 /// A usage alert from Oak (`alerts`), shown like a task notification.
 pub const ALERT_TAG: &str = "<usage-alert>";
 /// Starts the message that gives the model a /goal.
@@ -411,6 +413,9 @@ pub struct Live {
     /// showed then: what `forget_messages` keeps of it while it is shown.
     pub shown: Option<(Instant, usize)>,
     pub status: String,
+    /// The tokens the model wrote this turn: in its replies before, and in
+    /// the one streaming in (`Worker::count_tokens`).
+    pub(crate) tokens: (u64, u64),
     /// The assistant reply streaming in right now.
     pub blocks: Vec<Value>,
     /// The results of its tool calls that started while it streamed in and
@@ -996,7 +1001,7 @@ impl Session {
     /// A message from another session (`agent_message`): it goes with this
     /// session's next request, even in the middle of a turn, and wakes it
     /// if it is idle.
-    fn deliver(&self, text: String) {
+    pub(crate) fn deliver(&self, text: String) {
         let mut c = self.conv.lock().unwrap();
         c.inbox.push(text);
         c.save();
@@ -1611,7 +1616,7 @@ impl Worker {
                 }
                 continue;
             }
-            self.set(|l| l.busy = true);
+            self.set(|l| (l.busy, l.tokens) = (true, (0, 0)));
             self.turn_starts();
             if let Some(first) = users.first() {
                 self.first_title(first);

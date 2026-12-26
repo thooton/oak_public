@@ -58,9 +58,9 @@ oak-worker run `
 
 A chat is a conversation without a project. It has no working folder, role, goal or scratchpad. Its system prompt is `prompts/chat.md` whole; on Windows its only tools are WEB (`search`, `fetch`) and ASK, and on Linux its only tools are SEARCH, FETCH, ASK and NOTE. Every other tool, including file tools, EXECUTE, tasks, DISPLAY, SCREENSHOT, CD, goals, heartbeats, progress, LOAD, UNLOAD and kits such as subagents and the browser, is refused at run time, whatever the model calls. Goal commands are dropped. Chat does not accept Freebuff or plugin-provided models, and its tab has a speech-bubble icon. A side chat of a chat is also a chat. Home says `Chat` for it instead of a folder.
 
-### Temporary chat
+### Temporary conversations
 
-The Windows look has one temporary chat, opened with the dashed bubble beside **Settings**. It is a [chat](#chat) that is in no list of conversations, search or schedule. It stays, across restarts too, until **Clear** over it deletes it and starts it anew. Forking it makes an ordinary conversation.
+In the Windows look, the dashed bubble beside **Settings** opens a temporary New tab. It starts any of Oak's own kinds of conversation, which is in no list, search or schedule and is deleted when its tab closes (one still working asks first). It lasts across restarts while its tab is open. **Keep** over it makes it a conversation like the others, and so is a fork of it.
 
 ### Super agent
 
@@ -220,6 +220,8 @@ A fork carries none of the running work: no tasks, subagents, goal, heartbeats, 
 In the Windows look, Oak can send a message by itself at a set time: once, every so many minutes, hours or days, or at a time on chosen days of the week. **New schedule** on Home / Schedule sets one up, and **Schedule a message…** in a conversation's right-click menu starts one for that conversation. The message goes to a new conversation each time, with the folder (or none), model and effort chosen, or to one that is there, picked from a list with a search. Right-click a schedule for **Run now**, **Turn off** and **Delete**; a click edits it.
 
 A model can do the same with the [`TIME` kit](agent-and-tools.md#conversation-aids). What it schedules is in the same list, marked "set by an agent", and its message says that it comes from a schedule and not from the user.
+
+In the conversation the message shows as a line with a calendar, not as one you typed. Session info lists the schedules of a conversation; a click changes one.
 
 Schedules run only while Oak is open, minimized too. What came due while it was closed runs once, a little after Oak starts. A schedule whose last message is still being worked on skips a turn, and one whose conversation was deleted turns itself off. **Activity** says how each went.
 

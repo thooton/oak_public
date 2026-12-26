@@ -862,7 +862,7 @@ fn is_typed(b: &Value) -> bool {
     if b.get("_oak_goal").is_some() {
         return t.starts_with("/goal ") || t.starts_with("/swarm ");
     }
-    !t.starts_with('<') || !(t.starts_with(NOTE_TAG) || t.starts_with(AGENT_TAG) || t.starts_with(BEAT_TAG) || t.starts_with(ANSWERS_TAG))
+    !t.starts_with('<') || !(t.starts_with(NOTE_TAG) || t.starts_with(AGENT_TAG) || t.starts_with(BEAT_TAG) || t.starts_with(super::SCHEDULE_TAG) || t.starts_with(ANSWERS_TAG))
 }
 
 /// The summary in force: its text, when it was made, and the user's

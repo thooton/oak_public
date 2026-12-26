@@ -24,6 +24,5 @@ pub(crate) const CHECK: &str = "\u{100014}";
 pub(crate) const HELP: &str = "\u{100015}";
 pub(crate) const WARNING: &str = "\u{100016}";
 pub(crate) const HOURGLASS_EMPTY: &str = "\u{100017}";
-pub(crate) const DELETE: &str = "\u{10001c}";
 pub(crate) const PROGRESS_ACTIVITY: &str = "\u{100020}";
 pub(crate) const CLOSE: &str = "\u{10001a}";

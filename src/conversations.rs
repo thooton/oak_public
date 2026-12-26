@@ -73,6 +73,10 @@ impl App {
         self.lists.remove(id);
         self.drafts.remove(id);
         self.last_sent.remove(id);
+        self.settings.temporary.retain(|t| t != id);
+        for f in &mut self.settings.chat_folders {
+            f.chats.retain(|c| c != id);
+        }
         if self.editing.as_ref().is_some_and(|e| e.conv == id) {
             self.editing = None;
         }

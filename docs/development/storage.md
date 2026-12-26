@@ -89,7 +89,10 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `pins` | `[]` | Conversations pinned to Home, in order. |
 | `chat_icons` | `{}` | Pixel icons picked for conversations, by id. |
 | `splits` | `{}` | The conversation shown beside each in split view, by id. |
-| `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Windows look's sidebar: width, hidden, listed by folder. |
+| `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Windows look's sidebar: width, hidden, showing the user's folders. |
+| `chat_folders` | `[]` | Those folders (`ChatFolder`): `name`, `chats` (conversation ids) and `shut`. |
+| `temporary` | `[]` | Conversations that are deleted when their tab closes. |
+| `spinner` | `""` | What turns while a conversation works: `""`, `"pi"` or `"oak"`. |
 | `dictation_model`, `dictation_language`, `dictation_no_fillers` | `""`, `""`, `false` | Dictation in the Windows look: Hex's model and language, and leaving out "um". |
 | `session_info` | `false` | Session info is open beside conversations. |
 | `normal_compaction` | `false` | Compaction waits until the context is nearly full (`rolling::normal`). |

@@ -119,7 +119,8 @@ impl App {
             self.status_row(ui, t, status);
         }
         ui.expand_to_include_rect(Rect::from_x_y_ranges(area.x_range(), area.top()..=status.bottom() + 4.0));
-        if matches!(self.screen, Screen::New) && !self.dictating_here() && ui.memory(|m| m.focused().is_none()) && self.input.is_empty() && self.goal_edit.is_none() {
+        // (Not while a menu is open: its field may be about to have it.)
+        if matches!(self.screen, Screen::New) && !egui::Popup::is_any_open(ui.ctx()) && !self.dictating_here() && ui.memory(|m| m.focused().is_none()) && self.input.is_empty() && self.goal_edit.is_none() {
             resp.request_focus();
         }
         if (enter || send) && ready {
@@ -334,6 +335,7 @@ impl App {
                         let mut act = BoxActions::default();
                         let editing = self.goal_edit.as_mut().filter(|g| g.key == key);
                         crate::session_box::session_rows(ui, t, &info, editing, &mut act);
+                        self.info_schedules(ui, t, w, &key);
                         if let Some(tasks) = self.sessions.get(&key).map(|s| s.tasks.clone()) {
                             ui.add_space(10.0);
                             crate::session_box::side_boxes(ui, t, w, inner.bottom(), &key, &info, &tasks);

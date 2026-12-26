@@ -2955,8 +2955,8 @@ pub struct Settings {
     /// The pixel icons picked for conversations, by id
     /// (`crate::workbench_icons`); one without has its title's.
     pub chat_icons: std::collections::BTreeMap<String, String>,
-    /// The sidebar's width, whether it is shut, and whether it lists the
-    /// conversations by folder (`crate::workbench_side`).
+    /// The sidebar's width, whether it is shut, and whether it shows the
+    /// user's folders (`chat_folders`, `crate::workbench_side`).
     pub side_width: f32,
     pub side_shut: bool,
     pub side_folders: bool,
@@ -2965,11 +2965,31 @@ pub struct Settings {
     pub dictation_model: String,
     pub dictation_language: String,
     pub dictation_no_fillers: bool,
+    /// What spins while a conversation works in the Workbench look: "" for
+    /// the normal spinner, "pi" or "oak" (`crate::workbench_work::Spinner`).
+    pub spinner: String,
+    /// The folders the user made in the sidebar, in order.
+    pub chat_folders: Vec<ChatFolder>,
+    /// The conversations that go when their tab closes
+    /// (`crate::workbench_new`).
+    pub temporary: Vec<String>,
     /// Session info is pulled out beside a conversation.
     pub session_info: bool,
     /// Compaction waits until the context is nearly full
     /// (`crate::rolling::normal`), instead of smart context's sizes.
     pub normal_compaction: bool,
+}
+
+/// A folder of conversations the user made in the sidebar: only a list,
+/// the conversations stay where they work.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatFolder {
+    pub name: String,
+    /// Its conversations, by id, in the order they were added.
+    pub chats: Vec<String>,
+    /// Closed in the sidebar.
+    pub shut: bool,
 }
 
 impl Default for Settings {
@@ -3026,6 +3046,9 @@ impl Default for Settings {
             dictation_model: String::new(),
             dictation_language: String::new(),
             dictation_no_fillers: false,
+            spinner: String::new(),
+            chat_folders: vec![],
+            temporary: vec![],
             session_info: false,
             normal_compaction: false,
         }

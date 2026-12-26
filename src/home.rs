@@ -514,7 +514,7 @@ impl App {
             .iter()
             .filter_map(|(id, s)| {
                 let c = s.conv.lock().unwrap();
-                if c.side_chat_of.is_some() || c.external.is_some() != external || crate::workbench_new::is_temporary(id) {
+                if c.side_chat_of.is_some() || c.external.is_some() != external || self.is_temporary(id) || c.parent.as_deref().is_some_and(|p| self.is_temporary(p)) {
                     return None;
                 }
                 let own = crate::workbench_new::is_own_folder(&c.folder);
