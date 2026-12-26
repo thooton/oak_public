@@ -361,7 +361,7 @@ impl App {
         let r = egui::Panel::right(id)
             .exact_size(w)
             .resizable(false)
-            .frame(if card { egui::Frame::NONE } else { egui::Frame::new().fill(t.bg) })
+            .frame(egui::Frame::new().fill(t.bg))
             .show_separator_line(false)
             .show(ui, |ui| {
                 let r = ui.max_rect();
