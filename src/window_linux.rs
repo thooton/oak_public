@@ -165,7 +165,7 @@ fn need_attached(conv: &str) -> Result<(), String> {
     if attached(conv) {
         return Ok(());
     }
-    Err("The desktop isn't attached to this conversation: use action=attach with target=\"desktop\", which asks the user (in Skydive, they press Start Skydive).".into())
+    Err("The desktop isn't attached to this conversation: use action=attach with `why`, which asks the user, then try again.".into())
 }
 
 /// Runs a plan (`action=act`): its log, then a picture of the desktop.

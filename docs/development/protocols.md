@@ -76,7 +76,7 @@ Oak's own protocols are compiled in from `protocols/browser.json`, `protocols/wi
 
 - `command`, `args`, `env`, `cwd` for a stdio server;
 - `type: "http"` with `url` (or `serverUrl`) and `headers` for streamable HTTP, where `${VAR}` in headers expands from the environment (`expand_env`);
-- optional `title`, `description`, `timeout` (seconds per call), `window` (show a program window) and `builtin` (only honoured in Oak's own files).
+- optional `title`, `description`, `description_linux` (used instead of `description` on Linux, where `WINDOW` is the user's desktop), `timeout` (seconds per call), `window` (show a program window) and `builtin` (only honoured in Oak's own files).
 
 The old HTTP+SSE transport is rejected with a hint to use streamable HTTP. Names are cleaned to letters, digits, `_` and `-`, without doubled `__`; the kit and tool family name is upper case with `-` changed to `_` (`family_of_name`). A name that does not start with a letter, has no command or URL, duplicates another protocol's family, or would collide with an Oak tool family (`LOAD`, `AGENT`, `GOAL` and the rest) is kept with a `trouble` message and shown as not usable. Configuration files are re-read at most once a second (`configs`); `reload` disconnects servers whose config changed or disappeared.
 

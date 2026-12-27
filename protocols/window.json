@@ -1,6 +1,7 @@
 {
   "title": "Window",
   "description": "driving GUI apps on a hidden desktop, attached user windows, or full desktop monitors via fast streaming commands + UIA",
+  "description_linux": "seeing and controlling the user's own desktop, with their real mouse and keyboard: any open app, by screenshots, clicks and typing (action=attach asks them first)",
   "builtin": "window",
   "window": true
 }

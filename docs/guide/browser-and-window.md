@@ -106,7 +106,7 @@ The current window of the shown conversation sits beside the transcript where th
 
 ### On Linux
 
-`WINDOW` (`src/window_linux.rs`) has one target, `desktop:0`: the monitor the user shares, with their real mouse and keyboard. There is no hidden desktop, no background input and no control listing. Skydive attaches it; elsewhere `attach` asks the user in Oak first.
+`WINDOW` (`src/window_linux.rs`) has one target, `desktop:0`: the monitor the user shares, with their real mouse and keyboard. There is no hidden desktop, no background input and no control listing. Any agent can use it, not only Skydive: Skydive attaches it at once, and other conversations load the `WINDOW` kit and call `attach`, which asks the user in Oak first unless `Auto-approve attachments` is on.
 
 - **Permission.** The first use shows the desktop's own remote control dialog (the RemoteDesktop portal). If the user lets it be remembered there, the next session starts without asking. The user can end control from the desktop at any time: the plan stops, the remembered permission is dropped, and the next use asks again. Stop Skydive, `detach` and deleting the conversation end it too.
 - **Actions.** `act`, `shot`, `list`, `attach`, `detach` and `start` (lists or opens installed apps). `act` takes `X,Y` targets in the last screenshot, and every plan returns a new one. `help` lists its commands.

@@ -171,7 +171,12 @@ pub(crate) fn activate(conv: &str, monitor: usize) {
 pub(crate) fn deactivate(conv: &str) {
     #[cfg(any(windows, target_os = "linux"))]
     {
-        crate::window_tool::cancel_all();
+        // (Every deleted conversation comes here: only Skydive's own end
+        // stops the plans of others.)
+        let active = STATE.lock().unwrap().active_conv.as_deref() == Some(conv);
+        if active {
+            crate::window_tool::cancel_all();
+        }
         crate::window_tool::detach_desktops(conv);
     }
     let mut s = STATE.lock().unwrap();

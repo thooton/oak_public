@@ -188,7 +188,9 @@ fn parse_entry(name: &str, v: &Value, file: Option<&std::path::Path>) -> Config 
         v.as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect()
     };
     c.title = v["title"].as_str().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| c.name.clone());
-    c.description = v["description"].as_str().unwrap_or("").trim().to_string();
+    // (WINDOW is another tool on Linux.)
+    let own = v["description_linux"].as_str().filter(|_| cfg!(target_os = "linux"));
+    c.description = own.or(v["description"].as_str()).unwrap_or("").trim().to_string();
     c.window = v["window"].as_bool().unwrap_or(false);
     if let Some(t) = v["timeout"].as_f64().filter(|t| *t > 0.0) {
         c.timeout = Duration::from_secs_f64(t);
