@@ -247,6 +247,17 @@ fn head(ui: &mut Ui, t: &Theme, name: &str) {
     wb::text(ui, r.left_center(), name, 12.5, r.width(), t.ink3);
 }
 
+/// A section's name in Overview, or in the session box (`boxed`), where a
+/// line parts it from what is above.
+fn section(ui: &mut Ui, t: &Theme, name: &str, boxed: bool) {
+    if !boxed {
+        return head(ui, t, name);
+    }
+    crate::workbench_top::rule(ui, t);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    wb::text(ui, r.left_center(), name, 12.5, r.width(), t.ink3);
+}
+
 /// What something is, and how much or which.
 pub(crate) fn fact(ui: &mut Ui, t: &Theme, name: &str, value: &str) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
@@ -505,13 +516,13 @@ impl App {
     fn info_overview(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
         ui.add_space(10.0);
         crate::session_box::folder_row(ui, info, RichText::new(&info.folder).size(13.0).color(t.ink3));
-        self.info_goal(ui, t, key, info, act);
+        self.info_goal(ui, t, key, info, act, false);
         self.box_tasks(ui, t, key, true);
         for s in crate::session_box::about(info) {
             ui.add_space(8.0);
             note(ui, t, s);
         }
-        self.info_extras(ui, t, key, info, act);
+        self.info_extras(ui, t, key, info, act, false);
 
         let Some(s) = self.sessions.get(key) else { return };
         let (k, spent) = {
@@ -533,10 +544,10 @@ impl App {
         }
     }
 
-    pub(crate) fn info_goal(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
+    pub(crate) fn info_goal(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions, boxed: bool) {
         // (A chat has no goals: `tools::CHAT_TOOLS`.)
         if crate::session_box::takes_goal(info) {
-            head(ui, t, "Goal");
+            section(ui, t, "Goal", boxed);
             let editing = self.goal_edit.as_mut().filter(|g| g.key == key);
             if editing.is_none() && info.goal.trim().is_empty() {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
@@ -552,9 +563,9 @@ impl App {
     }
 
     /// Agents, schedule and meters, in Overview and the floating box.
-    pub(crate) fn info_extras(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
+    pub(crate) fn info_extras(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions, boxed: bool) {
         if info.swarm.is_some() || info.parent.is_some() || !info.agents.is_empty() || info.has_advisor() {
-            head(ui, t, "Agents");
+            section(ui, t, "Agents", boxed);
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 crate::session_box::agent_links(ui, t, info, &FontId::proportional(13.5), act);
@@ -563,7 +574,7 @@ impl App {
 
         let tasks: Vec<_> = crate::schedule::book().tasks.iter().filter(|k| k.conv == key || k.by == key).cloned().collect();
         if !tasks.is_empty() || !info.heartbeats.is_empty() {
-            head(ui, t, "Schedule");
+            section(ui, t, "Schedule", boxed);
             for (i, k) in tasks.into_iter().enumerate() {
                 let time = if k.off || k.next_at == 0 { "off".to_string() } else { crate::workbench_schedule::due_in(k.next_at) };
                 let resp = two_lines(ui, t, Id::unique(("bench-info-task", i)), &k.name, &k.words(), &time, k.off);
@@ -586,7 +597,7 @@ impl App {
         }
 
         if !info.meters.is_empty() {
-            head(ui, t, "Meters");
+            section(ui, t, "Meters", boxed);
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 meter_rows(ui, t, &info.meters, act);
