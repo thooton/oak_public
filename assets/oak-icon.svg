@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="256" height="256" shape-rendering="crispEdges">
-  <!-- Oak's icon: the logo of its title bar (workbench::paint_logo), the pixel oak on its green tile. -->
-  <rect width="12" height="12" fill="#b9d49e"/>
-  <path transform="translate(1.5 1.5)" fill="#20281a" d="M3 0h3v1h-3zM2 1h5v1h-5zM1 2h7v1h-7zM0 3h9v1h-9zM1 4h7v1h-7zM2 5h1v1h-1zM4 5h1v1h-1zM6 5h1v1h-1zM4 6h1v1h-1zM3 7h3v1h-3zM2 8h2v1h-2zM5 8h2v1h-2z"/>
-</svg>
