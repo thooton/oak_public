@@ -49,10 +49,7 @@ pub(crate) enum PollFrame {
 /// The `replayContext` a socket sets its delivery up with
 /// (`v1;setup;<token>`, the token random, as the app makes it).
 pub(crate) fn replay_setup() -> String {
-    format!(
-        "v1;setup;{}",
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
-    )
+    format!("v1;setup;{}", oak_core::id::random_string())
 }
 
 /// How long a gap in Quick's numbered frames is waited on before the frames

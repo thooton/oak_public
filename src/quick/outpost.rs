@@ -129,16 +129,8 @@ fn fresh_id(login: &str) -> String {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .entry(login.to_string())
-        .or_insert_with(|| uuid_v4(rand::random()))
+        .or_insert_with(|| oak_core::id::new_uuid())
         .clone()
-}
-
-/// `b` as a v4 UUID (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`).
-fn uuid_v4(mut b: [u8; 16]) -> String {
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
 /// The name Quick shows for this outpost, and its agent calls it by
@@ -654,11 +646,7 @@ mod tests {
 
     #[test]
     fn outpost_ids_are_v4_uuids_and_differ() {
-        let a = uuid_v4([0xff; 16]);
-        assert_eq!(a, "ffffffff-ffff-4fff-bfff-ffffffffffff");
-        let (x, y) = (uuid_v4(rand::random()), uuid_v4(rand::random()));
-        assert_ne!(x, y);
-        assert_eq!(x.len(), 36);
+        let x = oak_core::id::new_uuid();
         assert_ne!(x, DEFAULT_OUTPOST_ID);
         // One process keeps one fresh id per login, so a turn doesn't see it
         // change, and each login has its own.

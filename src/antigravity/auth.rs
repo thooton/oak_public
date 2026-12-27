@@ -3,13 +3,12 @@
 
 use super::{
     catalog::{self, QuotaPool},
-    default_project_id, endpoint_candidates, env_var, error_text, with_headers,
+    default_project_id, endpoint_candidates, error_text, with_headers,
 };
 use crate::api::{self, Limit, Sse};
-use base64::Engine;
+use oak_core::{login, net::form};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,32 +26,12 @@ const SCOPES: &[&str] = &[
     "https://www.googleapis.com/auth/experimentsandconfigs",
 ];
 
-// Google's public Antigravity desktop OAuth client (not a private server secret),
-// matching pi-antigravity. Overridable via ANTIGRAVITY_CLIENT_ID / ANTIGRAVITY_CLIENT_SECRET.
-const DEFAULT_CLIENT_ID_B64: &str = "MTA3MTAwNjA2MDU5MS10bWhzc2luMmgyMWxjcmUyMzV2dG9sb2poNGc0MDNlcC5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbQ==";
-const DEFAULT_CLIENT_SECRET_B64: &str = "R09DU1BYLUs1OEZXUjQ4NkxkTEoxbUxCOHNYQzR6NnFEQWY=";
-
 /// How long before expiry an access token is renewed (ms).
 const RENEW_EARLY_MS: i64 = 5 * 60_000;
 /// How long a browser sign-in waits for the local callback.
 const LOGIN_WAIT: Duration = Duration::from_secs(5 * 60);
 /// Timeout for metadata discovery calls (loadCodeAssist / userinfo).
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
-
-fn decode_b64(s: &str) -> String {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(s)
-        .unwrap_or_default();
-    String::from_utf8(bytes).unwrap_or_default()
-}
-
-pub(crate) fn client_id() -> String {
-    env_var("CLIENT_ID").unwrap_or_else(|| decode_b64(DEFAULT_CLIENT_ID_B64))
-}
-
-pub(crate) fn client_secret() -> String {
-    env_var("CLIENT_SECRET").unwrap_or_else(|| decode_b64(DEFAULT_CLIENT_SECRET_B64))
-}
 
 fn auth_url() -> String {
     std::env::var("OAK_ANTIGRAVITY_AUTH_URL")
@@ -61,7 +40,7 @@ fn auth_url() -> String {
 
 fn token_url() -> String {
     std::env::var("OAK_ANTIGRAVITY_TOKEN_URL")
-        .unwrap_or_else(|_| "https://oauth2.googleapis.com/token".into())
+        .unwrap_or_else(|_| login::ANTIGRAVITY_URL.into())
 }
 
 fn userinfo_url() -> String {
@@ -373,18 +352,12 @@ pub fn move_to_vault(id: &str) -> Result<(), String> {
 
 // ---------------------------------------------------------------- OAuth & discovery
 
-fn form(pairs: &[(&str, &str)]) -> String {
-    reqwest::Url::parse_with_params("http://x/", pairs)
-        .map(|u| u.query().unwrap_or("").to_string())
-        .unwrap_or_default()
-}
-
-fn token_request(pairs: &[(&str, &str)]) -> Result<Value, String> {
+fn token_request(form: String) -> Result<Value, String> {
     let resp = api::http()
         .post(token_url())
         .header("Content-Type", "application/x-www-form-urlencoded")
         .header("Accept", "application/json")
-        .body(form(pairs))
+        .body(form)
         .send()
         .map_err(api::network_error)?;
     api::json_or(resp, error_text)
@@ -520,17 +493,6 @@ pub(crate) fn load_code_assist(token: &str) -> (Option<String>, Option<String>) 
     (None, None)
 }
 
-fn account_id_for(email: &str, refresh: &str) -> String {
-    let e = email.trim().to_ascii_lowercase();
-    if !e.is_empty() {
-        return e;
-    }
-    format!(
-        "account-{}",
-        api::hex(&Sha256::digest(refresh.as_bytes())[..8])
-    )
-}
-
 /// Returns `(access_token, project_id)` for login `id`, renewing the token first
 /// when close to expiry or when `force` is set (after HTTP 401).
 pub(crate) fn access(id: &str, force: bool) -> Result<(String, String), String> {
@@ -568,29 +530,20 @@ pub(crate) fn access(id: &str, force: bool) -> Result<(String, String), String> 
     if c.refresh.is_empty() {
         return Err("Antigravity login has no refresh token (sign in again on Home)".into());
     }
-    let cid = client_id();
-    let csec = client_secret();
-    let tokens = token_request(&[
-        ("grant_type", "refresh_token"),
-        ("refresh_token", &c.refresh),
-        ("client_id", &cid),
-        ("client_secret", &csec),
-    ])
+    let tokens = token_request(login::ask(&login::Service::Antigravity, &c.refresh).body)
     .map_err(|e| {
         format!("Couldn't renew the Antigravity sign-in (add the account on Home again): {e}")
     })?;
-    let access_tok = tokens["access_token"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or("Antigravity token refresh returned no access token")?
-        .to_string();
-    let expires_in = tokens["expires_in"].as_i64().unwrap_or(3600);
-    let mut updated = c.clone();
-    updated.access = access_tok;
-    if let Some(r) = tokens["refresh_token"].as_str().filter(|s| !s.is_empty()) {
-        updated.refresh = r.to_string();
+    let new = login::tokens(&tokens);
+    if new.access.is_empty() {
+        return Err("Antigravity token refresh returned no access token".into());
     }
-    updated.expires = api::now_ms() + expires_in * 1000;
+    let mut updated = c.clone();
+    updated.expires = new.expires_at(api::now_ms());
+    updated.access = new.access;
+    if !new.refresh.is_empty() {
+        updated.refresh = new.refresh;
+    }
     if updated.project_id.is_empty() {
         let (proj, plan) = load_code_assist(&updated.access);
         updated.project_id = proj.unwrap_or_else(|| {
@@ -667,13 +620,9 @@ impl Drop for Login {
 
 /// Starts a Google OAuth 2.0 + PKCE sign-in for Antigravity.
 pub fn start_login() -> Login {
-    let bytes: [u8; 32] = rand::random();
-    let verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(Sha256::digest(verifier.as_bytes()));
-    let state_bytes: [u8; 32] = rand::random();
-    let state = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(state_bytes);
-    let cid = client_id();
+    let (verifier, challenge) = oak_core::id::pkce();
+    let state = oak_core::id::random_string();
+    let (cid, _) = login::antigravity_client();
     let scope = SCOPES.join(" ");
     let query = form(&[
         ("client_id", &cid),
@@ -686,7 +635,7 @@ pub fn start_login() -> Login {
         ("access_type", "offline"),
         ("prompt", "consent"),
     ]);
-    let mut login = Login {
+    let mut started = Login {
         url: format!("{}?{query}", auth_url()),
         verifier,
         state,
@@ -697,16 +646,16 @@ pub fn start_login() -> Login {
     if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", CALLBACK_PORT))
         && listener.set_nonblocking(true).is_ok()
     {
-        login.listening = true;
+        started.listening = true;
         let (verifier, state, result, stop) = (
-            login.verifier.clone(),
-            login.state.clone(),
-            login.result.clone(),
-            login.stop.clone(),
+            started.verifier.clone(),
+            started.state.clone(),
+            started.result.clone(),
+            started.stop.clone(),
         );
         std::thread::spawn(move || serve_callback(listener, &verifier, &state, &result, &stop));
     }
-    login
+    started
 }
 
 fn serve_callback(
@@ -838,31 +787,26 @@ pub(crate) fn parse_pasted(text: &str) -> Option<(String, Option<String>)> {
 }
 
 fn exchange(code: &str, verifier: &str) -> Result<(), String> {
-    let cid = client_id();
-    let csec = client_secret();
-    let tokens = token_request(&[
+    let (cid, csec) = login::antigravity_client();
+    let tokens = token_request(form(&[
         ("grant_type", "authorization_code"),
         ("client_id", &cid),
         ("client_secret", &csec),
         ("code", code),
         ("code_verifier", verifier),
         ("redirect_uri", REDIRECT_URI),
-    ])?;
-    let access_tok = tokens["access_token"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or("The sign-in gave no access token")?
-        .to_string();
-    let refresh_tok = tokens["refresh_token"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or("No refresh token received. Sign in again and allow offline access.")?
-        .to_string();
-    let expires_in = tokens["expires_in"].as_i64().unwrap_or(3600);
-    let expires = api::now_ms() + expires_in * 1000;
+    ]))?;
+    let tokens = login::tokens(&tokens);
+    if tokens.access.is_empty() {
+        return Err("The sign-in gave no access token".into());
+    }
+    if tokens.refresh.is_empty() {
+        return Err("No refresh token received. Sign in again and allow offline access.".into());
+    }
+    let expires = tokens.expires_at(api::now_ms());
 
-    let email = fetch_user_email(&access_tok).unwrap_or_default();
-    let (discovered_project, plan) = load_code_assist(&access_tok);
+    let email = fetch_user_email(&tokens.access).unwrap_or_default();
+    let (discovered_project, plan) = load_code_assist(&tokens.access);
     let project_id = discovered_project.unwrap_or_else(|| {
         default_project_id(if email.is_empty() {
             "antigravity-default"
@@ -870,10 +814,10 @@ fn exchange(code: &str, verifier: &str) -> Result<(), String> {
             &email
         })
     });
-    let account_id = account_id_for(&email, &refresh_tok);
+    let account_id = login::antigravity_id(&email, &tokens.refresh);
     let local = Cred {
-        access: access_tok,
-        refresh: refresh_tok,
+        access: tokens.access,
+        refresh: tokens.refresh,
         expires,
         account_id,
         project_id,

@@ -39,54 +39,11 @@ pub fn dir() -> PathBuf {
     d
 }
 
-/// Writes a file so that a crash or power cut leaves either the old content
-/// or the new, never half of it: to a temporary file beside it, then renamed
-/// over it. `private` makes it readable by its owner only (mode 0600 on
-/// Unix, as the vault keeps its logins).
-fn write_replacing(path: &std::path::Path, data: &[u8], private: bool) -> std::io::Result<()> {
-    write_replacing_as(path, data, private, true)
-}
+use oak_core::file::write_replacing;
 
-fn write_replacing_as(
-    path: &std::path::Path,
-    data: &[u8],
-    private: bool,
-    sync: bool,
-) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static N: AtomicU32 = AtomicU32::new(0);
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(
-        ".{}-{}.tmp",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let tmp = path.with_file_name(name);
-    let written = (|| {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        if private {
-            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        }
-        let _ = private;
-        let mut f = opts.open(&tmp)?;
-        f.write_all(data)?;
-        if sync { f.sync_all() } else { Ok(()) }
-    })();
-    match written.and_then(|()| std::fs::rename(&tmp, path)) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
-}
-
-/// Writes a file whole or not at all (see `write_replacing`).
+/// Writes a file whole or not at all (see `oak_core::file`).
 pub fn write_atomic(path: &std::path::Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
-    write_replacing(path, data.as_ref(), false)
+    write_replacing(path, data.as_ref(), false, true)
 }
 
 /// `write_atomic` without waiting for the data to reach the disk: for files
@@ -96,12 +53,12 @@ pub fn write_atomic_unsynced(
     path: &std::path::Path,
     data: impl AsRef<[u8]>,
 ) -> std::io::Result<()> {
-    write_replacing_as(path, data.as_ref(), false, false)
+    write_replacing(path, data.as_ref(), false, false)
 }
 
 /// Writes a file only its owner can read, whole or not at all: the vault's token, access tokens and keys.
 pub fn write_private(path: &std::path::Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
-    write_replacing(path, data.as_ref(), true)
+    write_replacing(path, data.as_ref(), true, true)
 }
 
 /// A JSON file read as a `T`; None when it is missing or doesn't read as one.

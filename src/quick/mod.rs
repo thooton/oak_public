@@ -37,6 +37,8 @@ use crate::api::{self, Sse};
 use crate::oak::{self, Event, Request, Usage, stop};
 use crate::provider;
 use base64::Engine as _;
+use oak_core::login as renewal;
+pub(crate) use oak_core::id::new_uuid as hex_uuid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -91,17 +93,6 @@ pub const DEFAULT_OUTPOST_ID: &str = "8cd71ba4-b3e6-4dba-869e-5f364e1ccf71";
 /// hands their workspace (`issuerUrl`, `tenantUrl`, `idcRegion`) back to
 /// Oak's local callback port before Oak redirects to OIDC `/authorize`.
 const DISCOVERY_URL: &str = "https://quick.aws.com/sn";
-
-/// The OIDC endpoints, scoped to the workspace's IAM Identity Center region
-/// (as `oidc_url` composes them).
-fn oidc_url(region: &str, path: &str) -> String {
-    let r = if region.trim().is_empty() {
-        "us-east-1"
-    } else {
-        region.trim()
-    };
-    format!("https://oidc.{r}.amazonaws.com/{path}")
-}
 
 /// The scope Quick's client asks for.
 const SCOPE: &str = "quicksight:read_write";
@@ -681,36 +672,24 @@ pub mod login {
         if s.refresh.is_empty() {
             return Err("No Quick account: sign in on Home.".into());
         }
-        let resp = if !s.token_endpoint.is_empty() {
-            let form = format!(
-                "grant_type=refresh_token&client_id={}&refresh_token={}&resource={}",
-                urlencode(&s.client_id),
-                urlencode(&s.refresh),
-                urlencode(&s.resource),
-            );
-            api::http()
-                .post(&s.token_endpoint)
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("Accept", "application/json")
-                .body(form)
-                .timeout(Duration::from_secs(30))
-                .send()
-                .map_err(api::network_error)?
-        } else {
-            let body = json!({
-                "clientId": s.client_id,
-                "clientSecret": s.client_secret,
-                "grantType": "refresh_token",
-                "refreshToken": s.refresh,
-            });
-            api::http()
-                .post(oidc_url(&s.oidc_region, "token"))
-                .header("Content-Type", "application/json")
-                .json(&body)
-                .timeout(Duration::from_secs(30))
-                .send()
-                .map_err(api::network_error)?
-        };
+        let ask = renewal::ask(
+            &renewal::Service::Quick(renewal::Quick {
+                client_id: &s.client_id,
+                client_secret: &s.client_secret,
+                region: &s.oidc_region,
+                endpoint: &s.token_endpoint,
+                resource: &s.resource,
+            }),
+            &s.refresh,
+        );
+        let resp = api::http()
+            .post(&ask.url)
+            .header("Content-Type", ask.content_type())
+            .header("Accept", "application/json")
+            .body(ask.body)
+            .timeout(Duration::from_secs(30))
+            .send()
+            .map_err(api::network_error)?;
         let status = resp.status().as_u16();
         let text = resp.text().unwrap_or_default();
         if !(200..300).contains(&status) {
@@ -722,28 +701,16 @@ pub mod login {
         }
         let v: Value = serde_json::from_str(&text)
             .map_err(|e| format!("Quick sent an unreadable answer: {e}"))?;
-        let access = v["accessToken"]
-            .as_str()
-            .or(v["access_token"].as_str())
-            .unwrap_or("")
-            .to_string();
-        let next = v["refreshToken"]
-            .as_str()
-            .or(v["refresh_token"].as_str())
-            .unwrap_or("")
-            .to_string();
-        let ttl = v["expiresIn"]
-            .as_u64()
-            .or(v["expires_in"].as_u64())
-            .unwrap_or(3600) as i64;
-        if access.is_empty() {
+        let new = renewal::tokens(&v);
+        if new.access.is_empty() {
             return Err("Quick's sign-in answered without an access token.".into());
         }
+        let access = new.access.clone();
         update(id, |s| {
             s.access = access.clone();
-            s.expires_at = crate::api::now_ms() + ttl * 1000;
-            if !next.is_empty() {
-                s.refresh = next;
+            s.expires_at = new.expires_at(crate::api::now_ms());
+            if !new.refresh.is_empty() {
+                s.refresh = new.refresh;
             }
             s.error.clear();
         });
@@ -883,9 +850,9 @@ pub mod login {
             }
         }
         RUNNING.store(true, Ordering::SeqCst);
-        let (verifier, challenge) = pkce();
-        let state = hex(rand::random::<[u8; 16]>());
-        let nonce = hex(rand::random::<[u8; 16]>());
+        let (verifier, challenge) = oak_core::id::pkce();
+        let state = oak_core::id::hex(&rand::random::<[u8; 16]>());
+        let nonce = oak_core::id::hex(&rand::random::<[u8; 16]>());
         let (listeners, port) = match listen() {
             Ok(l) => l,
             Err(e) => {
@@ -944,23 +911,6 @@ pub mod login {
                 format!("Couldn't start the sign-in: {e}")
             })?;
         Ok(url)
-    }
-
-    fn hex(bytes: [u8; 16]) -> String {
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
-    /// A PKCE pair: the verifier, and its S256 challenge.
-    fn pkce() -> (String, String) {
-        use sha2::{Digest, Sha256};
-        let raw: [u8; 32] = rand::random();
-        let verifier = b64url(&raw);
-        let challenge = b64url(&Sha256::digest(verifier.as_bytes()));
-        (verifier, challenge)
-    }
-
-    fn b64url(bytes: &[u8]) -> String {
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
     }
 
     fn urlencode(s: &str) -> String {
@@ -1023,7 +973,7 @@ pub mod login {
             "issuerUrl": issuer_url,
         });
         let resp = api::http()
-            .post(oidc_url(region, "client/register"))
+            .post(renewal::quick_url(region, "client/register"))
             .header("Content-Type", "application/json")
             .json(&body)
             .timeout(Duration::from_secs(30))
@@ -1107,7 +1057,7 @@ pub mod login {
         let client = reg(&redirect, &issuer, &region)?;
         let auth_url = format!(
             "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={state}&code_challenge={challenge}&code_challenge_method=S256&prompt=login",
-            oidc_url(&region, "authorize"),
+            renewal::quick_url(&region, "authorize"),
             urlencode(&client.0),
             urlencode(&redirect),
             urlencode(SCOPE),
@@ -1265,7 +1215,7 @@ pub mod login {
                     "codeVerifier": verifier,
                 });
                 let r = api::http()
-                    .post(oidc_url(region, "token"))
+                    .post(renewal::quick_url(region, "token"))
                     .header("Content-Type", "application/json")
                     .json(&body)
                     .timeout(Duration::from_secs(30))
@@ -1322,21 +1272,8 @@ pub mod login {
         }
         let v: Value = serde_json::from_str(&text)
             .map_err(|e| format!("The sign-in's answer was unreadable: {e}"))?;
-        let access = v["accessToken"]
-            .as_str()
-            .or(v["access_token"].as_str())
-            .unwrap_or("")
-            .to_string();
-        let refresh = v["refreshToken"]
-            .as_str()
-            .or(v["refresh_token"].as_str())
-            .unwrap_or("")
-            .to_string();
-        let ttl = v["expiresIn"]
-            .as_u64()
-            .or(v["expires_in"].as_u64())
-            .unwrap_or(3600) as i64;
-        if refresh.is_empty() {
+        let new = renewal::tokens(&v);
+        if new.refresh.is_empty() {
             return Err("Quick's sign-in gave no refresh token, so it couldn't be kept.".into());
         }
         let host = if host.is_empty() { known_cell().unwrap_or_default() } else { host.to_string() };
@@ -1348,12 +1285,12 @@ pub mod login {
             oidc_region: region,
             token_endpoint,
             resource,
-            access: access.clone(),
-            refresh,
-            expires_at: crate::api::now_ms() + ttl * 1000,
+            access: new.access.clone(),
+            expires_at: new.expires_at(crate::api::now_ms()),
+            refresh: new.refresh,
             ..Stored::default()
         };
-        s.email = whoami(&access, &s.host).unwrap_or_default();
+        s.email = whoami(&new.access, &s.host).unwrap_or_default();
         fill_id(&mut s);
         // The same account signed in again: its login is renewed in place
         // (on the vault when it is there).
@@ -2509,29 +2446,6 @@ pub(crate) fn document_text(b: &Value) -> Option<String> {
 /// What Quick is sent when Oak asks again in the middle of a turn with
 /// nothing new from the user (only the results of the calls Oak ran).
 pub(crate) const CARRY_ON: &str = "(From Oak, the device that runs your tools.) The connection to you was cut in the middle of your turn. There is no new message from me: carry on with what I asked from where you stopped, without starting over or repeating tool calls that already ran.";
-
-pub(crate) fn hex_uuid() -> String {
-    let b: [u8; 16] = rand::random();
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-4{:01x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        b[0],
-        b[1],
-        b[2],
-        b[3],
-        b[4],
-        b[5],
-        b[6] & 0x0f,
-        b[7],
-        (b[8] & 0x3f) | 0x80,
-        b[9],
-        b[10],
-        b[11],
-        b[12],
-        b[13],
-        b[14],
-        b[15]
-    )
-}
 
 // ---------------------------------------------------------------- the turn
 

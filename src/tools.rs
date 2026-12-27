@@ -738,10 +738,7 @@ fn decode_owned(bytes: Vec<u8>) -> Option<String> {
     }
 }
 
-/// `s` cut to its first `max` characters, with "…" when it was longer.
-pub fn ellipsize(s: &str, max: usize) -> String {
-    if s.chars().count() <= max { s.to_string() } else { format!("{}…", s.head(max)) }
-}
+pub use oak_core::text::ellipsize;
 
 /// A command's output longer than this many characters is saved to a file
 /// and replaced by its path and a preview (Claude Code's threshold).

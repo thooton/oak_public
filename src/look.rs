@@ -230,11 +230,8 @@ pub trait Head {
 
 impl Head for str {
     fn head(&self, n: usize) -> String {
-        self.chars().take(n).collect()
+        oak_core::text::head(self, n).to_string()
     }
 }
 
-/// `s` on one line: every run of white space a single space.
-pub fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+pub use oak_core::text::one_line;

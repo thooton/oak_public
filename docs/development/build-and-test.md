@@ -125,6 +125,8 @@ Tests use `crate::temp_dir()` (a per-process folder under the system temp folder
 
 The plugin interface tests are in `sdk/src/abi.rs` and `src/plugins/api.rs`. `sdk/src/abi.rs` checks that `sdk/include/oak_plugin.h` and the version records in `sdk/abi/` match `sdk/src/abi.rs`, and that no version breaks an earlier one. After changing the interface, regenerate the header and record with `OAK_WRITE_HEADER=1 OAK_WRITE_ABI=1 cargo test -p oak-sdk`. `src/plugins/api.rs` checks the SDK against Oak's table in process. `docs/PLUGINS.md` explains the interface rules.
 
+`cargo test -p oak-core -p oak-core-ffi` runs the shared library's tests. `cargo build --release -p oak-core-ffi` builds it for a C program (`liboak_core_ffi.a` in `target/release/`; `oak_core_ffi.lib` with MSVC). `core/ffi/include/oak_core.h` is written by hand: change it with the exports in `core/ffi/src/lib.rs`, and update `docs/ARCHITECTURE.md` when a module is added.
+
 ### Benchmarks (no cost)
 
 Run with `cargo test --release <name> -- --ignored --nocapture`:

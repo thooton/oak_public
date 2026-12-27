@@ -1,0 +1,19 @@
+[package]
+name = "oak-core"
+version = "0.1.0"
+edition = "2024"
+description = "What Oak's programs share: the checks, wire formats and file handling that don't depend on the app"
+publish = false
+
+[features]
+# The HTTP client Oak's requests go through (`net`).
+net = ["dep:reqwest", "dep:rustls"]
+
+[dependencies]
+base64 = "0.23.1"
+rand = "0.10.3"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "gzip", "brotli", "deflate", "zstd", "socks"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+sha2 = "0.11.1"

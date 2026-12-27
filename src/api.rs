@@ -4,10 +4,8 @@
 // every provider's requests share: the HTTP client, sending, retry waits
 // and reading an SSE stream.
 
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::ops::ControlFlow;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -28,10 +26,7 @@ pub use limits::{effective_limits, five_hour_held_by_week};
 pub use models::{Model, Provider, claude_efforts, claude_models_error, claude_thinking_off, context_window, fable_offer, known_models, latest_models, max_output, model_name};
 
 const AUTHORIZE_URL: &str = "https://claude.com/cai/oauth/authorize";
-const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 const REDIRECT_URL: &str = "https://platform.claude.com/oauth/code/callback";
-const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const SCOPES: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 
 // A subscription token is scoped to Claude Code, so the Messages gateway only
 // serves requests the official client would have sent: its identity prompt,
@@ -44,7 +39,6 @@ const CLAUDE_CODE_VERSION: &str = "2.1.303";
 const CLAUDE_CODE_BUILD: &str = "2.1.303.914";
 const CLAUDE_CODE_ENTRYPOINT: &str = "cli";
 const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
-const OAUTH_BETA: &str = "oauth-2025-04-20";
 /// Exactly the betas the installed client puts on a Messages call: the Claude
 /// Code tag, adaptive thinking, cache scoping and `output_config.effort`.
 const CLAUDE_CODE_BETAS: &[&str] = &[
@@ -554,45 +548,10 @@ fn status_for(list: &[Stored], current: u64, now: i64, since_rotation: Option<Du
 /// UUID that stays put for the life of the run.
 static SESSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(new_uuid);
 
-/// A random (version 4) UUID.
-pub(crate) fn new_uuid() -> String {
-    let mut b: [u8; 16] = rand::random();
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    uuid_text(&b)
-}
-
-/// Bytes as lowercase hex digits.
-pub(crate) fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-/// 16 bytes written as a UUID is ("8-4-4-4-12" hex digits).
-pub(crate) fn uuid_text(b: &[u8]) -> String {
-    let hex = hex(&b[..b.len().min(16)]);
-    format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
-}
-
-/// Installs rustls' ring provider as the process's, once. reqwest is built
-/// without a provider of its own (`rustls-no-provider` in Cargo.toml: its
-/// default, aws-lc, is a second large C library to build), so this comes
-/// before any client is made (`client_builder`) and before Quick's socket
-/// (`quick::socket`).
-pub(crate) fn tls_provider() {
-    static RING: std::sync::Once = std::sync::Once::new();
-    RING.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
-
-/// `reqwest::blocking::Client::builder()`, with the TLS provider installed
-/// first (`tls_provider`); every client is made with it (clippy.toml
-/// disallows the plain one).
-#[allow(clippy::disallowed_methods)]
-pub(crate) fn client_builder() -> reqwest::blocking::ClientBuilder {
-    tls_provider();
-    reqwest::blocking::Client::builder()
-}
+pub(crate) use oak_core::id::{hex, new_uuid, pkce, uuid_text};
+use oak_core::claude::{CLIENT_ID, OAUTH_BETA, SCOPES};
+use oak_core::id::random_string;
+pub(crate) use oak_core::net::{client_builder, oak_client, shared as default_http, tls_provider};
 
 /// The client model requests, and a provider's sign-in, usage and model
 /// lists, are sent with: they leave the way Settings' "Model requests" says
@@ -604,26 +563,6 @@ pub(crate) fn client_builder() -> reqwest::blocking::ClientBuilder {
 /// `OAK_SHARED_CLIENT=0` makes a new client per request, for comparison.
 pub(crate) fn http() -> reqwest::blocking::Client {
     crate::route::client(true)
-}
-
-/// `http`, always by the system's default route: updates, a local server
-/// and plugins' own requests.
-pub(crate) fn default_http() -> reqwest::blocking::Client {
-    static SHARED: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
-    SHARED.get_or_init(|| oak_client(true).build().unwrap()).clone()
-}
-
-/// A builder with the options of Oak's clients; `redirects` false answers a
-/// redirect instead of following it.
-pub(crate) fn oak_client(redirects: bool) -> reqwest::blocking::ClientBuilder {
-    let b = client_builder()
-        .timeout(None)
-        .connect_timeout(Duration::from_secs(30))
-        // Idle connections are dropped before the server or a NAT is likely
-        // to close them; keepalive probes notice a dead one sooner.
-        .pool_idle_timeout(Duration::from_secs(60))
-        .tcp_keepalive(Duration::from_secs(30));
-    if redirects { b } else { b.redirect(reqwest::redirect::Policy::none()) }
 }
 
 /// A failure that a fresh connection is likely to fix: a kept-alive one the
@@ -666,35 +605,10 @@ pub(crate) fn json_or(resp: reqwest::blocking::Response, error: fn(u16, &str) ->
     resp.json().map_err(|e| e.to_string())
 }
 
-/// An error with its causes ("error sending request: …: connection
-/// reset"): reqwest's own message leaves out why. A request that couldn't
-/// take its way out (`route.rs`) gives that reason alone.
+/// An error with its causes. A request that couldn't take its way out
+/// (`route.rs`) gives that reason alone.
 pub fn error_chain(e: &dyn std::error::Error) -> String {
-    let mut out = e.to_string();
-    let mut cur = e.source();
-    while let Some(c) = cur {
-        if let Some(why) = c.downcast_ref::<crate::route::Unavailable>() {
-            return why.to_string();
-        }
-        let c_text = c.to_string();
-        if !out.contains(&c_text) {
-            out += &format!(": {c_text}");
-        }
-        cur = c.source();
-    }
-    out
-}
-
-fn random_string() -> String {
-    let bytes: [u8; 32] = rand::random();
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-}
-
-/// A new PKCE verifier, and its S256 challenge.
-pub(crate) fn pkce() -> (String, String) {
-    let verifier = random_string();
-    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    (verifier, challenge)
+    oak_core::net::error_chain(e, |c| c.downcast_ref::<crate::route::Unavailable>().map(|why| why.to_string()))
 }
 
 pub struct Login {
@@ -712,7 +626,7 @@ pub fn start_login() -> Login {
             ("client_id", CLIENT_ID),
             ("response_type", "code"),
             ("redirect_uri", REDIRECT_URL),
-            ("scope", SCOPES),
+            ("scope", &format!("org:create_api_key {SCOPES}")),
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
             ("state", &state),
@@ -752,7 +666,7 @@ pub fn finish_login(login: &Login, pasted: &str) -> Result<(), String> {
 
 fn token_request(body: Value) -> Result<Auth, String> {
     let resp = http()
-        .post(TOKEN_URL)
+        .post(oak_core::login::CLAUDE_URL)
         .header("Accept", "application/json")
         .json(&body)
         .timeout(Duration::from_secs(30))
@@ -763,13 +677,11 @@ fn token_request(body: Value) -> Result<Auth, String> {
     if !status.is_success() {
         return Err(format!("The login server refused (HTTP {status}). Start the login again."));
     }
-    let access = v["access_token"].as_str().unwrap_or_default().to_string();
-    let refresh = v["refresh_token"].as_str().unwrap_or_default().to_string();
-    if access.is_empty() {
+    let t = oak_core::login::tokens(&v);
+    if t.access.is_empty() {
         return Err("The login server sent no token.".into());
     }
-    let expires_at = now_ms() + (v["expires_in"].as_f64().unwrap_or(3600.0) * 1000.0) as i64;
-    Ok(Auth::Oauth { access, refresh, expires_at })
+    Ok(Auth::Oauth { expires_at: t.expires_at(now_ms()), access: t.access, refresh: t.refresh })
 }
 
 pub(crate) fn user_agent() -> String {
@@ -833,12 +745,7 @@ fn credentials(id: u64, force_refresh: bool) -> Result<Auth, String> {
     if let Auth::Oauth { refresh, expires_at, .. } = &auth
         && (force_refresh || *expires_at - now < 5 * 60 * 1000)
     {
-        let mut fresh = token_request(json!({
-            "grant_type": "refresh_token",
-            "client_id": CLIENT_ID,
-            "refresh_token": refresh,
-            "scope": SCOPES.replace("org:create_api_key ", ""),
-        }))?;
+        let mut fresh = token_request(oak_core::claude::renewal(refresh))?;
         if let Auth::Oauth { refresh: new_refresh, .. } = &mut fresh
             && new_refresh.is_empty()
         {
@@ -1201,50 +1108,11 @@ pub fn accounts() -> Vec<Account> {
 
 /// The name, email and plan in an OAuth profile.
 fn read_profile(p: &Value) -> (String, String, String) {
-    let a = &p["account"];
-    // Max comes in two sizes, told apart by the rate-limit tier
-    // ("default_claude_max_20x"), as Claude Code reads it.
-    let tier = p["organization"]["rate_limit_tier"].as_str().unwrap_or("");
-    let org = p["organization"]["organization_type"].as_str().unwrap_or("");
-    let plan = match (a["has_claude_max"] == true, a["has_claude_pro"] == true) {
-        _ if org == "claude_team" => team_seat(p["organization"]["seat_tier"].as_str().unwrap_or(""), tier),
-        (true, _) if tier.ends_with("20x") => "Max 20x",
-        (true, _) if tier.ends_with("5x") => "Max 5x",
-        (true, _) => "Max",
-        (_, true) => "Pro",
-        _ => p["organization"]["organization_type"].as_str().unwrap_or(""),
-    };
-    (
-        a["display_name"].as_str().or(a["full_name"].as_str()).unwrap_or("").to_string(),
-        a["email"].as_str().unwrap_or("").to_string(),
-        plan.to_string(),
-    )
+    let p = oak_core::claude::read_profile(p);
+    (p.name, p.email, p.plan)
 }
 
-/// A Claude plan as users see it. Accounts keep the plan as OAK first
-/// named it ("Max 5x", "Max 20x": saved accounts, the usage log and the
-/// command center's vault all carry those), and Anthropic now calls those
-/// two Max and Ultra.
-pub fn plan_label(plan: &str) -> &str {
-    match plan {
-        "Max 5x" => "Max",
-        "Max 20x" => "Ultra",
-        p => p,
-    }
-}
-
-/// A Team seat's kind, from the profile's `seat_tier` ("team_tier_1" on a
-/// Premium seat) or, without one, its rate-limit tier (a Premium seat's is
-/// "default_claude_max_5x", a Standard one's "default_raven").
-pub(crate) fn team_seat(seat: &str, tier: &str) -> &'static str {
-    let seat = seat.to_ascii_lowercase();
-    match () {
-        _ if seat.contains("premium") || seat == "team_tier_1" => "Team Premium",
-        _ if seat.contains("standard") => "Team Standard",
-        _ if seat.is_empty() && tier.contains("claude_max") => "Team Premium",
-        _ => "Team Standard",
-    }
-}
+pub use oak_core::claude::plan_label;
 
 /// The profile of credentials that aren't stored yet (a fresh sign-in).
 fn profile_with(auth: &Auth) -> Result<(String, String, String), String> {

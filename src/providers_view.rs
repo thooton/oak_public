@@ -422,7 +422,7 @@ mod tests {
         assert_eq!([w(Kind::Claude, "Max 20x"), w(Kind::Claude, "Max 5x"), w(Kind::Claude, "Max"), w(Kind::Claude, "Pro")], [10.0, 5.0, 5.0, 1.0]);
         assert_eq!([w(Kind::Claude, "Team Premium"), w(Kind::Claude, "Team Standard"), w(Kind::Claude, "claude_team")], [6.25, 1.25, 1.25]);
         assert_eq!(
-            [api::team_seat("team_tier_1", "default_claude_max_5x"), api::team_seat("", "default_raven"), api::team_seat("", "default_claude_max_5x"), api::team_seat("team_standard", "")],
+            [oak_core::claude::team_seat("team_tier_1", "default_claude_max_5x"), oak_core::claude::team_seat("", "default_raven"), oak_core::claude::team_seat("", "default_claude_max_5x"), oak_core::claude::team_seat("team_standard", "")],
             ["Team Premium", "Team Standard", "Team Premium", "Team Standard"]
         );
         assert_eq!([w(Kind::Codex, "Pro"), w(Kind::Codex, "Prolite"), w(Kind::Codex, "Self_serve_business_prolite"), w(Kind::Codex, "Plus")], [20.0, 5.0, 5.0, 1.0]);

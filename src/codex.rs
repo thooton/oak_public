@@ -14,7 +14,9 @@
 use crate::api::{self, Limit, Sse};
 use crate::oak::{self, Event, Request};
 use crate::provider;
-use base64::Engine;
+use oak_core::codex::{CLIENT_ID, ORIGINATOR, plan_name};
+pub(crate) use oak_core::codex::wire_tools;
+use oak_core::net::form;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,13 +27,9 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CALLBACK_PORT: u16 = 1455;
 const REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
 const SCOPE: &str = "openid profile email offline_access";
-/// Who the requests say they come from: the Codex CLI, as the backend
-/// expects of a Codex login.
-const ORIGINATOR: &str = "codex_cli_rs";
 /// Where the login server and the Codex backend are: OpenAI's, unless
 /// OAK_CODEX_AUTH_URL and OAK_CODEX_URL say otherwise (for testing against
 /// a stand-in).
@@ -42,8 +40,6 @@ fn auth_base() -> String {
 fn backend() -> String {
     std::env::var("OAK_CODEX_URL").unwrap_or_else(|_| "https://chatgpt.com/backend-api".into())
 }
-/// The access token's claim with the ChatGPT account and plan.
-const AUTH_CLAIM: &str = "https://api.openai.com/auth";
 /// How long before it expires an access token is renewed (ms).
 const RENEW_EARLY_MS: i64 = 5 * 60_000;
 /// How long a browser sign-in waits for the callback.
@@ -396,103 +392,41 @@ pub fn move_to_vault(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A JWT's claims (Null when it isn't one).
-fn claims(token: &str) -> Value {
-    let Some(part) = token.split('.').nth(1) else {
-        return Value::Null;
-    };
-    base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(part.trim_end_matches('='))
-        .ok()
-        .and_then(|d| serde_json::from_slice(&d).ok())
-        .unwrap_or(Value::Null)
-}
-
-/// "plus" → "Plus".
-fn plan_name(p: &str) -> String {
-    let mut c = p.chars();
-    c.next()
-        .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-}
-
 /// The login a token response makes (`old`: the one it renews).
 fn cred_from(tokens: &Value, old: Option<&Cred>) -> Result<Cred, String> {
-    let access = tokens["access_token"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .ok_or("The sign-in gave no access token")?
-        .to_string();
-    let refresh = tokens["refresh_token"]
-        .as_str()
-        .map(String::from)
-        .or(old.map(|o| o.refresh.clone()))
-        .unwrap_or_default();
-    let at = claims(&access);
-    let id = tokens["id_token"]
-        .as_str()
-        .map(claims)
-        .unwrap_or(Value::Null);
-    let expires = match tokens["expires_in"].as_i64() {
-        Some(s) => api::now_ms() + s * 1000,
-        None => at["exp"]
-            .as_i64()
-            .map_or(api::now_ms() + 3_600_000, |s| s * 1000),
-    };
-    let pick = |vals: [&Value; 2], old: Option<&str>| {
-        vals.iter()
-            .find_map(|v| v.as_str().filter(|s| !s.is_empty()).map(String::from))
-            .or(old.map(String::from))
-            .unwrap_or_default()
-    };
-    let account_id = pick(
-        [
-            &at[AUTH_CLAIM]["chatgpt_account_id"],
-            &id[AUTH_CLAIM]["chatgpt_account_id"],
-        ],
-        old.map(|o| o.account_id.as_str()),
-    );
+    let t = oak_core::login::tokens(tokens);
+    if t.access.is_empty() {
+        return Err("The sign-in gave no access token".into());
+    }
+    let who = oak_core::codex::identity(&t.access, &t.id_token);
+    let expires = t.expires_at(api::now_ms());
+    // What the tokens don't say stays as it was.
+    let or_old = |new: String, old: Option<&String>| if new.is_empty() { old.cloned().unwrap_or_default() } else { new };
+    let account_id = or_old(who.account_id, old.map(|o| &o.account_id));
     if account_id.is_empty() {
         return Err(
             "The sign-in has no ChatGPT account (sign in with a ChatGPT plan that includes Codex)"
                 .into(),
         );
     }
-    let email = pick(
-        [&id["email"], &at["https://api.openai.com/profile"]["email"]],
-        old.map(|o| o.email.as_str()),
-    );
-    let plan = pick(
-        [
-            &id[AUTH_CLAIM]["chatgpt_plan_type"],
-            &at[AUTH_CLAIM]["chatgpt_plan_type"],
-        ],
-        old.map(|o| o.plan.as_str()),
-    );
     Ok(Cred {
-        access,
-        refresh,
+        refresh: or_old(t.refresh, old.map(|o| &o.refresh)),
+        access: t.access,
         expires,
         account_id,
-        email,
-        plan: plan_name(&plan),
+        email: or_old(who.email, old.map(|o| &o.email)),
+        plan: or_old(who.plan, old.map(|o| &o.plan)),
         remote: false,
     })
 }
 
-/// `pairs` form-encoded (for a body, or a query).
-fn form(pairs: &[(&str, &str)]) -> String {
-    reqwest::Url::parse_with_params("http://x/", pairs)
-        .map(|u| u.query().unwrap_or("").to_string())
-        .unwrap_or_default()
-}
-
-fn token_request(pairs: &[(&str, &str)]) -> Result<Value, String> {
+fn token_request(form: String) -> Result<Value, String> {
     json_reply(
         api::http()
             .post(format!("{}/oauth/token", auth_base()))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .header("Accept", "application/json")
-            .body(form(pairs)),
+            .body(form),
     )
 }
 
@@ -527,11 +461,7 @@ fn access(id: &str, force: bool) -> Result<(String, String), String> {
     if c.access != seen.access && fresh(&c) {
         return Ok((c.access, c.account_id));
     }
-    let tokens = token_request(&[
-        ("grant_type", "refresh_token"),
-        ("refresh_token", &c.refresh),
-        ("client_id", CLIENT_ID),
-    ])
+    let tokens = token_request(oak_core::codex::renewal(&c.refresh))
     .map_err(|e| {
         format!("Couldn't renew the Codex sign-in (add the Codex account on Home again): {e}")
     })?;
@@ -590,10 +520,7 @@ impl Drop for Login {
 /// Starts a sign-in: the URL to open in the browser, with a server on
 /// localhost:1455 for the browser to come back to.
 pub fn start_login() -> Login {
-    let bytes: [u8; 32] = rand::random();
-    let verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(Sha256::digest(verifier.as_bytes()));
+    let (verifier, challenge) = api::pkce();
     let state: String = api::hex(&rand::random::<[u8; 16]>());
     let query = form(&[
         ("response_type", "code"),
@@ -759,13 +686,13 @@ fn parse_pasted(text: &str) -> Option<(String, Option<String>)> {
 }
 
 fn exchange(code: &str, verifier: &str) -> Result<(), String> {
-    let tokens = token_request(&[
+    let tokens = token_request(form(&[
         ("grant_type", "authorization_code"),
         ("client_id", CLIENT_ID),
         ("code", code),
         ("code_verifier", verifier),
         ("redirect_uri", REDIRECT_URI),
-    ])?;
+    ]))?;
     let local = cred_from(&tokens, None)?;
     // Connected to a vault, the login goes there; one from
     // before it kept Codex logins leaves it here.
@@ -822,43 +749,13 @@ pub fn account() -> Option<api::Account> {
     accounts().into_iter().next().map(|(_, a)| a)
 }
 
-/// A window's label by its length.
-fn window_label(secs: i64) -> &'static str {
-    match secs {
-        s if s < 86_400 => "5h",
-        s if s < 20 * 86_400 => "Week",
-        _ => "Month",
-    }
+fn limit(w: oak_core::codex::Window) -> Limit {
+    Limit { label: w.label(), percent: w.percent as f32, resets_at: w.resets_at }
 }
 
 /// The limits in a wham/usage reply.
 fn read_usage(v: &Value) -> Vec<Limit> {
-    let r = &v["rate_limit"];
-    ["primary_window", "secondary_window"]
-        .iter()
-        .filter_map(|k| {
-            let w = &r[*k];
-            let percent = w["used_percent"].as_f64()? as f32;
-            let secs = w["limit_window_seconds"]
-                .as_i64()
-                .unwrap_or(if *k == "primary_window" {
-                    18_000
-                } else {
-                    604_800
-                });
-            let resets_at = w["reset_at"]
-                .as_i64()
-                .map(|s| s * 1000)
-                .or(w["reset_after_seconds"]
-                    .as_i64()
-                    .map(|s| api::now_ms() + s * 1000));
-            Some(Limit {
-                label: window_label(secs),
-                percent,
-                resets_at,
-            })
-        })
-        .collect()
+    oak_core::codex::read_usage(v, api::now_ms()).into_iter().map(limit).collect()
 }
 
 /// The limits in a reply's headers (x-codex-primary-used-percent and so
@@ -871,18 +768,14 @@ fn limits_in(h: &reqwest::header::HeaderMap) -> Vec<Limit> {
     ["primary", "secondary"]
         .iter()
         .filter_map(|w| {
-            let percent = get(format!("x-codex-{w}-used-percent"))? as f32;
+            let percent = get(format!("x-codex-{w}-used-percent"))?;
             let mins = get(format!("x-codex-{w}-window-minutes"))
                 .map_or(if *w == "primary" { 300 } else { 10_080 }, |m| m as i64);
             let resets_at = get(format!("x-codex-{w}-reset-at"))
                 .map(|s| s as i64 * 1000)
                 .or(get(format!("x-codex-{w}-reset-after-seconds"))
                     .map(|s| api::now_ms() + s as i64 * 1000));
-            Some(Limit {
-                label: window_label(mins * 60),
-                percent,
-                resets_at,
-            })
+            Some(limit(oak_core::codex::Window { secs: mins * 60, percent, resets_at }))
         })
         .collect()
 }
@@ -1137,14 +1030,8 @@ fn input_items(messages: &[Value]) -> Vec<Value> {
                             out.push(item);
                         }
                     }
-                    "text" if b["text"].as_str().is_some_and(|t| !t.is_empty()) => out.push(json!({
-                        "type": "message", "role": "assistant", "status": "completed",
-                        "content": [{"type": "output_text", "text": b["text"], "annotations": []}],
-                    })),
-                    "tool_call" => out.push(json!({
-                        "type": "function_call", "call_id": b["id"], "name": b["name"],
-                        "arguments": if b["input"].is_null() { "{}".to_string() } else { b["input"].to_string() },
-                    })),
+                    "text" if b["text"].as_str().is_some_and(|t| !t.is_empty()) => out.push(oak_core::codex::said(b["text"].as_str().unwrap_or(""))),
+                    "tool_call" => out.push(oak_core::codex::called(&b["id"], &b["name"], &b["input"])),
                     _ => {}
                 }
             }
@@ -1198,18 +1085,8 @@ pub(crate) fn instructions(system: &str) -> String {
     }
 }
 
-/// OAK's tool definitions as Responses functions.
-pub(crate) fn wire_tools(tools: &[Value]) -> Vec<Value> {
-    tools
-        .iter()
-        .filter(|t| t["name"].is_string() && t["input_schema"].is_object())
-        .map(|t| json!({"type": "function", "name": t["name"], "description": t["description"], "parameters": t["input_schema"], "strict": false}))
-        .collect()
-}
-
 /// An Oak request as a Codex Responses request.
 pub(crate) fn request_body(req: &Request) -> Value {
-    let tools = wire_tools(&req.tools);
     // Titles go without thinking; Codex models always reason, so as
     // little as they can.
     let effort = if !req.thinking {
@@ -1217,24 +1094,16 @@ pub(crate) fn request_body(req: &Request) -> Value {
     } else {
         req.effort.as_deref().unwrap_or("medium")
     };
-    let mut body = json!({
-        "model": req.model,
-        "store": false,
-        "stream": true,
-        "instructions": instructions(&req.system),
+    oak_core::codex::request_body(oak_core::codex::Request {
+        model: &req.model,
+        instructions: &instructions(&req.system),
         // (Call ids other providers' models made, fitted: `oak::fit_call_ids`.)
-        "input": input_items(&crate::oak::fit_call_ids(&req.messages_with_instruction(), 64)),
-        "text": {"verbosity": "low"},
-        "include": ["reasoning.encrypted_content"],
-        "prompt_cache_key": cache_key(req),
-        "reasoning": {"effort": effort, "summary": "auto"},
-    });
-    if !tools.is_empty() {
-        body["tools"] = Value::Array(tools);
-        body["tool_choice"] = json!(if req.tools_off { "none" } else { "auto" });
-        body["parallel_tool_calls"] = json!(true);
-    }
-    body
+        input: input_items(&crate::oak::fit_call_ids(&req.messages_with_instruction(), 64)),
+        tools: wire_tools(&req.tools),
+        tools_off: req.tools_off,
+        cache_key: &cache_key(req),
+        effort,
+    })
 }
 
 /// Whether `body` has the prefix's mid-conversation items (developer

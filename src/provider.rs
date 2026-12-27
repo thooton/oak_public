@@ -176,10 +176,7 @@ fn is_zero(v: &f64) -> bool {
 
 /// A key's id: the start of its hash, the same on every OAK and the
 /// vault.
-pub fn key_id(key: &str) -> String {
-    use sha2::{Digest, Sha256};
-    api::hex(&Sha256::digest(key.as_bytes())[..6])
-}
+pub use oak_core::id::key_id;
 
 /// "sk-…3f9a": enough of a key to tell it apart.
 pub fn short_key(key: &str) -> String {

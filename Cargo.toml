@@ -5,7 +5,7 @@ edition = "2024"
 default-run = "oak"
 
 [workspace]
-members = ["sdk", "plugins/hello"]
+members = ["sdk", "core", "core/ffi", "plugins/hello"]
 
 [dependencies]
 anyhow = "1"
@@ -16,6 +16,7 @@ dirs = "7.0.0"
 ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 eframe = "0.37"
 libloading = "0.8"
+oak-core = { path = "core", features = ["net"] }
 oak-sdk = { path = "sdk" }
 iana-time-zone = "0.1"
 memchr = "2.8"
