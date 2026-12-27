@@ -89,7 +89,7 @@ A plugin can add a choice to the New screen that starts its own kind of conversa
 
 ## The session box
 
-The session box sits at the top of a conversation, left of the transcript. **Top bar (Max)** moves the same box to the right and keeps only the title, folder, goal and background tasks. **More session info** hides the box and opens the full sidebar; its Overview includes the same Tasks dropdown. Meanwhile model, effort and fallbacks stay available below the message box. See [the Oak layout](interface.md#the-oak-look).
+The session box sits at the top of a conversation, left of the transcript. **Top bar (Max)** uses a compact box on the right with the conversation icon, a single-line title, the working folder, goal and background tasks. Its **More session info** link hides the box and opens the full sidebar; its Overview includes the same Tasks dropdown. Meanwhile model, effort and fallbacks stay available below the message box. See [the Oak layout](interface.md#the-oak-look).
 
 The full session box holds:
 

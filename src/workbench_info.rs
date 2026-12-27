@@ -18,6 +18,7 @@ use crate::session_box::{BoxActions, SessionInfo, goal_rows, meter_rows, notes_l
 use crate::theme::hex;
 use crate::widgets::chevron;
 use crate::workbench as wb;
+use crate::workbench_top::TaskRows;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const TABS: [&str; 6] = ["Overview", "Prompt", "Tools", "Context", "Trace", "Tasks"];
@@ -517,7 +518,7 @@ impl App {
         ui.add_space(10.0);
         crate::session_box::folder_row(ui, info, RichText::new(&info.folder).size(13.0).color(t.ink3));
         self.info_goal(ui, t, key, info, act, false);
-        self.box_tasks(ui, t, key, true);
+        self.box_tasks(ui, t, key, TaskRows::Overview);
         for s in crate::session_box::about(info) {
             ui.add_space(8.0);
             note(ui, t, s);

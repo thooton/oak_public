@@ -3,6 +3,7 @@
 //! (`App::top_nav`), and a conversation has its session box back at the top
 //! left (`App::bench_box`): the model, effort and fallbacks, the goal, and
 //! what session info's Overview says of its agents, schedule and meters.
+//! Top bar (Max) uses a compact card with only the conversation's essentials.
 
 use super::*;
 use crate::look::{GAP, corner_area, corner_width};
@@ -33,8 +34,16 @@ const FOOT: f32 = 38.0;
 /// The conversation's picture, and where the words beside it start.
 const PICTURE: f32 = 27.0;
 const WORDS_X: f32 = PICTURE + 13.0;
+/// Max keeps the original card's padding outside the scroll area.
+const MAX_PAD: f32 = 14.0;
 /// The most its open tasks take.
 const TASKS_H: f32 = 240.0;
+
+pub(crate) enum TaskRows {
+    Overview,
+    Compact,
+    Ruled,
+}
 
 /// The `i`th icon's square, in a title bar from `left` with its middle
 /// (`wb::title_mid`) at `y`.
@@ -108,6 +117,22 @@ fn foot_row(ui: &mut Ui, t: &Theme, id: Id) -> bool {
 fn short_folder(path: &std::path::Path) -> Option<String> {
     let rest = path.strip_prefix(dirs::home_dir()?).ok()?;
     Some(std::path::Path::new("~").join(rest).display().to_string().trim_end_matches(['/', '\\']).to_string())
+}
+
+fn box_title_actions(ui: &mut Ui, rect: Rect, info: &SessionInfo, act: &mut BoxActions) {
+    let resp = ui.interact(rect, Id::unique(("bench-box", "title")), Sense::click());
+    if info.parent.is_none() {
+        act.rename |= resp.double_clicked();
+        resp.context_menu(|ui| {
+            if ui.button("Rename…").clicked() {
+                act.rename = true;
+                ui.close();
+            }
+        });
+        resp.on_hover_text(format!("{}\nDouble-click to rename", info.title));
+    } else {
+        resp.on_hover_text(&info.title);
+    }
 }
 
 impl App {
@@ -188,24 +213,29 @@ impl App {
         };
         let info = self.session_info(key, ctx);
         let mut act = BoxActions::default();
-        let most = (area.height() - 2.0 * (GAP + 1.0)).max(80.0);
+        let pad = if max { MAX_PAD } else { 0.0 };
+        let most = (area.height() - 2.0 * (GAP + if max { MAX_PAD } else { 1.0 })).max(80.0);
         let mut rect = Rect::NOTHING;
         corner_area(ctx, "session-box", area, |ui| {
-            let frame = egui::Frame::new().fill(fill()).stroke(Stroke::new(1.0, t.line)).corner_radius(wb::R);
+            let frame = egui::Frame::new().fill(if max { t.bg } else { fill() }).stroke(Stroke::new(1.0, t.line)).corner_radius(wb::R).inner_margin(Margin::same(pad as i8));
             rect = frame
                 .show(ui, |ui| {
-                    ui.set_width(w - 2.0);
+                    ui.set_width(w - 2.0 * pad - 2.0);
                     // (What is shared with the other look sets small text here.)
                     ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
                     // (An area offers what it took last: without the least
                     // height the box couldn't grow.)
                     ScrollArea::vertical().id_salt(("bench-box", key)).max_height(most).min_scrolled_height(most).auto_shrink([false, true]).show(ui, |ui| {
-                        // (The padding is inside what scrolls, for the lines
-                        // and the foot to reach the box's sides.)
-                        egui::Frame::new().inner_margin(Margin { left: PAD as i8, right: PAD as i8, top: PAD as i8, bottom: 0 }).show(ui, |ui| {
+                        if max {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            self.box_rows(ui, t, key, &info, &mut act);
-                        });
+                            self.max_box_rows(ui, t, key, &info, &mut act);
+                        } else {
+                            // The padding scrolls so the rules and foot can reach the sides.
+                            egui::Frame::new().inner_margin(Margin { left: PAD as i8, right: PAD as i8, top: PAD as i8, bottom: 0 }).show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                self.box_rows(ui, t, key, &info, &mut act);
+                            });
+                        }
                     });
                 })
                 .response
@@ -216,6 +246,30 @@ impl App {
         self.box_actions(ctx, t, key, &info, act);
     }
 
+    fn box_picture(&self, ui: &Ui, rect: Rect, key: &str, title: &str) {
+        let sprite = crate::workbench_icons::of(key, title, self.settings.chat_icons.get(key).map(String::as_str));
+        wb::paint_bits(ui.painter(), rect, &sprite.bits, crate::theme::hex(sprite.color));
+    }
+
+    fn max_box_rows(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
+        const ICON: f32 = 18.0;
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+        let picture = Rect::from_center_size(r.left_center() + vec2(ICON / 2.0, 0.0), egui::Vec2::splat(ICON));
+        self.box_picture(ui, picture, key, &info.title);
+        let title_at = r.left_center() + vec2(ICON + 8.0, 0.0);
+        wb::bold(ui, title_at, &info.title, 15.0, r.right() - title_at.x, t.ink);
+        box_title_actions(ui, r, info, act);
+        crate::session_box::folder_row(ui, info, RichText::new(&info.folder).size(13.0).color(t.ink3));
+        self.info_goal(ui, t, key, info, act, false);
+        self.box_tasks(ui, t, key, TaskRows::Compact);
+
+        ui.add_space(10.0);
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+        if wb::link(ui, t, egui::pos2(r.right() - 1.0, r.center().y), "More session info") {
+            self.bench.info.open_max();
+        }
+    }
+
     fn box_rows(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
         let id = |part: &str| Id::unique(("bench-box", part));
         // Its picture, and beside that the title, on two lines when it's long.
@@ -224,22 +278,9 @@ impl App {
         job.wrap.max_rows = 2;
         let title = ui.painter().layout_job(job);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), title.size().y), Sense::hover());
-        let resp = ui.interact(r, id("title"), Sense::click());
-        let sprite = crate::workbench_icons::of(key, &info.title, self.settings.chat_icons.get(key).map(String::as_str));
-        wb::paint_bits(ui.painter(), Rect::from_min_size(r.min + vec2(0.0, 6.0), egui::Vec2::splat(PICTURE)), &sprite.bits, crate::theme::hex(sprite.color));
+        self.box_picture(ui, Rect::from_min_size(r.min + vec2(0.0, 6.0), egui::Vec2::splat(PICTURE)), key, &info.title);
         ui.painter().galley(r.min + vec2(WORDS_X, 0.0), title, t.ink);
-        if info.parent.is_none() {
-            act.rename |= resp.double_clicked();
-            resp.context_menu(|ui| {
-                if ui.button("Rename…").clicked() {
-                    act.rename = true;
-                    ui.close();
-                }
-            });
-            resp.on_hover_text(format!("{}\nDouble-click to rename", info.title));
-        } else {
-            resp.on_hover_text(&info.title);
-        }
+        box_title_actions(ui, r, info, act);
         ui.add_space(3.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -247,63 +288,50 @@ impl App {
             let folder = info.folder_path.as_deref().and_then(short_folder).unwrap_or_else(|| info.folder.clone());
             crate::session_box::folder_row(ui, info, RichText::new(folder).size(13.0).color(t.ink3));
         });
-        let max = self.settings.navigation() == store::Navigation::TopBarMax;
-        let goal_row = crate::session_box::takes_goal(info) && info.goal.trim().is_empty() && self.goal_edit.as_ref().is_none_or(|g| g.key != key);
-        if !max || goal_row {
-            rule(ui, t);
+        rule(ui, t);
+        let model = if info.model.is_empty() { "no model" } else { &info.model };
+        if info.external {
+            crate::workbench_info::fact(ui, t, "Model", model).on_hover_text("Set by the worker");
+        } else {
+            let resp = pick_row(ui, t, id("model"), "Model", model, !info.model.is_empty()).on_hover_text(format!("{}. Switching model resets the prompt cache", info.provider.name()));
+            egui::Popup::menu(&resp).width(190.0).show(|ui| crate::session_box::provider_menu(ui, t, info, act));
         }
-        if !max {
-            let model = if info.model.is_empty() { "no model" } else { &info.model };
-            if info.external {
-                crate::workbench_info::fact(ui, t, "Model", model).on_hover_text("Set by the worker");
-            } else {
-                let resp = pick_row(ui, t, id("model"), "Model", model, !info.model.is_empty()).on_hover_text(format!("{}. Switching model resets the prompt cache", info.provider.name()));
-                egui::Popup::menu(&resp).width(190.0).show(|ui| crate::session_box::provider_menu(ui, t, info, act));
-            }
-            if !info.efforts.is_empty() {
-                let resp = pick_row(ui, t, id("effort"), "Effort", &info.effort, true);
-                egui::Popup::menu(&resp).width(120.0).show(|ui| crate::session_box::effort_menu(ui, t, info, act));
-            }
-            if !info.external && !info.elsewhere {
-                let shown = match info.fallbacks.as_slice() {
-                    [] => "None".to_string(),
-                    [(_, name)] => name.clone(),
-                    [(_, name), rest @ ..] => format!("{name}, +{}", rest.len()),
-                };
-                act.fallbacks |= pick_row(ui, t, id("fallbacks"), "Fallbacks", &shown, !info.fallbacks.is_empty()).on_hover_text("Models to move to when this one fails").clicked();
-            }
+        if !info.efforts.is_empty() {
+            let resp = pick_row(ui, t, id("effort"), "Effort", &info.effort, true);
+            egui::Popup::menu(&resp).width(120.0).show(|ui| crate::session_box::effort_menu(ui, t, info, act));
+        }
+        if !info.external && !info.elsewhere {
+            let shown = match info.fallbacks.as_slice() {
+                [] => "None".to_string(),
+                [(_, name)] => name.clone(),
+                [(_, name), rest @ ..] => format!("{name}, +{}", rest.len()),
+            };
+            act.fallbacks |= pick_row(ui, t, id("fallbacks"), "Fallbacks", &shown, !info.fallbacks.is_empty()).on_hover_text("Models to move to when this one fails").clicked();
         }
         // The goal: a row like those until there is one.
+        let goal_row = crate::session_box::takes_goal(info) && info.goal.trim().is_empty() && self.goal_edit.as_ref().is_none_or(|g| g.key != key);
         if goal_row {
             act.edit_start |= pick_row(ui, t, id("goal"), "Goal", "Set a goal", false).clicked();
         } else {
             self.info_goal(ui, t, key, info, act, true);
         }
-        if !max {
-            self.info_extras(ui, t, key, info, act, true);
-        }
-        self.box_tasks(ui, t, key, false);
+        self.info_extras(ui, t, key, info, act, true);
+        self.box_tasks(ui, t, key, TaskRows::Ruled);
 
-        if !max {
-            // Plugins' rows: in the sidebar when there is one. A hook already
-            // shown in the title bar doesn't repeat here.
-            let line = ui.cursor().top() + 10.5;
-            let top = line + 10.5;
-            let drawn = plugins::composer_corner(ui, self, &plugins::parts().hooks, ui.max_rect().x_range(), top);
-            if drawn > 0.0 {
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 21.0 + drawn), Sense::hover());
-                ui.painter().hline(r.x_range().expand(PAD), line, Stroke::new(1.0, t.line));
-            }
+        // Plugins' rows: in the sidebar when there is one. A hook already
+        // shown in the title bar doesn't repeat here.
+        let line = ui.cursor().top() + 10.5;
+        let top = line + 10.5;
+        let drawn = plugins::composer_corner(ui, self, &plugins::parts().hooks, ui.max_rect().x_range(), top);
+        if drawn > 0.0 {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 21.0 + drawn), Sense::hover());
+            ui.painter().hline(r.x_range().expand(PAD), line, Stroke::new(1.0, t.line));
         }
-        if max || !self.settings.session_info {
+        if !self.settings.session_info {
             ui.add_space(10.0);
             if foot_row(ui, t, id("more")) {
-                if max {
-                    self.bench.info.open_max();
-                } else {
-                    self.settings.session_info = true;
-                    store::save_settings(&self.settings);
-                }
+                self.settings.session_info = true;
+                store::save_settings(&self.settings);
             }
         } else {
             ui.add_space(PAD);
@@ -311,20 +339,19 @@ impl App {
     }
 
     /// Its background tasks, when it has any, in a row that opens.
-    pub(crate) fn box_tasks(&mut self, ui: &mut Ui, t: &Theme, key: &str, show_empty: bool) {
+    pub(crate) fn box_tasks(&mut self, ui: &mut Ui, t: &Theme, key: &str, rows: TaskRows) {
         let Some(tasks) = self.sessions.get(key).map(|s| s.tasks.clone()) else { return };
         let sum = tasks.summary();
         if sum.total == 0 {
-            if show_empty {
+            if matches!(rows, TaskRows::Overview) {
                 ui.add_space(12.0);
                 crate::workbench_info::fact(ui, t, "Tasks", "None");
             }
             return;
         }
-        if show_empty {
-            ui.add_space(12.0);
-        } else {
-            rule(ui, t);
+        match rows {
+            TaskRows::Ruled => rule(ui, t),
+            TaskRows::Compact | TaskRows::Overview => ui.add_space(12.0),
         }
         let count = if sum.running > 0 { format!("{} running of {}", sum.running, sum.total) } else { sum.total.to_string() };
         if crate::workbench_info::opens(ui, t, Id::unique(("bench-box-tasks", key)), None, "Tasks", &count) {
