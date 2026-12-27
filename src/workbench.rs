@@ -625,6 +625,11 @@ impl App {
     pub(crate) fn bench_shell(&mut self, ui: &mut Ui, t: &Theme) {
         self.tab_bar_keys(ui);
         self.tidy_splits();
+        // A title-bar destination is its own workspace. Keep the tab
+        // shortcuts above, but give the widget every point below the title bar.
+        if self.settings.top_bar && self.page == Page::Home && matches!(self.bench.place, Place::Widget(_)) {
+            return;
+        }
         if self.settings.side_shown() {
             let w = self.bench_side_width(ui.available_width());
             let r = egui::Panel::left("bench-side")
