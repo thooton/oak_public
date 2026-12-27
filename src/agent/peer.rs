@@ -57,9 +57,29 @@ pub(crate) struct Peer {
     /// What it has of the messages and of the rest, as the other end named it.
     have: String,
     parts: BTreeMap<String, String>,
+    /// When it was moved to the command center (`center_move`; 0: started
+    /// there), in ms since 1970.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(crate) moved: i64,
     /// The last message to its parent it took, and how many it sent.
     got: u64,
     sent: u64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+impl Peer {
+    /// Conversation messages up to `have` are there: it was moved.
+    pub(crate) fn moved(to: &Computer, have: String) -> Peer {
+        Peer { computer: to.id.clone(), name: to.name.clone(), have, moved: api::now_ms(), ..Default::default() }
+    }
+
+    /// What it has of the messages, as the other end named it.
+    pub(crate) fn have(&self) -> &str {
+        &self.have
+    }
 }
 
 /// The running side (`Conversation::from`): who started it.
@@ -187,6 +207,21 @@ impl Session {
         self.live.lock().unwrap().peer.answer = Some(answer_json(a));
         self.wake();
         true
+    }
+
+    /// This session's place is taken by one of the same conversation, which
+    /// goes on elsewhere (`center_move`): its worker ends, and what is on
+    /// disk stays.
+    pub(crate) fn step_aside(&self) -> Conversation {
+        let mut c = self.conv.lock().unwrap();
+        let was = c.clone();
+        c.deleted = true;
+        MIRRORS.lock().unwrap().remove(&c.id);
+        drop(c);
+        self.live.lock().unwrap().quiet_stop = true;
+        self.deleted.store(true, Ordering::SeqCst);
+        self.wake();
+        was
     }
 
     /// The user renamed it here: there too.
@@ -660,7 +695,9 @@ impl Session {
             if e["v"].is_string() {
                 c.messages.truncate(e["cut"].as_u64().unwrap_or(0) as usize);
                 for m in e["messages"].as_array_mut().into_iter().flatten() {
-                    c.messages.push(m.take());
+                    let mut m = m.take();
+                    crate::blobs::externalize(&mut m);
+                    c.messages.push(m);
                 }
                 changed = true;
             }

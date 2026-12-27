@@ -21,6 +21,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+/// The command center itself, among the computers: sessions run there
+/// (`crate::center_move`), but none of its own are to be asked for anything.
+pub(crate) const CENTER: &str = "command-center";
+
 const KEY_HEADER: &str = "X-Oak-Computer-Key";
 /// Nothing heard for this long (pings come every 15 seconds): the stream is
 /// dead.
@@ -231,13 +235,13 @@ pub(crate) fn for_agents() -> Vec<(String, About)> {
     if !ON.load(Ordering::SeqCst) {
         return vec![];
     }
-    KEPT.lock().unwrap().known.iter().map(|(id, a)| (id.clone(), a.clone())).collect()
+    KEPT.lock().unwrap().known.iter().filter(|(id, _)| *id != CENTER).map(|(id, a)| (id.clone(), a.clone())).collect()
 }
 
 /// The connected computer an agent names (its name, or its id).
 pub(crate) fn find(word: &str) -> Result<Computer, String> {
     let word = word.trim();
-    let all = linked();
+    let all: Vec<Computer> = linked().into_iter().filter(|c| c.id != CENTER).collect();
     let named: Vec<&Computer> = all.iter().filter(|c| c.name.eq_ignore_ascii_case(word) || (word.len() >= 8 && c.id.starts_with(word))).collect();
     match named.as_slice() {
         [one] => Ok((*one).clone()),
@@ -349,7 +353,7 @@ fn connection() {
 fn stream(url: &str, token: &str) -> Result<(), String> {
     let r = api::default_http()
         .get(format!("{url}/peers/stream"))
-        .query(&[("name", computer_name().as_str()), ("os", std::env::consts::OS)])
+        .query(&[("name", computer_name().as_str()), ("os", std::env::consts::OS), ("sessions", "1")])
         .bearer_auth(token)
         .header(KEY_HEADER, key())
         .send()
@@ -476,6 +480,20 @@ fn set_computers(list: Vec<Computer>) {
 }
 
 // ------------------------------------------------------------------- calls
+
+/// A request to the command center about what is this computer's there
+/// (`center_move`'s files), with its key.
+pub(crate) fn raw_request(method: reqwest::Method, path: &str, body: Option<Vec<u8>>, from: Option<u64>, timeout: Duration) -> Result<reqwest::blocking::Response, Fail> {
+    let (url, token) = crate::remote::center().ok_or_else(|| Fail::Away("There is no command center.".into()))?;
+    let mut r = api::default_http().request(method, format!("{url}{path}")).bearer_auth(token).header(KEY_HEADER, key()).timeout(timeout);
+    if let Some(b) = body {
+        r = r.header("Content-Type", "application/octet-stream").body(b);
+    }
+    if let Some(at) = from {
+        r = r.header("Range", format!("bytes={at}-"));
+    }
+    r.send().map_err(|_| Fail::Away("The command center can't be reached.".to_string()))
+}
 
 fn request(method: reqwest::Method, path: &str, body: Option<String>, timeout: Duration) -> Result<Value, Fail> {
     let (url, token) = crate::remote::center().ok_or_else(|| Fail::Away("There is no command center.".into()))?;

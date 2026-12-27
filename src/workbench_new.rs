@@ -232,6 +232,9 @@ impl App {
         // Right after Oak's own: the agents on other computers.
         out.splice(3..3, peers::linked().into_iter().map(|c| {
             let off = (!c.online).then(|| "Off now".to_string());
+            if c.id == peers::CENTER {
+                return (Kind::Peer(c.id), "Agent on the command center".to_string(), "Keeps running when your computers are off, on a cloud computer of its own".to_string(), off);
+            }
             (Kind::Peer(c.id), format!("Agent on {}", c.name), "Runs on that computer, with its files and accounts".to_string(), off)
         }));
         out.extend(cloud::Provider::all().into_iter().map(|p| (Kind::Cloud(p), p.name().to_string(), p.tip().to_string(), None)));

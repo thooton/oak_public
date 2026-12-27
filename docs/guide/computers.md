@@ -24,3 +24,13 @@ Accepting lets the other computer's user and agents use files and run commands o
 - **Subagents:** an agent can start its subagents on a connected computer (`computer` in `AGENT action=new`), message them, wait for them and get their final replies like those here. Tell it which computer to use, or let it pick.
 
 If the other computer goes off or offline, the conversation keeps what it has and says so. Messages you send wait, and go when it is back. An agent that is working there carries on when your Oak closes; deleting the conversation here deletes it there.
+
+## The command center
+
+A command center that runs agents itself is listed among the computers, with nothing to connect. An agent there works on a cloud computer of its own and carries on while all of yours are off; its conversation is shown here like any other computer's.
+
+- **New tab:** pick **Agent on the command center**.
+- **Moving a conversation there:** right-click it and pick **Move to command center**. Tick the files it takes along: nothing is ticked at first, a ticked folder goes with everything in it, and the agent has no other files there. They keep their paths. The messages, goal and reminders always go. The conversation stops here first, so its running commands end; if the move fails or you cancel it, it stays here as it was.
+- **Moving it back:** right-click it and pick **Move to this computer**. The files it changed return to their places. A file you changed here meanwhile stays, with the agent's version beside it, ending in `.from-command-center`.
+
+There it has the file and command tools, web search, questions, goals and reminders, but no subagents, browser or desktop. Its cloud computer sleeps after about 45 minutes without a command, which ends what runs on it. Changed files are saved every few minutes and as a turn ends, except in folders that are made again (`node_modules`, `target`, `.venv`, `__pycache__`, `.cache`) and files over 500 MB.

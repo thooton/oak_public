@@ -24,9 +24,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, mpsc};
 
 /// The connection the command-center plugin shares.
-const SHARED: &str = "command-center";
+pub(crate) const SHARED: &str = "command-center";
 /// What plugins read of this (the music plugin): {"computer", "on"}.
-const SHARED_REMOTE: &str = "remote-control";
+pub(crate) const SHARED_REMOTE: &str = "remote-control";
 /// Nothing heard for this long (pings come every 15 seconds): the stream is
 /// dead.
 const SILENCE: Duration = Duration::from_secs(40);

@@ -26,6 +26,7 @@ mod blobs;
 mod browser;
 mod cache_ttl;
 mod cdp;
+mod center_move;
 mod changes;
 mod cli;
 mod cloud;
@@ -448,6 +449,9 @@ struct App {
     fallback_edit: Option<String>,
     /// A conversation on Home waiting for the user to confirm deleting it.
     deleting_chat: Option<String>,
+    /// The move to or from the command center the user is asked about, or
+    /// that is under way.
+    moving: Option<center_move::Moving>,
     /// What the phones were last told of the list (`remote.rs`).
     remote_list: remote::Listed,
     /// The usage-limit reset whose dialog is open (`resets_view`).
@@ -938,6 +942,7 @@ impl eframe::App for App {
         self.overseer_board(ui.ctx());
         self.rename_dialog(ui.ctx(), &t);
         self.delete_chat_dialog(ui.ctx(), &t);
+        self.move_dialog(ui.ctx(), &t);
         if let Some(r) = cloud::take_started() {
             self.cloud_started(r);
         }

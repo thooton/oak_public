@@ -62,7 +62,7 @@ pub use memory::{
     notes_tokens, set_notes_alert, set_notes_limit, with_commas,
 };
 pub(crate) use prompt::SCRATCH_ROOT;
-use prompt::scratchpad;
+pub(crate) use prompt::scratchpad;
 use title::title_for;
 use tool_calls::Batch;
 pub(crate) use tool_calls::CUT_SHORT;
@@ -4447,6 +4447,17 @@ fn request_messages(c: &Conversation, messages: &[Value]) -> Vec<Value> {
     } else {
         with_context(messages, memory_context(c))
     }
+}
+
+/// What `c`'s model sees of it, as Claude's API takes it, for the command
+/// center to go on from (`center_move`).
+pub(crate) fn messages_to_move(c: &Conversation) -> Vec<Value> {
+    let mut messages = request_messages(c, &c.messages);
+    messages.retain(|m| m["role"] != "system");
+    crate::blobs::inline(&mut messages);
+    let mut out = crate::wire_anthropic::messages(&messages, "claude", true);
+    crate::wire_anthropic::pair_calls(&mut out);
+    out
 }
 
 /// The messages the latest request of `c` sent, rebuilt from its saved

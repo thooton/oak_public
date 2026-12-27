@@ -40,6 +40,9 @@ fn system(os: &str) -> &str {
 /// A computer's state, in a line, and whether it is one to act on.
 fn state_line(c: &Computer) -> (String, bool) {
     let on = if c.online { "On now" } else { "Off" };
+    if c.id == peers::CENTER {
+        return ("Runs agents while your computers are off".into(), false);
+    }
     match c.link {
         Link::Asks => ("Asks to connect".into(), true),
         Link::Asked => ("Waiting for its answer".into(), false),
@@ -64,7 +67,7 @@ fn buttons(c: &Computer) -> Vec<(&'static str, &'static str, Act)> {
 
 fn disconnect_menu(resp: &egui::Response, c: &Computer) -> bool {
     let mut off = false;
-    if c.link == Link::Linked {
+    if c.link == Link::Linked && c.id != peers::CENTER {
         resp.context_menu(|ui| {
             if ui.button("Disconnect").on_hover_text("Agents either started on the other pause, and stay where they ran").clicked() {
                 off = true;

@@ -32,3 +32,12 @@ A subagent on another computer is a mirror in its parent's `agents`, so the `AGE
 Deleting a mirror deletes the agent there; if that computer is off, the agent is let go when `follow` next sees it. `only_linked` ends mirrors of computers that aren't connected any more and lets go of what they had started here.
 
 `src/agent/peer_tests.rs` runs both ends in one Oak.
+
+## Sessions on the command center
+
+An Oak that asks for the computers with `sessions=1` is also given computer `command-center` (`peers::CENTER`), which the command center answers for itself with the calls above. Agents aren't offered it (`for_agents`, `find`). `src/center_move.rs` moves a conversation there and back:
+
+- There: pause, `import` (settings, goal, reminders, ticked paths), `import_messages`, `import_view` (what the model sees, in Claude's form), the ticked files as a tar.gz in parts (`PUT /sessions/KEY/pack?at=`), `import_go`. Only then does the conversation here become a mirror (`Session::step_aside`). Each part can be sent again.
+- Back: `export` until it is ready, the last messages by the usual `look`, `GET /sessions/KEY/work` (what changed since), then `delete`.
+
+`center_move::tests::there_and_back` runs against the real command center code, started by the private repository's `TestSessionWithApp` (`OAK_APP_TEST` is this repository's test program).

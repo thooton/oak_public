@@ -90,7 +90,7 @@ impl App {
         }
         self.reset_dialog(ui.ctx(), t);
         let calm =
-            self.deleting_chat.is_none() && self.reset_dialog.is_none() && self.renaming.is_none();
+            self.deleting_chat.is_none() && self.reset_dialog.is_none() && self.renaming.is_none() && self.moving.is_none();
         if self.home_menu && calm {
             let free = ui.memory(|m| m.focused().is_none());
             if backdrop.clicked()

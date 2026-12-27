@@ -584,6 +584,7 @@ impl App {
             self.fork_conversation(id, None, ui.ctx());
             done = true;
         }
+        done |= self.move_button(ui, id);
         ui.separator();
         done |= home::scratch_button(ui, id);
         // (The Oak agent's is restarted instead, from the logo's menu.)
