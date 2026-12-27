@@ -577,16 +577,26 @@ impl App {
 /// Images pasted (Ctrl+V of a screenshot) or files dropped on the window,
 /// added to `files` (`hint` says why one couldn't be).
 pub(crate) fn take_drops(ctx: &egui::Context, files: &mut Vec<Value>, hint: &mut Option<String>) {
-    if let Some(why) = take_drops_all(ctx, files).pop() {
+    if let Some(why) = take_drops_all(ctx, files, false).pop() {
         *hint = Some(why);
     }
 }
 
-/// `take_drops`, saying why each that couldn't be attached wasn't.
-pub(crate) fn take_drops_all(ctx: &egui::Context, files: &mut Vec<Value>) -> Vec<String> {
-    let (pasted, dropped) = ctx.input(|i| {
-        let pasted: Vec<_> = i.events.iter().filter_map(|e| if let egui::Event::PasteImage(img) = e { Some(img.clone()) } else { None }).collect();
-        (pasted, i.raw.dropped_files.clone())
+/// `take_drops`, saying why each that couldn't be attached wasn't. They are
+/// taken from the frame's input, so what a plugin's panel over the message
+/// box takes isn't attached to the message as well. `paths`: each block of a
+/// dropped file says where the file is (`note_path`).
+pub(crate) fn take_drops_all(ctx: &egui::Context, files: &mut Vec<Value>, paths: bool) -> Vec<String> {
+    let (pasted, dropped) = ctx.input_mut(|i| {
+        let mut pasted = vec![];
+        i.events.retain(|e| match e {
+            egui::Event::PasteImage(img) => {
+                pasted.push(img.clone());
+                false
+            }
+            _ => true,
+        });
+        (pasted, std::mem::take(&mut i.raw.dropped_files))
     });
     let mut errors = vec![];
     for img in pasted {
@@ -596,14 +606,26 @@ pub(crate) fn take_drops_all(ctx: &egui::Context, files: &mut Vec<Value>) -> Vec
         }
     }
     for f in dropped {
-        let mut hint = None;
+        let (mut hint, had) = (None, files.len());
         match f.bytes() {
             Ok(b) => attach(files, &mut hint, f.path(), Ok(b.to_vec())),
             Err(_) => attach_file(files, &mut hint, f.path()),
         }
+        if paths {
+            note_path(files, had, f.path());
+        }
         errors.extend(hint);
     }
     errors
+}
+
+/// Notes in the block attached after the first `had` that its file is at
+/// `path` (`_oak_path`), for a plugin that sends the file itself: a big
+/// picture's block has it scaled down.
+pub(crate) fn note_path(files: &mut [Value], had: usize, path: &std::path::Path) {
+    if let Some(block) = files.get_mut(had) {
+        block["_oak_path"] = path.display().to_string().into();
+    }
 }
 
 /// Attaches the file at `path` (its bytes, or why they couldn't be read).

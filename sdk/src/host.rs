@@ -713,7 +713,10 @@ pub struct Session {
 /// Files to attach (`App::take_files`, `App::pick_files`).
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 pub struct Attached {
-    /// Image and file blocks, as `App::attachments` holds them.
+    /// Image and file blocks, as `App::attachments` holds them. One of a
+    /// file (not of a pasted picture) has the file's path in `_oak_path`,
+    /// for sending the file as it is: a big picture's block is scaled down.
+    /// (An older Oak gives the path only of files it can't show a model.)
     #[serde(default)]
     pub files: Vec<Value>,
     /// Why each that couldn't be attached wasn't.

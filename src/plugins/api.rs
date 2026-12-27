@@ -1833,7 +1833,7 @@ impl HostApi for Oak {
     unsafe extern "C" fn take_files(out: OakSink, out_user: *mut c_void) -> bool {
         let Some(ctx) = super::context() else { return false };
         let mut files = vec![];
-        let errors = crate::composer::take_drops_all(&ctx, &mut files);
+        let errors = crate::composer::take_drops_all(&ctx, &mut files, true);
         if files.is_empty() && errors.is_empty() {
             return false;
         }
@@ -1851,8 +1851,9 @@ impl HostApi for Oak {
         let Some(paths) = dialog.pick_files() else { return false };
         let (mut files, mut errors) = (vec![], vec![]);
         for path in paths {
-            let mut hint = None;
+            let (mut hint, had) = (None, files.len());
             crate::composer::attach_file(&mut files, &mut hint, &path);
+            crate::composer::note_path(&mut files, had, &path);
             errors.extend(hint);
         }
         give_text(out, out_user, &json!({"files": files, "errors": errors}).to_string());
