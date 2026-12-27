@@ -27,13 +27,20 @@ const TITLE_GAP: f32 = 8.0;
 /// At least an icon for an update, even in the narrowest window.
 const UPDATE_MIN: f32 = 24.0;
 
+/// The box's width, at most, and the room kept between it and the transcript
+/// besides what `corner_width` leaves.
+const BOX_W: f32 = 236.0;
+const CLEAR: f32 = 12.0;
 /// The box's padding, a row of it, and the row at its foot.
 const PAD: f32 = 16.0;
-const ROW: f32 = 28.0;
-const FOOT: f32 = 38.0;
+const ROW: f32 = 25.0;
+const FOOT: f32 = 34.0;
+/// Its text, and its smaller text.
+pub(crate) const TEXT: f32 = 12.5;
+const SMALL: f32 = 12.0;
 /// The conversation's picture, and where the words beside it start.
-const PICTURE: f32 = 27.0;
-const WORDS_X: f32 = PICTURE + 13.0;
+const PICTURE: f32 = 22.5;
+const WORDS_X: f32 = PICTURE + 12.0;
 /// Max keeps the original card's padding outside the scroll area.
 const MAX_PAD: f32 = 14.0;
 /// The most its open tasks take.
@@ -90,10 +97,10 @@ fn pick_row(ui: &mut Ui, t: &Theme, id: Id, name: &str, value: &str, set: bool) 
         ui.painter().rect_filled(resp.rect, 4.0, wb::hover());
     }
     let y = r.center().y;
-    let name = wb::text(ui, r.left_center(), name, 13.5, r.width(), t.ink2);
+    let name = wb::text(ui, r.left_center(), name, TEXT, r.width(), t.ink2);
     crate::widgets::chevron_v(ui.painter(), egui::pos2(r.right() - 4.0, y), false, if lit { t.ink } else { t.ink4 });
-    let value = crate::widgets::clip_width(ui, value, &FontId::proportional(13.5), (r.right() - 16.0 - name.right() - 12.0).max(0.0));
-    wb::text_right(ui, egui::pos2(r.right() - 16.0, y), &value, 13.5, if set || lit { t.ink } else { t.ink3 });
+    let value = crate::widgets::clip_width(ui, value, &FontId::proportional(TEXT), (r.right() - 16.0 - name.right() - 12.0).max(0.0));
+    wb::text_right(ui, egui::pos2(r.right() - 16.0, y), &value, TEXT, if set || lit { t.ink } else { t.ink3 });
     resp
 }
 
@@ -108,7 +115,7 @@ fn foot_row(ui: &mut Ui, t: &Theme, id: Id) -> bool {
         ui.painter().rect_filled(row, egui::CornerRadius { nw: 0, ne: 0, sw: round, se: round }, wb::hover());
     }
     ui.painter().hline(row.x_range(), row.top() + 0.5, Stroke::new(1.0, t.line));
-    wb::text(ui, r.left_center(), "More session info", 13.0, r.width() - 20.0, if lit { t.ink } else { t.ink3 });
+    wb::text(ui, r.left_center(), "More session info", SMALL, r.width() - 20.0, if lit { t.ink } else { t.ink3 });
     crate::widgets::chevron(ui.painter(), egui::pos2(r.right() - 4.0, r.center().y), false, if lit { t.ink } else { t.ink4 });
     resp.clicked()
 }
@@ -209,7 +216,7 @@ impl App {
             area.width() - 2.0 * GAP
         } else {
             let Some(w) = corner_width(area) else { return };
-            w
+            (w - CLEAR).min(BOX_W)
         };
         let info = self.session_info(key, ctx);
         let mut act = BoxActions::default();
@@ -222,7 +229,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_width(w - 2.0 * pad - 2.0);
                     // (What is shared with the other look sets small text here.)
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(if max { 13.0 } else { SMALL }));
                     // (An area offers what it took last: without the least
                     // height the box couldn't grow.)
                     ScrollArea::vertical().id_salt(("bench-box", key)).max_height(most).min_scrolled_height(most).auto_shrink([false, true]).show(ui, |ui| {
@@ -273,12 +280,12 @@ impl App {
     fn box_rows(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
         let id = |part: &str| Id::unique(("bench-box", part));
         // Its picture, and beside that the title, on two lines when it's long.
-        let bold = FontId::new(15.0, egui::FontFamily::Name(markdown::BOLD_FAMILY.into()));
+        let bold = FontId::new(13.5, egui::FontFamily::Name(markdown::BOLD_FAMILY.into()));
         let mut job = egui::text::LayoutJob::simple(info.title.clone(), bold, t.ink, ui.available_width() - WORDS_X);
         job.wrap.max_rows = 2;
         let title = ui.painter().layout_job(job);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), title.size().y), Sense::hover());
-        self.box_picture(ui, Rect::from_min_size(r.min + vec2(0.0, 6.0), egui::Vec2::splat(PICTURE)), key, &info.title);
+        self.box_picture(ui, Rect::from_min_size(r.min + vec2(0.0, 4.0), egui::Vec2::splat(PICTURE)), key, &info.title);
         ui.painter().galley(r.min + vec2(WORDS_X, 0.0), title, t.ink);
         box_title_actions(ui, r, info, act);
         ui.add_space(3.0);
@@ -286,7 +293,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(WORDS_X);
             let folder = info.folder_path.as_deref().and_then(short_folder).unwrap_or_else(|| info.folder.clone());
-            crate::session_box::folder_row(ui, info, RichText::new(folder).size(13.0).color(t.ink3));
+            crate::session_box::folder_row(ui, info, RichText::new(folder).size(SMALL).color(t.ink3));
         });
         rule(ui, t);
         let model = if info.model.is_empty() { "no model" } else { &info.model };

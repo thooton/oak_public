@@ -255,8 +255,13 @@ fn section(ui: &mut Ui, t: &Theme, name: &str, boxed: bool) {
         return head(ui, t, name);
     }
     crate::workbench_top::rule(ui, t);
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-    wb::text(ui, r.left_center(), name, 12.5, r.width(), t.ink3);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+    wb::text(ui, r.left_center(), name, 11.5, r.width(), t.ink3);
+}
+
+/// The size of rows' text in Overview, or in the smaller session box.
+fn text_size(boxed: bool) -> f32 {
+    if boxed { crate::workbench_top::TEXT } else { 13.5 }
 }
 
 /// What something is, and how much or which.
@@ -557,7 +562,7 @@ impl App {
             } else {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    goal_rows(ui, t, info, &FontId::proportional(13.5), true, editing, act);
+                    goal_rows(ui, t, info, &FontId::proportional(text_size(boxed)), true, editing, act);
                 });
             }
         }
@@ -569,7 +574,7 @@ impl App {
             section(ui, t, "Agents", boxed);
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                crate::session_box::agent_links(ui, t, info, &FontId::proportional(13.5), act);
+                crate::session_box::agent_links(ui, t, info, &FontId::proportional(text_size(boxed)), act);
             });
         }
 
