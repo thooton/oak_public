@@ -5,7 +5,8 @@ use sha2::{Digest, Sha256};
 
 /// Bytes as lowercase hex digits.
 pub fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    let digit = |x: u8| char::from(b"0123456789abcdef"[usize::from(x)]);
+    b.iter().flat_map(|x| [digit(x >> 4), digit(x & 15)]).collect()
 }
 
 /// The SHA-256 of `b`, in hex.
