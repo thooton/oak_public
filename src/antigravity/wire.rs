@@ -389,16 +389,17 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
     let mut contents: Vec<Value> = Vec::new();
     let requires_sig = gemini_requires_thought_signature(runtime_model);
     let need_ids = tool_call_id_needed(public_model, runtime_model);
-    // Call id -> tool name and arguments as sent (Oak's `tool_result` has
-    // `call_id` but not `name`).
-    let mut call_names: HashMap<String, (String, Value)> = HashMap::new();
+    // Call id -> tool name as sent (Oak's `tool_result` has `call_id` but
+    // not `name`).
+    let mut call_names: HashMap<String, String> = HashMap::new();
 
     for m in messages {
         let role = m["role"].as_str().unwrap_or("");
-        let blocks = m["content"].as_array().cloned().unwrap_or_default();
+        let blocks = m["content"].as_array();
         if role == "system" {
             let parts: Vec<Value> = blocks
-                .iter()
+                .into_iter()
+                .flatten()
                 .filter(|b| b["type"] == "text")
                 .filter_map(user_block_part)
                 .collect();
@@ -407,14 +408,14 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
         }
         if role == "assistant" {
             let mut parts: Vec<Value> = Vec::new();
-            let tool_calls: Vec<&Value> = blocks.iter().filter(|b| b["type"] == "tool_call").collect();
-            let first_has_sig = tool_calls.first().and_then(|tc| block_thought_sig(tc, public_model)).is_some();
-            let all_sigs_valid = tool_calls.iter().all(|tc| tc["sig"].is_null() || block_thought_sig(tc, public_model).is_some());
+            let tool_calls = || blocks.into_iter().flatten().filter(|b| b["type"] == "tool_call");
+            let first_has_sig = tool_calls().next().and_then(|tc| block_thought_sig(tc, public_model)).is_some();
+            let all_sigs_valid = tool_calls().all(|tc| tc["sig"].is_null() || block_thought_sig(tc, public_model).is_some());
             let group_signed = first_has_sig && all_sigs_valid;
             // Gemini 3 checks the first call of each step for its signature.
             let mut first_call = true;
 
-            for b in &blocks {
+            for b in blocks.into_iter().flatten() {
                 match b["type"].as_str().unwrap_or("") {
                     "text" => {
                         let text = b["text"].as_str().unwrap_or("");
@@ -452,7 +453,7 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
                             None => args = json!({}),
                         }
                         if !raw_id.is_empty() {
-                            call_names.insert(raw_id.to_string(), (name.clone(), args.clone()));
+                            call_names.insert(raw_id.to_string(), name.clone());
                         }
                         let name = name.as_str();
                         let mut fc = json!({"name": name, "args": args});
@@ -479,21 +480,21 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
 
         // User turn (may contain text, images, documents, and tool_result blocks).
         let mut user_parts: Vec<Value> = Vec::new();
-        for b in &blocks {
+        for b in blocks.into_iter().flatten() {
             if b["type"] == "tool_result" {
                 let raw_id = b["call_id"].as_str().unwrap_or("");
-                let (name, call_args) = call_names.get(raw_id).map_or(("tool", &Value::Null), |(n, a)| (n.as_str(), a));
+                let name = call_names.get(raw_id).map_or("tool", String::as_str);
                 let is_err = b["is_error"] == true;
-                let mut text_chunks: Vec<String> = Vec::new();
+                let mut text_chunks: Vec<&str> = Vec::new();
                 let mut img_parts: Vec<Value> = Vec::new();
                 match &b["content"] {
-                    Value::String(s) => text_chunks.push(s.clone()),
+                    Value::String(s) => text_chunks.push(s),
                     Value::Array(arr) => {
                         for item in arr {
                             match item["type"].as_str().unwrap_or("") {
                                 "text" => {
                                     if let Some(t) = item["text"].as_str() {
-                                        text_chunks.push(t.to_string());
+                                        text_chunks.push(t);
                                     }
                                 }
                                 "image" => {
@@ -509,8 +510,6 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
                 }
                 let joined = text_chunks.join("\n");
                 let response_text = if joined.is_empty() && is_err { "Tool failed".to_string() } else { joined };
-
-                let _ = call_args;
                 let resp_obj = if is_err {
                     json!({"error": response_text})
                 } else {
@@ -565,22 +564,18 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
                 if contents[idx + 1]["role"] != "user" {
                     contents.insert(idx + 1, json!({"role": "user", "parts": []}));
                 }
-                let next_parts = contents[idx + 1]["parts"].as_array().cloned().unwrap_or_default();
-                let mut responses: Vec<Value> = next_parts.iter().filter(|p| p.get("functionResponse").is_some()).cloned().collect();
-                let others: Vec<Value> = next_parts.iter().filter(|p| p.get("functionResponse").is_none()).cloned().collect();
+                let next_parts = match contents[idx + 1]["parts"].as_array_mut() { Some(a) => std::mem::take(a), None => Vec::new() };
+                let (mut responses, mut others) = (Vec::with_capacity(next_parts.len()), Vec::new());
+                for p in next_parts {
+                    if p.get("functionResponse").is_some() { responses.push(p) } else { others.push(p) }
+                }
                 let mut seen: HashSet<String> = responses
                     .iter()
                     .filter_map(|p| p["functionResponse"]["id"].as_str().map(str::to_string))
                     .collect();
                 for (name, id) in calls {
                     if !seen.contains(&id) {
-                        responses.push(json!({
-                            "functionResponse": {
-                                "name": name,
-                                "id": id,
-                                "response": {"error": "Tool execution was interrupted before a result was recorded."}
-                            }
-                        }));
+                        responses.push(json!({"functionResponse": {"name": name, "id": id, "response": {"error": "Tool execution was interrupted before a result was recorded."}}}));
                         seen.insert(id);
                     }
                 }
@@ -592,13 +587,7 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
     }
 
     // Ensure at least one non-empty user text part exists.
-    let has_user_text = contents.iter().any(|t| {
-        t["role"] == "user"
-            && t["parts"]
-                .as_array()
-                .is_some_and(|ps| ps.iter().any(|p| p["text"].as_str().is_some_and(|s| !s.trim().is_empty())))
-    });
-    if !has_user_text && !contents.is_empty() {
+    if !has_user_text(&contents) && !contents.is_empty() {
         if let Some(u) = contents.iter_mut().find(|t| t["role"] == "user")
             && let Some(ps) = u["parts"].as_array_mut()
         {
@@ -618,6 +607,11 @@ fn convert_messages(messages: &[Value], public_model: &str, runtime_model: &str)
 
 // ---------------------------------------------------------------- agy's turns
 
+/// Whether `contents` has a user turn with non-empty text.
+fn has_user_text(contents: &[Value]) -> bool {
+    contents.iter().any(|t| t["role"] == "user" && t["parts"].as_array().is_some_and(|ps| ps.iter().any(|p| p["text"].as_str().is_some_and(|s| !s.trim().is_empty()))))
+}
+
 /// The `contents` agy sends for `messages` (a Gemini model's, prepared by
 /// `agent::agy`: user requests wrapped, results worded as agy's). Each user
 /// text is a user turn of its own; a reply's calls are a model turn (its
@@ -629,14 +623,14 @@ pub(crate) fn agy_contents(messages: &[Value], public_model: &str) -> Vec<Value>
     let mut contents: Vec<Value> = Vec::new();
     let mut names: HashMap<String, String> = HashMap::new();
     for m in messages {
-        let blocks = m["content"].as_array().cloned().unwrap_or_default();
+        let blocks = m["content"].as_array();
         match m["role"].as_str().unwrap_or("") {
             "assistant" => {
-                let calls: Vec<&Value> = blocks.iter().filter(|b| b["type"] == "tool_call").collect();
-                let text: String = blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect();
+                let calls: Vec<&Value> = blocks.into_iter().flatten().filter(|b| b["type"] == "tool_call").collect();
+                let text: String = blocks.into_iter().flatten().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect();
                 if calls.is_empty() {
-                    let thought: String = blocks.iter().filter(|b| b["type"] == "reasoning" && b["by"] == "antigravity").filter_map(|b| b["text"].as_str()).collect();
-                    let sig = blocks.iter().rev().filter(|b| b["type"] == "text" || b["type"] == "reasoning").find_map(|b| block_thought_sig(b, public_model));
+                    let thought: String = blocks.into_iter().flatten().filter(|b| b["type"] == "reasoning" && b["by"] == "antigravity").filter_map(|b| b["text"].as_str()).collect();
+                    let sig = blocks.into_iter().flatten().rev().filter(|b| b["type"] == "text" || b["type"] == "reasoning").find_map(|b| block_thought_sig(b, public_model));
                     let mut parts = vec![];
                     if !thought.is_empty() {
                         parts.push(json!({"text": thought, "thought": true}));
@@ -679,11 +673,11 @@ pub(crate) fn agy_contents(messages: &[Value], public_model: &str) -> Vec<Value>
             _ => {
                 let mut responses: Vec<Value> = vec![];
                 let mut user: Vec<Value> = vec![];
-                for b in &blocks {
+                for b in blocks.into_iter().flatten() {
                     match b["type"].as_str().unwrap_or("") {
                         "tool_result" => {
                             let id = b["call_id"].as_str().unwrap_or("").to_string();
-                            let name = names.get(&id).cloned().unwrap_or_else(|| "tool".into());
+                            let name = names.get(&id).map(String::as_str).unwrap_or("tool");
                             let (text, images) = result_parts(&b["content"]);
                             let response = if b["is_error"] == true {
                                 let t = if text.starts_with(super::agy::TOOL_ERROR) { text } else { format!("{}{}", super::agy::TOOL_ERROR, if text.is_empty() { "Tool failed" } else { &text }) };
@@ -709,8 +703,8 @@ pub(crate) fn agy_contents(messages: &[Value], public_model: &str) -> Vec<Value>
                             {
                                 let r = &mut last["functionResponse"]["response"];
                                 let key = if r.get("error").is_some() { "error" } else { "output" };
-                                let was = r[key].as_str().unwrap_or("").to_string();
-                                r[key] = json!(format!("{was}\n\n{t}"));
+                                let joined = format!("{}\n\n{t}", r[key].as_str().unwrap_or(""));
+                                r[key] = json!(joined);
                                 continue;
                             }
                             // So is one that woke a turn that ended on its
@@ -725,8 +719,8 @@ pub(crate) fn agy_contents(messages: &[Value], public_model: &str) -> Vec<Value>
                             {
                                 let r = &mut parts.last_mut().unwrap()["functionResponse"]["response"];
                                 let key = if r.get("error").is_some() { "error" } else { "output" };
-                                let was = r[key].as_str().unwrap_or("").to_string();
-                                r[key] = json!(format!("{was}\n\n{t}"));
+                                let joined = format!("{}\n\n{t}", r[key].as_str().unwrap_or(""));
+                                r[key] = json!(joined);
                                 continue;
                             }
                             user.push(json!({"role": "user", "parts": [{"text": t}]}));
@@ -781,11 +775,11 @@ fn result_parts(content: &Value) -> (String, Vec<Value>) {
     match content {
         Value::String(s) => (s.clone(), vec![]),
         Value::Array(arr) => {
-            let mut texts = vec![];
+            let mut texts: Vec<&str> = vec![];
             let mut images = vec![];
             for item in arr {
                 match item["type"].as_str().unwrap_or("") {
-                    "text" => texts.extend(item["text"].as_str().map(str::to_string)),
+                    "text" => texts.extend(item["text"].as_str()),
                     _ => images.extend(user_block_part(item)),
                 }
             }
@@ -946,14 +940,14 @@ pub(crate) fn request_body(req: &Request) -> Value {
 
 pub(crate) fn request_body_for(req: &Request, project_id: &str, runtime_model: &str, retry_nonce: u32, now_ms: i64) -> Value {
     let pub_id = catalog::public_id(&req.model);
+    // agy's harness builds its own turns (`agy_body`): skip the conversion made for Oak's.
+    if native::on(pub_id) {
+        return agy_body(req, pub_id, project_id, runtime_model, retry_nonce, now_ms);
+    }
     let msgs = req.messages_with_instruction();
     // (Call ids other providers' models made, fitted and one per call.)
     let msgs = crate::oak::fit_call_ids(&msgs, 64);
     let mut contents = convert_messages(&msgs, pub_id, runtime_model);
-
-    if native::on(pub_id) {
-        return agy_body(req, pub_id, project_id, runtime_model, retry_nonce, now_ms);
-    }
     let system_text = req.system.clone();
     let system_text = system_text.trim();
     let system_parts: Vec<Value> = if !system_text.is_empty() {
@@ -962,13 +956,7 @@ pub(crate) fn request_body_for(req: &Request, project_id: &str, runtime_model: &
         vec![json!({"text": "You are a coding assistant helping the user with their project."})]
     };
 
-    let has_user_text = contents.iter().any(|t| {
-        t["role"] == "user"
-            && t["parts"]
-                .as_array()
-                .is_some_and(|ps| ps.iter().any(|p| p["text"].as_str().is_some_and(|s| !s.trim().is_empty())))
-    });
-    let injected_placeholder = !has_user_text;
+    let injected_placeholder = !has_user_text(&contents);
     if injected_placeholder {
         contents.insert(0, json!({"role": "user", "parts": [{"text": PLACEHOLDER_SYSTEM_TURN_TEXT}]}));
     }
@@ -1703,4 +1691,117 @@ fn forward(resp: reqwest::blocking::Response, model: &str, tx: &Sender<Sse>) -> 
         }
     }
     StreamOutcome::Done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::Kind;
+
+    fn stream_line(text: &str) -> String {
+        json!({"response": {"responseId": "r1", "modelVersion": "gemini-3.8-flash-high", "candidates": [{"content": {"parts": [{"text": text}]}}]}}).to_string()
+    }
+
+    /// What a long streamed reply costs per event: 671 SSE JSON lines of 60
+    /// bytes (Oak's bench_streaming_reply), each parsed from its line and
+    /// translated by `Translate::chunk`. Run on its own:
+    /// `cargo test --release bench_stream_translate -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_stream_translate() {
+        let piece = "The parser handles nested input and keeps the old blocks. Extra words.";
+        let line = stream_line(&piece[..60]);
+        let n = 671;
+        let t = Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(serde_json::from_str::<Value>(&line).unwrap());
+        }
+        let parse_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let vals: Vec<Value> = (0..n).map(|_| serde_json::from_str::<Value>(&line).unwrap()).collect();
+        let mut tr = Translate::new("antigravity/gemini-3.8-flash");
+        let t = Instant::now();
+        for v in &vals {
+            std::hint::black_box(tr.chunk(v));
+        }
+        let chunk_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let mut tr = Translate::new("antigravity/gemini-3.8-flash");
+        let t = Instant::now();
+        for _ in 0..n {
+            let v: Value = serde_json::from_str(&line).unwrap();
+            std::hint::black_box(tr.chunk(&v));
+        }
+        let both_ms = t.elapsed().as_secs_f64() * 1000.0;
+        println!("{n} chunks: parse {parse_ms:.2} ms, chunk {chunk_ms:.2} ms, parse+chunk {both_ms:.2} ms ({:.2} us/event)", both_ms * 1000.0 / n as f64);
+    }
+
+    /// `agy::declarations` for a fixed role, as every agy harness request
+    /// calls it. Run on its own:
+    /// `cargo test --release bench_agy_declarations -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_agy_declarations() {
+        let role = crate::antigravity::agy::Role::Main;
+        let n = 200;
+        let t = Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(crate::antigravity::agy::declarations(&role));
+        }
+        println!("declarations(Main): {:.1} us/call", t.elapsed().as_secs_f64() * 1e6 / n as f64);
+        // The preamble step of agy_request: api::preamble on a Value::Array
+        // of the declarations (before L07), and the Preamble built directly.
+        let t = Instant::now();
+        for _ in 0..n {
+            let tools = crate::antigravity::agy::declarations(&role);
+            let system = "sys".to_string();
+            std::hint::black_box(api::preamble("antigravity/gemini-3.8-flash", &system, &Value::Array(tools.clone())));
+        }
+        println!("preamble via api::preamble: {:.1} us/call", t.elapsed().as_secs_f64() * 1e6 / n as f64);
+        let t = Instant::now();
+        for _ in 0..n {
+            let tools = crate::antigravity::agy::declarations(&role);
+            let system = "sys".to_string();
+            std::hint::black_box(api::Preamble { identity: None, system: system.clone(), tools: tools.clone() });
+        }
+        println!("preamble Preamble directly: {:.1} us/call", t.elapsed().as_secs_f64() * 1e6 / n as f64);
+    }
+
+    /// Building a request body on a 300-turn conversation: the agy harness
+    /// path for Gemini and the Oak-tools path for Claude. Run on its own:
+    /// `cargo test --release bench_request_body_300 -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_request_body_300() {
+        let conv = crate::frame_bench::long_conversation("1", 300);
+        let messages = conv["messages"].as_array().unwrap().clone();
+        let oak_tool = json!({"name": "READ", "description": "Read a file", "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}});
+        let role = crate::antigravity::agy::Role::Main;
+        let agy_tools = crate::antigravity::agy::declarations(&role);
+        let cases = [
+            ("gemini agy", "antigravity/gemini-3.8-flash", "gemini-3.8-flash-high", agy_tools),
+            ("claude", "antigravity/claude-opus-4-6", "claude-opus-4-6-thinking", vec![oak_tool.clone(), oak_tool]),
+        ];
+        for (name, model, runtime, tools) in cases {
+            let req = Request {
+                provider: Kind::Antigravity,
+                model: model.into(),
+                max_tokens: 100_000,
+                system: "You are Oak, a coding assistant who works in the user's folder.".repeat(40),
+                thinking: true,
+                effort: Some("high".into()),
+                conv: Some("conv-1".into()),
+                tools,
+                messages: messages.clone(),
+                ..Default::default()
+            };
+            let mut v: Vec<f64> = (0..7)
+                .map(|_| {
+                    let t = Instant::now();
+                    std::hint::black_box(request_body_for(&req, "proj-1", runtime, 0, 1_700_000_000_000));
+                    t.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            v.sort_by(f64::total_cmp);
+            println!("{name} 300 turns: {:.2} ms (median of 7)", v[3]);
+        }
+    }
 }

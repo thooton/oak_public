@@ -235,6 +235,7 @@ fn bench_transcript_steps() {
         time("cleared_calls", &mut || drop(std::hint::black_box(conv.rolling.cleared_calls(&conv.messages))));
         time("items_at", &mut || drop(std::hint::black_box(items_at(&conv, &live))));
         let (items, _, results) = items_at(&conv, &live);
+        time("units", &mut || drop(std::hint::black_box(units(&items))));
         let u = units(&items);
         time("unit_sig (all)", &mut || drop(std::hint::black_box(u.iter().map(|u| unit_sig(&items[u.clone()], &results)).collect::<Vec<_>>())));
         time("all", &mut || {

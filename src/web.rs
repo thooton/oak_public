@@ -81,7 +81,7 @@ fn window(text: &str, start: usize) -> String {
 /// items with -, links as "text (url)", table cells split by |; scripts,
 /// styles and the rest of the markup left out.
 pub fn page_text(html: &str, base: &str) -> String {
-    let mut r = Reader { base, out: String::new(), title: String::new(), skip: None, in_title: false, pre: 0, content: 0, links: vec![] };
+    let mut r = Reader { base, out: String::with_capacity(html.len() / 2), title: String::new(), skip: None, in_title: false, pre: 0, content: 0, links: vec![] };
     let mut rest = html;
     while !rest.is_empty() {
         let Some(lt) = rest.find('<') else {
@@ -131,9 +131,14 @@ impl Reader<'_> {
     /// A tag (between its < and >).
     fn tag(&mut self, tag: &str) {
         let closing = tag.starts_with('/');
-        let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+        let raw = tag.trim_start_matches('/');
+        let end = raw.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(raw.len());
+        let raw = &raw[..end];
+        // Almost every tag is written in lower case already: only then no string is made.
+        let lower = raw.bytes().any(|b| b.is_ascii_uppercase()).then(|| raw.to_ascii_lowercase());
+        let name: &str = lower.as_deref().unwrap_or(raw);
         if let Some((s, depth)) = &mut self.skip {
-            if name == *s && !tag.ends_with('/') && !is_void(&name) {
+            if name == s.as_str() && !tag.ends_with('/') && !is_void(name) {
                 if closing {
                     *depth -= 1;
                     if *depth == 0 {
@@ -150,23 +155,22 @@ impl Reader<'_> {
         // and anything marked as navigation or decoration for screen
         // readers. This is what keeps a model from reading a page's menus
         // and buttons as if they were its content.
-        let void = is_void(&name) || tag.ends_with('/');
-        let role = attr(tag, "role").map(|r| r.to_ascii_lowercase());
+        let void = is_void(name) || tag.ends_with('/');
         let chrome = !closing
             && !void
-            && (matches!(name.as_str(), "script" | "style" | "noscript" | "svg" | "template" | "iframe" | "canvas" | "object" | "nav" | "footer" | "aside")
-                || role.as_deref().is_some_and(|r| matches!(r, "navigation" | "banner" | "contentinfo" | "complementary" | "search" | "menu" | "menubar" | "toolbar"))
+            && (matches!(name, "script" | "style" | "noscript" | "svg" | "template" | "iframe" | "canvas" | "object" | "nav" | "footer" | "aside")
+                || attr(tag, "role").is_some_and(|r| matches!(r.to_ascii_lowercase().as_str(), "navigation" | "banner" | "contentinfo" | "complementary" | "search" | "menu" | "menubar" | "toolbar"))
                 || has_attr(tag, "hidden")
                 || attr(tag, "aria-hidden").is_some_and(|v| v.eq_ignore_ascii_case("true"))
                 || (name == "header" && self.content == 0));
         if chrome {
-            self.skip = Some((name, 1));
+            self.skip = Some((name.to_string(), 1));
             return;
         }
         if (name == "article" || name == "main") && !void {
             self.content = if closing { self.content.saturating_sub(1) } else { self.content + 1 };
         }
-        match name.as_str() {
+        match name {
             "title" => self.in_title = !closing,
             "pre" | "textarea" => {
                 self.pre = if closing { self.pre.saturating_sub(1) } else { self.pre + 1 };
@@ -218,7 +222,7 @@ impl Reader<'_> {
             }
             "p" | "div" | "section" | "article" | "header" | "footer" | "nav" | "main" | "aside" | "ul" | "ol" | "dl" | "dd" | "tr"
             | "table" | "blockquote" | "form" | "figure" | "figcaption" | "details" | "summary" | "body" => {
-                newline(&mut self.out, if matches!(name.as_str(), "p" | "table" | "section" | "article") { 2 } else { 1 })
+                newline(&mut self.out, if matches!(name, "p" | "table" | "section" | "article") { 2 } else { 1 })
             }
             _ => {}
         }
@@ -227,7 +231,7 @@ impl Reader<'_> {
 
 /// `text` with its lines trimmed and at most one blank line in a row.
 fn tidy(text: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(text.len());
     let mut blank = 0;
     for line in text.lines() {
         let line = line.trim_end();
@@ -237,7 +241,13 @@ fn tidy(text: &str) -> String {
             out.push('\n');
         }
     }
-    out.trim().to_string()
+    let end = out.trim_end().len();
+    out.truncate(end);
+    let start = out.len() - out.trim_start().len();
+    if start > 0 {
+        out.drain(..start);
+    }
+    out
 }
 
 /// Where a tag ends, skipping a `>` inside a quoted attribute.
@@ -258,20 +268,34 @@ fn text(out: &mut String, s: &str, pre: bool, skip: bool, in_title: bool, title:
     if skip || s.is_empty() {
         return;
     }
-    let s = decode(s);
+    // Most text has no character references: then it is used as it is.
+    let decoded;
+    let s = if s.contains('&') {
+        decoded = decode(s);
+        decoded.as_str()
+    } else {
+        s
+    };
     if in_title {
-        title.push_str(&s);
+        title.push_str(s);
         return;
     }
     if pre {
-        out.push_str(&s);
+        out.push_str(s);
         return;
     }
-    let collapsed = one_line(&s);
-    if !collapsed.is_empty() && s.starts_with(char::is_whitespace) && !out.ends_with([' ', '\n']) && !out.is_empty() {
+    // Collapse runs of whitespace to one space, as `one_line` does, writing
+    // the words straight into `out`.
+    let mut words = s.split_whitespace().peekable();
+    if words.peek().is_some() && s.starts_with(char::is_whitespace) && !out.ends_with([' ', '\n']) && !out.is_empty() {
         out.push(' ');
     }
-    out.push_str(&collapsed);
+    for (i, word) in words.enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
     if s.ends_with(char::is_whitespace) {
         out.push(' ');
     }
@@ -296,16 +320,23 @@ fn is_void(name: &str) -> bool {
     matches!(name, "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "param" | "source" | "track" | "wbr")
 }
 
+/// Where ASCII `needle` is in `hay`, ignoring ASCII case.
+fn find_ci(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    hay.windows(needle.len()).position(|w| w.eq_ignore_ascii_case(needle))
+}
+
 /// Whether a tag has the bare attribute `name` (`hidden`).
 fn has_attr(tag: &str, name: &str) -> bool {
-    let lower = tag.to_ascii_lowercase();
-    let name = name.to_ascii_lowercase();
+    let bytes = tag.as_bytes();
     let mut from = 0;
-    while let Some(i) = lower[from..].find(&name) {
+    while let Some(i) = find_ci(&bytes[from..], name.as_bytes()) {
         let at = from + i;
         from = at + name.len();
-        let before = lower[..at].chars().last().is_some_and(char::is_whitespace);
-        let after = lower[from..].chars().next();
+        let before = tag[..at].chars().next_back().is_some_and(char::is_whitespace);
+        let after = tag[from..].chars().next();
         if before && after.is_none_or(|c| c.is_whitespace() || c == '=' || c == '>' || c == '/') {
             return true;
         }
@@ -314,12 +345,12 @@ fn has_attr(tag: &str, name: &str) -> bool {
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
+    let bytes = tag.as_bytes();
     let mut from = 0;
-    while let Some(i) = lower[from..].find(name) {
+    while let Some(i) = find_ci(&bytes[from..], name.as_bytes()) {
         let at = from + i;
         from = at + name.len();
-        let before = lower[..at].chars().last();
+        let before = tag[..at].chars().next_back();
         if !before.is_some_and(char::is_whitespace) {
             continue;
         }
@@ -587,6 +618,51 @@ mod tests {
             let html = client.get(url).header("Accept-Language", "en-US,en;q=0.9").send().unwrap().text().unwrap();
             let text = page_text(&html, url);
             println!("===== {url} ===== {} chars\n{}\n", text.chars().count(), text.chars().take(4500).collect::<String>());
+        }
+    }
+}
+
+#[cfg(test)]
+mod l09_bench {
+    use super::*;
+
+    fn page() -> String {
+        let para = "Some <b>bold</b> text with an <a href=\"/docs/page.html?x=1&amp;y=2\">inline link</a> and &mdash; entities &nbsp; plus   spaces. ";
+        let row = "<div class=\"row item\" data-id=\"123\" role=\"listitem\"><span class=\"label\">Item</span> <p>";
+        let mut html = String::with_capacity(6_000_000);
+        html.push_str("<html><head><title>Bench &amp; Page</title><style>body{color:red}</style></head><body>");
+        while html.len() < 5_000_000 {
+            html.push_str(row);
+            for _ in 0..4 {
+                html.push_str(para);
+            }
+            html.push_str("</p></div>\n");
+        }
+        html.push_str("</body></html>");
+        html
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_page_text() {
+        use std::time::Instant;
+        let html = page();
+        let mut times = vec![];
+        let mut out = String::new();
+        for _ in 0..5 {
+            let t = Instant::now();
+            out = page_text(&html, "https://example.com/a/b.html");
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+            std::hint::black_box(&out);
+        }
+        times.sort_by(f64::total_cmp);
+        println!("page_text, {} kB html -> {} chars: median {:.2} ms", html.len() / 1000, out.chars().count(), times[2]);
+        for start in [0usize, 5000, 20000] {
+            let t = Instant::now();
+            let w = window(&out, start);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            println!("window(start {start}) of {:.1} MB text: {:.3} ms ({} chars)", out.len() as f64 / 1e6, ms, w.chars().count());
+            std::hint::black_box(&w);
         }
     }
 }

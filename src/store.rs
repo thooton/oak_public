@@ -2467,9 +2467,10 @@ fn read_file(path: &std::path::Path, look: &Look) -> Option<(Conversation, Index
         let moved: Vec<Option<Vec<u8>>> = raw
             .iter()
             .map(|m| {
-                let mut v: Value = serde_json::from_slice(m)
-                    .ok()
-                    .filter(|_| may_hold_picture(m))?;
+                if !may_hold_picture(m) {
+                    return None;
+                }
+                let mut v: Value = serde_json::from_slice(m).ok()?;
                 crate::blobs::externalize(&mut v).then(|| serde_json::to_vec(&v).unwrap())
             })
             .collect();
@@ -3692,6 +3693,116 @@ mod tests {
             assert_eq!(on_disk.title, "New", "the newer content stays on disk");
             remove_conversation(&id);
         }
+    }
+
+    /// Loading costs of the store: a cold read of a big conversation, the
+    /// first read of an old file with a picture still inline in one of its
+    /// messages, and reading four big files at once (the buffers held while
+    /// reading). Run on its own:
+    /// `cargo test bench_store_loading -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_store_loading() {
+        use base64::Engine;
+        use serde_json::json;
+        use std::time::Instant;
+        // The process's memory (Linux): its current RSS, and the high-water
+        // mark since it was last reset (5 in /proc/self/clear_refs).
+        let kb = |field: &str| -> Option<f64> {
+            let s = std::fs::read_to_string("/proc/self/status").ok()?;
+            let line = s.lines().find(|l| l.starts_with(field))?;
+            Some(line.split_whitespace().nth(1)?.parse::<f64>().ok()? / 1024.0)
+        };
+        let rss = || kb("VmRSS:");
+        let hwm = || kb("VmHWM:");
+        let reset = || {
+            let _ = std::fs::write("/proc/self/clear_refs", "5");
+        };
+        let peak = |before: Option<f64>| match (before, hwm()) {
+            (Some(b), Some(a)) => format!("{:.0} MB peak RSS more", a - b),
+            _ => "peak n/a".into(),
+        };
+        let dir = crate::temp_dir().join(format!("oak-bench-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let no_look: &Look = &|_, _| {};
+
+        // ~19 MB: 1500 turns of a long conversation (`frame_bench`).
+        let big = serde_json::to_vec(&crate::frame_bench::long_conversation("bench-big", 1500)).unwrap();
+        let mb = big.len() as f64 / 1e6;
+        let path = dir.join("big.json");
+        std::fs::write(&path, &big).unwrap();
+        let before = rss();
+        reset();
+        let t = Instant::now();
+        let (c, x) = read_file(&path, no_look).unwrap();
+        println!(
+            "read_file, {mb:.1} MB conversation, cold: {:.1} ms, {}",
+            t.elapsed().as_secs_f64() * 1000.0,
+            peak(before)
+        );
+        assert_eq!(c.messages.len(), 4500);
+        drop(c);
+        drop(x);
+
+        // The same with one picture still inline in a message (an old file):
+        // the first read moves it to images/ and writes the file again.
+        let mut old = crate::frame_bench::long_conversation("bench-pic", 1500);
+        let png = {
+            let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255])));
+            let mut out = std::io::Cursor::new(vec![]);
+            img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+            base64::engine::general_purpose::STANDARD.encode(out.into_inner())
+        };
+        old["messages"].as_array_mut().unwrap().push(json!({"role": "user", "content": [{"type": "image", "media_type": "image/png", "data": png}]}));
+        let pic_bytes = serde_json::to_vec(&old).unwrap();
+        drop(old);
+        let pic = dir.join("pic.json");
+        std::fs::write(&pic, &pic_bytes).unwrap();
+        let before = rss();
+        reset();
+        let t = Instant::now();
+        let (c, x) = read_file(&pic, no_look).unwrap();
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let on_disk = std::fs::read(&pic).unwrap();
+        println!(
+            "read_file, {:.1} MB with an inline picture moved out: {ms:.1} ms, {}, file {:.1} -> {:.1} MB",
+            pic_bytes.len() as f64 / 1e6,
+            peak(before),
+            pic_bytes.len() as f64 / 1e6,
+            on_disk.len() as f64 / 1e6
+        );
+        assert_eq!(c.messages.len(), 4501);
+        assert!(memchr::memmem::find(&on_disk, br#""blob":"#).is_some());
+        assert!(memchr::memmem::find(&on_disk, br#""data":"#).is_none());
+        drop(c);
+        drop(x);
+        drop(on_disk);
+        drop(pic_bytes);
+        drop(big);
+
+        // Four files of the big conversation read at once (`read_all`, a
+        // thread per core): what their read buffers hold at the same time.
+        let many = dir.join("many");
+        std::fs::create_dir_all(&many).unwrap();
+        let one = serde_json::to_vec(&crate::frame_bench::long_conversation("bench-many", 1500)).unwrap();
+        for i in 0..4 {
+            std::fs::write(many.join(format!("c{i}.json")), &one).unwrap();
+        }
+        drop(one);
+        let files: Vec<_> = std::fs::read_dir(&many).unwrap().flatten().collect();
+        let before = rss();
+        reset();
+        let t = Instant::now();
+        let got = read_all(&files, no_look);
+        println!(
+            "read_all, 4 x {mb:.1} MB files: {:.1} ms, {}, {} read",
+            t.elapsed().as_secs_f64() * 1000.0,
+            peak(before),
+            got.iter().filter(|g| g.is_some()).count()
+        );
+        drop(got);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Upgrades a copy of real conversations to the Oak format (run with

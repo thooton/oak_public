@@ -8,7 +8,10 @@
 use crate::Theme;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Color32, FontId};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -22,7 +25,7 @@ pub enum Kind {
 }
 
 /// What the tokenizer needs to know about a language.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Syntax {
     keywords: &'static [&'static str],
     line_comments: &'static [&'static str],
@@ -191,27 +194,50 @@ fn ident_char(c: char, s: &Syntax) -> bool {
     c.is_alphanumeric() || c == '_' || (s.dollar && c == '$')
 }
 
+/// Where the tokenizer carries on when a text goes on from this one (a
+/// code block streaming in): the byte to tokenize again from, and whether
+/// the last word was a declaration's keyword (the next name is a function's).
+#[derive(Clone, Copy, Debug, Default)]
+struct Carry {
+    cut: usize,
+    cut_declared: bool,
+}
+
 /// The text cut into runs by kind, covering all of it.
 pub fn spans(text: &str, s: &Syntax) -> Vec<(Range<usize>, Kind)> {
+    scan(text, s, 0, false).0
+}
+
+/// `text` from `from` on tokenized with the tokenizer's `declared` state
+/// (the last word was `fn`, `def`, ...): the runs (absolute ranges, covering
+/// `text` from `from` on) and where to carry on from when the text goes on.
+fn scan(text: &str, s: &Syntax, from: usize, mut declared: bool) -> (Vec<(Range<usize>, Kind)>, Carry) {
     let mut out: Vec<(Range<usize>, Kind)> = vec![];
-    let mut i = 0;
-    // The last name seen: a name after `fn` (or `def`, ...) is a function's.
-    let mut prev_word = "";
+    let mut i = from;
+    let (mut line, mut line_declared) = (from, declared);
+    let mut open = false;
     while i < text.len() {
         let c = text[i..].chars().next().unwrap();
-        let (end, kind) = if let Some(end) = comment_end(text, i, s) {
+        open = false;
+        let (end, kind) = if let Some((end, closed)) = comment_end(text, i, s) {
+            open = !closed;
             (end, Kind::Comment)
-        } else if let Some(end) = string_end(text, i, c, s) {
+        } else if let Some((end, closed)) = string_end(text, i, c, s) {
+            open = !closed;
             (end, Kind::Str)
         } else if c.is_ascii_digit() {
             (number_end(text.as_bytes(), i), Kind::Number)
         } else if ident_start(c, s) || (c == '#' && s.keywords.iter().any(|k| k.starts_with('#'))) {
-            let (end, kind) = name(text, i, c, s, prev_word);
-            prev_word = &text[i..end];
+            let (end, kind, word) = name(text, i, c, s, declared);
+            // A name after `fn` (or `def`, ...) is a function's.
+            declared = matches!(word, "fn" | "def" | "func" | "function");
             (end, kind)
         } else {
             if !c.is_whitespace() {
-                prev_word = "";
+                declared = false;
+            } else if c == '\n' {
+                line = i + 1;
+                line_declared = declared;
             }
             (i + c.len_utf8(), Kind::Plain)
         };
@@ -223,30 +249,77 @@ pub fn spans(text: &str, s: &Syntax) -> Vec<(Range<usize>, Kind)> {
         }
         i = end;
     }
-    out
+    // Tokenize again from: an open comment or string's first byte (its kind
+    // doesn't change `declared`, so what follows it is tokenized from the
+    // state now), or the end when the text stops at a space (no token goes
+    // on across it), or the start of the last line.
+    let cut = if open {
+        out.last().map_or(from, |(r, _)| r.start)
+    } else if text[from..].chars().next_back().is_some_and(char::is_whitespace) {
+        text.len()
+    } else {
+        line
+    };
+    let cut_declared = if cut == line { line_declared } else { declared };
+    (out, Carry { cut, cut_declared })
 }
 
-/// The end of the comment starting at `i`, if one does: to the line's end,
-/// or past the block's close.
-fn comment_end(text: &str, i: usize, s: &Syntax) -> Option<usize> {
+/// The runs of `text`, which goes on from the text `kept` and `carry` are
+/// of, tokenized from `carry.cut` on only; and where to carry on from.
+fn extend_runs(text: &str, s: &Syntax, kept: &[(Range<usize>, Kind)], carry: Carry) -> (Vec<(Range<usize>, Kind)>, Carry) {
+    let cut = carry.cut.min(text.len());
+    let mut runs: Vec<(Range<usize>, Kind)> = Vec::with_capacity(kept.len() + 16);
+    for (r, k) in kept {
+        if r.start >= cut {
+            break;
+        }
+        if r.end <= cut {
+            runs.push((r.clone(), *k));
+        } else {
+            runs.push((r.start..cut, *k));
+            break;
+        }
+    }
+    let (tail, carry) = scan(text, s, cut, carry.cut_declared);
+    for (r, k) in tail {
+        match runs.last_mut() {
+            Some((last, lk)) if *lk == k && last.end == r.start => last.end = r.end,
+            _ => runs.push((r, k)),
+        }
+    }
+    (runs, carry)
+}
+
+/// The end of the comment starting at `i`, if one does, and whether it
+/// closed: to the line's end, or past the block's close.
+fn comment_end(text: &str, i: usize, s: &Syntax) -> Option<(usize, bool)> {
     let b = text.as_bytes();
     if let Some(lc) = s.line_comments.iter().find(|lc| text[i..].starts_with(*lc)) {
         // "#" only starts a comment at a word's start (not "a#b", "$#").
         let ok = !(*lc == "#" && i > 0 && !b[i - 1].is_ascii_whitespace() && !b"([{;,".contains(&b[i - 1]));
         if ok {
-            return Some(text[i..].find('\n').map_or(text.len(), |n| i + n));
+            return Some(match text[i..].find('\n') {
+                Some(n) => (i + n, true),
+                None => (text.len(), false),
+            });
         }
     }
     let (open, close) = s.block_comment.filter(|(open, _)| text[i..].starts_with(open))?;
-    Some(text[i + open.len()..].find(close).map_or(text.len(), |n| i + open.len() + n + close.len()))
+    Some(match text[i + open.len()..].find(close) {
+        Some(n) => (i + open.len() + n + close.len(), true),
+        None => (text.len(), false),
+    })
 }
 
 /// The end of the string starting at `i` with `c`, if one does (a Rust
-/// lifetime's quote doesn't start one).
-fn string_end(text: &str, i: usize, c: char, s: &Syntax) -> Option<usize> {
+/// lifetime's quote doesn't start one), and whether it closed.
+fn string_end(text: &str, i: usize, c: char, s: &Syntax) -> Option<(usize, bool)> {
     if s.triple_quotes && (text[i..].starts_with("\"\"\"") || text[i..].starts_with("'''")) {
         let q = &text[i..i + 3];
-        return Some(text[i + 3..].find(q).map_or(text.len(), |n| i + 3 + n + 3));
+        return Some(match text[i + 3..].find(q) {
+            Some(n) => (i + 3 + n + 3, true),
+            None => (text.len(), false),
+        });
     }
     if !s.quotes.contains(c) {
         return None;
@@ -264,12 +337,12 @@ fn string_end(text: &str, i: usize, c: char, s: &Syntax) -> Option<usize> {
     while j < text.len() {
         match b[j] {
             b'\\' => j += 2,
-            b'\n' if !multiline => return Some(j),
-            d if d == c as u8 => return Some(j + 1),
+            b'\n' if !multiline => return Some((j, true)),
+            d if d == c as u8 => return Some((j + 1, true)),
             _ => j += 1,
         }
     }
-    Some(text.len())
+    Some((text.len(), false))
 }
 
 /// The end of the number starting at `i`.
@@ -281,17 +354,16 @@ fn number_end(b: &[u8], i: usize) -> usize {
     j
 }
 
-/// The end and kind of the name starting at `i` with `c`: a keyword, a
-/// type, a function's (declared after `prev_word`, a call, or a Rust
-/// macro) or plain.
-fn name(text: &str, i: usize, c: char, s: &Syntax, prev_word: &str) -> (usize, Kind) {
+/// The end and kind of the name starting at `i` with `c`, and the word: a
+/// keyword, a type, a function's (declared after a declaration's keyword,
+/// a call, or a Rust macro) or plain.
+fn name<'a>(text: &'a str, i: usize, c: char, s: &Syntax, declared: bool) -> (usize, Kind, &'a str) {
     let mut j = i + c.len_utf8();
     while let Some(d) = text[j..].chars().next().filter(|&d| ident_char(d, s)) {
         j += d.len_utf8();
     }
     let word = &text[i..j];
     let next = text[j..].trim_start_matches([' ', '\t']).chars().next();
-    let declared = matches!(prev_word, "fn" | "def" | "func" | "function");
     let kind = if s.keywords.contains(&word) {
         Kind::Keyword
     } else if declared || next == Some('(') || (s.rust_chars && next == Some('!') && !text[j..].starts_with("!=")) {
@@ -301,7 +373,7 @@ fn name(text: &str, i: usize, c: char, s: &Syntax, prev_word: &str) -> (usize, K
     } else {
         Kind::Plain
     };
-    (j, kind)
+    (j, kind, word)
 }
 
 /// Shell commands (EXECUTE's).
@@ -421,6 +493,7 @@ pub fn numbered_job(gutter: &[&str], text: &str, syntax: Option<&Syntax>, font: 
 }
 
 /// The colors code is drawn in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Palette {
     pub plain: Color32,
     pub keyword: Color32,
@@ -468,10 +541,180 @@ impl Palette {
 /// or added (`Some(true)`) lines of a diff.
 pub type Part<'a> = (Option<bool>, &'a str);
 
+/// Appends the lines of `text` from `from` (the start of a line) on to a
+/// plain-code job, colored by `runs`, which cover `text`.
+fn append_tail(job: &mut LayoutJob, kinds: &mut Vec<Option<bool>>, text: &str, runs: &[(Range<usize>, Kind)], from: usize, font: &FontId, pal: &Palette) {
+    let mut ri = runs.partition_point(|(r, _)| r.end <= from);
+    let mut start = from;
+    for line in text[from..].split('\n') {
+        if !kinds.is_empty() {
+            job.append("\n", 0.0, fmt(font, pal.plain));
+        }
+        kinds.push(None);
+        let end = start + line.len();
+        // The runs overlapping this line, cut to it.
+        while let Some((r, k)) = runs.get(ri) {
+            let (a, b) = (r.start.max(start), r.end.min(end));
+            if a < b {
+                job.append(&text[a..b], 0.0, fmt(font, pal.color(*k)));
+            }
+            if r.end <= end + 1 {
+                ri += 1;
+            } else {
+                break;
+            }
+        }
+        start = end + 1;
+    }
+}
+
+/// A plain code text highlighted as a job, kept between frames: the text
+/// drawn again (every frame) gets its job back without tokenizing it
+/// again, and a text that goes on from it (a code block streaming in) is
+/// only tokenized and laid out from its last line (or last word, at a
+/// space) on.
+struct CodeJob {
+    text: String,
+    syntax: Syntax,
+    font: FontId,
+    pal: Palette,
+    runs: Vec<(Range<usize>, Kind)>,
+    carry: Carry,
+    job: LayoutJob,
+    kinds: Vec<Option<bool>>,
+}
+
+impl CodeJob {
+    fn new(text: &str, syntax: &Syntax, font: &FontId, pal: &Palette) -> CodeJob {
+        let (runs, carry) = scan(text, syntax, 0, false);
+        let mut job = LayoutJob::default();
+        let mut kinds = vec![];
+        append_tail(&mut job, &mut kinds, text, &runs, 0, font, pal);
+        CodeJob { text: text.to_string(), syntax: *syntax, font: font.clone(), pal: *pal, runs, carry, job, kinds }
+    }
+
+    /// `text`, which goes on from this job's text, highlighted from
+    /// `Carry::cut` on; None when it doesn't go on from it, or is for
+    /// another syntax, font or palette.
+    fn extended(&self, text: &str, syntax: &Syntax, font: &FontId, pal: &Palette) -> Option<CodeJob> {
+        let prev = self.text.as_str();
+        if text.len() <= prev.len() || !text.starts_with(prev) || self.syntax != *syntax || self.font != *font || self.pal != *pal {
+            return None;
+        }
+        let cut = self.carry.cut.min(prev.len());
+        let (runs, carry) = extend_runs(text, syntax, &self.runs, self.carry);
+        // The job is cut back to the start of the line tokenized again: the
+        // '\n' before it goes too, as it is put back with that line.
+        let line = text[..cut].rfind('\n').map_or(0, |n| n + 1);
+        let mut job = self.job.clone();
+        let mut kinds = self.kinds.clone();
+        let prefix = if line == 0 { 0 } else { line - 1 };
+        job.text.truncate(prefix);
+        // Sections are cut to the prefix too; one drawn on from before it
+        // (adjacent sections of the same format are one) is cut at it.
+        let mut keep = job.sections.len();
+        for (i, s) in job.sections.iter_mut().enumerate() {
+            if usize::from(s.byte_range.start) >= prefix {
+                keep = i;
+                break;
+            }
+            if usize::from(s.byte_range.end) > prefix {
+                s.byte_range.end = prefix.into();
+                keep = i + 1;
+                break;
+            }
+        }
+        job.sections.truncate(keep);
+        kinds.truncate(text[..line].bytes().filter(|&b| b == b'\n').count());
+        append_tail(&mut job, &mut kinds, text, &runs, line, font, pal);
+        Some(CodeJob { text: text.to_string(), syntax: *syntax, font: font.clone(), pal: *pal, runs, carry, job, kinds })
+    }
+}
+
+/// Highlighted plain code jobs kept between frames, bounded in text size.
+#[derive(Default)]
+struct JobCache {
+    map: HashMap<u64, Rc<CodeJob>>,
+    bytes: usize,
+    /// The job highlighted last, which a streaming text goes on from.
+    last: Option<Rc<CodeJob>>,
+}
+
+thread_local! {
+    static JOBS: RefCell<JobCache> = RefCell::default();
+}
+
+/// Puts a highlighted job in the cache map, under its key.
+fn put(c: &mut JobCache, text: &str, syntax: &Syntax, font: &FontId, pal: &Palette, j: Rc<CodeJob>) {
+    const CACHE_TEXT: usize = 256 << 10;
+    let key = crate::hash_of(&(text, syntax, font, pal));
+    if c.map.len() >= 32 || c.bytes + text.len() > CACHE_TEXT {
+        c.map.clear();
+        c.bytes = 0;
+    }
+    if let Some(old) = c.map.insert(key, j) {
+        c.bytes -= old.text.len();
+    }
+    c.bytes += text.len();
+}
+
+/// A plain code text as a job and its lines' kinds, from the cache when
+/// the text (or the text it goes on from) was highlighted before.
+fn plain_job(text: &str, syntax: &Syntax, font: &FontId, pal: &Palette) -> (LayoutJob, Vec<Option<bool>>) {
+    JOBS.with(|c| {
+        let mut c = c.borrow_mut();
+        // The text highlighted last, drawn again: no tokenizing, no hash.
+        if let Some(j) = &c.last
+            && j.text == text
+            && j.syntax == *syntax
+            && j.font == *font
+            && j.pal == *pal
+        {
+            return (j.job.clone(), j.kinds.clone());
+        }
+        // A text streaming in: goes on from the one highlighted last.
+        if let Some(prev) = c.last.as_ref().map(Rc::clone)
+            && let Some(j) = prev.extended(text, syntax, font, pal)
+        {
+            // (Not in the map, which would then hold every step of a stream.)
+            let j = Rc::new(j);
+            c.last = Some(Rc::clone(&j));
+            return (j.job.clone(), j.kinds.clone());
+        }
+        let key = crate::hash_of(&(text, syntax, font, pal));
+        if let Some(j) = c.map.get(&key)
+            && j.text == text
+            && j.syntax == *syntax
+            && j.font == *font
+            && j.pal == *pal
+        {
+            let j = Rc::clone(j);
+            c.last = Some(Rc::clone(&j));
+            return (j.job.clone(), j.kinds.clone());
+        }
+        let j = Rc::new(CodeJob::new(text, syntax, font, pal));
+        c.last = Some(Rc::clone(&j));
+        put(&mut c, text, syntax, font, pal, Rc::clone(&j));
+        (j.job.clone(), j.kinds.clone())
+    })
+}
+
 /// The parts as one text: each part's lines, diff lines after a "- " or
 /// "+ ", colored by kind. Returns the job and each line's part kind, for
-/// the line backgrounds.
+/// the line backgrounds. A single plain code text is cached (`plain_job`).
 pub fn job(parts: &[Part], syntax: Option<&Syntax>, font: &FontId, pal: &Palette) -> (LayoutJob, Vec<Option<bool>>) {
+    if let Some(syntax) = syntax
+        && parts.len() == 1
+        && parts[0].0.is_none()
+    {
+        let text = parts[0].1;
+        return plain_job(text.strip_suffix('\n').unwrap_or(text), syntax, font, pal);
+    }
+    build_job(parts, syntax, font, pal)
+}
+
+/// `job` without the cache.
+fn build_job(parts: &[Part], syntax: Option<&Syntax>, font: &FontId, pal: &Palette) -> (LayoutJob, Vec<Option<bool>>) {
     let mut job = LayoutJob::default();
     let mut kinds = vec![];
     for (sign, text) in parts {
@@ -596,5 +839,60 @@ mod tests {
         // The comment's second line keeps the comment color.
         let y = job.sections.iter().find(|sec| &job.text[sec.byte_range.start.0..sec.byte_range.end.0] == "y */").unwrap();
         assert_eq!(y.format.color, Color32::GRAY);
+    }
+
+    /// A code text streaming in: highlighting it in growing pieces, from
+    /// the cache, gives the same job as highlighting each piece whole.
+    #[test]
+    fn cached_job_matches_fresh_on_a_growing_text() {
+        let pal = pal();
+        let font = FontId::monospace(12.0);
+        let docs = [
+            ("a.rs", "fn main() {\n    let s = \"hi // no\"; // done\n    println!(\"{}\", 42);\n}\n"),
+            ("a.rs", "fn a() {}\nfn b<'a>(x: &'a str) -> Foo { let c = 'x'; \"multi\nline string\" }\n/* block\ncomment */ fn c() {}\n#[derive(Debug)]\nstruct S;\n"),
+            ("a.py", "def f(x):\n    \"\"\"doc\nmore\"\"\"\n    return x # note\n\nprint(f(1))\n"),
+            ("a.js", "const x = `one\ntwo ${a}`;\n// end\nlet n = 1.5e3;"),
+            ("a.sh", "echo \"$HOME\" # hi\nx=1\nif [ -f a ]; then\n  cat a | grep b\nfi\n"),
+        ];
+        for (path, doc) in docs {
+            let s = for_path(path).unwrap();
+            let mut at = 0;
+            while at < doc.len() {
+                at = (at + 3).min(doc.len());
+                while !doc.is_char_boundary(at) {
+                    at += 1;
+                }
+                let text = &doc[..at];
+                let cached = job(&[(None, text)], Some(&s), &font, &pal);
+                let fresh = build_job(&[(None, text)], Some(&s), &font, &pal);
+                assert_eq!(cached.0, fresh.0, "job at {at} of {doc:?}");
+                assert_eq!(cached.1, fresh.1, "kinds at {at} of {doc:?}");
+            }
+            // The whole text once more, from the cache, is the same too.
+            assert_eq!(job(&[(None, doc)], Some(&s), &font, &pal), build_job(&[(None, doc)], Some(&s), &font, &pal));
+        }
+    }
+
+    /// The same with Oak's own files, streamed in uneven pieces.
+    #[test]
+    fn cached_job_matches_fresh_on_real_files() {
+        let (pal, font) = (pal(), FontId::monospace(12.0));
+        for (path, doc) in [
+            ("a.rs", include_str!("highlight.rs")),
+            ("a.js", include_str!("browser/fast.js")),
+            ("a.py", include_str!("../assets/blender/oak_mcp.py")),
+        ] {
+            let s = for_path(path).unwrap();
+            for start in (0..doc.len()).step_by(doc.len() / 12 + 1) {
+                let from = doc.ceil_char_boundary(start);
+                let (mut at, mut step) = (from, 1);
+                while at < doc.len().min(from + 1500) {
+                    step = (step * 7 + 3) % 41;
+                    at = doc.ceil_char_boundary((at + 1 + step).min(doc.len()));
+                    let text = &doc[from..at];
+                    assert_eq!(job(&[(None, text)], Some(&s), &font, &pal), build_job(&[(None, text)], Some(&s), &font, &pal), "{path} {from}..{at}");
+                }
+            }
+        }
     }
 }

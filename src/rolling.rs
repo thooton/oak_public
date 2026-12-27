@@ -628,16 +628,25 @@ fn tool_names(messages: &[Value]) -> Names<'_> {
     names
 }
 
-/// Whether tool result `b` would be cleared.
-fn clearable(b: &Value, names: &Names) -> bool {
+/// Whether tool result `b`, of `chars` characters, would be cleared.
+fn clearable(b: &Value, chars: usize, names: &Names) -> bool {
     b["type"] == "tool_result"
-        && block_chars(b) > SMALL
+        && chars > SMALL
         && !b["call_id"].as_str().and_then(|id| names.get(id)).is_some_and(|n| KEPT_TOOLS.contains(n))
 }
 
-/// The characters clearing takes out of message `m`.
-fn clearable_chars(m: &Value, names: &Names) -> usize {
-    m["content"].as_array().into_iter().flatten().filter(|b| clearable(b, names)).map(|b| block_chars(b) - CLEARED.len()).sum()
+/// The characters of message `m` (`chars`), and the characters clearing
+/// takes out of it, in one pass over its blocks.
+fn chars_and_cleared(m: &Value, names: &Names) -> (usize, usize) {
+    let (mut all, mut gone) = (0, 0);
+    for b in m["content"].as_array().into_iter().flatten() {
+        let n = block_chars(b);
+        all += n;
+        if clearable(b, n, names) {
+            gone += n - CLEARED.len();
+        }
+    }
+    (all, gone)
 }
 
 /// The summary `view` sends, if it covers any of `messages`.
@@ -753,26 +762,99 @@ pub fn view(messages: &[Value], summary: Option<&Summary>) -> Vec<Value> {
     view_with(messages, summary, None)
 }
 
+/// Whether `m` has Oak's own keys to drop or a BASH call to rename.
+fn needs_cleaning(m: &Value) -> bool {
+    m.as_object().is_some_and(|o| {
+        o.keys().any(|k| k.starts_with("_oak_")) || o.get("content").and_then(Value::as_array).is_some_and(|a| blocks_need_cleaning(a))
+    })
+}
+
+/// Whether any block of `blocks` (or inside a result's content) does.
+fn blocks_need_cleaning(blocks: &[Value]) -> bool {
+    blocks.iter().any(|b| {
+        b.as_object().is_some_and(|o| {
+            o.keys().any(|k| k.starts_with("_oak_"))
+                || (o.get("type").is_some_and(|t| t == "tool_call") && o.get("name").is_some_and(|n| n == "BASH"))
+                || o.get("content").and_then(Value::as_array).is_some_and(|a| blocks_need_cleaning(a))
+        })
+    })
+}
+
+/// A message copied as sent: Oak's own keys left out (`oak::clean`), its
+/// blocks by `sent_block`; copied as it is when it has neither.
+fn sent_message(m: &Value) -> Value {
+    if !needs_cleaning(m) {
+        return m.clone();
+    }
+    let Some(o) = m.as_object() else { return m.clone() };
+    let mut out = serde_json::Map::new();
+    for (k, v) in o {
+        if k.starts_with("_oak_") {
+            continue;
+        }
+        let v = match (k.as_str(), v) {
+            ("content", Value::Array(a)) => Value::Array(a.iter().map(|b| sent_block(b, true)).collect()),
+            _ => v.clone(),
+        };
+        out.insert(k.clone(), v);
+    }
+    Value::Object(out)
+}
+
+/// A block copied as sent: Oak's own keys left out (inside tool results
+/// too), and with `top` (a message's own block) a BASH call as EXECUTE.
+fn sent_block(b: &Value, top: bool) -> Value {
+    let Some(o) = b.as_object() else { return b.clone() };
+    let mut out = serde_json::Map::new();
+    for (k, v) in o {
+        if k.starts_with("_oak_") {
+            continue;
+        }
+        let v = match (k.as_str(), v) {
+            ("content", Value::Array(a)) => Value::Array(a.iter().map(|b| sent_block(b, false)).collect()),
+            _ => v.clone(),
+        };
+        out.insert(k.clone(), v);
+    }
+    if top {
+        rename_bash(&mut out);
+    }
+    Value::Object(out)
+}
+
+/// Calls from before the BASH rename go as EXECUTE (`strip_oak`).
+fn rename_bash(o: &mut serde_json::Map<String, Value>) {
+    if o.get("type").is_some_and(|t| t == "tool_call") && o.get("name").is_some_and(|n| n == "BASH") {
+        o.insert("name".into(), json!("EXECUTE"));
+    }
+}
+
 /// `view`, with what a cold moment cleared (`Clearing`) cleared too.
 pub fn view_with(messages: &[Value], summary: Option<&Summary>, cold: Option<&Clearing>) -> Vec<Value> {
     let cleared = cleared_set(messages, summary, cold);
-    // A copy of each message, with its cleared tool output as `CLEARED`
-    // (never copied first: in a long conversation that is most of it).
+    // A copy of each message as sent, with its cleared tool output as
+    // `CLEARED` (never copied first: in a long conversation that is most of it).
     let copy = |m: &Value| -> Value {
-        let Some(blocks) = m["content"].as_array().filter(|_| !cleared.is_empty()) else { return m.clone() };
+        let Some(blocks) = m["content"].as_array().filter(|_| !cleared.is_empty()) else { return sent_message(m) };
         let is_cleared = |b: &Value| b["type"] == "tool_result" && b["call_id"].as_str().is_some_and(|id| cleared.contains(id));
         if !blocks.iter().any(is_cleared) {
-            return m.clone();
+            return sent_message(m);
         }
-        // `o` without its content, which `content` then is.
+        // `o` without its content or Oak's keys, which `content` then is.
         let with = |o: &Value, content: Value| {
-            let mut o: serde_json::Map<String, Value> = o.as_object().into_iter().flatten().filter(|(k, _)| *k != "content").map(|(k, v)| (k.clone(), v.clone())).collect();
-            o.insert("content".into(), content);
-            Value::Object(o)
+            let mut out = serde_json::Map::new();
+            for (k, v) in o.as_object().into_iter().flatten() {
+                if k != "content" && !k.starts_with("_oak_") {
+                    out.insert(k.clone(), v.clone());
+                }
+            }
+            out.insert("content".into(), content);
+            Value::Object(out)
         };
-        with(m, blocks.iter().map(|b| if is_cleared(b) { with(b, json!(CLEARED)) } else { b.clone() }).collect())
+        let content = blocks.iter().map(|b| if is_cleared(b) { with(b, json!(CLEARED)) } else { sent_block(b, true) }).collect();
+        with(m, Value::Array(content))
     };
-    let v = match in_use(messages, summary) {
+    match in_use(messages, summary) {
         None => messages.iter().map(copy).collect(),
         Some(s) => {
             let mut v = vec![summary_message(&s.text)];
@@ -782,10 +864,14 @@ pub fn view_with(messages: &[Value], summary: Option<&Summary>, cold: Option<&Cl
             let at = v.len();
             v.extend(messages[s.cut..].iter().map(copy));
             detach_results(&mut v[at]);
+            if let Some(blocks) = v[at]["content"].as_array_mut() {
+                for o in blocks.iter_mut().filter_map(Value::as_object_mut) {
+                    rename_bash(o);
+                }
+            }
             v
         }
-    };
-    strip_oak(v)
+    }
 }
 
 /// Says before a tool result whose call a summary took in (`detach_results`).
@@ -832,7 +918,8 @@ pub fn answer_kept_calls(view: &mut Vec<Value>) {
 
 /// Takes OAK's own keys out of `v` (`oak::clean`: say, how long a thinking
 /// block took). BASH calls from before the tool was renamed go as EXECUTE,
-/// the tool there is now.
+/// the tool there is now. (The reference the view is tested against.)
+#[cfg(test)]
 fn strip_oak(v: Vec<Value>) -> Vec<Value> {
     let mut v = crate::oak::clean(v);
     for o in v.iter_mut().flat_map(|m| m["content"].as_array_mut().into_iter().flatten()).filter_map(Value::as_object_mut) {
@@ -853,11 +940,47 @@ fn has_tool_result(m: &Value) -> bool {
 /// size OAK sends come to about 1600 tokens.
 const IMAGE_CHARS: usize = 5600;
 
+/// The bytes `serde_json::to_string` writes for `v` (a call's input or a
+/// result's content is counted this way), without building the string.
+fn json_len(v: &Value) -> usize {
+    match v {
+        Value::Null => 4,
+        Value::Bool(b) => if *b { 4 } else { 5 },
+        Value::Number(n) => {
+            struct Count(usize);
+            impl std::fmt::Write for Count {
+                fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                    self.0 += s.len();
+                    Ok(())
+                }
+            }
+            let mut c = Count(0);
+            let _ = std::fmt::Write::write_fmt(&mut c, format_args!("{n}"));
+            c.0
+        }
+        Value::String(s) => string_len(s),
+        Value::Array(a) => 2 + a.len().saturating_sub(1) + a.iter().map(json_len).sum::<usize>(),
+        Value::Object(o) => 2 + o.len().saturating_sub(1) + o.iter().map(|(k, v)| string_len(k) + 1 + json_len(v)).sum::<usize>(),
+    }
+}
+
+/// The bytes `serde_json` writes for `s` as a JSON string (quotes included).
+fn string_len(s: &str) -> usize {
+    2 + s
+        .bytes()
+        .map(|b| match b {
+            b'"' | b'\\' | 0x08 | 0x09 | 0x0a | 0x0c | 0x0d => 2,
+            0x00..=0x1f => 6,
+            _ => 1,
+        })
+        .sum::<usize>()
+}
+
 fn block_chars(b: &Value) -> usize {
     20 + match b["type"].as_str().unwrap_or("") {
         "text" => b["text"].as_str().map_or(0, str::len),
         "reasoning" => b["text"].as_str().map_or(0, str::len),
-        "tool_call" => b["input"].to_string().len(),
+        "tool_call" => json_len(&b["input"]),
         "image" => IMAGE_CHARS,
         // A text document is its text; a PDF, very roughly, a third of its
         // base64 (pages are read as text and as pictures).
@@ -868,7 +991,7 @@ fn block_chars(b: &Value) -> usize {
         "tool_result" => match &b["content"] {
             Value::String(s) => s.len(),
             Value::Array(blocks) => blocks.iter().map(block_chars).sum(),
-            other => other.to_string().len(),
+            other => json_len(other),
         },
         _ => 0,
     }
@@ -938,8 +1061,12 @@ pub fn plan_within(messages: &[Value], base: usize, cleared: usize, total: u64, 
     // Each message as `total` counted it (with what the last summary cleared
     // taken out), and what clearing would take out of it now.
     let names = tool_names(&messages[base..]);
-    let removed: Vec<usize> = (0..n).map(|k| clearable_chars(&messages[k], &names)).collect();
-    let sent: Vec<usize> = (0..n).map(|k| chars(&messages[k]) - if k < cleared { removed[k] } else { 0 }).collect();
+    let (mut removed, mut sent) = (vec![0usize; n], vec![0usize; n]);
+    for k in 0..n {
+        let (all, gone) = chars_and_cleared(&messages[k], &names);
+        removed[k] = gone;
+        sent[k] = all - if k < cleared { gone } else { 0 };
+    }
     let all: usize = sent[base..].iter().sum::<usize>().max(1);
     // The same tails as the conversation was, before clearing, and what
     // clearing would take out of each now.
@@ -1387,13 +1514,13 @@ mod tests {
         let names = tool_names(&messages[cut..n.max(cut)]);
         let call = |b: &Value| b["call_id"].as_str().map(str::to_string);
         let mut set: std::collections::HashSet<String> =
-            messages[cut..to].iter().filter_map(|m| m["content"].as_array()).flatten().filter(|b| clearable(b, &names)).filter_map(call).collect();
+            messages[cut..to].iter().filter_map(|m| m["content"].as_array()).flatten().filter(|b| clearable(b, block_chars(b), &names)).filter_map(call).collect();
         if let Some(c) = cold {
             let sup = c.sup.min(n);
             let old = superseded(cut, sup);
             if !old.is_empty() {
                 let blocks = messages[cut..sup].iter().filter_map(|m| m["content"].as_array()).flatten();
-                set.extend(blocks.filter(|b| clearable(b, &names)).filter_map(call).filter(|id| old.contains(id)));
+                set.extend(blocks.filter(|b| clearable(b, block_chars(b), &names)).filter_map(call).filter(|id| old.contains(id)));
             }
         }
         set
@@ -1611,6 +1738,155 @@ mod tests {
         assert_eq!(m[1]["content"][0]["_oak_ms"], 1200);
         let old = json!({"role": "assistant", "content": [{"type": "tool_call", "id": "t", "name": "BASH", "input": {"command": "ls"}}]});
         assert_eq!(view(&[old], None)[0]["content"][0]["name"], "EXECUTE");
+    }
+
+    /// `json_len` counts exactly the bytes `serde_json::to_string` writes,
+    /// escapes, numbers and all.
+    #[test]
+    fn l04_json_len_matches_serialization() {
+        let values = [
+            json!(null),
+            json!(true),
+            json!(false),
+            json!(0),
+            json!(-1),
+            json!(i64::MIN),
+            json!(u64::MAX),
+            json!(1.5),
+            json!(-0.0),
+            json!(1e300),
+            json!(""),
+            json!("plain text"),
+            json!("quote \" backslash \\ slash / newline \n tab \t bell \u{0007} nul \u{0000}"),
+            json!("\u{0008}\u{000c}\u{000d}\u{001f} \u{00e9} \u{65e5}\u{672c} \u{1f600}"),
+            json!([]),
+            json!({}),
+            json!([1, "two", [true, null], {"k": "v"}]),
+            json!({"a": 1, "b": [1, 2, 3], "c": {"d": "e\nf", "g": null}}),
+            json!({"a\"b": 1, "c\\d": 2, "\u{00e9}": [true, -2.5]}),
+        ];
+        for v in &values {
+            assert_eq!(json_len(v), v.to_string().len(), "value: {v}");
+        }
+        // A realistic call input, with the escapes tool inputs are full of.
+        let input = json!({"path": "src/parser.rs", "content": "fn f() {\n    let s = \"a\\tb\";\n}\n".repeat(80), "offset": 12});
+        assert_eq!(json_len(&input), input.to_string().len());
+    }
+
+    /// `view_with` as it was: copy each message, detach results at the cut,
+    /// then strip Oak's keys and rename BASH (`strip_oak`).
+    fn view_reference(messages: &[Value], summary: Option<&Summary>, cold: Option<&Clearing>) -> Vec<Value> {
+        let cleared = cleared_set(messages, summary, cold);
+        let copy = |m: &Value| -> Value {
+            let Some(blocks) = m["content"].as_array().filter(|_| !cleared.is_empty()) else { return m.clone() };
+            let is_cleared = |b: &Value| b["type"] == "tool_result" && b["call_id"].as_str().is_some_and(|id| cleared.contains(id));
+            if !blocks.iter().any(is_cleared) {
+                return m.clone();
+            }
+            let with = |o: &Value, content: Value| {
+                let mut o: serde_json::Map<String, Value> = o.as_object().into_iter().flatten().filter(|(k, _)| *k != "content").map(|(k, v)| (k.clone(), v.clone())).collect();
+                o.insert("content".into(), content);
+                Value::Object(o)
+            };
+            with(m, blocks.iter().map(|b| if is_cleared(b) { with(b, json!(CLEARED)) } else { b.clone() }).collect())
+        };
+        let v = match in_use(messages, summary) {
+            None => messages.iter().map(copy).collect(),
+            Some(s) => {
+                let mut v = vec![summary_message(&s.text)];
+                if messages[s.cut]["role"] == "user" {
+                    v.push(json!({"role": "assistant", "content": [{"type": "text", "text": ACK}]}));
+                }
+                let at = v.len();
+                v.extend(messages[s.cut..].iter().map(copy));
+                detach_results(&mut v[at]);
+                v
+            }
+        };
+        strip_oak(v)
+    }
+
+    /// The one-pass view sends exactly what the copy-then-strip view did:
+    /// Oak's keys dropped (messages, blocks, inside tool results), BASH
+    /// renamed, cleared output as CLEARED, cuts detached — over every summary
+    /// and cold clearing of a transcript that has all of them.
+    #[test]
+    fn l04_view_matches_reference() {
+        let big = "z".repeat(5_000);
+        let m = vec![
+            json!({"role": "user", "_oak_at": 1, "content": [{"type": "text", "text": "go", "_oak_ms": 3}]}),
+            json!({"role": "assistant", "content": [
+                {"type": "reasoning", "text": "t", "sig": "s", "by": "claude", "_oak_ms": 1200},
+                {"type": "tool_call", "id": "a", "name": "BASH", "input": {"command": "ls", "n": 1}, "_oak_ms": 4},
+                {"type": "tool_call", "id": "b", "name": "READ", "input": {"path": "src/a.rs"}},
+            ]}),
+            json!({"role": "user", "_oak_steer": true, "content": [
+                {"type": "tool_result", "call_id": "a", "content": big.clone(), "_oak_ms": 5},
+                {"type": "tool_result", "call_id": "b", "content": [{"type": "text", "text": "line\n\"q\"", "_oak_x": 1}, {"type": "image", "media_type": "image/png", "data": "AAAA"}]},
+            ]}),
+            json!({"role": "assistant", "content": [{"type": "tool_call", "id": "c", "name": "READ", "input": {"path": "src/a.rs", "lines": [1, 2]}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "call_id": "c", "content": "z".repeat(5_000)}]}),
+            json!({"role": "assistant", "content": [{"type": "text", "text": "done"}]}),
+            json!({"role": "user", "content": [{"type": "text", "text": "more"}]}),
+        ];
+        let clearings = [
+            None,
+            Some(Clearing { base: 0, to: 4, sup: 6 }),
+            Some(Clearing { base: 0, to: 3, sup: 5 }),
+            Some(Clearing { base: 2, to: 5, sup: 6 }),
+        ];
+        let summaries = [
+            None,
+            Some(Summary { cut: 1, text: "s".into(), made_at: 0, clear: 1 }),
+            Some(Summary { cut: 2, text: "s".into(), made_at: 0, clear: 4 }),
+            Some(Summary { cut: 3, text: "s".into(), made_at: 0, clear: 6 }),
+            Some(Summary { cut: 6, text: "s".into(), made_at: 0, clear: 2 }),
+        ];
+        for s in &summaries {
+            for c in &clearings {
+                let got = serde_json::to_string(&view_with(&m, s.as_ref(), c.as_ref())).unwrap();
+                let want = serde_json::to_string(&view_reference(&m, s.as_ref(), c.as_ref())).unwrap();
+                assert_eq!(got, want, "summary {:?}, cold {:?}", s, c);
+                assert!(!got.contains("_oak_"), "{got}");
+            }
+        }
+    }
+
+    /// `chars_and_cleared` equals `chars` and the old `clearable_chars`.
+    #[test]
+    fn l04_chars_and_cleared_match_separate_counts() {
+        let big = "q".repeat(5_000);
+        let m = vec![
+            json!({"role": "user", "content": [{"type": "text", "text": "go"}]}),
+            json!({"role": "assistant", "content": [
+                {"type": "reasoning", "text": "t", "sig": "s", "by": "claude"},
+                {"type": "tool_call", "id": "a", "name": "WRITE", "input": {"path": "x.rs", "content": "fn f() {\n    \"a\\tb\"\n}\n".repeat(200)}},
+            ]}),
+            json!({"role": "assistant", "content": [{"type": "tool_call", "id": "k", "name": "ASK", "input": {}}]}),
+            json!({"role": "user", "content": [
+                {"type": "tool_result", "call_id": "a", "content": big.clone()},
+                {"type": "tool_result", "call_id": "k", "content": big.clone()},
+                {"type": "tool_result", "call_id": "s", "content": "short"},
+                {"type": "tool_result", "call_id": "arr", "content": [{"type": "text", "text": "x".repeat(2_000)}, {"type": "image", "media_type": "image/png", "data": "AAAA"}]},
+                {"type": "tool_result", "call_id": "num", "content": {"n": 5}},
+                {"type": "image", "media_type": "image/png", "data": "AAAA"},
+                {"type": "document", "media_type": "text/plain", "data": "doc"},
+                {"type": "document", "media_type": "application/pdf", "data": "AAAA"},
+            ]}),
+        ];
+        let names = tool_names(&m);
+        let old = |m: &Value| -> (usize, usize) {
+            let clearable = |b: &Value| {
+                b["type"] == "tool_result"
+                    && block_chars(b) > SMALL
+                    && !b["call_id"].as_str().and_then(|id| names.get(id)).is_some_and(|n| KEPT_TOOLS.contains(n))
+            };
+            let gone = m["content"].as_array().into_iter().flatten().filter(|b| clearable(b)).map(|b| block_chars(b) - CLEARED.len()).sum();
+            (chars(m), gone)
+        };
+        for m in &m {
+            assert_eq!(chars_and_cleared(m, &names), old(m));
+        }
     }
 
     /// The cut lands where about `keep` tokens stay, preferring the start of

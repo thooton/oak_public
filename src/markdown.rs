@@ -303,41 +303,45 @@ struct Parsed {
     sigs: Vec<u64>,
     /// Where each block's top-level element starts in the text (`parse_at`).
     offsets: Vec<usize>,
+    /// Whether the text has a link reference definition (`[x]: url`), which
+    /// links text before it too, so extending it from its last elements on
+    /// would miss what the definition changes.
+    def: bool,
 }
 
 impl Parsed {
     fn new(text: &str) -> Parsed {
         let (blocks, offsets) = parse_at(text);
         let sigs = blocks.iter().map(crate::hash_of).collect();
-        Parsed { blocks, sigs, offsets }
+        Parsed { blocks, sigs, offsets, def: text.contains("]:") }
     }
 
-    /// `text`, which is the text `self` was parsed from with more after it
-    /// (a reply streaming in), parsed from its last top-level elements on:
-    /// only its last line can still change, and that line, once whole, can
-    /// at most join the element before it (`|` after a table becomes a row
-    /// of it as `| n`, `1` after a list an item of it as `10. ten`). The
-    /// elements before those two were each ended by a whole line of another
-    /// element, which nothing after can undo, so their blocks are kept. Not
+    /// `self`, which is the blocks of a text, made the blocks of `text`:
+    /// that text with more after it (a reply streaming in), parsed from its
+    /// last top-level elements on. Only its last line can still change, and
+    /// that line, once whole, can at most join the element before it (`|`
+    /// after a table becomes a row of it as `| n`, `1` after a list an item
+    /// of it as `10. ten`). The elements before those two were each ended by
+    /// a whole line of another element, which nothing after can undo, so
+    /// their blocks are kept as they are. False (and `self` left as it was)
     /// when the text has a link reference definition (`[x]: url`), which
-    /// links text before it too.
-    fn extended(&self, text: &str) -> Option<Parsed> {
+    /// links text before it too, or has too few elements to tell.
+    fn extend(&mut self, text: &str) -> bool {
         let mut starts = self.offsets.iter().rev().copied();
-        let last = starts.next()?;
-        let off = starts.find(|&o| o < last)?;
-        if off == 0 || text.contains("]:") {
-            return None;
+        let Some(last) = starts.next() else { return false };
+        let Some(off) = starts.find(|&o| o < last) else { return false };
+        if off == 0 || self.def || text[off..].contains("]:") {
+            return false;
         }
         let k = self.offsets.partition_point(|&o| o < off);
         let (rest, at) = parse_at(&text[off..]);
-        let mut p = Parsed { blocks: Vec::with_capacity(k + rest.len()), sigs: Vec::with_capacity(k + rest.len()), offsets: Vec::with_capacity(k + rest.len()) };
-        p.blocks.extend_from_slice(&self.blocks[..k]);
-        p.sigs.extend_from_slice(&self.sigs[..k]);
-        p.offsets.extend_from_slice(&self.offsets[..k]);
-        p.sigs.extend(rest.iter().map(crate::hash_of));
-        p.blocks.extend(rest);
-        p.offsets.extend(at.into_iter().map(|o| o + off));
-        Some(p)
+        self.blocks.truncate(k);
+        self.sigs.truncate(k);
+        self.offsets.truncate(k);
+        self.sigs.extend(rest.iter().map(crate::hash_of));
+        self.blocks.extend(rest);
+        self.offsets.extend(at.into_iter().map(|o| o + off));
+        true
     }
 }
 
@@ -352,6 +356,10 @@ impl std::ops::Deref for Parsed {
 /// generations, each up to `CACHE_TEXT` bytes of text: a reply drawn lately
 /// is in one of them, while the prefixes a streaming reply leaves behind
 /// (one per frame) age out instead of piling up.
+///
+/// The text parsed last is kept too: the next text that goes on from it (a
+/// reply streaming in) is parsed from its last top-level elements on, its
+/// earlier blocks kept and not parsed or copied again (`Parsed::extend`).
 fn parse_cached(text: &str) -> Rc<Parsed> {
     const CACHE_TEXT: usize = 1 << 20;
     #[derive(Default)]
@@ -359,25 +367,76 @@ fn parse_cached(text: &str) -> Rc<Parsed> {
         hot: HashMap<u64, Rc<Parsed>>,
         hot_bytes: usize,
         cold: HashMap<u64, Rc<Parsed>>,
-        /// The text parsed last and its blocks, which the next text, when
-        /// it goes on from it, starts from (`Parsed::extended`).
-        last: Option<(String, Rc<Parsed>)>,
+        /// The text parsed last, its cache key (None when it isn't in `hot`)
+        /// and its blocks, which the next text starts from when it goes on
+        /// from it.
+        last: Option<(String, Option<u64>, Rc<Parsed>)>,
     }
     thread_local! {
         static CACHE: RefCell<Cache> = RefCell::default();
     }
-    let key = crate::hash_of(text);
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
+        // The text parsed last, drawn again (unchanged, or a second time in
+        // the same frame): no hash, no parse.
+        if let Some((prev, _, blocks)) = &c.last
+            && text == prev
+        {
+            return blocks.clone();
+        }
+        // A reply streaming in: the text goes on from the last one. Its
+        // blocks before the last two top-level elements are kept as they
+        // are, and its text buffer grows by the new end only.
+        let mut grown: Option<(String, Rc<Parsed>)> = None;
+        if c.last.as_ref().is_some_and(|(prev, _, _)| text.len() > prev.len() && text.starts_with(prev.as_str()))
+            && let Some((mut prev, key, blocks)) = c.last.take()
+        {
+            if let Some(key) = key {
+                if c.hot.remove(&key).is_some() {
+                    c.hot_bytes -= prev.len();
+                }
+                c.cold.remove(&key);
+            }
+            match Rc::try_unwrap(blocks) {
+                Ok(mut parsed) => {
+                    if parsed.extend(text) {
+                        prev.push_str(&text[prev.len()..]);
+                        grown = Some((prev, Rc::new(parsed)));
+                    } else {
+                        // (Can't be extended: parsed whole below, the previous blocks stay cached.)
+                        let blocks = Rc::new(parsed);
+                        if let Some(key) = key {
+                            c.hot_bytes += prev.len();
+                            c.hot.insert(key, blocks.clone());
+                        }
+                        c.last = Some((prev, key, blocks));
+                    }
+                }
+                Err(blocks) => {
+                    // (Something else drew the previous text this frame: keep its blocks cached.)
+                    if let Some(key) = key {
+                        c.hot_bytes += prev.len();
+                        c.hot.insert(key, blocks.clone());
+                    }
+                    c.last = Some((prev, key, blocks));
+                }
+            }
+        }
+        if let Some((grown, b)) = grown {
+            // (Not put in `hot`: the next text that goes on from this one
+            // finds it in `last`, and the prefixes of a stream age out.)
+            c.last = Some((grown, None, b.clone()));
+            return b;
+        }
+        let key = crate::hash_of(text);
         if let Some(b) = c.hot.get(&key) {
             return b.clone();
         }
         let b = match c.cold.remove(&key) {
             Some(b) => b,
             None => {
-                let from = c.last.as_ref().filter(|(prev, _)| text.len() > prev.len() && text.starts_with(prev.as_str()));
-                let b = Rc::new(from.and_then(|(_, p)| p.extended(text)).unwrap_or_else(|| Parsed::new(text)));
-                c.last = Some((text.to_string(), b.clone()));
+                let b = Rc::new(Parsed::new(text));
+                c.last = Some((text.to_string(), Some(key), b.clone()));
                 b
             }
         };
@@ -1478,7 +1537,7 @@ mod tests {
         let mut extended = 0;
         for doc in &docs {
             let mut at = 0;
-            let mut prev = Parsed::new("");
+            let mut prev_at = 0;
             let mut step = 1;
             while at < doc.len() {
                 at = (at + step).min(doc.len());
@@ -1488,14 +1547,15 @@ mod tests {
                 step = step % 7 + 1;
                 let text = &doc[..at];
                 let fresh = Parsed::new(text);
-                if let Some(p) = prev.extended(text) {
+                let mut p = Parsed::new(&doc[..prev_at]);
+                if p.extend(text) {
                     extended += 1;
                     assert_eq!(p.blocks, fresh.blocks, "at {at} of {doc:?}");
                     assert_eq!(p.offsets, fresh.offsets, "at {at} of {doc:?}");
                     assert_eq!(p.sigs, fresh.sigs);
                 }
                 assert_eq!(parse_cached(text).blocks, fresh.blocks, "at {at} of {doc:?}");
-                prev = fresh;
+                prev_at = at;
             }
         }
         assert!(extended > 200, "{extended}");
@@ -1682,5 +1742,108 @@ mod tests {
                 draw_blocks(ui, &mut cx, &parse(md), 0, t.ink);
             });
         }
+    }
+
+    /// The reply `bench_streaming_reply` streams in: about 40 kB of markdown.
+    fn bench_reply() -> String {
+        let mut reply = String::new();
+        for i in 0.. {
+            reply.push_str(&format!(
+                "## Part {i}\n\nThe change to `parser.rs` **moves** the lexer's lookahead into the *parser*, so a token is read once. \
+                 Each step below was checked against the tests in `tests/parse.rs`, which now pass.\n\n\
+                 - the first point, about `tokens` and [their spans](https://example.com/spans/{i})\n\
+                 - the second point, which is longer and wraps onto another line when the window is narrow enough\n\
+                 - the third point\n\n\
+                 ```rust\nfn parse_{i}(input: &str) -> Result<Ast, Error> {{\n    let tokens = lex(input)?;\n    let mut p = Parser::new(&tokens);\n    p.expr(0)\n}}\n```\n\n\
+                 | case | before | after |\n|---|---|---|\n| nested | fails | passes |\n| empty | passes | passes |\n\n"
+            ));
+            if reply.len() > 40_000 {
+                break;
+            }
+        }
+        reply
+    }
+
+    /// Micro-benchmark of the streaming path here and in highlight.rs:
+    /// parsing a growing reply, and highlighting and building the layout job
+    /// of a growing code block.
+    /// `cargo test --release bench_streaming_reply -- --ignored --nocapture`
+    /// (runs this and `frame_bench::bench_streaming_reply`).
+    #[test]
+    #[ignore]
+    fn bench_streaming_reply_micro() {
+        use std::time::Instant;
+        let stat = |name: &str, mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            let mean = v.iter().sum::<f64>() / v.len() as f64;
+            println!("{name:<24} median {:>8.1} us  p90 {:>8.1} us  mean {:>8.1} us  total {:>7.1} ms  ({} frames)", v[v.len() / 2], v[v.len() * 9 / 10], mean, v.iter().sum::<f64>() / 1000.0, v.len());
+        };
+        let reply = bench_reply();
+        println!("reply: {} bytes, {} blocks", reply.len(), parse(&reply).len());
+        let (mut early, mut mid, mut late) = (vec![], vec![], vec![]);
+        let mut at = 0;
+        while at < reply.len() {
+            at = (at + 60).min(reply.len());
+            while !reply.is_char_boundary(at) {
+                at += 1;
+            }
+            let t = Instant::now();
+            let p = parse_cached(&reply[..at]);
+            let us = t.elapsed().as_secs_f64() * 1e6;
+            std::hint::black_box(p.len());
+            match at {
+                ..10_000 => early.push(us),
+                10_000..30_000 => mid.push(us),
+                _ => late.push(us),
+            }
+        }
+        println!("parse_cached, growing 60 bytes a frame:");
+        stat("  under 10 kB in", early);
+        stat("  10 to 30 kB in", mid);
+        stat("  over 30 kB in", late);
+        let mut fresh = vec![];
+        for n in (60..=reply.len()).step_by(60) {
+            let mut at = n.min(reply.len());
+            while !reply.is_char_boundary(at) {
+                at += 1;
+            }
+            let t = Instant::now();
+            let p = Parsed::new(&reply[..at]);
+            fresh.push(t.elapsed().as_secs_f64() * 1e6);
+            std::hint::black_box(p.len());
+        }
+        stat("Parsed::new (all)", fresh);
+        let code: String = (0..400)
+            .map(|i| format!("fn parse_{i}(input: &str) -> Result<Ast, Error> {{\n    let tokens = lex(input)?;\n    let mut p = Parser::new(&tokens);\n    p.expr(0)\n}}\n"))
+            .collect();
+        let theme = crate::app_hover_test::warm_theme();
+        let syntax = highlight::for_fence("rust").unwrap();
+        let font = code_font(12.5);
+        let pal = highlight::Palette::for_theme(&theme);
+        let t = Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(highlight::spans(&code, &syntax));
+        }
+        println!("highlight::spans: {:.1} us/call on {} bytes", t.elapsed().as_secs_f64() * 1e6 / 20.0, code.len());
+        let t = Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(highlight::job(&[(None, &code)], Some(&syntax), &font, &pal));
+        }
+        println!("highlight::job: {:.1} us/call on {} bytes", t.elapsed().as_secs_f64() * 1e6 / 20.0, code.len());
+        let end = code.len().min(20_000);
+        let mut jobs = vec![];
+        let mut at = 0;
+        while at < end {
+            at = (at + 60).min(end);
+            while !code.is_char_boundary(at) {
+                at += 1;
+            }
+            let t = Instant::now();
+            let (job, _) = highlight::job(&[(None, &code[..at])], Some(&syntax), &font, &pal);
+            jobs.push(t.elapsed().as_secs_f64() * 1e6);
+            std::hint::black_box(job.sections.len());
+        }
+        println!("highlight::job, a code block growing 60 bytes a frame to {end} bytes:");
+        stat("  all of it", jobs);
     }
 }

@@ -363,8 +363,7 @@ fn read_back(conv: &store::Shared, list: &vlist::List, jump: Option<usize>) {
 
 /// Tells `list` where its units start (messages came or went at the start).
 fn rebase(list: &mut vlist::List, units: &[Range<usize>], msgs: &[usize]) {
-    let firsts: Vec<usize> = units.iter().map(|u| msgs.get(u.start).copied().unwrap_or(usize::MAX)).collect();
-    list.rebase(&firsts);
+    list.rebase_units(units, msgs);
 }
 
 /// The unit the line marking cleared tool output goes over: the one that

@@ -12,7 +12,7 @@
 use crate::theme::Theme;
 use eframe::egui::{self, Button, Margin, RichText, Stroke, Ui};
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 switch!(AUTO_APPROVE, auto_approve, set_auto_approve, false);
@@ -75,6 +75,8 @@ struct Request {
 
 /// Each conversation's request waiting for the user (one at a time).
 static PENDING: LazyLock<Mutex<HashMap<String, Request>>> = LazyLock::new(Mutex::default);
+/// Told when a request is answered or withdrawn, so `ask` waits instead of polling.
+static CHANGED: Condvar = Condvar::new();
 
 /// How long a request waits for the user.
 const WAIT: Duration = Duration::from_secs(15 * 60);
@@ -110,10 +112,9 @@ pub fn ask(conv: &str, what: &str, why: &str, choices: Vec<Choice>, suggested: O
         p.insert(conv.to_string(), Request { id, what: what.to_string(), why: why.trim().to_string(), choices, picked, answer: None });
     }
     repaint();
-    let t = Instant::now();
+    let deadline = Instant::now() + WAIT;
+    let mut p = PENDING.lock().unwrap();
     loop {
-        std::thread::sleep(Duration::from_millis(100));
-        let mut p = PENDING.lock().unwrap();
         let Some(r) = p.get(conv).filter(|r| r.id == id) else {
             return Err("The request was withdrawn.".into());
         };
@@ -123,18 +124,21 @@ pub fn ask(conv: &str, what: &str, why: &str, choices: Vec<Choice>, suggested: O
             repaint();
             return a.ok_or_else(|| "The user declined.".to_string());
         }
-        if t.elapsed() > WAIT {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             p.remove(conv);
             drop(p);
             repaint();
             return Err("The user didn't answer within 15 minutes.".into());
         }
+        p = CHANGED.wait_timeout(p, left).unwrap_or_else(|e| e.into_inner()).0;
     }
 }
 
 /// Withdraws conversation `conv`'s waiting request (its call was abandoned).
 pub fn cancel(conv: &str) {
     if PENDING.lock().unwrap().remove(conv).is_some() {
+        CHANGED.notify_all();
         repaint();
     }
 }
@@ -158,6 +162,7 @@ pub(crate) fn answer(conv: &str, choice: Option<usize>, always: bool) -> bool {
     let Some(r) = p.get_mut(conv).filter(|r| r.answer.is_none() && choice.is_none_or(|i| i < r.choices.len())) else { return false };
     r.answer = Some(choice);
     drop(p);
+    CHANGED.notify_all();
     if always && choice.is_some() {
         allow_session(conv);
     }
@@ -213,6 +218,9 @@ pub(crate) fn view(ui: &mut Ui, t: &Theme, conv: &str) {
         });
     });
     ui.add_space(6.0);
+    if r.answer.is_some() {
+        CHANGED.notify_all();
+    }
 }
 
 #[cfg(test)]
@@ -231,14 +239,14 @@ mod tests {
             let mut p = PENDING.lock().unwrap();
             let r = p.get_mut("appr-test").unwrap();
             assert_eq!(r.picked, Some(1));
-            r.answer = Some(Some(0));
         }
+        assert!(answer("appr-test", Some(0), false));
         assert_eq!(h.join().unwrap(), Ok(0));
         let h = std::thread::spawn(move || ask("appr-test", "a thing", "", choices, None));
         while !waiting("appr-test") {
             std::thread::sleep(Duration::from_millis(10));
         }
-        PENDING.lock().unwrap().get_mut("appr-test").unwrap().answer = Some(None);
+        assert!(answer("appr-test", None, false));
         assert_eq!(h.join().unwrap(), Err("The user declined.".into()));
         assert!(ask("appr-test", "a thing", "", vec![], None).is_err());
 

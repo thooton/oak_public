@@ -212,26 +212,29 @@ fn placeholder(ctx: &egui::Context) -> TextureHandle {
     CLEAR.with(|c| c.borrow_mut().get_or_insert_with(|| ctx.load_texture("image-placeholder", ColorImage::filled([1, 1], egui::Color32::TRANSPARENT), egui::TextureOptions::LINEAR)).clone())
 }
 
-thread_local! {
-    /// When the last sweep ran (`forget_unseen`).
-    static SWEPT: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
-}
-
-/// Lets go of the textures not drawn for `KEEP_UNSEEN` (their sizes stay).
-/// Called every frame; does the work every few seconds.
+/// Lets go of the textures not drawn for `KEEP_UNSEEN` (their sizes stay),
+/// and asks for a frame when the next one is due, so a picture left behind
+/// while Oak is idle isn't held until the user next touches it. Called
+/// every frame.
 pub fn forget_unseen(ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
-    if now - SWEPT.get() < 5.0 {
-        return;
-    }
-    SWEPT.set(now);
+    let mut next: Option<f64> = None;
     CACHE.with(|c| {
         for e in c.borrow_mut().values_mut() {
-            if e.tex.is_some() && now - e.used > KEEP_UNSEEN {
+            if e.tex.is_none() {
+                continue;
+            }
+            let at = e.used + KEEP_UNSEEN;
+            if at <= now {
                 e.tex = None;
+            } else {
+                next = Some(next.map_or(at, |n: f64| n.min(at)));
             }
         }
     });
+    if let Some(at) = next {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(at - now));
+    }
 }
 
 /// Draws an image block at most `max_h` tall (and as wide as there is
@@ -657,5 +660,43 @@ mod tests {
         assert!(!dir.join("stale.png").exists() && dir.join("fresh.png").exists());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(life_text(COPY_LIFE), "1 minute");
+    }
+
+    /// A picture not drawn for `KEEP_UNSEEN` is let go, and egui is asked
+    /// for a frame when it is due (so it goes while Oak is idle too).
+    #[test]
+    fn unseen_pictures_are_let_go_and_egui_is_woken_for_it() {
+        let ctx = egui::Context::default();
+        let block = from_bytes(&png(8, 8)).unwrap().block();
+        let held = || CACHE.with(|c| c.borrow().values().filter(|e| e.tex.is_some()).count());
+        let mut time = 0.0;
+        let mut frame = |show_it: bool, dt: f64| {
+            time += dt;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                if show_it {
+                    show(ui, &block, 100.0);
+                }
+                forget_unseen(ui.ctx());
+            });
+            out.textures_delta.clear();
+            out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        frame(false, 0.5); // (the first frames settle fonts and layout)
+        frame(true, 0.5);
+        assert_eq!(held(), 1, "drawn once");
+        let delay = frame(false, 1.0);
+        assert!(
+            delay > std::time::Duration::from_secs(30) && delay <= std::time::Duration::from_secs(KEEP_UNSEEN as u64),
+            "a frame is asked for when the texture is due: {delay:?}"
+        );
+        frame(false, KEEP_UNSEEN - 2.0);
+        assert_eq!(held(), 1, "kept until KEEP_UNSEEN after it was last drawn");
+        frame(false, 2.0);
+        assert_eq!(held(), 0, "let go once not drawn for KEEP_UNSEEN");
     }
 }

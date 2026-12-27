@@ -97,7 +97,7 @@ fn fitted_id(id: &str, max: usize) -> String {
 pub fn fit_call_ids(messages: &[Value], max: usize) -> std::borrow::Cow<'_, [Value]> {
     use std::collections::{HashMap, HashSet};
     let blocks = || messages.iter().flat_map(|m| m["content"].as_array().into_iter().flatten());
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::with_capacity(messages.len());
     let fine = blocks().all(|b| match b["type"].as_str() {
         Some("tool_call") => b["id"].as_str().is_some_and(|id| fit_id(id, max) && seen.insert(id)),
         Some("tool_result") => b["call_id"].as_str().is_some_and(|id| fit_id(id, max)),

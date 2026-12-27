@@ -234,8 +234,7 @@ impl Worker {
             return Out::Image(format!("Showing binary file of type {mime}"), vec![json!({"type": "image", "media_type": mime, "data": data})]);
         }
         let text = String::from_utf8_lossy(&bytes);
-        let lines: Vec<&str> = text.split_inclusive('\n').collect();
-        let n = lines.len();
+        let n = text.split_inclusive('\n').count();
         if n == 0 {
             return ok("File is empty.");
         }
@@ -248,7 +247,7 @@ impl Worker {
         let mut body = String::new();
         let mut last = start - 1;
         let mut budget = 46_080usize;
-        for (i, line) in lines[start - 1..end].iter().enumerate() {
+        for (i, line) in text.split_inclusive('\n').skip(start - 1).take(end - start + 1).enumerate() {
             let shown = format!("{}: {}\n", start + i, line.trim_end_matches(['\n', '\r']));
             if i == 0 && skip > 0 {
                 let s = shown.get(skip.min(shown.len())..).unwrap_or("");
@@ -696,7 +695,7 @@ fn agy_edit(folder: &Path, args: &Value) -> Out {
         Some(e) => e.iter().map(|e| (e["Target"].as_str().unwrap_or("").to_string(), e["Replacement"].as_str().unwrap_or("").to_string())).collect(),
         None => vec![(args["Target"].as_str().unwrap_or("").to_string(), args["Replacement"].as_str().unwrap_or("").to_string())],
     };
-    let mut text = old.clone();
+    let mut text = old;
     let (mut count, mut first_line, mut added, mut removed) = (0usize, usize::MAX, 0usize, 0usize);
     for (target, replacement) in &edits {
         if target.is_empty() || !text.contains(target.as_str()) {
@@ -797,7 +796,7 @@ fn note_model(c: &mut Conversation, raw: &[Value]) {
 /// summary (if any) first, as agy's.
 pub(super) fn messages(c: &Conversation, raw: &[Value]) -> Vec<Value> {
     let cut = c.rolling.base();
-    let mut out = vec![];
+    let mut out = Vec::with_capacity(raw.len() + 1);
     let mut calls: std::collections::HashSet<&str> = std::collections::HashSet::new();
     if cut > 0 && let Some((text, at, requests)) = summary_of(c) {
         out.push(json!({"role": "user", "content": [oak::text(&agy::context_summary(&text, at, &requests))]}));
@@ -805,13 +804,14 @@ pub(super) fn messages(c: &Conversation, raw: &[Value]) -> Vec<Value> {
     let workflow = matches!(c.agy.role, Role::Workflow { .. });
     let mut first = cut == 0;
     for (k, m) in raw.iter().enumerate() {
+        let blocks = m["content"].as_array();
         if m["role"] != "user" {
-            calls.extend(m["content"].as_array().into_iter().flatten().filter(|b| oak::is_call(b)).filter_map(|b| b["id"].as_str()));
+            calls.extend(blocks.into_iter().flatten().filter(|b| oak::is_call(b)).filter_map(|b| b["id"].as_str()));
             out.push(m.clone());
             continue;
         }
-        let mut content = vec![];
-        for b in m["content"].as_array().into_iter().flatten() {
+        let mut content = Vec::new();
+        for b in blocks.into_iter().flatten() {
             if b.get("_oak_context").is_some() {
                 continue;
             }
@@ -820,13 +820,11 @@ pub(super) fn messages(c: &Conversation, raw: &[Value]) -> Vec<Value> {
                 continue;
             }
             if is_typed(b) {
-                let mut text = b["text"].as_str().unwrap_or("").to_string();
-                if workflow && first {
-                    text.push_str("\n\nWhen you are done, call the finish tool with your result.");
-                }
-                first = false;
                 let at = b["_oak_at"].as_i64().unwrap_or_else(api::now_ms);
-                let mut nb = oak::text(&wrap_typed(c, cut + k, &text, at));
+                let text = b["text"].as_str().unwrap_or("");
+                let wrapped = if workflow && first { wrap_typed(c, cut + k, &format!("{text}\n\nWhen you are done, call the finish tool with your result."), at) } else { wrap_typed(c, cut + k, text, at) };
+                first = false;
+                let mut nb = oak::text(&wrapped);
                 nb["_oak_at"] = json!(at);
                 content.push(nb);
             } else if b["type"] != "text" || b["text"].as_str().is_some_and(agy::is_system_message) {
@@ -874,8 +872,8 @@ fn summary_of(c: &Conversation) -> Option<(String, i64, Vec<String>)> {
     let mut requests: Vec<String> = c.messages[..c.rolling.base().min(c.messages.len())]
         .iter()
         .filter(|m| m["role"] == "user")
-        .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
-        .filter(is_typed)
+        .flat_map(|m| m["content"].as_array().into_iter().flatten())
+        .filter(|b| is_typed(b))
         .filter_map(|b| b["text"].as_str().map(str::to_string))
         .collect();
     let n = requests.len();
@@ -1698,7 +1696,8 @@ impl Worker {
         let system = agy::system_prompt(&c.agy.role, &c.folder, &id);
         let mut tools = agy::declarations(&c.agy.role);
         tools.retain(|t| t["name"].as_str().is_some_and(|n| c.tool_policy.allows(native::permission_name(n))));
-        let p = api::preamble(&c.model, &system, &Value::Array(tools.clone()));
+        // (Antigravity's preamble is this prompt and these declarations: `api::preamble` would copy them twice more.)
+        let p = api::Preamble { identity: None, system: system.clone(), tools: tools.clone() };
         if start || preamble_changed(c, &p) {
             let at = if start { 0 } else { n };
             start_marks(c, marks_before, &p, "", at);
@@ -1928,10 +1927,7 @@ fn trajectory(c: &Conversation) -> Vec<Value> {
                         Value::Array(a) => a.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n"),
                         _ => String::new(),
                     };
-                    let mut output: String = output.chars().take(200_000).collect();
-                    if output.is_empty() {
-                        output = String::new();
-                    }
+                    let output: String = output.chars().take(200_000).collect();
                     let status = if b["is_error"] == true { "ERROR" } else { "DONE" };
                     steps.push(json!({"index": index, "type": "GENERIC", "status": status, "tool": tool, "args": args, "output": output}));
                 }
@@ -1981,14 +1977,15 @@ pub(super) fn log_transcript(c: &mut Conversation) {
     let time = |ms: i64| agy::utc_time(ms);
     let mut first_typed = from == 0;
     for k in from..n {
-        let m = c.messages[k].clone();
-        let blocks = m["content"].as_array().cloned().unwrap_or_default();
+        let m = &c.messages[k];
+        let blocks = m["content"].as_array();
         let at_of = |b: &Value| b["_oak_at"].as_i64().unwrap_or_else(api::now_ms);
         if m["role"] == "assistant" {
-            let text: String = blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect();
-            let thinking: String = blocks.iter().filter(|b| b["type"] == "reasoning").filter_map(|b| b["text"].as_str()).collect();
+            let text: String = blocks.into_iter().flatten().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect();
+            let thinking: String = blocks.into_iter().flatten().filter(|b| b["type"] == "reasoning").filter_map(|b| b["text"].as_str()).collect();
             let tools: Vec<Value> = blocks
-                .iter()
+                .into_iter()
+                .flatten()
                 .filter(|b| oak::is_call(b))
                 .map(|b| {
                     calls.insert(b["id"].as_str().unwrap_or("").to_string(), at_of(b));
@@ -1996,7 +1993,7 @@ pub(super) fn log_transcript(c: &mut Conversation) {
                     json!({"name": k["name"].as_str().or(b["name"].as_str()).unwrap_or(""), "args": if k.is_object() { k["args"].clone() } else { b["input"].clone() }})
                 })
                 .collect();
-            let at = blocks.first().map_or_else(api::now_ms, at_of);
+            let at = blocks.into_iter().flatten().next().map_or_else(api::now_ms, at_of);
             let mut v = json!({"source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": time(at), "model": runtime});
             if !text.is_empty() {
                 v["content"] = json!(text);
@@ -2010,7 +2007,7 @@ pub(super) fn log_transcript(c: &mut Conversation) {
             steps.push(v);
             continue;
         }
-        for b in &blocks {
+        for b in blocks.into_iter().flatten() {
             let at = at_of(b);
             if b["type"] == "tool_result" {
                 let started = b["call_id"].as_str().and_then(|id| calls.get(id).copied()).unwrap_or(at);
@@ -2054,6 +2051,7 @@ pub(super) fn log_transcript(c: &mut Conversation) {
         return;
     }
     let (mut full, mut short) = (String::new(), String::new());
+    let logged = steps.len();
     for (i, mut v) in steps.into_iter().enumerate() {
         let index = json!(c.agy.logged_steps + i);
         let mut o = serde_json::Map::new();
@@ -2090,7 +2088,7 @@ pub(super) fn log_transcript(c: &mut Conversation) {
     };
     append("transcript_full.jsonl", &full);
     append("transcript.jsonl", &short);
-    c.agy.logged_steps += full.lines().count();
+    c.agy.logged_steps += logged;
     c.agy.logged = n;
 }
 
@@ -2123,6 +2121,25 @@ mod tests {
         assert!(refuses_model(&agy_agent, ag, gemini).is_none());
         // The user's own conversation is no agent: anything goes.
         assert!(refuses_model(&Conversation::default(), ag, gemini).is_none());
+    }
+
+    /// What turning a transcript into agy's messages costs on a 300-turn
+    /// conversation. Run on its own:
+    /// `cargo test --release bench_agy_messages -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_agy_messages() {
+        let c: Conversation = serde_json::from_value(crate::frame_bench::long_conversation("1", 300)).unwrap();
+        let mut v: Vec<f64> = (0..7)
+            .map(|_| {
+                let raw = c.messages.to_vec();
+                let t = std::time::Instant::now();
+                std::hint::black_box(messages(&c, &raw));
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        v.sort_by(f64::total_cmp);
+        println!("messages, 300 turns: {:.2} ms (median of 7)", v[3]);
     }
 
     #[test]

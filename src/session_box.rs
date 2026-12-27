@@ -1720,6 +1720,24 @@ fn side_head(
     )
 }
 
+/// The rows of a list with `heights` that `viewport` sees (and a little
+/// more): the first row, the end, and where the first starts.
+fn visible_rows(heights: &[f32], gap: f32, viewport: Rect) -> Option<(usize, usize, f32)> {
+    let near = viewport.expand(80.0);
+    let mut y = 0.0;
+    let (mut first, mut end) = (None, 0);
+    for (i, h) in heights.iter().enumerate() {
+        if y + *h >= near.min.y && y <= near.max.y {
+            first.get_or_insert(i);
+            end = i + 1;
+        }
+        y += *h + gap;
+    }
+    let first = first?;
+    let y = heights[..first].iter().sum::<f32>() + gap * first as f32;
+    Some((first, end, y))
+}
+
 /// "640 B", "5.9 KB": the size of the notes.
 fn note_size(tokens: u64) -> String {
     format!("{} tokens", crate::rolling::fmt_tokens(tokens))
@@ -1880,22 +1898,10 @@ pub(crate) fn notes_list(ui: &mut Ui, t: &Theme, notes: &[store::Note], own: boo
                 .collect();
             let total: f32 = heights.iter().sum::<f32>() + GAP * rows.len().saturating_sub(1) as f32;
             ui.set_height(total);
-            let top = ui.max_rect().top();
-            let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
-            let near = viewport.expand(80.0);
-            let mut y = 0.0;
-            let (mut first, mut end) = (None, 0);
-            for (i, h) in heights.iter().enumerate() {
-                if y + *h >= near.min.y && y <= near.max.y {
-                    if first.is_none() {
-                        first = Some(i);
-                    }
-                    end = i + 1;
-                }
-                y += *h + GAP;
-            }
-            let Some(first) = first else { return };
-            let mut y = heights[..first].iter().sum::<f32>() + GAP * first as f32;
+            let rect = ui.max_rect();
+            let (left, right) = (rect.left(), rect.right());
+            let Some((first, end, mut y)) = visible_rows(&heights, GAP, viewport) else { return };
+            let top = rect.top();
             let ink = |color| egui::TextFormat {
                 font_id: font.clone(),
                 color,
@@ -2030,22 +2036,10 @@ pub(crate) fn tasks_list(
                 .collect();
             let total: f32 = heights.iter().sum::<f32>() + GAP * list.len().saturating_sub(1) as f32;
             ui.set_height(total);
-            let top = ui.max_rect().top();
-            let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
-            let near = viewport.expand(80.0);
-            let mut y = 0.0;
-            let (mut first, mut end) = (None, 0);
-            for (i, h) in heights.iter().enumerate() {
-                if y + *h >= near.min.y && y <= near.max.y {
-                    if first.is_none() {
-                        first = Some(i);
-                    }
-                    end = i + 1;
-                }
-                y += *h + GAP;
-            }
-            let Some(first) = first else { return };
-            let mut y = heights[..first].iter().sum::<f32>() + GAP * first as f32;
+            let rect = ui.max_rect();
+            let (left, right) = (rect.left(), rect.right());
+            let Some((first, end, mut y)) = visible_rows(&heights, GAP, viewport) else { return };
+            let top = rect.top();
             for i in first..end {
                 let item = &list[i];
                 let (open, key) = rows[i];

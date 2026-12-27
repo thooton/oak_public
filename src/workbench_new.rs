@@ -28,7 +28,7 @@ pub(crate) fn is_new(id: &str) -> bool {
 
 /// Where conversations without a folder of the user's work: each in a
 /// folder of its own here.
-fn work_dir() -> PathBuf {
+pub(crate) fn work_dir() -> PathBuf {
     store::dir().join("work")
 }
 

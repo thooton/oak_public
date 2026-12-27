@@ -958,20 +958,24 @@ fn push_assistant<'a>(
     live: bool,
     draft: bool,
 ) {
-    let [kind, text, name, at, tps, ms, rewrite] = crate::fields(
-        b,
-        [
-            "type",
-            "text",
-            "name",
-            "_oak_at",
-            "_oak_tps",
-            "_oak_ms",
-            rewrites::key(),
-        ],
-    );
-    let text = text.and_then(Value::as_str);
-    match kind.and_then(Value::as_str).unwrap_or("") {
+    let (mut kind, mut text, mut name) = (None, None, None);
+    let (mut at, mut tps, mut ms, mut rewrite) = (None, None, None, None);
+    let rewrite_key = rewrites::key();
+    if let Value::Object(o) = b {
+        for (k, x) in o {
+            match k.as_str() {
+                "type" => kind = x.as_str(),
+                "text" => text = x.as_str(),
+                "name" => name = x.as_str(),
+                "_oak_at" => at = Some(x),
+                "_oak_tps" => tps = Some(x),
+                "_oak_ms" => ms = Some(x),
+                _ if k == rewrite_key => rewrite = Some(x),
+                _ => {}
+            }
+        }
+    }
+    match kind.unwrap_or("") {
         "text" => {
             if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
                 let rewrite = rewrite.map(rewrites::state_of).or(if draft {
@@ -1012,7 +1016,7 @@ fn push_assistant<'a>(
 }
 
 /// What the transcript reads of a user-turn block, in one pass over it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct UserBlock<'a> {
     kind: Option<&'a str>,
     text: Option<&'a str>,
@@ -1033,49 +1037,26 @@ struct UserBlock<'a> {
 
 impl<'a> UserBlock<'a> {
     fn of(b: &'a Value) -> Self {
-        let [
-            kind,
-            text,
-            file,
-            copy_note,
-            goal,
-            context,
-            at,
-            call_id,
-            content,
-            is_error,
-            display,
-            calls,
-        ] = crate::fields(
-            b,
-            [
-                "type",
-                "text",
-                "_oak_file",
-                crate::images::COPY_KEY,
-                "_oak_goal",
-                "_oak_context",
-                "_oak_at",
-                "call_id",
-                "content",
-                "is_error",
-                "_oak_display",
-                agent::repl::CALLS_KEY,
-            ],
-        );
-        UserBlock {
-            kind: kind.and_then(Value::as_str),
-            text: text.and_then(Value::as_str),
-            file: file.is_some(),
-            copy_note: copy_note.is_some(),
-            hidden: goal.is_some() || context.is_some(),
-            at: at.and_then(Value::as_i64),
-            call_id,
-            content,
-            is_error,
-            display,
-            calls,
+        let mut f = UserBlock::default();
+        if let Value::Object(o) = b {
+            for (k, x) in o {
+                match k.as_str() {
+                    "type" => f.kind = x.as_str(),
+                    "text" => f.text = x.as_str(),
+                    "_oak_file" => f.file = true,
+                    crate::images::COPY_KEY => f.copy_note = true,
+                    "_oak_goal" | "_oak_context" => f.hidden = true,
+                    "_oak_at" => f.at = x.as_i64(),
+                    "call_id" => f.call_id = Some(x),
+                    "content" => f.content = Some(x),
+                    "is_error" => f.is_error = Some(x),
+                    "_oak_display" => f.display = Some(x),
+                    agent::repl::CALLS_KEY => f.calls = Some(x),
+                    _ => {}
+                }
+            }
         }
+        f
     }
 
     /// `agent::is_hidden_block`.
@@ -1119,11 +1100,13 @@ pub(crate) fn user_authored(b: &Value) -> bool {
 /// attachments of a message come before its text).
 pub(crate) fn user_messages(content: &[Value]) -> Vec<std::ops::Range<usize>> {
     let blocks: Vec<_> = content.iter().map(UserBlock::of).collect();
-    user_messages_of(&blocks)
+    let mut out = vec![];
+    user_messages_of_into(&blocks, &mut out);
+    out
 }
 
-fn user_messages_of(blocks: &[UserBlock]) -> Vec<std::ops::Range<usize>> {
-    let mut out = vec![];
+/// The user messages among `blocks`, into `out` (kept between messages).
+fn user_messages_of_into(blocks: &[UserBlock], out: &mut Vec<std::ops::Range<usize>>) {
     let mut start = None;
     for (i, b) in blocks.iter().enumerate() {
         if !b.authored() {
@@ -1141,7 +1124,6 @@ fn user_messages_of(blocks: &[UserBlock]) -> Vec<std::ops::Range<usize>> {
     if let Some(s) = start {
         out.push(s..blocks.len());
     }
-    out
 }
 
 /// The transcript as a flat list (tool results are shown with their calls,
@@ -1163,9 +1145,13 @@ pub(crate) fn items_at<'a>(
 /// `items_at` without the reply streaming in, and without the turns' ends
 /// marked (`mark_turn_ends`).
 pub(crate) fn conv_items<'a>(conv: &'a Conversation) -> (Vec<Item<'a>>, Vec<usize>, Results<'a>) {
-    let mut out = vec![];
-    let mut msgs = vec![];
-    let mut results = Results::default();
+    // Items: about one per message, plus marks and replies with a call.
+    let cap = conv.messages.len() * 5 / 4 + 8;
+    let mut out = Vec::with_capacity(cap);
+    let mut msgs = Vec::with_capacity(cap);
+    // A result for about every other message (rounding up a power of two
+    // here saves a couple of rehashes of a long conversation's map).
+    let mut results = Results::with_capacity_and_hasher(conv.messages.len() / 4 + 4, Default::default());
     let cleared = conv.rolling.cleared_calls(&conv.messages);
     // A summary from before summaries got their line: shown at its cut.
     let legacy = conv
@@ -1181,7 +1167,9 @@ pub(crate) fn conv_items<'a>(conv: &'a Conversation) -> (Vec<Item<'a>>, Vec<usiz
     // The marks by where they go (in the order they were added there), so
     // placing them takes one pass rather than a scan per message.
     let mut placed: Vec<&Mark> = conv.marks.iter().collect();
-    placed.sort_by_key(|m| m.at);
+    if !placed.is_sorted_by_key(|m| m.at) {
+        placed.sort_by_key(|m| m.at);
+    }
     let mut next = 0;
     let mut marks = |out: &mut Vec<Item<'a>>, at: usize| {
         while let Some(m) = placed.get(next).filter(|m| m.at <= at) {
@@ -1201,6 +1189,10 @@ pub(crate) fn conv_items<'a>(conv: &'a Conversation) -> (Vec<Item<'a>>, Vec<usiz
     // The user turns' blocks, read once (kept between turns, so built
     // without a new allocation each).
     let mut blocks: Vec<UserBlock> = vec![];
+    // The user messages just read, and where each one's revert goes (kept
+    // between messages like `blocks`).
+    let mut ranges: Vec<std::ops::Range<usize>> = vec![];
+    let mut ends: Vec<(usize, RevertAt)> = vec![];
     // (From the first message held: those before it are read as the view
     // nears them, `chat_view::read_back`.)
     for (mi, m) in conv.messages.iter().enumerate().skip(conv.messages.base()) {
@@ -1214,17 +1206,33 @@ pub(crate) fn conv_items<'a>(conv: &'a Conversation) -> (Vec<Item<'a>>, Vec<usiz
             });
         }
         marks(&mut out, mi);
-        let [role, content] = crate::fields(m, ["role", "content"]);
+        let (role, content) = match m {
+            Value::Object(o) => (o.get("role"), o.get("content")),
+            _ => (None, None),
+        };
         let content = content
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if role.is_none_or(|r| r != "user") {
+        if role.and_then(Value::as_str) != Some("user") {
             for (bi, b) in content.iter().enumerate() {
                 if b["type"] == "tool_result" {
                     results.insert(b["call_id"].as_str().unwrap_or(""), tool_out(b, &cleared));
+                    continue;
                 }
                 push_assistant(&mut out, b, (mi, bi), false, false);
+            }
+            msgs.resize(out.len(), mi);
+            continue;
+        }
+        // One block (nearly every user message: a text, or a tool result):
+        // read it without the lists below.
+        if let [b] = content {
+            let f = UserBlock::of(b);
+            if f.kind == Some("tool_result") {
+                add_result(&mut results, &f, &cleared);
+            } else if let Some(item) = user_item(b, &f, (mi, 0), f.authored().then_some(RevertAt { msg: mi, block: 0, first: b })) {
+                out.push(item);
             }
             msgs.resize(out.len(), mi);
             continue;
@@ -1236,60 +1244,26 @@ pub(crate) fn conv_items<'a>(conv: &'a Conversation) -> (Vec<Item<'a>>, Vec<usiz
         // goes.
         // (A list, not a map: a turn holds a message or two, and most
         // hold none, only tool results.)
-        let ends: Vec<(usize, RevertAt)> = user_messages_of(&blocks)
-            .into_iter()
-            .map(|r| {
-                (
-                    (r.start..r.end).rev().find(|&i| !blocks[i].copy_note).unwrap_or(r.end - 1),
-                    RevertAt {
-                        msg: mi,
-                        block: r.start,
-                        first: &content[r.start],
-                    },
-                )
-            })
-            .collect();
+        ranges.clear();
+        user_messages_of_into(&blocks, &mut ranges);
+        ends.clear();
+        ends.extend(ranges.iter().map(|r| {
+            (
+                (r.start..r.end).rev().find(|&i| !blocks[i].copy_note).unwrap_or(r.end - 1),
+                RevertAt {
+                    msg: mi,
+                    block: r.start,
+                    first: &content[r.start],
+                },
+            )
+        }));
         for (bi, (b, f)) in content.iter().zip(&blocks).enumerate() {
             if f.kind == Some("tool_result") {
-                results.insert(
-                    f.call_id.and_then(Value::as_str).unwrap_or(""),
-                    tool_out_of(f, &cleared),
-                );
+                add_result(&mut results, f, &cleared);
             }
             let revert = ends.iter().find(|e| e.0 == bi).map(|e| e.1);
-            match f.kind {
-                Some("image") => out.push(Item::Image(b, revert)),
-                Some("document") => out.push(Item::File(b, revert)),
-                Some("text") if f.copy_note => {}
-                Some("text") if f.file => out.push(Item::File(b, revert)),
-                Some("text") => {
-                    let text = f.text.unwrap_or("");
-                    if f.hidden() {
-                        continue; // shown as its mark
-                    }
-                    out.push(
-                        if text.starts_with(NOTE_TAG) || text.starts_with(agent::ALERT_TAG) {
-                            Item::Note(text, f.at)
-                        } else if text.starts_with(BEAT_TAG) || text.starts_with(agent::SCHEDULE_TAG) {
-                            Item::Beat(text, f.at)
-                        } else if text.starts_with(agent::ASK_TAG)
-                            || text.starts_with(agent::ANSWERS_TAG)
-                        {
-                            Item::AskReply(text, f.at)
-                        } else if let Some((from, last, body)) = agent::parse_agent_message(text) {
-                            Item::AgentMessage {
-                                from,
-                                last,
-                                body,
-                                key: (mi, bi),
-                                at: f.at,
-                            }
-                        } else {
-                            Item::UserText(text, revert, f.at, false)
-                        },
-                    );
-                }
-                _ => {}
+            if let Some(item) = user_item(b, f, (mi, bi), revert) {
+                out.push(item);
             }
         }
         msgs.resize(out.len(), mi);
@@ -1375,12 +1349,13 @@ fn users(x: &Item) -> bool {
 /// Only the items from `from` on are marked: those before keep their marks.
 pub(crate) fn mark_turn_ends(items: &mut [Item], from: usize, busy: bool) {
     for i in from..items.len() {
-        let next = items[i + 1..].iter().find(|x| !matches!(x, Item::Mark(_)));
-        let x = &items[i];
-        let end = match (x, next) {
-            (Item::Text(..), None) => !busy,
-            (Item::Text(..), Some(x)) => !models(x),
-            (Item::UserText(..), x) => !x.is_some_and(users),
+        // Only text and user messages end turns; skip the rest without a scan.
+        let end = match &items[i] {
+            Item::Text(..) => match items[i + 1..].iter().find(|x| !matches!(x, Item::Mark(_))) {
+                None => !busy,
+                Some(x) => !models(x),
+            },
+            Item::UserText(..) => !items[i + 1..].iter().find(|x| !matches!(x, Item::Mark(_))).is_some_and(users),
             _ => continue,
         };
         if let Item::Text(.., e) | Item::UserText(.., e) = &mut items[i] {
@@ -2033,6 +2008,41 @@ fn tool_out_of<'a>(b: &UserBlock<'a>, cleared: &rolling::Ids) -> ToolOut<'a> {
             calls,
         },
     }
+}
+
+/// The item a user-turn block `b` (`f`: `UserBlock::of(b)`) shows as, if
+/// any; `key` is its message and block, `revert` where reverting to before
+/// the message it belongs to goes.
+fn user_item<'a>(b: &'a Value, f: &UserBlock<'a>, key: (usize, usize), revert: Option<RevertAt<'a>>) -> Option<Item<'a>> {
+    Some(match f.kind {
+        Some("image") => Item::Image(b, revert),
+        Some("document") => Item::File(b, revert),
+        Some("text") if f.copy_note => return None,
+        Some("text") if f.file => Item::File(b, revert),
+        Some("text") => {
+            let text = f.text.unwrap_or("");
+            if f.hidden() {
+                return None; // shown as its mark
+            }
+            if text.starts_with(NOTE_TAG) || text.starts_with(agent::ALERT_TAG) {
+                Item::Note(text, f.at)
+            } else if text.starts_with(BEAT_TAG) || text.starts_with(agent::SCHEDULE_TAG) {
+                Item::Beat(text, f.at)
+            } else if text.starts_with(agent::ASK_TAG) || text.starts_with(agent::ANSWERS_TAG) {
+                Item::AskReply(text, f.at)
+            } else if let Some((from, last, body)) = agent::parse_agent_message(text) {
+                Item::AgentMessage { from, last, body, key, at: f.at }
+            } else {
+                Item::UserText(text, revert, f.at, false)
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// The result of a tool call block `f`, added to `results`.
+fn add_result<'a>(results: &mut Results<'a>, f: &UserBlock<'a>, cleared: &rolling::Ids) {
+    results.insert(f.call_id.and_then(Value::as_str).unwrap_or(""), tool_out_of(f, cleared));
 }
 
 /// The tool results among `blocks` (those of calls that ran while their
@@ -3281,23 +3291,25 @@ pub(crate) fn units_split(items: &[Item], split: Option<usize>) -> Vec<std::ops:
 /// steps are each one unit (`catch_up_end`, `steps_end`).
 fn units_of(items: &[Item], split: Option<usize>, groups: bool) -> Vec<std::ops::Range<usize>> {
     let work = |x: &Item| matches!(x, Item::Thinking(..) | Item::Tool(..));
-    let group = |i: usize| {
+    // Whether each item is a handoff read, found once (`catch_up_memo`).
+    let mut memo = if groups { vec![0u8; items.len()] } else { vec![] };
+    let group = |i: usize, memo: &mut Vec<u8>| {
         if !groups {
             return None;
         }
-        catch_up_end(items, i).or_else(|| steps_end(items, i)).filter(|&e| split.is_none_or(|s| s <= i || s >= e))
+        catch_up_memo(items, i, memo).or_else(|| steps_end(items, i)).filter(|&e| split.is_none_or(|s| s <= i || s >= e))
     };
-    let mut out = vec![];
+    let mut out = Vec::with_capacity(items.len());
     let mut i = 0;
     while i < items.len() {
-        if let Some(end) = group(i) {
+        if let Some(end) = group(i, &mut memo) {
             out.push(i..end);
             i = end;
             continue;
         }
         let end = if work(&items[i]) {
             (i + 1..items.len())
-                .find(|&j| !work(&items[j]) || Some(j) == split || group(j).is_some())
+                .find(|&j| !work(&items[j]) || Some(j) == split || group(j, &mut memo).is_some())
                 .unwrap_or(items.len())
         } else {
             i + 1
@@ -3322,10 +3334,22 @@ fn model_key(x: &Item) -> Option<(usize, usize)> {
 /// through the last of them. The transcript shows it as one closed line
 /// (`catch_up_view`). None when none starts there.
 pub(crate) fn catch_up_end(items: &[Item], i: usize) -> Option<usize> {
+    catch_up_from(items, i, |j| boot(&items[j]))
+}
+
+/// `catch_up_end`, asking `is_boot` whether item `j` is a handoff read.
+fn catch_up_from(items: &[Item], i: usize, mut is_boot: impl FnMut(usize) -> bool) -> Option<usize> {
     let lead = |x: &Item| matches!(x, Item::Text(..) | Item::Thinking(..));
-    let boot = |x: &Item| matches!(x, Item::Tool(b, _) if crate::quick::reads_handoff(b));
-    let first = (i..items.len()).find(|&j| !lead(&items[j]))?;
-    if !boot(&items[first]) {
+    let first = match items.get(i)? {
+        x if lead(x) => (i + 1..items.len()).find(|&j| !lead(&items[j]))?,
+        _ => {
+            if !is_boot(i) {
+                return None;
+            }
+            i
+        }
+    };
+    if first != i && !is_boot(first) {
         return None;
     }
     let msg = model_key(&items[first]).map(|k| k.0);
@@ -3334,13 +3358,42 @@ pub(crate) fn catch_up_end(items: &[Item], i: usize) -> Option<usize> {
     }
     let mut end = first + 1;
     for (j, x) in items.iter().enumerate().skip(first + 1) {
-        if boot(x) {
+        if is_boot(j) {
             end = j + 1;
         } else if !lead(x) {
             break;
         }
     }
     Some(end)
+}
+
+/// `catch_up_end`, with each item's answer kept in `memo` (0 unknown, 1
+/// no, 2 yes).
+fn catch_up_memo(items: &[Item], i: usize, memo: &mut [u8]) -> Option<usize> {
+    catch_up_from(items, i, |j| {
+        if memo[j] == 0 {
+            memo[j] = if boot(&items[j]) { 2 } else { 1 };
+        }
+        memo[j] == 2
+    })
+}
+
+/// Whether an item is a tool call that reads back a message too long to
+/// send (`quick::reads_handoff`). Only a file read can be one, so the
+/// other calls skip that check (which builds its tool names each time).
+fn boot(x: &Item) -> bool {
+    let Item::Tool(b, _) = x else { return false };
+    if b.get("type").and_then(Value::as_str) != Some("tool_call") {
+        return false;
+    }
+    if matches!(b.get(crate::quick::CATCH_UP_KEY), Some(Value::Bool(true))) {
+        return true;
+    }
+    let name = b.get("name").and_then(Value::as_str).unwrap_or("");
+    if name != "READ" && !name.ends_with("file_read") {
+        return false;
+    }
+    crate::quick::reads_handoff(b)
 }
 
 /// Quick catching up on a fresh thread (`catch_up_end`, unit `u`): one line,
@@ -3405,7 +3458,7 @@ fn task_update(x: &Item) -> bool {
 /// but cannot start one: updates delivered on their own remain visible.
 fn step(x: &Item, streaming: bool) -> bool {
     match x {
-        Item::Tool(b, _) => !crate::quick::reads_handoff(b),
+        Item::Tool(..) => !boot(x),
         Item::Thinking(_, _, live, _) => streaming || !live,
         _ => false,
     }

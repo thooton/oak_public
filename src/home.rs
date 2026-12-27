@@ -549,7 +549,11 @@ impl App {
     }
 
     pub(crate) fn chat_rows_in(&self, external: bool) -> Vec<ChatRow> {
-        let mut rows: Vec<ChatRow> = self
+        // Most conversations use the same few models: look each name up once.
+        let mut names: HashMap<String, String> = HashMap::new();
+        let work = crate::workbench_new::work_dir();
+        let mut rows: Vec<ChatRow> = Vec::with_capacity(self.sessions.len());
+        rows.extend(self
             .sessions
             .iter()
             .filter_map(|(id, s)| {
@@ -557,7 +561,7 @@ impl App {
                 if c.side_chat_of.is_some() || crate::overseer::is(id) || c.external.is_some() != external || self.is_temporary(id) || c.parent.as_deref().is_some_and(|p| self.is_temporary(p)) {
                     return None;
                 }
-                let own = crate::workbench_new::is_own_folder(&c.folder) || (c.peer.is_some() && c.folder.as_os_str().is_empty());
+                let own = c.folder.parent() == Some(work.as_path()) || (c.peer.is_some() && c.folder.as_os_str().is_empty());
                 // (A chat has no folder: it says it is one.)
                 let folder = if c.chat {
                     "Chat".to_string()
@@ -570,6 +574,14 @@ impl App {
                         .unwrap_or_default()
                 };
                 let model = c.model.clone();
+                let model_name = match names.get(&model) {
+                    Some(name) => name.clone(),
+                    None => {
+                        let name = self.model_name(&model);
+                        names.insert(model.clone(), name.clone());
+                        name
+                    }
+                };
                 Some(ChatRow {
                     id: id.clone(),
                     title: if c.title.is_empty() {
@@ -584,7 +596,7 @@ impl App {
                     } else {
                         c.folder.display().to_string()
                     },
-                    model: self.model_name(&model),
+                    model: model_name,
                     model_id: model,
                     // A subagent says so, and which session started it.
                     folder: where_it_runs(&c, match c.parent.as_deref().and_then(|p| self.sessions.get(p)) {
@@ -614,8 +626,7 @@ impl App {
                     scratch: None,
                     phone: c.phone,
                 })
-            })
-            .collect();
+            }));
         rows.sort_by_key(|r| std::cmp::Reverse(r.at));
         rows
     }
@@ -3228,5 +3239,83 @@ mod search_tests {
         run(&mut query, vec![]);
         run(&mut query, vec![key(Key::Escape, Modifiers::NONE)]);
         assert!(query.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod bench_home {
+    use super::*;
+
+    /// What Home costs with 300 conversations: the menu's frames (pointer
+    /// moving over the list; then with a search query typed), building the
+    /// rows and matching them. Run alone:
+    /// `cargo test --release --lib bench_home_menu -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_home_menu() {
+        let n: usize = std::env::var("BENCH_CONVS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+        let models = ["claude-opus-4-6", "gpt-5-codex", "claude-sonnet-4-5", "gemini-2.5-pro"];
+        let convs: Vec<serde_json::Value> = (0..n)
+            .map(|i| {
+                let id = format!("bench-{i}");
+                let mut c = crate::frame_bench::long_conversation(&id, 5);
+                c["last_message_at"] = serde_json::json!(1_700_000_000_000i64 - i as i64 * 1000);
+                c["title"] = serde_json::json!(format!("Conversation {i}: refactor the parser and measure it"));
+                c["folder"] = serde_json::json!(format!("/home/user/projects/project-{}", i % 12));
+                c["model"] = serde_json::json!(models[i % models.len()]);
+                c
+            })
+            .collect();
+        let (dir, mut h, mut app) = crate::app_hover_test::Headless::start("home-menu-bench", &convs);
+        println!("sessions: {}", app.sessions.len());
+        app.home_menu = true;
+        app.home_list = LOCAL_TAB.into();
+        for _ in 0..5 {
+            h.events(&mut app, vec![]);
+        }
+        let median = |ms: &mut Vec<f64>| {
+            ms.sort_by(f64::total_cmp);
+            ms[ms.len() / 2]
+        };
+        let frames = |h: &mut crate::app_hover_test::Headless, app: &mut App, count: usize| {
+            let mut ms = vec![];
+            for i in 0..count {
+                let ev = vec![egui::Event::PointerMoved(egui::pos2(360.0 + (i % 23) as f32, 260.0 + (i % 17) as f32))];
+                let t = Instant::now();
+                h.events(app, ev);
+                ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            ms
+        };
+        let ms = frames(&mut h, &mut app, 120);
+        println!("home menu open, {n} conversations, pointer moving: frame median {:.3} ms", median(&mut ms[40..].to_vec()));
+        app.chat_filter = "step".into();
+        for _ in 0..3 {
+            h.events(&mut app, vec![]);
+        }
+        let ms = frames(&mut h, &mut app, 120);
+        println!("home menu open, query \"step\": frame median {:.3} ms", median(&mut ms[40..].to_vec()));
+        app.chat_filter.clear();
+        let mut rows_ms = vec![];
+        let mut count = 0;
+        for _ in 0..21 {
+            let t = Instant::now();
+            let rows = app.chat_rows();
+            count = rows.len();
+            std::hint::black_box(&rows);
+            rows_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!("chat_rows ({count} rows): median {:.3} ms", median(&mut rows_ms));
+        let rows = app.chat_rows();
+        let words: Vec<String> = "step".split_whitespace().map(str::to_lowercase).collect();
+        let mut f_ms: Vec<f64> = (0..21)
+            .map(|_| {
+                let t = Instant::now();
+                std::hint::black_box(rows.iter().filter(|r| row_matches(r, &words)).count());
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        println!("row_matches over {count} rows (query \"step\"): median {:.3} ms", median(&mut f_ms));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

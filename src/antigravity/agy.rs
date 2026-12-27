@@ -531,10 +531,23 @@ macro_rules! tools {
     };
 }
 
-fn parse_decls(text: &str) -> Vec<Value> {
+/// The parsed JSON of a fixed tools asset, parsed once and kept: every
+/// request of an agent asks for its role's declarations again.
+fn parse_asset(text: &'static str) -> Value {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<usize, Value>>> = std::sync::LazyLock::new(Default::default);
+    let key = text.as_ptr() as usize;
+    if let Some(v) = CACHE.lock().unwrap().get(&key) {
+        return v.clone();
+    }
     let shell = if cfg!(windows) { "bash (Git Bash)" } else { "bash" };
     let text = text.replace("@@OS@@", os_name()).replace("@@SHELL@@", shell);
-    serde_json::from_str::<Value>(&text).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    CACHE.lock().unwrap().insert(key, v.clone());
+    v
+}
+
+fn parse_decls(text: &'static str) -> Vec<Value> {
+    parse_asset(text).as_array().cloned().unwrap_or_default()
 }
 
 /// The tool declarations an agent of `role` gets (Gemini's form, as agy
@@ -549,19 +562,18 @@ pub fn declarations(role: &Role) -> Vec<Value> {
         Role::Subagent { kind: SubKind::Custom(c), .. } => {
             let mut d = parse_decls(tools!("tools_custom.json"));
             if c.write_tools || c.subagent_tools {
-                let full = parse_decls(tools!("tools_custom_full.json"));
                 let keep = |n: &str| match n {
                     "write_file" | "edit_file" | "run_command" => c.write_tools,
                     "define_subagent" | "invoke_subagent" | "manage_subagents" => c.subagent_tools,
                     _ => true,
                 };
-                d = full.into_iter().filter(|t| keep(t["name"].as_str().unwrap_or(""))).collect();
+                d = parse_decls(tools!("tools_custom_full.json")).into_iter().filter(|t| keep(t["name"].as_str().unwrap_or(""))).collect();
             }
             d
         }
         Role::Workflow { schema } => {
             let mut d = parse_decls(tools!("tools.json"));
-            let extra: Value = serde_json::from_str(tools!("tools_extra.json")).unwrap_or_default();
+            let extra = parse_asset(tools!("tools_extra.json"));
             let mut finish = extra["finish"].clone();
             finish["parameters"]["properties"]["result"] = gemini_schema(schema);
             d.push(finish);

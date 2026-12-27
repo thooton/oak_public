@@ -725,6 +725,19 @@ fn decode_text(bytes: &[u8]) -> Option<String> {
     }
 }
 
+/// `decode_text` for bytes already owned: a UTF-8 file is kept as one
+/// string, not copied again.
+fn decode_owned(bytes: Vec<u8>) -> Option<String> {
+    match Encoding::sniff(&bytes) {
+        Encoding::Utf8 if bytes[..bytes.len().min(8192)].contains(&0) => None,
+        Encoding::Utf8 => Some(match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+        }),
+        enc => Some(String::from_utf16_lossy(&enc.units(&bytes))),
+    }
+}
+
 /// `s` cut to its first `max` characters, with "…" when it was longer.
 pub fn ellipsize(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.to_string() } else { format!("{}…", s.head(max)) }
@@ -739,7 +752,7 @@ const PREVIEW_BYTES: usize = 2_000;
 
 /// True when `out` is too long to send as it is (see `persist`).
 pub fn too_large(out: &str) -> bool {
-    out.len() > PERSIST_CHARS && out.chars().count() > PERSIST_CHARS
+    out.len() > PERSIST_CHARS && out.chars().nth(PERSIST_CHARS).is_some()
 }
 
 /// Saves `out` as `dir/tool_results/N.txt`, N the first number from 1 with no
@@ -813,34 +826,41 @@ pub(crate) fn read_for_quick(folder: &Path, input: &Value) -> Result<String, Str
 fn read_file(folder: &Path, input: &Value, page_bytes: Option<usize>) -> Result<String, String> {
     let path = resolve(folder, input["path"].as_str().unwrap());
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let text = decode_text(&bytes)
-        .ok_or_else(|| format!("{} looks like a binary file ({} bytes), so it isn't shown. Inspect it with EXECUTE (e.g. `xxd`, `file`).", path.display(), bytes.len()))?;
+    let len = bytes.len();
+    let text = decode_owned(bytes)
+        .ok_or_else(|| format!("{} looks like a binary file ({len} bytes), so it isn't shown. Inspect it with EXECUTE (e.g. `xxd`, `file`).", path.display()))?;
     let offset = input["offset"].as_u64().unwrap_or(1).max(1) as usize;
     let limit = input["limit"].as_u64().unwrap_or(2000) as usize;
     read_text(&text, offset, limit, page_bytes)
 }
 
+/// The lines `offset..offset + limit` of `text`, numbered like a file, with
+/// a note on how to read on. The lines are not collected first: a long
+/// file is only walked while its lines are needed.
 fn read_text(text: &str, offset: usize, limit: usize, page_bytes: Option<usize>) -> Result<String, String> {
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.is_empty() {
+    use std::fmt::Write as _;
+    if text.is_empty() {
         return Ok("(empty file)".into());
     }
-    if offset > lines.len() {
-        return Err(format!("Offset {offset} is past the end of the file, which has {} lines.", lines.len()));
+    // `str::lines` ends at a final newline and has no empty line after it.
+    let total = memchr::memchr_iter(b'\n', text.as_bytes()).count() + usize::from(!text.ends_with('\n'));
+    if offset > total {
+        return Err(format!("Offset {offset} is past the end of the file, which has {total} lines."));
     }
-    let mut out = String::new();
+    let mut out = String::with_capacity(page_bytes.unwrap_or(MAX_OUTPUT).min(1 << 20));
     let mut shown_end = offset - 1;
-    for (i, line) in lines.iter().enumerate().skip(offset - 1).take(limit) {
+    for (i, line) in text.lines().enumerate().skip(offset - 1).take(limit) {
         let line = if line.len() > 2000 { &line[..line.floor_char_boundary(2000)] } else { line };
-        let numbered = format!("{:>6}\t{line}\n", i + 1);
-        if page_bytes.is_some_and(|max| out.len() + numbered.len() > max) {
+        let num = i + 1;
+        let need = (num.ilog10() as usize + 1).max(6) + 1 + line.len() + 1;
+        if page_bytes.is_some_and(|max| out.len() + need > max) {
             break;
         }
-        out.push_str(&numbered);
-        shown_end = i + 1;
+        let _ = writeln!(out, "{num:>6}\t{line}");
+        shown_end = num;
     }
-    if shown_end < lines.len() {
-        out.push_str(&format!("\n[{} more lines; use offset {} to continue]", lines.len() - shown_end, shown_end + 1));
+    if shown_end < total {
+        let _ = write!(out, "\n[{} more lines; use offset {} to continue]", total - shown_end, shown_end + 1);
     }
     Ok(if page_bytes.is_some() { out } else { clip(&out) })
 }
@@ -1414,6 +1434,58 @@ mod tests {
             assert!(out.contains(&format!("line {i}\n")), "line {i} lost");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod l09_bench {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn bench_tool_outputs() {
+        use std::time::Instant;
+        let folder = crate::temp_dir().join(format!("oak-l09-output-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let line = "abcdefghij klmnopqrst uvwxyz0123 456789ABCD efghijk\n";
+        let mut big = String::with_capacity(21_000_000);
+        while big.len() < 20_000_000 {
+            big.push_str(line);
+        }
+        let path = folder.join("big.txt");
+        std::fs::write(&path, &big).unwrap();
+        let input = json!({"path": path.to_str().unwrap()});
+        let mut times = vec![];
+        for _ in 0..5 {
+            let t = Instant::now();
+            let out = read(&folder, &input).unwrap();
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+            std::hint::black_box(&out);
+        }
+        times.sort_by(f64::total_cmp);
+        println!("READ 20 MB file (first page): median {:.2} ms", times[2]);
+        let t = Instant::now();
+        let out = read_text(&big, 1, 2000, Some(MAX_READ_OUTPUT)).unwrap();
+        println!("read_text 20 MB in memory (first page): {:.2} ms, {} bytes shown", t.elapsed().as_secs_f64() * 1000.0, out.len());
+        let t = Instant::now();
+        let d = decode_text(big.as_bytes());
+        println!("decode_text 20 MB valid UTF-8: {:.2} ms ({:?})", t.elapsed().as_secs_f64() * 1000.0, d.as_ref().map(|s| s.len()));
+        std::hint::black_box(&d);
+        let owned_bytes = big.clone().into_bytes();
+        let t = Instant::now();
+        let o = decode_owned(owned_bytes);
+        println!("decode_owned 20 MB valid UTF-8: {:.2} ms ({:?})", t.elapsed().as_secs_f64() * 1000.0, o.as_ref().map(|s| s.len()));
+        std::hint::black_box(&o);
+        let bigout = "x".repeat(20_000_000);
+        let t = Instant::now();
+        let large = too_large(&bigout);
+        println!("too_large 20 MB ascii: {:.3} ms ({large})", t.elapsed().as_secs_f64() * 1000.0);
+        let t = Instant::now();
+        let c = clip(&bigout);
+        println!("clip 20 MB ascii: {:.2} ms ({} bytes)", t.elapsed().as_secs_f64() * 1000.0, c.len());
+        std::hint::black_box(&c);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }
 

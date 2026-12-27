@@ -1353,19 +1353,37 @@ enum Conn {
     Off,
 }
 
+/// Where an account's login is kept: shared in the vault, on this machine,
+/// or nowhere special.
+fn kept_note(remote: bool) -> &'static str {
+    if remote {
+        " (shared)"
+    } else if api::vault_on() {
+        " (on this machine)"
+    } else {
+        ""
+    }
+}
+
+/// "Signed in" with `who`'s non-empty parts (email, plan), then where the
+/// account is kept.
+fn signed_in_line(who: &[&str], remote: bool) -> String {
+    let who: Vec<&str> = who.iter().copied().filter(|s| !s.is_empty()).collect();
+    format!(
+        "{}{}",
+        if who.is_empty() {
+            "Signed in".to_string()
+        } else {
+            who.join(", ")
+        },
+        kept_note(remote)
+    )
+}
+
 /// The connections Settings lists: Claude, Codex, Antigravity, OpenRouter, Muse Code,
 /// NodeClub, Freebuff, Refuseless and the local llama.cpp server, how each is, and what its dot's
 /// hover says.
 fn connections() -> [(&'static str, Conn, String); 9] {
-    let kept = |remote: bool| {
-        if remote {
-            " (shared)"
-        } else if api::vault_on() {
-            " (on this machine)"
-        } else {
-            ""
-        }
-    };
     let accounts = api::accounts();
     let claude = if accounts.is_empty() {
         (Conn::Off, "No Claude account: add one on Home.".to_string())
@@ -1383,24 +1401,7 @@ fn connections() -> [(&'static str, Conn, String); 9] {
         None => (Conn::Off, "No Codex account: add one on Home.".to_string()),
         Some(a) => match a.error.filter(|_| a.limits.is_empty()) {
             Some(e) => (Conn::Failing, e),
-            None => {
-                let who: Vec<&str> = [a.email.as_str(), a.plan.as_str()]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                (
-                    Conn::Ok,
-                    format!(
-                        "{}{}",
-                        if who.is_empty() {
-                            "Signed in".to_string()
-                        } else {
-                            who.join(", ")
-                        },
-                        kept(codex::remote())
-                    ),
-                )
-            }
+            None => (Conn::Ok, signed_in_line(&[a.email.as_str(), a.plan.as_str()], codex::remote())),
         },
     };
     let agy = match antigravity::account() {
@@ -1410,24 +1411,7 @@ fn connections() -> [(&'static str, Conn, String); 9] {
         ),
         Some(a) => match a.error.filter(|_| a.limits.is_empty()) {
             Some(e) => (Conn::Failing, e),
-            None => {
-                let who: Vec<&str> = [a.email.as_str(), a.plan.as_str()]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                (
-                    Conn::Ok,
-                    format!(
-                        "{}{}",
-                        if who.is_empty() {
-                            "Signed in".to_string()
-                        } else {
-                            who.join(", ")
-                        },
-                        kept(antigravity::remote())
-                    ),
-                )
-            }
+            None => (Conn::Ok, signed_in_line(&[a.email.as_str(), a.plan.as_str()], antigravity::remote())),
         },
     };
     let router = match openrouter::account() {
@@ -1438,12 +1422,8 @@ fn connections() -> [(&'static str, Conn, String); 9] {
                 Conn::Ok,
                 format!(
                     "{}{}",
-                    if a.label.is_empty() {
-                        "API key"
-                    } else {
-                        &a.label
-                    },
-                    kept(a.remote)
+                    if a.label.is_empty() { "API key".to_string() } else { a.label.clone() },
+                    kept_note(a.remote)
                 ),
             ),
         },
@@ -1454,15 +1434,7 @@ fn connections() -> [(&'static str, Conn, String); 9] {
             Some(e) => (Conn::Failing, e),
             None => (
                 Conn::Ok,
-                format!(
-                    "{}{}",
-                    if a.label.ends_with(" keys") {
-                        a.label.clone()
-                    } else {
-                        format!("key {}", a.label)
-                    },
-                    kept(a.remote)
-                ),
+                format!("{}{}", crate::composer::keys_label(&a.label), kept_note(a.remote)),
             ),
         },
     };
@@ -1472,15 +1444,7 @@ fn connections() -> [(&'static str, Conn, String); 9] {
             Some(e) => (Conn::Failing, e),
             None => (
                 Conn::Ok,
-                format!(
-                    "{}{}",
-                    if a.label.ends_with(" keys") {
-                        a.label.clone()
-                    } else {
-                        format!("key {}", a.label)
-                    },
-                    kept(a.remote)
-                ),
+                format!("{}{}", crate::composer::keys_label(&a.label), kept_note(a.remote)),
             ),
         },
     };
@@ -1490,15 +1454,7 @@ fn connections() -> [(&'static str, Conn, String); 9] {
             Some(e) => (Conn::Failing, e),
             None => (
                 Conn::Ok,
-                format!(
-                    "{}{}",
-                    if a.label.ends_with(" keys") {
-                        a.label.clone()
-                    } else {
-                        format!("key {}", a.label)
-                    },
-                    kept(a.remote)
-                ),
+                format!("{}{}", crate::composer::keys_label(&a.label), kept_note(a.remote)),
             ),
         },
     };

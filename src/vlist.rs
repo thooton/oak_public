@@ -146,6 +146,12 @@ pub struct List {
     /// Where each unit starts in its owner's terms (a transcript's: the
     /// message), as last given to `rebase`.
     firsts: Vec<usize>,
+    /// Bumped whenever a unit's height, estimate or sketch changes: the
+    /// minimap's mesh is new then.
+    ver: u64,
+    /// The minimap's mesh as last built: reused while nothing it shows
+    /// changed (`ver` and the geometry in the key).
+    map: std::cell::RefCell<Option<(u64, u64, std::sync::Arc<egui::Mesh>)>>,
 }
 
 impl Default for List {
@@ -172,6 +178,8 @@ impl Default for List {
             tops: Default::default(),
             est_stale: true,
             firsts: vec![],
+            ver: 0,
+            map: Default::default(),
         }
     }
 }
@@ -236,6 +244,20 @@ impl List {
         if self.anchor.0 > last {
             self.anchor = (last, 0.0);
         }
+    }
+
+    /// `rebase`, with each unit's start given as its first item's message
+    /// (`units`: each unit's item range, `msgs`: each item's message): when
+    /// nothing came or went at the start, this allocates nothing.
+    pub fn rebase_units(&mut self, units: &[std::ops::Range<usize>], msgs: &[usize]) {
+        let n = units.len();
+        if self.firsts.len() == n
+            && self.firsts.iter().zip(units).all(|(&f, u)| f == msgs.get(u.start).copied().unwrap_or(usize::MAX))
+        {
+            return;
+        }
+        let firsts: Vec<usize> = units.iter().map(|u| msgs.get(u.start).copied().unwrap_or(usize::MAX)).collect();
+        self.rebase(&firsts);
     }
 
     /// Units came or went at the start (a transcript read further back, or
@@ -310,6 +332,7 @@ impl List {
     fn heights_changed(&mut self, i: usize) {
         self.tops.get_mut().truncate(i + 1);
         self.est_stale = true;
+        self.ver += 1;
     }
 
     pub fn total(&self) -> f32 {
@@ -605,6 +628,7 @@ impl List {
                 u.sketch.extend(ink);
             }
             u.sketch_h = u.h;
+            self.ver += 1;
         }
         again
     }
@@ -663,6 +687,7 @@ impl List {
         let u = &mut self.units[i];
         u.sketch = ink;
         u.sketch_h = Some(p.h);
+        self.ver += 1;
     }
 
     /// Lays out unit `i` with its top at `top`, clipped to `clip`, and keeps its height.
@@ -837,6 +862,51 @@ impl List {
         // In device pixels: the room, and a point of the picture's content
         // at `y` (from the content's top) on screen.
         let (w_px, h_px) = ((rect.width() * ppp).floor(), (rect.bottom() - g.top) * ppp);
+        let mesh = {
+            use std::hash::Hasher;
+            let mut key = crate::QuickHasher::default();
+            for v in [rect.left(), rect.top(), rect.right(), rect.bottom(), col_w, g.s, g.ppp, g.top, g.left, g.scroll_px] {
+                key.write_u32(v.to_bits());
+            }
+            let key = key.finish();
+            let hit = self.map.borrow().as_ref().filter(|(k, v, _)| *k == key && *v == self.ver).map(|(_, _, m)| m.clone());
+            hit.unwrap_or_else(|| {
+                let mesh = std::sync::Arc::new(self.map_mesh(&g, ppp, sp, w_px, h_px));
+                *self.map.borrow_mut() = Some((key, self.ver, mesh.clone()));
+                mesh
+            })
+        };
+        p.add(Shape::Mesh(mesh));
+        let at = |px_x: f32, px_y: f32| pos2(g.left + px_x / ppp, g.top + (px_y - g.scroll_px) / ppp);
+        if let Some(cut) = cut.filter(|&c| c < self.units.len()) {
+            // The summarized part tinted, the cut in the accent.
+            let y = at(0.0, (self.top_of(cut) * sp).round()).y;
+            let above = Rect::from_min_max(rect.min, pos2(rect.right(), y.min(rect.bottom())));
+            if above.height() > 0.0 {
+                p.rect_filled(above, 0.0, t.accent.gamma_multiply(0.10));
+            }
+            p.rect_filled(Rect::from_min_max(pos2(rect.left(), y - 1.0), pos2(rect.right(), y + 1.0)), 0.0, t.accent);
+        }
+        // VS Code's slider colors (dark theme), fading in over a tenth of
+        // a second on mouseover, and shown while dragged.
+        let hover = ui.rect_contains_pointer(rect);
+        let shown = ui.ctx().animate_bool_with_time(ui.scope_id().with("transcript-minimap-slider"), hover || self.map_grab.is_some(), 0.1);
+        if self.total() > self.view_h + 0.5 && shown > 0.0 {
+            let over = ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| g.slider.contains(q));
+            let fill = if self.map_grab.is_some() {
+                Color32::from_rgba_unmultiplied(191, 191, 191, 51)
+            } else if over {
+                Color32::from_rgba_unmultiplied(100, 100, 100, 89)
+            } else {
+                Color32::from_rgba_unmultiplied(121, 121, 121, 51)
+            };
+            p.rect_filled(g.slider, 0.0, fill.gamma_multiply(shown));
+        }
+    }
+
+    /// The minimap's mesh: every unit in the picture window, its sketch's
+    /// pieces as whole device pixels.
+    fn map_mesh(&self, g: &MapGeo, ppp: f32, sp: f32, w_px: f32, h_px: f32) -> egui::Mesh {
         let at = |px_x: f32, px_y: f32| pos2(g.left + px_x / ppp, g.top + (px_y - g.scroll_px) / ppp);
         let mut mesh = egui::Mesh::default();
         // From the first unit that reaches the picture's top.
@@ -880,31 +950,7 @@ impl List {
                 break;
             }
         }
-        p.add(Shape::mesh(mesh));
-        if let Some(cut) = cut.filter(|&c| c < self.units.len()) {
-            // The summarized part tinted, the cut in the accent.
-            let y = at(0.0, (self.top_of(cut) * sp).round()).y;
-            let above = Rect::from_min_max(rect.min, pos2(rect.right(), y.min(rect.bottom())));
-            if above.height() > 0.0 {
-                p.rect_filled(above, 0.0, t.accent.gamma_multiply(0.10));
-            }
-            p.rect_filled(Rect::from_min_max(pos2(rect.left(), y - 1.0), pos2(rect.right(), y + 1.0)), 0.0, t.accent);
-        }
-        // VS Code's slider colors (dark theme), fading in over a tenth of
-        // a second on mouseover, and shown while dragged.
-        let hover = ui.rect_contains_pointer(rect);
-        let shown = ui.ctx().animate_bool_with_time(ui.scope_id().with("transcript-minimap-slider"), hover || self.map_grab.is_some(), 0.1);
-        if self.total() > self.view_h + 0.5 && shown > 0.0 {
-            let over = ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| g.slider.contains(q));
-            let fill = if self.map_grab.is_some() {
-                Color32::from_rgba_unmultiplied(191, 191, 191, 51)
-            } else if over {
-                Color32::from_rgba_unmultiplied(100, 100, 100, 89)
-            } else {
-                Color32::from_rgba_unmultiplied(121, 121, 121, 51)
-            };
-            p.rect_filled(g.slider, 0.0, fill.gamma_multiply(shown));
-        }
+        mesh
     }
 }
 
@@ -1057,7 +1103,7 @@ pub(crate) fn capture_with(ctx: &egui::Context, layer: egui::LayerId, range: (us
         if let Some(l) = g.get(layer) {
             for (k, c) in l.all_entries().enumerate().skip(range.0).take(range.1.saturating_sub(range.0)) {
                 put_side(&mut out, k);
-                ink(&c.shape, o, &mut out);
+                ink(&c.shape, o, &mut out, keep);
             }
         }
     });
@@ -1066,30 +1112,37 @@ pub(crate) fn capture_with(ctx: &egui::Context, layer: egui::LayerId, range: (us
     out
 }
 
-fn ink(shape: &Shape, o: Vec2, out: &mut Vec<Ink>) {
+fn ink(shape: &Shape, o: Vec2, out: &mut Vec<Ink>, keep: Rangef) {
+    let push = |out: &mut Vec<Ink>, rect: Rect, color: Color32| {
+        if rect.bottom() >= keep.min && rect.top() <= keep.max {
+            out.push(Ink { rect, color });
+        }
+    };
     match shape {
-        Shape::Vec(v) => v.iter().for_each(|s| ink(s, o, out)),
-        Shape::Text(t) => text_ink(t, o, out),
-        Shape::Rect(r) if r.fill.a() > 0 => out.push(Ink { rect: r.rect.translate(-o), color: r.fill }),
+        Shape::Vec(v) => v.iter().for_each(|s| ink(s, o, out, keep)),
+        Shape::Text(t) => text_ink(t, o, out, keep),
+        Shape::Rect(r) if r.fill.a() > 0 => push(out, r.rect.translate(-o), r.fill),
         Shape::Circle(c) => {
             let color = if c.fill.a() > 0 { c.fill } else { c.stroke.color };
             if color.a() > 0 {
-                out.push(Ink { rect: Rect::from_center_size(c.center - o, Vec2::splat(c.radius * 2.0)), color });
+                push(out, Rect::from_center_size(c.center - o, Vec2::splat(c.radius * 2.0)), color);
             }
         }
-        Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
-            out.push(Ink { rect: m.calc_bounds().translate(-o), color: Color32::from_gray(0x70) });
-        }
+        Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => push(out, m.calc_bounds().translate(-o), Color32::from_gray(0x70)),
         _ => {}
     }
 }
 
-/// Text as runs of ink, a run per word (and color), like a minimap's.
-fn text_ink(t: &egui::epaint::TextShape, o: Vec2, out: &mut Vec<Ink>) {
+/// Text as runs of ink, a run per word (and color), like a minimap's; rows
+/// outside `keep` (relative to the shape's origin) are not read.
+fn text_ink(t: &egui::epaint::TextShape, o: Vec2, out: &mut Vec<Ink>, keep: Rangef) {
     let base = t.pos.to_vec2() - o;
     for pr in &t.galley.rows {
         let row = &pr.row;
         let (y0, h) = (base.y + pr.pos.y, row.size.y);
+        if y0 + h * 0.78 < keep.min || y0 + h * 0.22 > keep.max {
+            continue;
+        }
         let push = |out: &mut Vec<Ink>, (a, b, c): (f32, f32, Color32)| {
             out.push(Ink { rect: Rect::from_min_max(pos2(a, y0 + h * 0.22), pos2(b, y0 + h * 0.78)), color: c });
         };

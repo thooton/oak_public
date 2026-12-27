@@ -5,6 +5,16 @@
 use crate::oak::{self, Event, Request, Usage};
 use serde_json::{Value, json};
 
+/// An object whose values are `Value`s already: moved into place, not
+/// serialized again the way `json!` copies an expression.
+macro_rules! obj {
+    ($($k:literal: $v:expr),* $(,)?) => {{
+        let mut o = serde_json::Map::new();
+        $(o.insert($k.into(), $v);)*
+        Value::Object(o)
+    }};
+}
+
 /// Whether text is what the Messages API refuses in a text block: none,
 /// or nothing but whitespace (other providers' models write such blocks
 /// between their calls, and one sent back gets the request refused).
@@ -51,7 +61,7 @@ fn call_input(input: &Value) -> Value {
 pub fn block(b: &Value, by: &str, signed: bool) -> Option<Value> {
     Some(match b["type"].as_str().unwrap_or("") {
         "text" if blank(&b["text"]) => return None,
-        "text" => json!({"type": "text", "text": b["text"]}),
+        "text" => obj! {"type": json!("text"), "text": b["text"].clone()},
         "image" if !IMAGE_TYPES.contains(&b["media_type"].as_str().unwrap_or("")) || blank(&b["data"]) => unsendable("picture", b),
         "image" => json!({"type": "image", "source": {"type": "base64", "media_type": b["media_type"], "data": b["data"]}}),
         "document" if !matches!(b["media_type"].as_str(), Some("application/pdf" | "text/plain")) || !b["data"].is_string() => unsendable("document", b),
@@ -61,7 +71,7 @@ pub fn block(b: &Value, by: &str, signed: bool) -> Option<Value> {
             } else {
                 json!({"type": "base64", "media_type": b["media_type"], "data": b["data"]})
             };
-            let mut d = json!({"type": "document", "source": source});
+            let mut d = obj! {"type": json!("document"), "source": source};
             if b["title"].is_string() {
                 d["title"] = b["title"].clone();
             }
@@ -80,12 +90,12 @@ pub fn block(b: &Value, by: &str, signed: bool) -> Option<Value> {
             }
             json!({"type": "thinking", "thinking": b["text"].as_str().unwrap_or(""), "signature": sig})
         }
-        "tool_call" => json!({"type": "tool_use", "id": b["id"], "name": fitted_name(&b["name"]), "input": call_input(&b["input"])}),
+        "tool_call" => obj! {"type": json!("tool_use"), "id": b["id"].clone(), "name": fitted_name(&b["name"]), "input": call_input(&b["input"])},
         "tool_result" => {
             let mut content = match &b["content"] {
                 Value::Array(a) => Value::Array(a.iter().filter_map(|x| block(x, by, signed)).collect()),
-                Value::String(s) => json!(s),
-                _ => json!(""),
+                Value::String(s) => Value::String(s.clone()),
+                _ => Value::String(String::new()),
             };
             let error = b["is_error"].as_bool();
             // The API refuses an error with nothing in it (another
@@ -97,7 +107,7 @@ pub fn block(b: &Value, by: &str, signed: bool) -> Option<Value> {
             if error == Some(true) && empty {
                 content = json!(EMPTY_ERROR);
             }
-            let mut r = json!({"type": "tool_result", "tool_use_id": b["call_id"], "content": content});
+            let mut r = obj! {"type": json!("tool_result"), "tool_use_id": b["call_id"].clone(), "content": content};
             if let Some(e) = error {
                 r["is_error"] = json!(e);
             }
@@ -121,7 +131,7 @@ pub fn messages(messages: &[Value], by: &str, signed: bool) -> Vec<Value> {
             if content.is_empty() {
                 content.push(json!({"type": "text", "text": if m["role"] == "assistant" { "(No reply text.)" } else { "(empty)" }}));
             }
-            json!({"role": m["role"], "content": content})
+            obj! {"role": m["role"].clone(), "content": Value::Array(content)}
         })
         .collect()
 }
@@ -221,6 +231,12 @@ pub fn pair_calls(messages: &mut [Value]) {
                     i += 1;
                     continue;
                 };
+                // Already as the API takes them: left as they are, without copying.
+                if paired(content, &asked) {
+                    asked.clear();
+                    i += 1;
+                    continue;
+                }
                 let mut answered: Vec<String> = vec![];
                 let (mut results, mut rest) = (vec![], vec![]);
                 for b in content {
@@ -254,6 +270,34 @@ pub fn pair_calls(messages: &mut [Value]) {
     }
 }
 
+/// Whether wire user message content `content` already is what `pair_calls`
+/// would make of it for the reply's calls `asked`: its results first, each
+/// answering a different call of `asked` and all answered, then blocks that
+/// aren't results.
+fn paired(content: &[Value], asked: &[String]) -> bool {
+    if asked.len() > 64 {
+        return false;
+    }
+    let mut results_done = false;
+    let mut answered = 0u64;
+    for b in content {
+        if b["type"] != "tool_result" {
+            results_done = true;
+            continue;
+        }
+        if results_done {
+            return false;
+        }
+        let id = b["tool_use_id"].as_str().unwrap_or("");
+        let Some(k) = asked.iter().position(|a| a == id) else { return false };
+        if answered & (1 << k) != 0 {
+            return false;
+        }
+        answered |= 1 << k;
+    }
+    answered.count_ones() as usize == asked.len()
+}
+
 /// A mid-conversation system message (`crate::prefix`): its tools as
 /// `tool_addition` blocks (the inline-tools beta), its text, and its effort
 /// as `output_config` (the per-message effort beta).
@@ -263,11 +307,11 @@ fn system_message(m: &Value) -> Value {
         .into_iter()
         .flatten()
         .map(|b| match b["type"].as_str() {
-            Some("tool_definition") => json!({"type": "tool_addition", "tool": {"type": "tool_definition", "definition": b["definition"]}}),
-            _ => json!({"type": "text", "text": b["text"]}),
+            Some("tool_definition") => obj! {"type": json!("tool_addition"), "tool": obj! {"type": json!("tool_definition"), "definition": b["definition"].clone()}},
+            _ => obj! {"type": json!("text"), "text": b["text"].clone()},
         })
         .collect();
-    let mut out = json!({"role": "system", "content": content});
+    let mut out = obj! {"role": json!("system"), "content": Value::Array(content)};
     if let Some(e) = m["effort"].as_str() {
         out["output_config"] = json!({"effort": e});
     }
@@ -320,15 +364,15 @@ pub fn body(req: &Request, by: &str, signed: bool) -> Value {
             _ => messages.push(json!({"role": "user", "content": [block]})),
         }
     }
-    let mut body = json!({
-        "model": req.model,
-        "max_tokens": req.max_tokens,
-        "stream": true,
-        "system": req.system,
-        "messages": messages,
-    });
+    let mut body = obj! {
+        "model": Value::String(req.model.clone()),
+        "max_tokens": json!(req.max_tokens),
+        "stream": json!(true),
+        "system": Value::String(req.system.clone()),
+        "messages": Value::Array(messages),
+    };
     if !req.tools.is_empty() {
-        body["tools"] = json!(req.tools);
+        body["tools"] = Value::Array(req.tools.clone());
     }
     if req.tools_off {
         body["tool_choice"] = json!({"type": "none"});
@@ -516,5 +560,174 @@ mod tests {
         assert_eq!(out[1], Event::Stop { reason: "refusal".into(), detail: Some("category cyber".into()) });
         let ev = json!({"type": "content_block_start", "index": 2, "content_block": {"type": "thinking", "thinking": ""}});
         assert_eq!(events(&ev, "claude"), vec![Event::Block { index: 2, block: json!({"type": "reasoning", "text": "", "by": "claude"}) }]);
+    }
+
+    /// `pair_calls` as it was before the `paired` fast path: every user turn
+    /// is copied into results and rest and compared.
+    fn pair_calls_reference(messages: &mut [Value]) {
+        let mut asked: Vec<String> = vec![];
+        let mut i = 0;
+        while i < messages.len() {
+            match messages[i]["role"].as_str().unwrap_or("") {
+                "system" => {}
+                "assistant" => {
+                    asked = ids_in(&messages[i], "tool_use", "id");
+                    let next = (i + 1..messages.len()).find(|&k| messages[k]["role"] != "system");
+                    if !asked.is_empty() && next.is_some_and(|k| messages[k]["role"] == "assistant") {
+                        for b in messages[i]["content"].as_array_mut().into_iter().flatten().filter(|b| b["type"] == "tool_use") {
+                            let name = b["name"].as_str().unwrap_or("a tool").to_string();
+                            *b = json!({"type": "text", "text": format!("(Called {name} with {}; the call never finished.)", b["input"])});
+                        }
+                        asked.clear();
+                    }
+                }
+                _ => {
+                    let Some(content) = messages[i]["content"].as_array() else {
+                        asked.clear();
+                        i += 1;
+                        continue;
+                    };
+                    let mut answered: Vec<String> = vec![];
+                    let (mut results, mut rest) = (vec![], vec![]);
+                    for b in content {
+                        let id = b["tool_use_id"].as_str().unwrap_or("");
+                        if b["type"] != "tool_result" {
+                            rest.push(b.clone());
+                        } else if asked.iter().any(|a| a == id) && !answered.iter().any(|a| a == id) {
+                            answered.push(id.to_string());
+                            results.push(b.clone());
+                        } else {
+                            rest.push(json!({"type": "text", "text": format!("(The result of call {id}, which isn't in this conversation:)")}));
+                            match &b["content"] {
+                                Value::Array(a) => rest.extend(a.iter().cloned()),
+                                s if !blank(s) => rest.push(json!({"type": "text", "text": s})),
+                                _ => {}
+                            }
+                        }
+                    }
+                    for id in asked.iter().filter(|a| !answered.contains(a)) {
+                        results.push(json!({"type": "tool_result", "tool_use_id": id, "content": UNANSWERED, "is_error": true}));
+                    }
+                    results.extend(rest);
+                    if results != *content {
+                        messages[i]["content"] = Value::Array(results);
+                    }
+                    asked.clear();
+                }
+            }
+            i += 1;
+        }
+    }
+
+    /// The `paired` fast path changes nothing: `pair_calls` gives exactly what
+    /// the copy-and-compare version gives, on the cases it is for and on
+    /// random sequences of replies, results and texts.
+    #[test]
+    fn l04_pair_calls_matches_reference() {
+        let call = |id: &str| json!({"type": "tool_use", "id": id, "name": "READ", "input": {"path": "x"}});
+        let result = |id: &str| json!({"type": "tool_result", "tool_use_id": id, "content": "ok"});
+        let text = |t: &str| json!({"type": "text", "text": t});
+        let many = |n: usize| (0..n).map(|i| call(&format!("t{i}"))).collect::<Vec<_>>();
+        let many_results = |n: usize| (0..n).map(|i| result(&format!("t{i}"))).collect::<Vec<_>>();
+        let cases: Vec<Vec<Value>> = vec![
+            // Already paired: results first, in order.
+            vec![
+                json!({"role": "assistant", "content": [call("a"), call("b")]}),
+                json!({"role": "user", "content": [result("a"), result("b")]}),
+            ],
+            // Paired, with text after the results.
+            vec![
+                json!({"role": "assistant", "content": [call("a")]}),
+                json!({"role": "user", "content": [result("a"), text("go on")]}),
+            ],
+            // Unanswered call.
+            vec![
+                json!({"role": "assistant", "content": [call("a"), call("b")]}),
+                json!({"role": "user", "content": [result("a")]}),
+            ],
+            // Result of no call here.
+            vec![
+                json!({"role": "assistant", "content": [call("a")]}),
+                json!({"role": "user", "content": [result("a"), result("zz")]}),
+            ],
+            // Result after text: moved first.
+            vec![
+                json!({"role": "assistant", "content": [call("a")]}),
+                json!({"role": "user", "content": [text("note"), result("a")]}),
+            ],
+            // Duplicate result.
+            vec![
+                json!({"role": "assistant", "content": [call("a")]}),
+                json!({"role": "user", "content": [result("a"), result("a")]}),
+            ],
+            // Two replies in a row.
+            vec![
+                json!({"role": "user", "content": [text("go")]}),
+                json!({"role": "assistant", "content": [call("a")]}),
+                json!({"role": "assistant", "content": [text("cut short")]}),
+                json!({"role": "user", "content": [result("a")]}),
+            ],
+            // System message between a call and its results.
+            vec![
+                json!({"role": "assistant", "content": [call("a")]}),
+                json!({"role": "system", "content": [text("more tools")]}),
+                json!({"role": "user", "content": [result("a")]}),
+            ],
+            // 65 calls, all answered: more than the fast path handles.
+            vec![
+                json!({"role": "assistant", "content": many(65)}),
+                json!({"role": "user", "content": many_results(65)}),
+            ],
+            // 65 calls, one unanswered.
+            vec![
+                json!({"role": "assistant", "content": many(65)}),
+                json!({"role": "user", "content": many_results(64)}),
+            ],
+        ];
+        let check = |case: &Vec<Value>, what: &str| {
+            let mut got = case.clone();
+            pair_calls(&mut got);
+            let mut want = case.clone();
+            pair_calls_reference(&mut want);
+            assert_eq!(got, want, "{what}");
+        };
+        for (n, case) in cases.iter().enumerate() {
+            check(case, &format!("case {n}"));
+        }
+        let mut seed = 11u64;
+        let mut rand = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for round in 0..2000 {
+            let mut m: Vec<Value> = vec![];
+            let mut ids: Vec<String> = vec![];
+            for _ in 0..2 + rand(8) {
+                let role = ["assistant", "user", "system"][rand(3) as usize];
+                let mut content = vec![];
+                for _ in 0..1 + rand(4) {
+                    let b = match rand(6) {
+                        0 => {
+                            let id = format!("c{}", rand(5));
+                            ids.push(id.clone());
+                            call(&id)
+                        }
+                        1 | 2 => {
+                            let id = if ids.is_empty() || rand(3) == 0 {
+                                format!("c{}", rand(5))
+                            } else {
+                                ids[rand(ids.len() as u64) as usize].clone()
+                            };
+                            if rand(4) == 0 { json!({"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": true}) } else { result(&id) }
+                        }
+                        3 => json!({"type": "thinking", "thinking": "t", "signature": "s"}),
+                        _ => text("x"),
+                    };
+                    content.push(b);
+                }
+                m.push(json!({"role": role, "content": content}));
+            }
+            check(&m, &format!("round {round}"));
+        }
     }
 }

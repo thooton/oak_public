@@ -1319,6 +1319,16 @@ pub(crate) fn antigravity_panel(ui: &mut Ui, t: &Theme, v: &crate::antigravity::
     .response
 }
 
+/// How a key account is named: for all of them together ("3 keys") its
+/// label as it is, otherwise "key <label>".
+pub(crate) fn keys_label(label: &str) -> String {
+    if label.ends_with(" keys") {
+        label.to_string()
+    } else {
+        format!("key {label}")
+    }
+}
+
 /// The OpenRouter account, in the box a Claude account goes in: the
 /// credits left and what was spent, `spent` (what the line says, and the
 /// dollars); `note`, grey at the right of its first row (the provider
@@ -1330,13 +1340,7 @@ pub(crate) fn openrouter_panel(ui: &mut Ui, t: &Theme, a: Option<&openrouter::Ac
             caption(ui, "No API key", t.ink3);
             return;
         };
-        let key = if a.label.is_empty() {
-            "API key".to_string()
-        } else if a.label.ends_with(" keys") {
-            a.label.clone() // all of them together
-        } else {
-            format!("key {}", a.label)
-        };
+        let key = if a.label.is_empty() { "API key".to_string() } else { keys_label(&a.label) };
         key_line(ui, &key, t.ink3);
         if let Some(e) = &a.error {
             let what = if a.rejected { "Key rejected: remove it" } else { "Credits unavailable" };
@@ -1363,7 +1367,7 @@ pub(crate) fn refuseless_panel(ui: &mut Ui, t: &Theme, a: Option<&crate::refusel
             caption(ui, "No API key", t.ink3);
             return;
         };
-        let key = if a.label.ends_with(" keys") { a.label.clone() } else { format!("key {}", a.label) };
+        let key = keys_label(&a.label);
         key_line(ui, &key, t.ink3);
         if let Some(e) = &a.error {
             let what = if a.rejected { "Key rejected: remove it" } else { "Credits unavailable" };
@@ -1389,7 +1393,7 @@ pub(crate) fn musecode_panel(ui: &mut Ui, t: &Theme, a: Option<&crate::musecode:
             caption(ui, "No API key", t.ink3);
             return;
         };
-        let key = if a.label.ends_with(" keys") { a.label.clone() } else { format!("key {}", a.label) };
+        let key = keys_label(&a.label);
         key_line(ui, &key, t.ink3);
         let r = match &a.error {
             Some(e) => {
@@ -1413,7 +1417,7 @@ pub(crate) fn nodeclub_panel(ui: &mut Ui, t: &Theme, a: Option<&crate::nodeclub:
             caption(ui, "No API key", t.ink3);
             return;
         };
-        let key = if a.label.ends_with(" keys") { a.label.clone() } else { format!("key {}", a.label) };
+        let key = keys_label(&a.label);
         key_line(ui, &key, t.ink3);
         if let Some(e) = &a.error {
             key_line(ui, e, t.error);
