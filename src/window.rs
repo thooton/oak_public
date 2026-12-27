@@ -1,9 +1,12 @@
 //! The window's own chrome, since OAK draws it: the title bar, resizing
-//! from the edges, and on Linux the icon and desktop entry.
+//! from the edges, its icon, and on Linux the desktop entry.
 
 use super::*;
 
-/// OAK's icon, as a PNG and as the SVG it is drawn from.
+/// OAK's icon (`workbench::paint_logo`), as a PNG and as an SVG. On Windows it
+/// is a resource of the executable (build.rs), which `client_area` gives
+/// the windows.
+#[cfg(not(windows))]
 pub(crate) const ICON_PNG: &[u8] = include_bytes!("../assets/oak-icon.png");
 #[cfg(target_os = "linux")]
 const ICON_SVG: &[u8] = include_bytes!("../assets/oak-icon.svg");
@@ -143,15 +146,18 @@ pub(crate) fn title_bar(ui: &mut Ui, t: &Theme) {
 /// OAK's windows is subclassed to keep that bottom where it was: the client
 /// area is the window less its top row (the 1-pixel strip that brings the
 /// shadow, as before), and the surface maps 1:1 to the pixels shown.
+/// Each also gets its icons then (`set_icons`).
 #[cfg(windows)]
 mod client_area {
     use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, EnumThreadWindows, GWLP_WNDPROC, GetClassNameW, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsZoomed,
-        NCCALCSIZE_PARAMS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
-        WINDOWPLACEMENT, WM_NCCALCSIZE, WM_NCDESTROY,
+        CallWindowProcW, EnumThreadWindows, GWLP_WNDPROC, GetClassNameW, GetSystemMetrics, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect,
+        ICON_BIG, ICON_SMALL, IMAGE_ICON, IsZoomed, LR_SHARED, LoadImageW, NCCALCSIZE_PARAMS, SM_CXICON, SM_CXSMICON, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT,
+        WM_NCCALCSIZE, WM_NCDESTROY, WM_SETICON,
     };
 
     /// The windows subclassed so far, each with the procedure it had.
@@ -173,6 +179,22 @@ mod client_area {
         unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), 0) };
     }
 
+    /// The window's icons, from the executable's (build.rs), each drawn for
+    /// its size. (eframe's own way scales one picture down, blurring it,
+    /// and waits until the window is active.)
+    fn set_icons(h: HWND) {
+        for (which, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+            unsafe {
+                let size = GetSystemMetrics(metric);
+                // (Resource 1. Shared: the system's to free.)
+                let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), std::ptr::without_provenance(1), IMAGE_ICON, size, size, LR_SHARED);
+                if !icon.is_null() {
+                    SendMessageW(h, WM_SETICON, which as usize, icon as isize);
+                }
+            }
+        }
+    }
+
     fn subclass(h: HWND) {
         {
             let mut done = SUBCLASSED.lock().unwrap();
@@ -186,6 +208,7 @@ mod client_area {
             done.push((h as usize, old));
             unsafe { SetWindowLongPtrW(h, GWLP_WNDPROC, proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT as usize as isize) };
         }
+        set_icons(h);
         // winit made the window as tall as the client area asked for (the
         // saved size, `geometry::restore`), which is now a row less: the
         // window grows by that row (its normal place, if maximized), so the

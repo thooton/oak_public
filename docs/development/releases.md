@@ -152,7 +152,7 @@ The script installs the bundle for the current user without copying the executab
 | --- | --- |
 | `.github/workflows/client.yml` | Build, startup timing, packaging, checksums, artifact upload and release publishing. |
 | `.github/startup_profile.py` | Generates a profile with the given number of conversations for the startup timing step. |
-| `build.rs` | Version, built-in roles and bundled ripgrep; emits `OAK_VERSION`, `OAK_COMMIT`, `OAK_UPDATE_REPO`. |
+| `build.rs` | Version, built-in roles, bundled ripgrep and the Windows executable's icon; emits `OAK_VERSION`, `OAK_COMMIT`, `OAK_UPDATE_REPO`. |
 | `src/update.rs` | Release check, update download, SHA-256 verification, executable replacement and restart. |
 | `src/update/checkout.rs` | Windows installed-build watch, upstream polling and checkout rebuilds. |
 | `src/cli.rs` | `oak --version`, `oak --help`, `oak git`/`oak gh` and refusal of unknown first words. |

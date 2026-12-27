@@ -1,4 +1,5 @@
-//! Bundles the built-in roles, ripgrep (`ripgrep()`) and the version (`version()`).
+//! Bundles the built-in roles, ripgrep (`ripgrep()`), the version (`version()`)
+//! and, on Windows, the executable's icon (`icon()`).
 
 use std::fmt::Write;
 use std::io::Read;
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 fn main() {
     version();
     ripgrep();
+    icon();
     println!("cargo:rerun-if-changed=prompts");
     let dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("prompts");
     let mut out = String::from("/// Built-in roles (made by build.rs).\n");
@@ -24,6 +26,54 @@ fn main() {
     out.push_str("];\n");
     let file = Path::new(&std::env::var("OUT_DIR").unwrap()).join("roles.rs");
     std::fs::write(file, out).unwrap();
+}
+
+/// Puts `assets/oak-icon.ico` in oak.exe as icon resource 1: what Explorer
+/// shows for the exe and for shortcuts to it, and the taskbar for an Oak
+/// started from one (whatever icon its window has). `window.rs` gives the
+/// windows theirs from it too.
+///
+/// Written as a compiled resource file (.res), which Microsoft's linker
+/// takes as it is, so no resource compiler is needed.
+fn icon() {
+    const ICO: &str = "assets/oak-icon.ico";
+    const RT_ICON: u16 = 3;
+    const RT_GROUP_ICON: u16 = 14;
+    println!("cargo:rerun-if-changed={ICO}");
+    let target = |var: &str, is: &str| std::env::var(var).is_ok_and(|v| v == is);
+    if !target("CARGO_CFG_TARGET_OS", "windows") || !target("CARGO_CFG_TARGET_ENV", "msvc") {
+        return;
+    }
+    fn resource(res: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
+        res.extend((data.len() as u32).to_le_bytes());
+        res.extend(32u32.to_le_bytes()); // this header's size
+        for n in [0xffff, kind, 0xffff, id] {
+            res.extend(n.to_le_bytes());
+        }
+        res.extend([0; 16]); // versions, flags, language (neutral)
+        res.extend(data);
+        res.resize(res.len().next_multiple_of(4), 0);
+    }
+    let ico = std::fs::read(ICO).unwrap();
+    let u32_at = |i: usize| u32::from_le_bytes(ico[i..i + 4].try_into().unwrap()) as usize;
+    let count = u16::from_le_bytes([ico[4], ico[5]]);
+    let mut res = vec![];
+    // A .res starts with an empty resource.
+    resource(&mut res, 0, 0, &[]);
+    // The group is the .ico's directory with each picture's resource id in
+    // place of where it is in the file.
+    let mut group = ico[..6].to_vec();
+    for id in 1..=count {
+        let entry = 6 + 16 * (id as usize - 1);
+        let (size, at) = (u32_at(entry + 8), u32_at(entry + 12));
+        resource(&mut res, RT_ICON, id, &ico[at..at + size]);
+        group.extend(&ico[entry..entry + 12]);
+        group.extend(id.to_le_bytes());
+    }
+    resource(&mut res, RT_GROUP_ICON, 1, &group);
+    let path = Path::new(&std::env::var("OUT_DIR").unwrap()).join("oak-icon.res");
+    std::fs::write(&path, res).unwrap();
+    println!("cargo:rustc-link-arg-bin=oak={}", path.display());
 }
 
 /// Oak's version, for the version shown on Home and the updater

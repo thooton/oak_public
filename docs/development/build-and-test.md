@@ -48,11 +48,15 @@ Commit before running it: `build.rs` stamps the version from `git rev-list --cou
 
 ## Build script
 
-`build.rs` generates the built-in roles, bundles ripgrep and computes the version. It runs for `oak` and for workspace builds.
+`build.rs` generates the built-in roles, bundles ripgrep, computes the version and gives `oak.exe` its icon. It runs for `oak` and for workspace builds.
 
 ### Roles
 
 `build.rs` embeds `prompts/normal.md`, `prompts/normal-codex.md` and `prompts/super.md` into `OUT_DIR/roles.rs` as the built-in `Role` entries (`normal` offered, `normal-codex` offered, `super` not offered, and `oak`, the Oak agent's, from `prompts/oak.md`, not offered). `cargo:rerun-if-changed=prompts` reruns the script when a prompt changes. `src/agent/prompt.rs` includes `prompts/tools.md` and `prompts/chat.md` directly and includes the generated `roles.rs`.
+
+### Icon
+
+On Windows (MSVC) `build.rs` writes `assets/oak-icon.ico` to `OUT_DIR/oak-icon.res`, a compiled resource file made without a resource compiler, and links it into `oak.exe` as icon 1. The taskbar shows an Oak started from a shortcut with the executable's icon whatever icon the window sets, so the executable must have one. `assets/oak-icon.ico`, `assets/oak-icon.png` and `assets/oak-icon.svg` are the same drawing as `workbench::paint_logo` and change together; the `.ico` has each size drawn on whole pixels, not scaled.
 
 ### Ripgrep
 

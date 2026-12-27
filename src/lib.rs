@@ -200,7 +200,9 @@ use transcript::{
 use widgets::{caption, column};
 #[cfg(target_os = "linux")]
 use window::install_desktop_entry;
-use window::{ICON_PNG, title_bar, window_edges};
+#[cfg(not(windows))]
+use window::ICON_PNG;
+use window::{title_bar, window_edges};
 
 /// Points scrolled per mouse-wheel notch, as Chrome and Edge scroll on
 /// Windows: 100/3 points for each line the system's wheel setting scrolls
@@ -1433,9 +1435,16 @@ pub fn main() -> eframe::Result {
         .with_decorations(false);
     // The size, place and maximized state it was closed with.
     let mut viewport = geometry::restore(viewport);
-    // The window's icon where there is one (X11, Windows).
+    // The window's icon where there is one (X11).
+    #[cfg(not(windows))]
     if let Ok(icon) = eframe::icon_data::from_png_bytes(ICON_PNG) {
         viewport = viewport.with_icon(icon);
+    }
+    // On Windows it is the executable's (`window::client_area`); an empty
+    // one keeps eframe from setting its own.
+    #[cfg(windows)]
+    {
+        viewport = viewport.with_icon(egui::IconData::default());
     }
     let options = eframe::NativeOptions {
         viewport,

@@ -94,7 +94,7 @@ See [guide/providers-and-accounts.md](guide/providers-and-accounts.md) for the p
 | `assets/` | Fonts, logos, pictures, the Blender add-on `assets/blender/oak_mcp.py`, the browser extension `assets/brave-extension/` and Antigravity prompt/skill files |
 | `linux/` | Linux bundle scripts and desktop entry: `linux/package.sh`, `linux/install.sh`, `linux/oak.desktop` |
 | `.github/` | Release and CI workflow `.github/workflows/client.yml` and startup profiling helper |
-| `build.rs`, `Cargo.toml`, `clippy.toml` | Build script for roles, bundled ripgrep and version; dependencies, profiles and lints |
+| `build.rs`, `Cargo.toml`, `clippy.toml` | Build script for roles, bundled ripgrep, version and the Windows icon; dependencies, profiles and lints |
 | `docs/` | `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/guide/`, `docs/development/` and `docs/PLUGINS.md` |
 
 ## Core invariants and design decisions
