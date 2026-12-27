@@ -1171,10 +1171,12 @@ fn spans_text(s: &[Span]) -> String {
     s.iter().map(|s| s.text.as_str()).collect()
 }
 
-/// The number (from `start`) or bullet (by `depth`) of a list's item `i`.
-fn list_marker(start: Option<u64>, i: u64, depth: usize) -> String {
+/// The number (from `start`) or bullet (by `depth`) of a list's item `i`;
+/// nothing for a task without a number, whose box is its marker.
+fn list_marker(start: Option<u64>, i: u64, depth: usize, task: bool) -> String {
     match start {
         Some(s) => format!("{}.", s + i),
+        None if task => String::new(),
         None => (if depth.is_multiple_of(2) { "•" } else { "–" }).to_string(),
     }
 }
@@ -1208,8 +1210,8 @@ pub(crate) fn plain_parts(text: &str) -> Vec<String> {
 
 /// Markdown `text` as plain text, the way it reads on screen: what copying
 /// a whole message copies. Blocks apart by a blank line, list items with
-/// their numbers or bullets (nested ones indented), code without its fence
-/// and language, table cells apart by tabs.
+/// their numbers, bullets or task boxes (nested ones indented), code
+/// without its fence and language, table cells apart by tabs.
 pub(crate) fn plain_text(text: &str) -> String {
     fn blocks(bs: &[Block], depth: usize, sep: &str) -> String {
         bs.iter().map(|b| block(b, depth)).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(sep)
@@ -1222,9 +1224,12 @@ pub(crate) fn plain_text(text: &str) -> String {
                 .iter()
                 .enumerate()
                 .map(|(i, item)| {
-                    let mut marker = list_marker(*start, i as u64, depth);
+                    let mut marker = list_marker(*start, i as u64, depth, item.task.is_some());
                     if let Some(done) = item.task {
-                        marker.push_str(if done { " [x]" } else { " [ ]" });
+                        if !marker.is_empty() {
+                            marker.push(' ');
+                        }
+                        marker.push_str(task_box(done));
                     }
                     let indent = " ".repeat(marker.chars().count() + 1);
                     let body = blocks(&item.blocks, depth + 1, "\n");
@@ -1245,10 +1250,27 @@ pub(crate) fn plain_text(text: &str) -> String {
     blocks(&parse_cached(text), 0, "\n\n")
 }
 
+/// A task's box as text.
+fn task_box(done: bool) -> &'static str {
+    if done { "[x]" } else { "[ ]" }
+}
+
 fn list(ui: &mut Ui, cx: &mut Ctx, start: Option<u64>, items: &[Item], depth: usize, color: Color32) {
     let t = cx.t;
-    let markers: Vec<String> = (0..items.len() as u64).map(|i| list_marker(start, i, depth)).collect();
-    let width = markers.iter().map(|m| m.chars().count()).max().unwrap_or(1) as f32 * 8.2 + 8.0;
+    /// A task's box and the gap after it.
+    const BOX: f32 = 22.0;
+    let markers: Vec<String> = items.iter().zip(0..).map(|(item, i)| list_marker(start, i, depth, item.task.is_some())).collect();
+    let text_width = match markers.iter().map(|m| m.chars().count()).max() {
+        None | Some(0) => 0.0,
+        Some(n) => n as f32 * 8.2 + 8.0,
+    };
+    let tasks = items.iter().any(|i| i.task.is_some());
+    // (A box takes a bullet's place, and follows a number.)
+    let width = match (tasks, start) {
+        (false, _) => text_width,
+        (true, None) => text_width.max(BOX),
+        (true, Some(_)) => text_width + BOX,
+    };
     for (item, marker) in items.iter().zip(markers) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -1257,14 +1279,24 @@ fn list(ui: &mut Ui, cx: &mut Ctx, start: Option<u64>, items: &[Item], depth: us
             let marker_color = if start.is_some() { t.ink2 } else { t.accent };
             ui.allocate_ui_with_layout(vec2(width, BODY + 4.0), Layout::left_to_right(Align::Min), |ui| {
                 ui.set_min_size(vec2(width, BODY + 4.0));
-                ui.add(Label::new(RichText::new(&marker).font(FontId::proportional(BODY)).color(marker_color)).extend());
+                let left = ui.max_rect().left();
+                if !marker.is_empty() {
+                    ui.add(Label::new(RichText::new(&marker).font(FontId::proportional(BODY)).color(marker_color)).extend());
+                }
+                if let Some(done) = item.task {
+                    let x = if start.is_some() { left + text_width } else { left };
+                    ui.add_space((x - ui.cursor().left()).max(0.0));
+                    // The box is drawn over its text, which is there unseen
+                    // (selected too) for a selection to copy.
+                    ui.visuals_mut().selection.stroke.color = Color32::TRANSPARENT;
+                    let text = RichText::new(task_box(done)).font(FontId::proportional(BODY)).color(Color32::TRANSPARENT);
+                    let r = ui.add(Label::new(text).extend()).rect;
+                    crate::widgets::check(ui, t, egui::pos2(x + 7.0, r.center().y), done as usize, 1, true);
+                }
             });
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if let Some(done) = item.task {
-                    ui.label(RichText::new(if done { "[x]" } else { "[ ]" }).color(if done { t.accent } else { t.ink3 }));
-                }
                 draw_blocks(ui, cx, &item.blocks, depth + 1, if item.task == Some(true) { t.ink2 } else { color });
             });
         });

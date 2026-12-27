@@ -305,23 +305,6 @@ fn two_lines(ui: &mut Ui, t: &Theme, id: Id, name: &str, under: &str, right: &st
     resp
 }
 
-/// A square that is checked, some, or not.
-fn check(ui: &Ui, t: &Theme, at: egui::Pos2, on: usize, of: usize, enabled: bool) {
-    let r = Rect::from_center_size(at, vec2(14.0, 14.0));
-    let p = ui.painter();
-    let accent = if enabled { t.accent } else { t.accent.gamma_multiply(0.4) };
-    if on == 0 {
-        p.rect_stroke(r, 3.0, Stroke::new(1.2, if enabled { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
-        return;
-    }
-    p.rect_filled(r, 3.0, accent);
-    if on == of {
-        p.add(egui::Shape::line(vec![r.min + vec2(3.2, 7.2), r.min + vec2(6.0, 10.0), r.min + vec2(11.0, 4.4)], Stroke::new(1.7, t.bg)));
-    } else {
-        p.hline(r.left() + 3.5..=r.right() - 3.5, at.y, Stroke::new(1.7, t.bg));
-    }
-}
-
 fn tokens(n: u64) -> String {
     crate::workbench_work::count(n)
 }
@@ -718,7 +701,7 @@ impl App {
             let c = Rect::from_center_size(egui::pos2(r.right() - 8.0, r.center().y), vec2(24.0, 24.0));
             let count = wb::text_right(ui, egui::pos2(c.left() - 4.0, r.center().y), &format!("{on} of {}", entries.len()), 12.5, t.ink3);
             wb::text(ui, egui::pos2(r.left() + 18.0, r.center().y), group, 13.5, count.left() - r.left() - 28.0, t.ink);
-            check(ui, t, c.center(), on, entries.len(), true);
+            crate::widgets::check(ui, t, c.center(), on, entries.len(), true);
             if ui.interact(c, id.with("all"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if on > 0 { "Turn all of them off" } else { "Turn them on" }).clicked() {
                 if kit {
                     policy.set(group, on == 0);
@@ -739,7 +722,7 @@ impl App {
                     ui.painter().rect_filled(r.expand2(vec2(6.0, 0.0)), 4.0, wb::hover());
                 }
                 let on = policy.allows(k) && kit_on;
-                check(ui, t, egui::pos2(r.right() - 8.0, r.center().y), on as usize, 1, kit_on);
+                crate::widgets::check(ui, t, egui::pos2(r.right() - 8.0, r.center().y), on as usize, 1, kit_on);
                 wb::text(ui, egui::pos2(r.left() + 18.0, r.center().y), label, 13.0, r.width() - 50.0, if on { t.ink2 } else { t.ink4 });
                 if resp.clicked() {
                     policy.set(k, !on);

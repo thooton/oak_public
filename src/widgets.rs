@@ -632,6 +632,23 @@ pub fn insert_text(input: &str, at: Option<(usize, usize)>, text: &str, spaced: 
     (from + put.chars().count(), format!("{before}{put}{after}"))
 }
 
+/// A square that is checked, some, or not.
+pub(crate) fn check(ui: &Ui, t: &Theme, at: egui::Pos2, on: usize, of: usize, enabled: bool) {
+    let r = egui::Rect::from_center_size(at, vec2(14.0, 14.0));
+    let p = ui.painter();
+    let accent = if enabled { t.accent } else { t.accent.gamma_multiply(0.4) };
+    if on == 0 {
+        p.rect_stroke(r, 3.0, Stroke::new(1.2, if enabled { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
+        return;
+    }
+    p.rect_filled(r, 3.0, accent);
+    if on == of {
+        p.add(egui::Shape::line(vec![r.min + vec2(3.2, 7.2), r.min + vec2(6.0, 10.0), r.min + vec2(11.0, 4.4)], Stroke::new(1.7, t.bg)));
+    } else {
+        p.hline(r.left() + 3.5..=r.right() - 3.5, at.y, Stroke::new(1.7, t.bg));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::insert_text;
