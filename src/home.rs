@@ -473,7 +473,7 @@ impl App {
             title
         };
         let body = |ui: &mut Ui| {
-            ui.label(RichText::new("The conversation, its side chat, its agents and its transcript files go. This can't be undone.").color(t.ink2));
+            ui.label(RichText::new("The conversation, its side chat, its agents, its transcript files and pictures no other conversation uses go. This can't be undone.").color(t.ink2));
         };
         let (delete, close) = crate::widgets::confirm_dialog(
             ctx,

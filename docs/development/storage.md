@@ -193,7 +193,7 @@ Changing a message loads it and the messages after it (`Messages::changed`) and 
 - Other in-memory copies of the conversation (side chats or forks) lose their disk ranges when one copy writes the file (`Disk::lost`); they reload before copying from disk.
 - `store::flush()` waits until every queued save is on disk; shutdown and conversation removal call it first.
 
-`store::remove_conversation(id)` flushes, deletes the conversation file, releases a Freebuff session if the conversation used a Freebuff model, removes its Code Mode snapshot and deletes its swarm folder. Deleting from the UI also stops the conversation, closes tabs and drafts, kills its tasks (`Tasks::forget`), removes its browser profile and ends its hidden-desktop apps and private Blender instance (`src/conversations.rs`). Deleting a conversation also deletes its subagents and side chats.
+`store::remove_conversation(id)` flushes, deletes the conversation file, releases a Freebuff session if the conversation used a Freebuff model, removes its Code Mode snapshot, deletes its swarm folder and has its [pictures](#content-addressed-blobs) no other conversation uses deleted. Deleting from the UI also stops the conversation, closes tabs and drafts, kills its tasks (`Tasks::forget`), removes its browser profile and ends its hidden-desktop apps and private Blender instance (`src/conversations.rs`). Deleting a conversation also deletes its subagents and side chats.
 
 ## Images
 
@@ -205,7 +205,8 @@ Changing a message loads it and the messages after it (`Messages::changed`) and 
 - The block loses `data`, gains `blob` and, when the image dimensions can be read, `_oak_size: [width, height]`. The same picture in several messages or conversations shares one file. The file is written with `write_atomic_unsynced` only if it is missing or has a different length.
 - `blobs::inline` puts data back before a request goes out (`api::stream`) and removes `blob` and `_oak_size`. A block whose file is gone, lacks both `data` and `blob`, or names an invalid blob becomes a text block reading `[A picture that is no longer on disk]`, never a null or a bad image block.
 - `blobs::path` accepts only a 64-character hex hash followed by `png`, `jpg`, `gif` or `webp`, so a conversation file cannot name a path outside `images/`.
-- Image files are never deleted by Oak. Reverts, side chats and forks may still reference them.
+- `store::remove_conversation` hands the names in the deleted file to `blobs::forget`, whose background thread deletes those no other conversation names (`clean_up`): neither the messages running conversations hold (`agent::pictures_held`) nor any conversation file (`store::pictures_on_disk`, which finds `"blob"` fields without parsing). Only pictures the deleted conversations named are considered, so files orphaned otherwise (a reverted message, a deletion before this existed) stay.
+- When the conversations can't all be read, another is deleted meanwhile or a file can't be removed, nothing in doubt goes and the cleanup tries again every half second for a minute; what is left waits for the next deletion while Oak runs. A name that goes into a message during a cleanup is kept (`touch`). Code that copies messages out of a conversation holds `blobs::hold()` until the copy is saved or in a session (`fork::make`, `peer::take_entry`). A revert puts the picture's data in the message box, not its file's name (`blobs::with_data`).
 
 ### Temporary image copies
 

@@ -630,8 +630,11 @@ fn take_entry(computer: &str, e: Value) {
         let name = s.runs_on().unwrap_or_default();
         return s.lost(&format!("It was deleted on {name}."));
     }
+    // (Those here already stay until its messages name them.)
+    let pictures = crate::blobs::hold();
     fetch_pictures(computer, &e);
     s.take_change(e);
+    drop(pictures);
     if let Some(ctx) = crate::plugins::context() {
         ctx.request_repaint();
     }

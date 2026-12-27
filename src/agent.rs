@@ -198,6 +198,18 @@ pub fn scratch_owners() -> Vec<crate::scratch::Owner> {
         .collect()
 }
 
+/// The names of the pictures in the messages every conversation holds in
+/// memory (saved or not), for `crate::blobs`.
+pub(crate) fn pictures_held(mut f: impl FnMut(&str)) {
+    let sessions: Vec<Session> = SESSIONS.lock().unwrap().values().cloned().collect();
+    for s in sessions {
+        let c = s.conv.lock().unwrap_or_else(|e| e.into_inner());
+        if !c.deleted {
+            c.messages.pictures_held(&mut f);
+        }
+    }
+}
+
 /// The session of conversation `id`, if it runs.
 pub(crate) fn find_session(id: &str) -> Option<Session> {
     SESSIONS.lock().unwrap().get(id).cloned()

@@ -804,6 +804,14 @@ impl Messages {
         })
     }
 
+    /// The names of the pictures in the messages held (the others are on
+    /// disk as they are).
+    pub(crate) fn pictures_held(&self, mut f: impl FnMut(&str)) {
+        if let Some(w) = self.win.get() {
+            w.list[w.base.min(w.list.len())..].iter().for_each(|m| crate::blobs::names_in(&m["content"], &mut f));
+        }
+    }
+
     /// Whether any message has been read (or made here).
     pub fn loaded(&self) -> bool {
         self.win.get().is_some()
@@ -2350,17 +2358,22 @@ fn clean_name(s: &str) -> String {
     one_line(&s).trim_matches(['.', ' ']).to_string()
 }
 
-/// Deletes a conversation's file (AGENT_DELETE, and tests).
-pub fn remove_conversation(id: &str) {
+/// Deletes a conversation's file (AGENT_DELETE, and tests), and then its
+/// pictures no other conversation names (`blobs::forget`). Gives the names
+/// of the pictures it had.
+pub fn remove_conversation(id: &str) -> std::collections::HashSet<String> {
     // (A save still waiting would write it again.)
     flush();
     let conversations = conversations_dir();
     let name = FILES.lock().unwrap().remove(id);
     // Closing a Freebuff conversation gives its hourly session back.
-    let freebuff = name
-        .as_ref()
-        .and_then(|name| std::fs::read_to_string(conversations.join(name)).ok())
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    let file = name.as_ref().and_then(|name| std::fs::read(conversations.join(name)).ok());
+    let mut pictures = std::collections::HashSet::new();
+    crate::blobs::names_in_json(file.as_deref().unwrap_or_default(), |n| {
+        pictures.insert(n.to_string());
+    });
+    let freebuff = file
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
         .and_then(|v| v["model"].as_str().map(crate::freebuff::serves))
         .unwrap_or(false);
     if freebuff {
@@ -2374,6 +2387,36 @@ pub fn remove_conversation(id: &str) {
     crate::code_mode::forget(id);
     // Its swarm's board and roster, if it coordinated one.
     crate::swarm::remove(id);
+    crate::blobs::forget(pictures.clone());
+    pictures
+}
+
+/// Adds to `used` the pictures of `names` that a conversation's file names.
+/// False when a file couldn't be read, or was renamed meanwhile: then others
+/// may be in use too.
+pub(crate) fn pictures_on_disk(names: &std::collections::HashSet<String>, used: &mut std::collections::HashSet<String>) -> bool {
+    flush();
+    let conversations = conversations_dir();
+    let Ok(entries) = std::fs::read_dir(&conversations) else { return false };
+    let mut files = std::collections::HashSet::new();
+    for e in entries {
+        let Ok(e) = e else { return false };
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".json") {
+            files.insert(name);
+        }
+    }
+    for name in &files {
+        let Ok(text) = std::fs::read(conversations.join(name)) else { return false };
+        crate::blobs::names_in_json(&text, |n| {
+            if names.contains(n) {
+                used.insert(n.to_string());
+            }
+        });
+    }
+    // (One saved under a new name while the folder was listed can be missing
+    // from the list under both. One not there at all was removed by hand.)
+    FILES.lock().unwrap().values().all(|name| files.contains(name) || !conversations.join(name).exists())
 }
 
 /// What `look` is given of a conversation as it is read: each message's

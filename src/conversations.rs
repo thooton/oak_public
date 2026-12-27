@@ -54,7 +54,7 @@ impl App {
         }
         match self.sessions.get(id) {
             Some(s) => s.delete(),
-            None => store::remove_conversation(id),
+            None => drop(store::remove_conversation(id)),
         }
         self.forget(id);
     }
@@ -127,7 +127,9 @@ impl App {
                 match b["text"].as_str() {
                     Some(t) if b["type"] == "text" && b.get("_oak_file").is_none() && !crate::images::is_copy_note(b) => text = t.to_string(),
                     _ if crate::images::is_copy_note(b) => {}
-                    _ => attachments.push(b.clone()),
+                    // (With its data: the draft is no conversation, so the
+                    // picture's file may go while it is written.)
+                    _ => attachments.push(crate::blobs::with_data(b.clone())),
                 }
             }
             (text, attachments)

@@ -138,7 +138,10 @@ pub(crate) fn make(
     finish: impl FnOnce(Conversation) -> Option<Made> + Send + 'static,
 ) {
     let ctx = ctx.clone();
+    // (Its pictures stay if the source is deleted before the copy is saved.)
+    let pictures = crate::blobs::hold();
     off_thread(move || {
+        let _pictures = pictures;
         let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let (mut copied, messages) = {
                 let s = conv.lock().unwrap_or_else(|e| e.into_inner());
