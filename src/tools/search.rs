@@ -34,6 +34,10 @@ pub const FOOTER: &str = "Summaries only, not the pages: call FETCH on any link 
 const PER_ENGINE: usize = 20;
 /// A browser-like user agent for the engines' HTML pages.
 const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+/// A text browser's user agent, for DuckDuckGo: it answers curl claiming
+/// to be Chrome with its anomaly page (HTTP 202) every time, as curl's
+/// handshake is not Chrome's, and a text browser with its results.
+const TEXT_AGENT: &str = "Lynx/2.9.0 libwww-FM/2.14";
 
 /// One search result, whichever engine found it.
 #[derive(Debug, Clone, PartialEq)]
@@ -316,7 +320,7 @@ fn rank_engines(engines: &[Engine], objective: &str, queries: &[String], per_que
                 if !sites.is_empty() {
                     engine_runs.iter_mut().for_each(|run| run.retain(|h| on_site(&h.url, &sites)));
                 }
-                lists.extend(engine_runs);
+                lists.extend(distinct_runs(engine_runs));
             }
             Err(e) => failures.push(format!("{}: {e}", engine.name())),
         }
@@ -329,6 +333,15 @@ fn rank_engines(engines: &[Engine], objective: &str, queries: &[String], per_que
         return Err(format!("Search failed ({})", failures.join("; ")));
     }
     Ok(merged)
+}
+
+/// An engine's lists for the queries, each list once: an engine that
+/// answers several queries with the same list (Bing does, when it reads
+/// only their common first word) would otherwise count it once per query
+/// and lift it above the other engines' answers.
+fn distinct_runs(runs: Vec<Vec<Hit>>) -> Vec<Vec<Hit>> {
+    let mut seen = HashSet::new();
+    runs.into_iter().filter(|run| run.is_empty() || seen.insert(run.iter().map(|h| page_key(&h.url)).collect::<Vec<_>>())).collect()
 }
 
 /// One engine's results: a list per query (Parallel ranks all the queries
@@ -676,12 +689,12 @@ pub(super) fn http_error(status: reqwest::StatusCode) -> String {
     }
 }
 
-/// Runs the `curl` program: the HTTP status and body of `url`, posting
-/// `form` when given. Curl, not Oak's client, for engines that turn a
-/// non-browser TLS handshake away (Brave does).
-fn curl(url: &str, form: &[(&str, &str)]) -> Result<(u16, String), String> {
+/// Runs the `curl` program as `agent`: the HTTP status and body of `url`,
+/// posting `form` when given. Curl, not Oak's client, for engines that
+/// turn a non-browser TLS handshake away (Brave does).
+fn curl(url: &str, agent: &str, form: &[(&str, &str)]) -> Result<(u16, String), String> {
     let mut cmd = std::process::Command::new("curl");
-    cmd.args(["-sS", "-L", "--compressed", "--max-time", "20", "-A", AGENT, "-H", "Accept-Language: en-US,en;q=0.9", "-w", "\n%{http_code}"]);
+    cmd.args(["-sS", "-L", "--compressed", "--max-time", "20", "-A", agent, "-H", "Accept-Language: en-US,en;q=0.9", "-w", "\n%{http_code}"]);
     for (k, v) in form {
         cmd.args(["--data-urlencode", &format!("{k}={v}")]);
     }
@@ -704,7 +717,7 @@ fn curl(url: &str, form: &[(&str, &str)]) -> Result<(u16, String), String> {
 }
 
 fn curl_get(url: &str) -> Result<(u16, String), String> {
-    curl(url, &[])
+    curl(url, AGENT, &[])
 }
 
 /// An attribute's value in a tag (between its `<` and `>`), HTML-decoded.
@@ -921,8 +934,10 @@ fn bing_url(href: &str) -> Option<String> {
 }
 
 /// DuckDuckGo: its HTML endpoint, which wants a POST (a GET gets a
-/// challenge). Ten results a page; a second page comes with `s=10`, and
-/// asking for a third gets a challenge, so two are its most.
+/// challenge), from a text browser (see TEXT_AGENT). Ten results a page;
+/// the second is what the first page's Next form posts (its `s=10` alone
+/// gets the first page again, or a 403), and asking for a third gets a
+/// challenge, so two are its most.
 fn ddg(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<Hit>, String> {
     if want == 0 {
         return Ok(vec![]);
@@ -930,16 +945,21 @@ fn ddg(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<Hit>, S
     let pages = want.div_ceil(10).clamp(1, 2);
     let mut out: Vec<Hit> = vec![];
     let mut last = None;
+    let mut next: Option<Vec<(String, String)>> = None;
     for page in 0..pages {
-        let mut form: Vec<(&str, String)> = vec![("q", query.to_string())];
-        if let Some(r) = recency {
-            form.push(("df", r.ddg().to_string()));
-        }
-        if page > 0 {
-            form.push(("s", (page * 10).to_string()));
-        }
-        let form_refs: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let (status, body) = match curl("https://html.duckduckgo.com/html/", &form_refs) {
+        let form: Vec<(String, String)> = match next.take() {
+            Some(f) => f,
+            None if page > 0 => break,
+            None => {
+                let mut f = vec![("q".to_string(), query.to_string())];
+                if let Some(r) = recency {
+                    f.push(("df".into(), r.ddg().into()));
+                }
+                f
+            }
+        };
+        let form_refs: Vec<(&str, &str)> = form.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let (status, body) = match curl("https://html.duckduckgo.com/html/", TEXT_AGENT, &form_refs) {
             Ok(r) => r,
             Err(e) => {
                 if out.is_empty() {
@@ -962,6 +982,7 @@ fn ddg(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<Hit>, S
         if found.is_empty() {
             break;
         }
+        next = ddg_next(&body);
         for h in found {
             if !out.iter().any(|o| page_key(&o.url) == page_key(&h.url)) {
                 out.push(h);
@@ -973,6 +994,28 @@ fn ddg(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<Hit>, S
     }
     out.truncate(want);
     Ok(out)
+}
+
+/// The fields DuckDuckGo's Next form posts for the page after this one
+/// (the query, `s`, `vqd` and the rest, hidden); none on the last page.
+fn ddg_next(html: &str) -> Option<Vec<(String, String)>> {
+    let at = html.find("value=\"Next\"")?;
+    let start = html[..at].rfind("<form")?;
+    let end = at + html[at..].find("</form>")?;
+    let mut fields = vec![];
+    let mut rest = &html[start..end];
+    while let Some(i) = rest.find("<input") {
+        let tag = &rest[i..];
+        let gt = tag_gt(tag)?;
+        let tag_text = &tag[..=gt];
+        if attr(tag_text, "type").is_some_and(|t| t.eq_ignore_ascii_case("hidden"))
+            && let Some(name) = attr(tag_text, "name")
+        {
+            fields.push((name, attr(tag_text, "value").unwrap_or_default()));
+        }
+        rest = &tag[gt + 1..];
+    }
+    fields.iter().any(|(k, _)| k == "s").then_some(fields)
 }
 
 fn parse_ddg(html: &str) -> Vec<Hit> {
@@ -1243,6 +1286,14 @@ mod tests {
     }
 
     #[test]
+    fn an_engine_repeating_one_list_counts_it_once() {
+        let same = vec![h("https://a.com/"), h("https://b.com/")];
+        let other = vec![h("https://c.com/")];
+        let runs = distinct_runs(vec![same.clone(), same.clone(), other.clone(), vec![h("https://www.a.com"), h("https://b.com/?utm_source=x")]]);
+        assert_eq!(runs, [same, other]);
+    }
+
+    #[test]
     fn engines_parse() {
         let bing = r#"<ol id="b_results"><li class="b_algo" data-id iid=SERP.1><div class="b_tpcn"><a class="tilk" href="https://www.bing.com/ck/a?!&&p=x&amp;u=a1aHR0cHM6Ly9ydXN0LWxhbmcub3JnLw&amp;ntb=1"></a></div><h2><a target="_blank" href="https://www.bing.com/ck/a?!&&p=x&amp;u=a1aHR0cHM6Ly9ydXN0LWxhbmcub3JnLw&amp;ntb=1"><strong>Rust Programming Language</strong></a></h2><div class="b_caption"><p class="b_lineclamp2" data-rslinkclamp-iid="">A language empowering everyone to build reliable software.</p></div></li></ol>"#;
         let got = parse_bing(bing);
@@ -1268,6 +1319,30 @@ mod tests {
 
         let par = json!({"structuredContent": {"results": [{"url": "https://p.example", "title": "P", "publish_date": null, "excerpts": ["## P\nA page about the thing, with enough words to read as a sentence."]}]}});
         assert_eq!(parse_parallel(&par)[0].summary, "A page about the thing, with enough words to read as a sentence.");
+    }
+
+    /// DuckDuckGo's second page is its Next form's fields, `vqd` and all;
+    /// the last page has no Next form.
+    #[test]
+    fn ddg_next_page_posts_the_next_form() {
+        let page = r#"<div class="nav-link"><form action="/html/" method="post"><input type="submit" class='btn btn--alt' value="Next" />
+            <input type="hidden" name="q" value="reqwest &amp; timeout" /><input type="hidden" name="s" value="10" /><input type="hidden" name="nextParams" value="" />
+            <input type="hidden" name="dc" value="11" /><input type="hidden" name="vqd" value="4-1468908" /><input name="kl" value="wt-wt" type="hidden" /></form></div>
+            <form action="/html/" method="post"><input type="hidden" name="q" value="other" /></form>"#;
+        let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(ddg_next(page).unwrap(), [kv("q", "reqwest & timeout"), kv("s", "10"), kv("nextParams", ""), kv("dc", "11"), kv("vqd", "4-1468908"), kv("kl", "wt-wt")]);
+        assert!(ddg_next(r#"<form action="/html/" method="post"><input type="hidden" name="q" value="x" /></form>"#).is_none());
+        // Not a browser's agent: DuckDuckGo answers curl as Chrome with its anomaly page.
+        assert!(!TEXT_AGENT.contains("Mozilla"));
+    }
+
+    /// DuckDuckGo for real, two pages: `cargo test live_ddg -- --ignored`.
+    #[test]
+    #[ignore = "searches DuckDuckGo"]
+    fn live_ddg() {
+        let hits = ddg("reqwest blocking client timeout", 20, None).unwrap();
+        assert!(hits.len() > 10, "{} hits: {hits:?}", hits.len());
+        assert!(hits.iter().any(|h| h.url.contains("docs.rs")), "{hits:?}");
     }
 
     #[test]
