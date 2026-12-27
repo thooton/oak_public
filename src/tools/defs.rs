@@ -675,14 +675,35 @@ fn agent_new_properties() -> Value {
         "effort": {"type": "string", "enum": crate::agent::EFFORTS, "description": effort},
         "can_spawn": {"type": "boolean", "description": "Only from the main session: the agent may start, stop and delete agents of its own (a sub-orchestrator); theirs can't."},
     });
-    if !models.is_empty() {
+    // The computers connected to this one, each with what it can run.
+    let computers = crate::peers::for_agents();
+    let mut ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+    for m in computers.iter().flat_map(|(_, a)| &a.models).filter(|m| m.provider != crate::api::Provider::Local.id()) {
+        if !ids.contains(&m.id.as_str()) {
+            ids.push(&m.id);
+        }
+    }
+    if !ids.is_empty() {
         props["model"] = json!({
             "type": "string",
-            "enum": models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            "enum": ids,
             "description": format!("Leave it out for your own model. {}", model_list(&models)),
         });
     }
+    if !computers.is_empty() {
+        let each: Vec<String> = computers.iter().map(|(_, a)| computer_line(a)).collect();
+        props["computer"] = json!({"type": "string", "description": format!("Run it on another computer of the user's, by name, in the Oak there: it has that computer's files, programs and accounts and none of yours, so say in `prompt` all it needs, and have it report in its reply. Leave it out for this computer. {}", each.join(" "))});
+        props["folder"] = json!({"type": "string", "description": "Only with `computer`: the folder there it works in (absolute). Left out, the one that computer's Oak starts in."});
+    }
     props
+}
+
+/// A connected computer, for AGENT new's `computer`: "Desk (linux; starts in
+/// /home/sam/oak): claude-opus-5-5, gpt-6-astra."
+fn computer_line(a: &crate::peers::About) -> String {
+    let models: Vec<&str> = a.models.iter().filter(|m| m.provider != crate::api::Provider::Local.id()).map(|m| m.id.as_str()).collect();
+    let folder = if a.folder.trim().is_empty() { "a folder of its own".to_string() } else { a.folder.trim().to_string() };
+    format!("{} ({}; starts in {folder}): {}.", a.name, a.os, if models.is_empty() { "no models".to_string() } else { models.join(", ") })
 }
 
 /// "a, b and c".

@@ -494,7 +494,7 @@ impl State {
                 continue;
             }
             let changed = match name {
-                "AGENT" => "The AGENT tool changed: the models it can start agents on are now those in its new definition.".to_string(),
+                "AGENT" => "The AGENT tool changed: the models and computers it can start agents on are now those in its new definition.".to_string(),
                 _ => format!("The {name} tool changed: its new definition replaces the one before."),
             };
             match (s.mode.inline_tools(), held) {

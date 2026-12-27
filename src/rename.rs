@@ -35,7 +35,10 @@ impl App {
     /// Conversation `id` can be renamed: one on this machine that isn't a
     /// subagent.
     pub(crate) fn can_rename(&self, id: &str) -> bool {
-        self.sessions.get(id).is_some_and(|s| s.conv.lock().unwrap().parent.is_none())
+        self.sessions.get(id).is_some_and(|s| {
+            let c = s.conv.lock().unwrap();
+            c.parent.is_none() || c.from.is_some()
+        })
     }
 
     /// Opens the rename dialog for conversation `id`.
@@ -91,8 +94,14 @@ impl App {
         let Some(save) = choice else { return };
         if save {
             let mut c = s.conv.lock().unwrap();
-            if apply_rename(&mut c, &r.name) {
+            let changed = apply_rename(&mut c, &r.name);
+            if changed {
                 c.save();
+            }
+            let name = c.title.clone();
+            drop(c);
+            if changed {
+                s.rename_there(&name);
             }
         }
         self.renaming = None;

@@ -12,6 +12,7 @@ The New screen starts every conversation. The top row chooses where it runs:
 - `Code Mode` starts an experimental JavaScript REPL conversation in a folder.
 - `Mini SWE` starts a local coding conversation with the mini-SWE-agent-style prompt and one `bash` tool.
 - `Cloud` starts a Claude Code session in Anthropic's cloud on one of your Claude accounts.
+- `On` *computer* starts an agent on a [connected computer](computers.md), in its Oak.
 
 The same row also lists cloud services and new conversation kinds that plugins add. Each choice has its own form below the row.
 

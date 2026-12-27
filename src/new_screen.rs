@@ -83,6 +83,9 @@ impl App {
             ui.add_space(16.0);
             self.where_row(ui);
             ui.add_space(18.0);
+            if let Some(to) = self.new_on() {
+                return self.peer_form(ui, t, &to);
+            }
             if let Some(kind) = self.new_kind() {
                 kind.form(ui, self);
                 ui.add_space(16.0);
@@ -178,9 +181,11 @@ impl App {
     /// service), or what a plugin starts instead.
     fn where_row(&mut self, ui: &mut Ui) {
         let choice = (self.new_cloud, self.new_provider, self.new_kind.clone(), self.new_here);
+        let on = self.new_on().map(|c| c.id);
+        let mut picked = false;
         let kind = self.new_kind().map(|k| k.id());
         ui.horizontal_wrapped(|ui| {
-            let here = !self.new_cloud && kind.is_none();
+            let here = !self.new_cloud && kind.is_none() && on.is_none();
             let choices = [
                 (Here::Folder, "Local folder".to_string(), "Runs on this machine"),
                 (Here::Chat, "Chat".to_string(), "Web search and fetch only; no access to files, commands or the browser"),
@@ -201,6 +206,7 @@ impl App {
                     continue;
                 }
                 if ui.selectable_label(here && self.new_here == h, label).on_hover_text(tip).clicked() {
+                    picked = true;
                     self.new_cloud = false;
                     self.new_kind = None;
                     self.new_here = h;
@@ -216,6 +222,7 @@ impl App {
                     r = r.on_hover_text(tip);
                 }
                 if r.clicked() {
+                    picked = true;
                     self.new_cloud = true;
                     self.new_kind = None;
                     self.new_provider = provider;
@@ -230,11 +237,20 @@ impl App {
                     r = r.on_hover_text(tip);
                 }
                 if r.clicked() {
+                    picked = true;
                     self.new_kind = Some(id);
                     self.new_cloud = false;
                 }
             }
+            for c in peers::linked() {
+                if ui.selectable_label(on.as_deref() == Some(c.id.as_str()), format!("On {}", c.name)).on_hover_text("An agent on that computer, in its Oak").clicked() {
+                    self.pick_peer(&c.id);
+                }
+            }
         });
+        if picked {
+            self.new_peer = None;
+        }
         // A hint is about the choice it was given for.
         if choice != (self.new_cloud, self.new_provider, self.new_kind.clone(), self.new_here) {
             self.hint = None;
@@ -399,6 +415,9 @@ impl App {
     /// Starts a conversation with a message, a goal, or both; a super
     /// agent, when the New screen makes one, by the name it was given.
     pub(crate) fn start_conversation(&mut self, text: String, images: Vec<Value>, cmd: Option<Command>, ctx: &egui::Context) {
+        if let Some(to) = self.new_on() {
+            return self.start_on_peer(&to, text, images, cmd, ctx);
+        }
         let named = if self.new_here == Here::Super {
             let name = crate::look::one_line(&self.new_super_name);
             if name.is_empty() {

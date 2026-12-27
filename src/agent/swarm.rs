@@ -27,6 +27,9 @@ pub(crate) fn refuses(c: &Conversation) -> Option<String> {
     if c.side_chat_of.is_some() {
         return Some("A side chat can't run a swarm".into());
     }
+    if c.peer.is_some() {
+        return Some("A swarm runs on this computer only".into());
+    }
     if c.parent.is_some() {
         return Some("Only a conversation you started can run a swarm".into());
     }

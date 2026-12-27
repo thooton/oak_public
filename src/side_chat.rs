@@ -94,6 +94,9 @@ impl App {
             return self.show_side_chat(id);
         }
         let Some(conv) = self.sessions.get(source).map(|s| s.conv.clone()) else { return };
+        if let Some(why) = agent::peer::no_copy(&conv.lock().unwrap()) {
+            return crate::view::toast(crate::view::Tone::Bad, &why);
+        }
         if crate::fork::making_side_chat(source) {
             return;
         }

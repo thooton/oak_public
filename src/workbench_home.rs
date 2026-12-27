@@ -348,7 +348,7 @@ impl App {
     /// Usage, then Schedule and its Activity (`workbench_schedule.rs`),
     /// across `x` from `y`.
     fn home_right(&mut self, ui: &mut Ui, t: &Theme, x: Rangef, y: f32, seen: &Seen) -> f32 {
-        let mut y = y;
+        let mut y = self.home_computers(ui, t, x, y);
         // Usage: each provider with accounts, a row.
         wb::bold(ui, egui::pos2(x.min, y + 10.0), "Usage", 17.0, x.span() - 70.0, t.ink);
         if wb::link(ui, t, egui::pos2(x.max, y + 10.0), "Charts") {

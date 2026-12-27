@@ -15,6 +15,15 @@ use crate::composer::{
     usage_panel,
 };
 
+/// A row's folder, with the computer it runs on or was started from.
+fn where_it_runs(c: &Conversation, folder: String) -> String {
+    match (&c.peer, &c.from) {
+        (Some(p), _) => format!("{folder} on {}", p.name),
+        (_, Some(f)) => format!("{folder}, for {}", f.name),
+        _ => folder,
+    }
+}
+
 impl App {
     /// Home: the wallpaper (Settings picks it), what plugins draw on it,
     /// and in the bottom right corner the buttons for Settings and the
@@ -560,7 +569,7 @@ impl App {
                 if c.side_chat_of.is_some() || crate::overseer::is(id) || c.external.is_some() != external || self.is_temporary(id) || c.parent.as_deref().is_some_and(|p| self.is_temporary(p)) {
                     return None;
                 }
-                let own = crate::workbench_new::is_own_folder(&c.folder);
+                let own = crate::workbench_new::is_own_folder(&c.folder) || (c.peer.is_some() && c.folder.as_os_str().is_empty());
                 // (A chat has no folder: it says it is one.)
                 let folder = if c.chat {
                     "Chat".to_string()
@@ -590,7 +599,7 @@ impl App {
                     model: self.model_name(&model),
                     model_id: model,
                     // A subagent says so, and which session started it.
-                    folder: match c.parent.as_deref().and_then(|p| self.sessions.get(p)) {
+                    folder: where_it_runs(&c, match c.parent.as_deref().and_then(|p| self.sessions.get(p)) {
                         Some(p) => {
                             let title = p.conv.lock().unwrap().title.clone();
                             format!(
@@ -607,11 +616,12 @@ impl App {
                         _ if c.mini_swe => format!("{folder}, Mini SWE"),
                         _ if c.mix.is_some() => format!("{folder}, Mix"),
                         _ => folder,
-                    },
+                    }),
                     at: c.last_message_at,
                     busy: s.live.lock().unwrap().busy,
                     paused: c.paused,
-                    renamable: c.parent.is_none(),
+                    // (One another computer's agent started has no parent here.)
+                    renamable: c.parent.is_none() || c.from.is_some(),
                     icon: self.settings.chat_icons.get(id).cloned(),
                     scratch: None,
                     phone: c.phone,
@@ -666,6 +676,7 @@ impl App {
                     // The boxes stop short of the right edge, where the scroll bar goes.
                     let w = ui.available_width() - 8.0;
                     ui.set_max_width(w);
+                    self.computers_rows(ui, t);
                     // What plugins say first (a connection's state).
                     for h in &crate::plugins::parts().hooks {
                         h.providers_top(ui, self);

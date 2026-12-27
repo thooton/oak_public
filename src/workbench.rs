@@ -443,6 +443,8 @@ impl App {
         if let Some((at, s)) = &self.bench.seen
             && at.elapsed() < EVERY
         {
+            // (This frame took the place of the one asked for below.)
+            ctx.request_repaint_after(EVERY.saturating_sub(at.elapsed()));
             return s.clone();
         }
         let rows = self.chat_rows();

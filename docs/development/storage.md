@@ -58,6 +58,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `codex.json`, `antigravity.json` | Codex and Google Antigravity logins. |
 | `openrouter.json`, `nodeclub.json`, `refuseless.json`, `musecode.json`, `local.json` | Provider API keys and local-provider configuration (`src/provider.rs` keys and `src/local.rs`). |
 | `freebuff.json`, `freebuff-device.json`, `freebuff-device-key.json`, `freebuff-instance.json` | Freebuff login, device authorization, device key and the stable `cli:<uuid>` instance id reused across runs. |
+| `peers.json` | This computer's key for [other computers](computers.md), and what the connected ones said of themselves last. Owner-only. |
 | `gateway.json` | Model gateway configuration: `port` (default 47801), bearer `token` and `in_app`. Written with private permissions when created or repaired. |
 | `model-relay.json` | The running model relay's process id, port and token (`src/route.rs`). Owner-only; stale once the relay stops. |
 | `models.json` | Cached model lists, output limits, context windows, effort levels and thinking-off capabilities (`src/api/models.rs`). |
@@ -97,6 +98,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `remote` | `false` | [Remote control](remote.md). |
 | `remote_id` | `""` | This computer's id to the command center, made when Remote control is first turned on. |
 | `remote_apart` | `true` | Phone conversations are listed apart. |
+| `peers` | `true` | [Other computers](computers.md) on the command center see this one, and it them. |
 | `temporary` | `[]` | Conversations that are deleted when their tab closes. |
 | `spinner` | `""` | What turns while a conversation works: `""`, `"pi"`, `"oak"` or `"logo"`. |
 | `snow` | `true` | Snow on the Oak look's New tabs. |
@@ -142,7 +144,7 @@ Each conversation is a JSON object serialized from `store::Conversation`. The fi
 
 Top-level fields include:
 
-- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mini_swe`, `mix`, `phone`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name.
+- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mini_swe`, `mix`, `phone`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name. `peer` is present for a conversation that runs on another computer, `from` for one another computer started here ([Other computers](computers.md)).
 - Transcript and prefix: `messages`, `format`, `prefix`, `rolling`, `cache`, `memory`, `earlier`.
 - Goals, notes and progress: `goal`, `goal_justification`, `goal_finished`, `goal_endless`, `goal_paused`, `pending_ask`, `notes`, `next_note_id`, `heartbeats`, `next_heartbeat_id`, `meters`, `next_meter_id`, `progress_at`, `progress`, `marks`.
 - Relations and orchestration: `parent`, `agent_id`, `side_chat_of`, `spawner`, `swarm`, `agents`, `next_agent_id`, `advisor`, `is_advisor`, `inbox`, `held`, `task_waits`.

@@ -198,6 +198,10 @@ impl App {
         let now = api::now_ms();
         let id = format!("fork-{now}-{:016x}", rand::random::<u64>());
         let conv = self.sessions.get(source)?.conv.clone();
+        if let Some(why) = agent::peer::no_copy(&conv.lock().unwrap()) {
+            crate::view::toast(crate::view::Tone::Bad, &why);
+            return None;
+        }
         let fork_id = id.clone();
         make(conv, source.to_string(), "fork", ctx, move |s| copy(s, fork_id, now), move |c| finish(c, at).map(Made::Fork));
         self.open_made(ctx);

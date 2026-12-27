@@ -26,6 +26,14 @@ impl Worker {
         if prompt.is_empty() {
             return Err("The prompt is empty.".into());
         }
+        // On another computer, whose Oak runs it (`peer`).
+        let on = input["computer"].as_str().map(str::trim).filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case(&crate::peers::computer_name()));
+        if let Some(on) = on {
+            return self.agent_new_on(&crate::peers::find(on)?, name, prompt, input);
+        }
+        if input["folder"].as_str().is_some_and(|f| !f.trim().is_empty()) {
+            return Err("`folder` is for an agent on another computer: one here works in your own folder.".into());
+        }
         let (model, effort) = model_and_effort(input)?;
         let model = model.unwrap_or_else(|| self.conv.lock().unwrap().model.clone());
         {
@@ -98,11 +106,28 @@ impl Worker {
     /// AGENT_SET: another model and/or effort for a subagent, from its
     /// next request (as when the user picks one in its session box).
     pub(crate) fn agent_set(&self, id: u64, input: &Value) -> Result<String, String> {
+        let (label, s) = self.own_agent(id)?;
+        let there = s.conv.lock().unwrap().peer.as_ref().map(|p| p.computer.clone());
+        if let Some(computer) = there {
+            let given = |k: &str| input[k].as_str().map(str::trim).filter(|x| !x.is_empty());
+            let model = given("model").map(|m| super::peer::model_there(&computer, m)).transpose()?;
+            let (_, effort) = model_and_effort(&json!({"effort": input["effort"]}))?;
+            if model.is_none() && effort.is_none() {
+                return Err("Give a `model`, an `effort` or both.".into());
+            }
+            if let Some(m) = model {
+                let provider = crate::providers::Kind::from_id(&m.provider).ok_or_else(|| format!("This Oak doesn't know {}'s provider.", m.id))?;
+                s.command(Command::Model(provider, m.id));
+            }
+            if let Some(e) = effort {
+                s.command(Command::Effort(e));
+            }
+            return Ok(format!("{label} changes from its next request. Its conversation and work carry on."));
+        }
         let (model, effort) = model_and_effort(input)?;
         if model.is_none() && effort.is_none() {
             return Err("Give a `model`, an `effort` or both.".into());
         }
-        let (label, s) = self.own_agent(id)?;
         let (old_model, old_effort) = {
             let c = s.conv.lock().unwrap();
             (c.model.clone(), c.effort.clone())
@@ -239,6 +264,15 @@ impl Worker {
                 false => format!("No agent {id}. AGENT action=list shows your agents."),
             });
         };
+        if id == 0 {
+            // The main session is on another computer: it goes there.
+            let mut c = self.conv.lock().unwrap();
+            if let Some(f) = &mut c.from {
+                f.tell(agent_message(&me, false, message));
+                c.save();
+                return Ok(format!("Sent to {label}: it gets the message with its next request."));
+            }
+        }
         let s = find_session(&conv).ok_or(format!("{label} isn't running."))?;
         let idle = s.state() == "idle";
         let advisor = self.conv.lock().unwrap().is_advisor && id == 0;
@@ -268,6 +302,9 @@ impl Worker {
                     let c = s.conv.lock().unwrap();
                     let (at, mut model) = (c.last_message_at, format!("{} ({})", c.model, effort_for(&c.model, &c.effort)));
                     let (now_model, now_effort) = (c.model.clone(), c.effort.clone());
+                    if let Some(p) = &c.peer {
+                        model += &format!(" on {}{}", p.name, if crate::peers::online(&p.computer) { "" } else { ", which is off now" });
+                    }
                     drop(c);
                     if let Some((m, e)) = queued_switch(&s, &now_model, &now_effort) {
                         model += &format!(", switching to {m} ({e}) at its next request");
@@ -283,6 +320,10 @@ impl Worker {
                     }
                     let progress = if p.progress_at > 0 { format!("{} ago: {}", super::pulse::span(now - p.progress_at), p.progress) } else { "-".into() };
                     (state, at, model, progress)
+                }
+                None if id == 0 && self.conv.lock().unwrap().from.is_some() => {
+                    let name = self.conv.lock().unwrap().from.as_ref().map(|f| f.name.clone()).unwrap_or_default();
+                    (format!("on {name}"), 0, "-".into(), "-".into())
                 }
                 None => ("not running".into(), 0, "-".into(), "-".into()),
             };

@@ -49,6 +49,7 @@ mod reply;
 mod rewrite;
 pub(crate) mod advisor;
 mod subagents;
+pub(crate) mod peer;
 pub(crate) use subagents::on_model;
 pub(crate) mod swarm;
 pub(crate) mod title;
@@ -404,6 +405,8 @@ pub enum RevertTo {
 pub struct Live {
     pub busy: bool,
     pub(crate) external: Option<Arc<crate::external_worker::Run>>,
+    /// For a conversation on another computer (`peer`): how it is there.
+    peer: peer::Mirrored,
     external_prompt: Option<String>,
     /// The pass (`cumulative_pass_nr`) the transcript was last drawn in: a
     /// delta streaming in while it isn't shown asks for no frame.
@@ -875,6 +878,11 @@ impl Session {
         ctx: eframe::egui::Context,
         tasks: Arc<Tasks>,
     ) -> Session {
+        // One on another computer: nothing of it runs here.
+        if conv.peer.is_some() {
+            return Session::start_mirror(conv, ctx, tasks);
+        }
+        let hosted = conv.from.is_some();
         // Closed while a tool ran: its call has no result, which the API
         // refuses, so it gets one saying so. But a TASK wait on a task Oak
         // still knows carries on (`Worker::carry_on_waits`): its result
@@ -936,6 +944,9 @@ impl Session {
             *s.start.lock().unwrap() = Some(Box::new(move || w.run()));
         }
         SESSIONS.lock().unwrap().insert(id, s.clone());
+        if hosted {
+            peer::host(&s);
+        }
         s
     }
 
@@ -1017,6 +1028,9 @@ impl Session {
     /// (even in the middle of a turn), and an idle session wakes for them.
     /// Questions a newer ASK replaced meanwhile are dropped.
     pub fn answer_questions(&self, a: Ask) {
+        if self.answer_there(&a) {
+            return;
+        }
         let mut c = self.conv.lock().unwrap();
         if !a.same_questions(&c.pending_ask) {
             return;
@@ -1037,6 +1051,7 @@ impl Session {
             c.deleted = true;
             c.id.clone()
         };
+        self.unlink_peer();
         self.live.lock().unwrap().quiet_stop = true;
         self.deleted.store(true, Ordering::SeqCst);
         // This path is also used by AGENT_DELETE, without the GUI's
@@ -1095,6 +1110,11 @@ impl Session {
     }
 
     pub fn send(&self, text: String, images: Vec<Value>) {
+        self.send_queued(text, images);
+    }
+
+    /// `send`, giving the message's id in the queue.
+    fn send_queued(&self, text: String, images: Vec<Value>) -> u64 {
         let mut l = self.live.lock().unwrap();
         let id = l.next_queued_id();
         l.queued.push(Queued {
@@ -1107,6 +1127,7 @@ impl Session {
         l.error = None;
         drop(l);
         self.wake();
+        id
     }
 
     /// Takes a message out of the queue unsent (or cancels a Quick steer
@@ -1258,8 +1279,11 @@ impl Session {
 
     /// Doing something the user would lose by closing OAK: working (or
     /// pausing), or messages waiting to go. Settled pauses and idle
-    /// sessions aren't.
+    /// sessions aren't, nor is one on another computer, which carries on.
     pub fn active(&self) -> bool {
+        if self.conv.lock().unwrap().peer.is_some() {
+            return false;
+        }
         let paused = self.paused.load(Ordering::SeqCst);
         let waiting = !paused && !self.conv.lock().unwrap().inbox.is_empty();
         let l = self.live.lock().unwrap();
@@ -1308,7 +1332,7 @@ impl Session {
     /// at once. The next failure reads them; nothing is sent.
     pub fn set_fallbacks(&self, list: Vec<store::Fallback>) {
         let mut c = self.conv.lock().unwrap();
-        if c.external.is_none() && c.fallbacks != list {
+        if c.external.is_none() && c.peer.is_none() && c.fallbacks != list {
             c.fallbacks = list;
             c.save();
         }
@@ -1536,6 +1560,9 @@ fn add_mark(
 
 impl Worker {
     fn run(self) {
+        if self.conv.lock().unwrap().peer.is_some() {
+            return self.run_peer();
+        }
         self.carry_on_waits();
         loop {
             // Deleted: the turn under way has stopped. Commands it left
@@ -2069,6 +2096,14 @@ impl Worker {
             (None, Some(e)) => format!("(The agent stopped with an error: {e})"),
             (None, None) => "(The agent was stopped before it finished its turn.)".into(),
         };
+        // Started from another computer: it is told there.
+        {
+            let mut c = self.conv.lock().unwrap();
+            if let Some(f) = &mut c.from {
+                f.tell(agent_message(&from, true, &body));
+                c.save();
+            }
+        }
         if let Some(s) = find_session(&parent) {
             if advisor { advisor::reply(&s, &from, true, &body); }
             else { s.deliver(agent_message(&from, true, &body)); }

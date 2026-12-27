@@ -203,8 +203,10 @@ impl App {
             let model = model.on_hover_text(format!("{}. Switching model resets the prompt cache", info.provider.name()));
             egui::Popup::menu(&model).width(190.0).show(|ui| {
                 crate::session_box::provider_menu(ui, t, &info, &mut act);
-                ui.separator();
-                crate::session_box::fallback_item(ui, &info, &mut act);
+                if !info.elsewhere {
+                    ui.separator();
+                    crate::session_box::fallback_item(ui, &info, &mut act);
+                }
             });
         }
         if !info.efforts.is_empty() {

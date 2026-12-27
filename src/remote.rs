@@ -15,6 +15,7 @@
 //! (`Settings::remote_id`).
 
 use super::*;
+use crate::peers::computer_name;
 use crate::transcript::phone::{self, Key};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -73,7 +74,7 @@ struct Open {
 
 // -------------------------------------------------------------- connection
 
-fn center() -> Option<(String, String)> {
+pub(crate) fn center() -> Option<(String, String)> {
     let v = plugins::shared(SHARED)?;
     Some((v["url"].as_str()?.trim_end_matches('/').to_string(), v["token"].as_str()?.to_string()))
 }
@@ -96,10 +97,6 @@ fn set_state(s: State) {
             ctx.request_repaint();
         }
     }
-}
-
-fn computer_name() -> String {
-    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "Computer".into())
 }
 
 /// Takes up the settings: at the start, and when they change.

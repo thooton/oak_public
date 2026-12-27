@@ -58,6 +58,9 @@ pub(crate) struct SessionInfo {
     pub(crate) note_separate_system: bool,
     pub(crate) freebuff_native: bool,
     pub(crate) external: bool,
+    /// It runs on another computer: its fallbacks, prompt and tools are
+    /// that one's Oak's.
+    pub(crate) elsewhere: bool,
     /// A chat (`Conversation::chat`): no folder, no goal, no Freebuff.
     pub(crate) chat: bool,
     /// In Code Mode (`Conversation::code_mode`): no Freebuff.
@@ -184,6 +187,7 @@ impl SessionInfo {
             note_separate_system: false,
             freebuff_native: provider == api::Provider::Freebuff && settings.freebuff_native_tools,
             external: false,
+            elsewhere: false,
             chat: false,
             code_mode: false,
             mini_swe: false,
@@ -241,6 +245,7 @@ impl SessionInfo {
         let mut info = SessionInfo {
             freebuff_native,
             external: c.external.is_some(),
+            elsewhere: c.peer.is_some(),
             prompt_name: (c.mini_swe || (!c.chat && !freebuff_native && !agent::agy::on(&c) && c.provider() != api::Provider::Quick))
                 .then(|| agent::prompt::name(&c).to_owned()),
             tool_mode: Some(crate::agent_options::ToolMode {
@@ -287,6 +292,14 @@ impl SessionInfo {
                 .collect(),
             ..with(title, folder, provider, model, &effort)
         };
+        if let Some(p) = &c.peer {
+            info.models = crate::peers::models(&p.computer);
+            info.folder_path = None;
+            info.folder = if c.folder.as_os_str().is_empty() { format!("On {}", p.name) } else { format!("{} on {}", c.folder.display(), p.name) };
+            (info.prompt_name, info.tool_mode) = (None, None);
+        } else if let Some(f) = &c.from {
+            info.folder = format!("{}, for {}", info.folder, f.name);
+        }
         if info.code_mode {
             info.models
                 .retain(|m| agent::code_mode_refuses_provider(true, m.provider).is_none());
@@ -402,6 +415,13 @@ pub(crate) struct BoxActions {
     pub(crate) fallbacks: bool,
     pub(crate) tool_policy: Option<tools::Policy>,
     advisor_nudges: Option<bool>,
+}
+
+impl BoxActions {
+    /// The model and effort picked.
+    pub(crate) fn picks(self) -> (Option<(api::Provider, String)>, Option<String>) {
+        (self.model, self.effort)
+    }
 }
 
 impl App {
@@ -1308,7 +1328,7 @@ fn effort_and_fallbacks(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut Bo
     egui::Popup::menu(&resp).width(120.0).show(|ui| effort_menu(ui, t, info, act));
 
     // The fallbacks: a click opens their dialog (`fallback_dialog`).
-    if !info.new && !info.external {
+    if !info.new && !info.external && !info.elsewhere {
         let shown = match info.fallbacks.as_slice() {
             [] => "none".to_string(),
             [(_, name)] => name.clone(),

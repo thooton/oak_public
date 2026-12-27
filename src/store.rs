@@ -129,7 +129,7 @@ pub fn write_private_json(path: &std::path::Path, v: &impl Serialize) -> std::io
 
 /// The files in `dir()` that hold logins, tokens or keys.
 #[cfg(unix)]
-pub const PRIVATE_FILES: [&str; 11] = [
+pub const PRIVATE_FILES: [&str; 12] = [
     "accounts.json",
     "codex.json",
     "antigravity.json",
@@ -141,6 +141,7 @@ pub const PRIVATE_FILES: [&str; 11] = [
     "freebuff-device.json",
     "freebuff-device-key.json",
     "local.json",
+    "peers.json",
 ];
 
 /// Makes the login files from before `write_private` private too.
@@ -1360,6 +1361,12 @@ pub struct Conversation {
     /// External CLI ownership and last-run metadata; absent for ordinary conversations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external: Option<crate::external_worker::External>,
+    /// It runs on another computer, and this mirrors it (`agent::peer`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) peer: Option<crate::agent::peer::Peer>,
+    /// Another computer started it here, and works it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from: Option<crate::agent::peer::From>,
     /// A chat: conversation only, no project. It has no working folder,
     /// its own system prompt (`agent::prompt::CHAT`) and only the tools
     /// in `tools::CHAT_TOOLS` (web search and fetch, ASK, notes): no file,
@@ -3001,6 +3008,9 @@ pub struct Settings {
     pub remote: bool,
     pub remote_id: String,
     pub remote_apart: bool,
+    /// Other computers on the command center see this one, and it them
+    /// (`crate::peers`).
+    pub peers: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3112,6 +3122,7 @@ impl Default for Settings {
             remote: false,
             remote_id: String::new(),
             remote_apart: true,
+            peers: true,
         }
     }
 }

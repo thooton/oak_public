@@ -208,7 +208,7 @@ impl App {
                 let resp = pick_row(ui, t, id("effort"), "Effort", &info.effort);
                 egui::Popup::menu(&resp).width(120.0).show(|ui| crate::session_box::effort_menu(ui, t, info, act));
             }
-            if !info.external {
+            if !info.external && !info.elsewhere {
                 let shown = match info.fallbacks.as_slice() {
                     [] => "None".to_string(),
                     [(_, name)] => name.clone(),

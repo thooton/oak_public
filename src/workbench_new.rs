@@ -56,6 +56,7 @@ pub(crate) struct Choice {
     kind: Option<String>,
     cloud: Option<cloud::Provider>,
     name: String,
+    peer: Option<crate::peers_view::NewPeer>,
 }
 
 /// What can be started, as the picker at the right under the box has it.
@@ -64,6 +65,8 @@ enum Kind {
     Here(Here),
     Cloud(cloud::Provider),
     Plugin(String),
+    /// An agent on a connected computer, by its id.
+    Peer(String),
 }
 
 impl App {
@@ -80,6 +83,7 @@ impl App {
             kind: self.new_kind.clone(),
             cloud: self.new_cloud.then_some(self.new_provider),
             name: self.new_super_name.clone(),
+            peer: self.new_peer.clone(),
         }
     }
 
@@ -88,6 +92,7 @@ impl App {
         (s.folder, s.provider, s.model, s.effort, s.role, s.tool_policy) = (c.folder, c.provider, c.model, c.effort, c.role, c.tools);
         (self.new_here, self.new_kind, self.new_super_name) = (c.here, c.kind, c.name);
         self.new_cloud = c.cloud.is_some();
+        self.new_peer = c.peer;
         if let Some(p) = c.cloud {
             self.new_provider = p;
         }
@@ -110,7 +115,7 @@ impl App {
                 let c = self.choice();
                 self.bench.choices.insert(was, c);
             }
-            let c = self.bench.choices.remove(&key).unwrap_or_else(|| Choice { here: Here::Folder, kind: None, cloud: None, name: String::new(), ..self.choice() });
+            let c = self.bench.choices.remove(&key).unwrap_or_else(|| Choice { here: Here::Folder, kind: None, cloud: None, name: String::new(), peer: None, ..self.choice() });
             self.set_choice(c);
         }
         self.bench.new_tab = key;
@@ -189,6 +194,9 @@ impl App {
     }
 
     fn kind_now(&self) -> Kind {
+        if let Some(c) = self.new_on() {
+            return Kind::Peer(c.id);
+        }
         match (self.new_kind(), self.new_cloud) {
             (Some(k), _) => Kind::Plugin(k.id()),
             (None, true) => Kind::Cloud(self.new_provider),
@@ -220,6 +228,11 @@ impl App {
         if temporary {
             return out;
         }
+        // Right after Oak's own: the agents on other computers.
+        out.splice(3..3, peers::linked().into_iter().map(|c| {
+            let off = (!c.online).then(|| "Off now".to_string());
+            (Kind::Peer(c.id), format!("Agent on {}", c.name), "Runs on that computer, with its files and accounts".to_string(), off)
+        }));
         out.extend(cloud::Provider::all().into_iter().map(|p| (Kind::Cloud(p), p.name().to_string(), p.tip().to_string(), None)));
         out.extend(plugins::parts().new_kinds.iter().map(|k| (Kind::Plugin(k.id()), k.label(), k.tip(), None)));
         out
@@ -248,6 +261,8 @@ impl App {
             y += 26.0;
             if matches!(&kind, Kind::Here(h) if *h != Here::Chat) {
                 over = self.place_picker(ui, t, egui::pos2(mid, y + 14.0));
+            } else if let Some(to) = self.new_on() {
+                over = self.peer_place(ui, t, egui::pos2(mid, y + 14.0), &to);
             }
             // (Some room for the snow to lie on the box.)
             y += if snow.is_some() { 40.0 } else { 32.0 };
@@ -335,13 +350,18 @@ impl App {
             });
             if let Some(k) = pick.and_then(|p| p.inner) {
                 self.hint = None;
+                self.new_peer = None;
                 (self.new_cloud, self.new_kind) = (matches!(k, Kind::Cloud(_)), None);
                 match k {
                     Kind::Here(h) => self.new_here = h,
                     Kind::Cloud(p) => self.new_provider = p,
                     Kind::Plugin(id) => self.new_kind = Some(id),
+                    Kind::Peer(id) => self.pick_peer(&id),
                 }
             }
+        }
+        if let Some(to) = self.new_on() {
+            return self.peer_model(ui, t, r, r.left() + 6.0, &to);
         }
         if !matches!(kind, Kind::Here(_)) {
             return;
@@ -427,7 +447,7 @@ impl App {
                 }
                 return;
             }
-            Kind::Here(Here::Chat) => return,
+            Kind::Here(Here::Chat) | Kind::Peer(_) => return,
             Kind::Here(Here::Skydive) => {
                 note(ui, "Opens a small bar at the top of your first monitor. Send a message, or start it and talk.");
                 ui.add_space(8.0);

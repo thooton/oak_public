@@ -193,6 +193,7 @@ impl App {
             self.cache_rows(ui, t);
             self.approve_row(ui, t);
             self.remote_settings(ui, t);
+            self.peers_settings(ui, t);
             self.model_settings(ui, t);
             self.memory_rows(ui, t);
             self.pointer_rows(ui, t);
@@ -231,6 +232,7 @@ impl App {
         self.memory_rows(ui, t);
         group(ui, "Remote control", false);
         self.remote_settings(ui, t);
+        self.peers_settings(ui, t);
         group(ui, "Models", false);
         self.model_settings(ui, t);
         group(ui, "Prompt cache", false);

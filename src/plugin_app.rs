@@ -122,6 +122,7 @@ impl App {
         }
         self.page = Page::Chats;
         self.hint = None;
+        self.new_peer = None;
         use crate::new_screen::Here;
         // (Oak's own choices first: a plugin's of the same id can't hide one.)
         let here = match kind {

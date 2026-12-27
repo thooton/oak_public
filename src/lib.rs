@@ -50,6 +50,8 @@ mod musecode;
 mod nodeclub;
 mod oak;
 mod oom;
+mod peers;
+mod peers_view;
 mod openrouter;
 mod overseer;
 mod prefix;
@@ -492,6 +494,8 @@ struct App {
     new_here: new_screen::Here,
     /// The name the New screen gives a super agent (its title).
     new_super_name: String,
+    /// What the New tab starts on another computer, when one is picked.
+    new_peer: Option<peers_view::NewPeer>,
     new_provider: cloud::Provider,
     /// What Oak does by itself at set times.
     schedule: schedule::State,
@@ -632,6 +636,7 @@ impl App {
         // The plugins' turn: the window is up.
         if !cfg!(test) {
             remote::apply(&app.settings);
+            peers::apply(&app.settings);
         }
         plugins::started(&cc.egui_ctx);
         startup::step("plugins told the window is up");
@@ -765,14 +770,12 @@ impl App {
         if let Some(name) = served.into_iter().flatten().next() {
             return name.to_string();
         }
-        match &*self.models.lock().unwrap() {
-            Some(Ok(list)) => list
-                .iter()
-                .find(|m| m.id == id)
-                .map(|m| m.name.clone())
-                .unwrap_or(id.to_string()),
-            _ => id.to_string(),
-        }
+        let listed = match &*self.models.lock().unwrap() {
+            Some(Ok(list)) => list.iter().find(|m| m.id == id).map(|m| m.name.clone()),
+            _ => None,
+        };
+        // (Else one only another computer has.)
+        listed.or_else(|| peers::model_name(id)).unwrap_or_else(|| id.to_string())
     }
 }
 
