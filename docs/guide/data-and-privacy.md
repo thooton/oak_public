@@ -34,6 +34,8 @@ All paths below are inside the data folder unless stated otherwise.
 
 At start Oak reads only each conversation's metadata and the positions of its messages; messages load lazily when first viewed or sent, older ones as the view scrolls or a request needs them. Inactive conversations release their loaded messages from memory; they are never released while the conversation works. A save writes only changed messages and copies the rest from the old file.
 
+New tabs started with [**Work in a worktree**](conversations.md#local-folder) put their linked Git checkouts in `worktrees/`. These are project files, not scratchpads; Oak doesn't remove them when you delete the conversation or clear its scratchpad.
+
 ### Settings, state and small files
 
 - `settings.json`: all user settings (theme, font, wallpaper, zoom, provider, model, effort, role, custom prompts, Allowed tools defaults, smart context settings, prompt cache, title model, OpenRouter routing and added models, notes limit and reminder, scratchpad clearing age, tabs and more). Each setting saves as it changes.

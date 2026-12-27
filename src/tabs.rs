@@ -178,7 +178,13 @@ impl App {
         if anchor >= self.settings.tabs.len() {
             return;
         }
-        let closes: Vec<bool> = self.settings.tabs.iter().enumerate().map(|(i, id)| action.includes(i, anchor, matches!(action, TabClose::Inactive) && self.tab_inactive(id))).collect();
+        let closes: Vec<bool> = self.settings.tabs.iter().enumerate().map(|(i, id)| {
+            action.includes(i, anchor, matches!(action, TabClose::Inactive) && self.tab_inactive(id)) && !self.bench.worktree_jobs.contains_key(id)
+        }).collect();
+        if matches!(action, TabClose::One) && !closes[anchor] {
+            view::toast(view::Tone::Warn, "Wait for the worktree to finish before closing this tab");
+            return;
+        }
         // As if closed from right to left, so each place counts only the
         // tabs left of it, and reopening (newest first) puts each back.
         for (i, id) in self.settings.tabs.iter().enumerate().rev() {
@@ -247,7 +253,7 @@ impl App {
     pub(crate) fn tab_look(&self, id: &str) -> (String, bool, bool, Option<(String, FontId)>) {
         if crate::workbench_new::is_new(id) {
             let icon = crate::workbench::glyph::CHAT_DASHED;
-            return ("New tab".into(), false, false, self.is_temporary(id).then(|| (icon.to_string(), crate::workbench::icon_font(icon, 12.0))));
+            return ("New tab".into(), false, self.bench.worktree_jobs.contains_key(id), self.is_temporary(id).then(|| (icon.to_string(), crate::workbench::icon_font(icon, 12.0))));
         }
         if let Some(s) = self.sessions.get(id) {
             let c = s.conv.lock().unwrap();

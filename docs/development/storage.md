@@ -41,6 +41,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `settings.json` | Application settings (`store::Settings`). An unreadable file is renamed `settings.json.unreadable`. |
 | `schedule.json` | The schedule (`schedule::Book`): `next_id`, `tasks` and the last 40 `runs`. Oak look only. |
 | `work/` | A folder for each conversation started without one in the Oak look (`workbench_new::work_folder`); removed with the conversation when empty. |
+| `worktrees/<id>/` | Linked Git checkout made by `src/worktree.rs` on branch `oak/<id>`. Stored apart from `work/` and scratchpads; neither conversation deletion nor scratchpad cleanup removes it. |
 | `plugins.json` | Plugins switched off: `{"disabled": ["id", ...]}`. |
 | `plugin-prefs.json` | Plugin preferences from `prefs_set`: an object keyed by plugin id, then key, with JSON values. |
 | `plugins/` | Plugin libraries to load. `OAK_PLUGINS` adds folders, and the folder beside the executable is also searched. |

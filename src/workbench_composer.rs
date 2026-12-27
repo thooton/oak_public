@@ -71,7 +71,17 @@ impl App {
         let mut y = area.top() + 6.0;
         let at = |y: f32| Rect::from_x_y_ranges(col, y..=area.bottom());
         let session = chat_session(&self.screen, &self.sessions);
-        let r = ui.scope_builder(UiBuilder::new().max_rect(at(y)), |ui| composer_notices(ui, t, session, self.hint.as_deref()));
+        let preparing = self.preparing_worktree();
+        let r = ui.scope_builder(UiBuilder::new().max_rect(at(y)), |ui| {
+            if preparing {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Creating the worktree…");
+                });
+            } else {
+                composer_notices(ui, t, session, self.hint.as_deref());
+            }
+        });
         if r.response.rect.height() > 0.5 {
             y = r.response.rect.bottom() + 6.0;
         }
@@ -106,7 +116,7 @@ impl App {
         if resp.has_focus() && !self.bench.panes.drawing {
             self.side_active = pane;
         }
-        let ready = !self.input.trim().is_empty() || !self.attachments.is_empty();
+        let ready = !preparing && (!self.input.trim().is_empty() || !self.attachments.is_empty());
         let send = if self.dictating_here() {
             self.dictation_foot(ui, t, rect);
             false

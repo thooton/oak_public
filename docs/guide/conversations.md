@@ -34,6 +34,10 @@ Starting requires a model, and a valid folder except for `Chat` and `Cloud`. Sen
 
 A local folder conversation works in the chosen working folder with the full tool set allowed by its model and `Allowed tools`. Relative paths, commands and new tasks resolve from that folder. `CD` can move the working folder for the rest of the session. Each session gets a scratchpad at `.oak/tmp/tempN` in its working folder for scripts, downloads, screenshots and logs; Settings → Scratchpads can clear idle ones.
 
+In the Oak look, open **Options → Work in a worktree** on a New tab for **Agent**, **Code Mode** or **Mini SWE**. Pick a Git folder with an existing commit. When you send the first message, Oak checks out that folder's committed `HEAD` in a separate Git worktree, on a new local `oak/<id>` branch. Staged, unstaged and untracked changes aren't copied. If you chose a subfolder, Oak starts there in the new checkout. If checkout fails, the conversation doesn't start and your draft stays put. The option is off by default and applies only to that New tab.
+
+The worktree isolates files, not permissions. It lives in `worktrees/` under [Oak's data folder](data-and-privacy.md#what-oak-stores), outside the scratchpad. Closing or deleting the conversation does not remove the checkout or its branch. When you're done, you can remove the checkout with `git worktree remove <path>` from the original repository and manage the branch separately.
+
 ### External workers
 
 `oak-worker` sends a turn to an External conversation in the running Oak desktop app. Use the same Windows or Linux user and `OAK_DIR` as Oak. Open **Home → External**, next to **Conversations**, to watch the live transcript or step in. A worker does not open a new window or switch away from the selected conversation.
@@ -223,6 +227,10 @@ A model can do the same with the [`TIME` kit](agent-and-tools.md#conversation-ai
 In the conversation the message shows as a line with a calendar, not as one you typed. Session info lists the schedules of a conversation; a click changes one.
 
 Schedules run only while Oak is open, minimized too. What came due while it was closed runs once, a little after Oak starts. A schedule whose last message is still being worked on skips a turn, and one whose conversation was deleted turns itself off. **Activity** says how each went.
+
+### Conversation icons
+
+In the Oak look, right-click a conversation on Home, the Conversations page or the sidebar and open **Icon** to choose a pixel icon. Scroll the grid for more choices, or choose **From its title** to go back to an automatic icon.
 
 ### Delete and open folder
 

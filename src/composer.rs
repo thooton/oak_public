@@ -515,12 +515,15 @@ impl App {
     /// Sends the message box's text (trimmed) and attachments with `send`;
     /// they are cleared unless it left a hint (it couldn't send).
     pub(crate) fn send_input(&mut self, send: impl FnOnce(&mut App, String, Vec<Value>)) {
+        if self.preparing_worktree() {
+            return;
+        }
         self.hint = None;
         let text = self.input.trim().to_string();
         let images = self.attachments.clone();
         let key = self.draft_key.clone();
         send(self, text.clone(), images);
-        if self.hint.is_none() {
+        if self.hint.is_none() && !self.preparing_worktree() {
             self.input.clear();
             self.attachments.clear();
             if !text.is_empty() {

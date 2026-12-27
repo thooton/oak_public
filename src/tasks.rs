@@ -69,7 +69,7 @@ pub fn ctrl_c_helper(pids: &[u32]) {
 
 /// Git for Windows' root folder, if it is installed.
 #[cfg(windows)]
-fn git_root() -> Option<&'static PathBuf> {
+pub(crate) fn git_root() -> Option<&'static PathBuf> {
     static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
     ROOT.get_or_init(|| {
         let mut candidates = vec![PathBuf::from(r"C:\Program Files\Git"), PathBuf::from(r"C:\Program Files (x86)\Git")];

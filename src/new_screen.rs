@@ -432,6 +432,20 @@ impl App {
         };
         let made = named.is_some();
         let tab = self.current_tab().map(str::to_string);
+        if self.bench.new_worktree && matches!(self.new_here, Here::Folder | Here::Code | Here::MiniSwe)
+            && let Some(tab) = tab.as_ref().filter(|tab| crate::workbench_new::is_new(tab))
+        {
+            if self.settings.folder.trim().is_empty() {
+                self.hint = Some("Choose a Git folder to work in a worktree".into());
+                return;
+            }
+            if !self.bench.worktree_jobs.contains_key(tab)
+                && let Some((conv, cmd)) = self.prepare_conversation(&text, cmd, named)
+            {
+                self.start_in_worktree(tab.clone(), conv, text, images, cmd, ctx);
+            }
+            return;
+        }
         let Some(id) = self.start_conversation_as(text, images, cmd, named, ctx) else { return };
         if made {
             self.new_super_name.clear();
@@ -445,6 +459,13 @@ impl App {
     /// role, and by that title if it gives one (never retitled then).
     /// Returns its id, or None with the hint saying why it didn't start.
     pub(crate) fn start_conversation_as(&mut self, text: String, images: Vec<Value>, cmd: Option<Command>, named: Option<(String, String)>, ctx: &egui::Context) -> Option<String> {
+        let (conv, cmd) = self.prepare_conversation(&text, cmd, named)?;
+        let id = self.launch_conversation(conv, text, images, cmd, ctx);
+        self.open(id.clone());
+        Some(id)
+    }
+
+    fn prepare_conversation(&mut self, text: &str, cmd: Option<Command>, named: Option<(String, String)>) -> Option<(Conversation, Option<Command>)> {
         // A chat has no folder, no goal and no role (a plugin's start is
         // never one).
         let chat = self.new_here == Here::Chat && named.is_none();
@@ -541,7 +562,6 @@ impl App {
             rolling: rolling::State { off: !self.settings.rolling, ..Default::default() },
             ..Default::default()
         };
-        let id = conv.id.clone();
         if conv.role == crate::overseer::ROLE {
             conv.prefix.kits.push(crate::overseer::kit::KIT.into());
         }
@@ -550,7 +570,6 @@ impl App {
             if conv.title.is_empty() && text.is_empty() {
                 conv.title = "Skydive".into();
             }
-            crate::skydive::activate(&id, 0);
         }
         if let Some(Command::Goal(g, _) | Command::Swarm(g)) = &cmd {
             conv.title = g.lines().next().unwrap_or("").head(60);
@@ -561,6 +580,14 @@ impl App {
             conv.title = title;
             conv.titled = true;
         }
+        Some((conv, cmd))
+    }
+
+    pub(crate) fn launch_conversation(&mut self, conv: Conversation, text: String, images: Vec<Value>, cmd: Option<Command>, ctx: &egui::Context) -> String {
+        let id = conv.id.clone();
+        if conv.skydive {
+            crate::skydive::activate(&id, 0);
+        }
         let s = Session::start(conv, ctx.clone());
         if let Some(cmd) = cmd {
             s.command(cmd);
@@ -569,7 +596,6 @@ impl App {
             s.send(text, images);
         }
         self.sessions.insert(id.clone(), s);
-        self.open(id.clone());
-        Some(id)
+        id
     }
 }

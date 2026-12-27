@@ -170,6 +170,7 @@ mod workbench_schedule;
 mod workbench_pages;
 mod workbench_side;
 mod workbench_top;
+mod worktree;
 
 use crate::tools::Head;
 use agent::{BEAT_TAG, Command, Live, NOTE_TAG, Session};
@@ -935,6 +936,7 @@ impl eframe::App for App {
         }
         // Forks and side chats made off this thread since the last frame.
         self.open_made(ui.ctx());
+        self.finish_worktrees(ui.ctx());
         self.refresh_account(ui.ctx());
         self.switch_draft();
         self.dictation_tick(ui.ctx());

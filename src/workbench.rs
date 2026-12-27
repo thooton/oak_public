@@ -429,6 +429,8 @@ pub(crate) struct State {
     pub(crate) new_tab: String,
     pub(crate) choice_of: String,
     pub(crate) choices: HashMap<String, crate::workbench_new::Choice>,
+    pub(crate) new_worktree: bool,
+    pub(crate) worktree_jobs: HashMap<String, crate::worktree::Pending>,
     /// The snow of each open New tab, including those not being drawn.
     pub(crate) snow: HashMap<String, crate::workbench_snow::Snow>,
     /// Dictation (`workbench_voice.rs`).
@@ -530,21 +532,23 @@ impl App {
             let mut pick = None;
             ui.menu_button("Icon", |ui| {
                 ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-                for row in SPRITES.chunks(8) {
-                    ui.horizontal(|ui| {
-                        for s in row {
-                            let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
-                            if resp.hovered() {
-                                ui.painter().rect_filled(r, R, selected());
+                ScrollArea::vertical().max_height(245.0).auto_shrink([true, true]).show(ui, |ui| {
+                    for row in SPRITES.chunks(8) {
+                        ui.horizontal(|ui| {
+                            for s in row {
+                                let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                                if resp.hovered() {
+                                    ui.painter().rect_filled(r, R, selected());
+                                }
+                                paint_bits(ui.painter(), r.shrink(5.0), &s.bits, hex(s.color));
+                                if resp.on_hover_text(s.name).clicked() {
+                                    pick = Some(s.name.to_string());
+                                    ui.close();
+                                }
                             }
-                            paint_bits(ui.painter(), r.shrink(5.0), &s.bits, hex(s.color));
-                            if resp.on_hover_text(s.name).clicked() {
-                                pick = Some(s.name.to_string());
-                                ui.close();
-                            }
-                        }
-                    });
-                }
+                        });
+                    }
+                });
                 if ui.add_enabled(self.settings.chat_icons.contains_key(id), Button::new("From its title")).clicked() {
                     pick = Some(String::new());
                     ui.close();

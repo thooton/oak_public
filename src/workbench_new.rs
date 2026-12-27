@@ -57,6 +57,7 @@ pub(crate) struct Choice {
     cloud: Option<cloud::Provider>,
     name: String,
     peer: Option<crate::peers_view::NewPeer>,
+    worktree: bool,
 }
 
 /// What can be started, as the picker at the right under the box has it.
@@ -84,6 +85,7 @@ impl App {
             cloud: self.new_cloud.then_some(self.new_provider),
             name: self.new_super_name.clone(),
             peer: self.new_peer.clone(),
+            worktree: self.bench.new_worktree,
         }
     }
 
@@ -93,6 +95,7 @@ impl App {
         (self.new_here, self.new_kind, self.new_super_name) = (c.here, c.kind, c.name);
         self.new_cloud = c.cloud.is_some();
         self.new_peer = c.peer;
+        self.bench.new_worktree = c.worktree;
         if let Some(p) = c.cloud {
             self.new_provider = p;
         }
@@ -115,7 +118,7 @@ impl App {
                 let c = self.choice();
                 self.bench.choices.insert(was, c);
             }
-            let c = self.bench.choices.remove(&key).unwrap_or_else(|| Choice { here: Here::Folder, kind: None, cloud: None, name: String::new(), peer: None, ..self.choice() });
+            let c = self.bench.choices.remove(&key).unwrap_or_else(|| Choice { here: Here::Folder, kind: None, cloud: None, name: String::new(), peer: None, worktree: false, ..self.choice() });
             self.set_choice(c);
         }
         self.bench.new_tab = key;
@@ -159,7 +162,7 @@ impl App {
     /// The place of the New tab shown, when nothing is written in it: what
     /// is opened next takes its place, as a page does in a browser.
     pub(crate) fn blank_new_tab(&self) -> Option<usize> {
-        let blank = wb::on() && self.page == Page::Chats && matches!(self.screen, Screen::New) && self.draft_key == self.bench.new_tab && self.input.trim().is_empty() && self.attachments.is_empty();
+        let blank = wb::on() && self.page == Page::Chats && matches!(self.screen, Screen::New) && self.draft_key == self.bench.new_tab && !self.preparing_worktree() && self.input.trim().is_empty() && self.attachments.is_empty();
         self.settings.tabs.iter().position(|t| blank && *t == self.bench.new_tab)
     }
 
@@ -477,8 +480,7 @@ impl App {
             Kind::Here(Here::Oak) => return,
             Kind::Here(Here::Folder | Here::Code | Here::MiniSwe) => {}
         }
-        // Who it is and which tools it has: rarely changed, so shut until
-        // asked for.
+        // Extra startup options, shut until asked for.
         let id = Id::unique("bench-new-options");
         let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
         let (r, resp) = ui.allocate_exact_size(vec2(88.0, 24.0), Sense::click());
@@ -486,11 +488,19 @@ impl App {
         let ink = if resp.hovered() { t.ink } else { t.ink3 };
         crate::widgets::chevron(ui.painter(), egui::pos2(r.left() + 5.0, r.center().y), open, ink);
         wb::text(ui, egui::pos2(r.left() + 16.0, r.center().y), "Options", 13.0, 80.0, ink);
-        if resp.on_hover_text("System prompt and tools").clicked() {
+        if resp.on_hover_text("Worktree, system prompt and tools").clicked() {
             ui.data_mut(|d| d.insert_temp(id, !open));
         }
         if !open {
             return;
+        }
+        ui.add_space(8.0);
+        let can_toggle = !self.preparing_worktree() && (self.bench.new_worktree || !self.settings.folder.trim().is_empty());
+        let toggle = ui.add_enabled(can_toggle, egui::Checkbox::new(&mut self.bench.new_worktree, "Work in a worktree"))
+            .on_hover_text("Start on a new Git branch in a separate checkout. Only committed files carry over.")
+            .on_disabled_hover_text(if self.preparing_worktree() { "Creating the worktree…" } else { "Choose a Git folder first" });
+        if toggle.changed() {
+            self.hint = None;
         }
         ui.add_space(8.0);
         let mini_swe = self.new_here == Here::MiniSwe;
@@ -739,6 +749,19 @@ fn places(ui: &mut Ui, t: &Theme, rows: &[home::ChatRow], folder: &str) -> Optio
 mod tests {
     use super::*;
     use crate::app_hover_test::{Headless, conv_json, key};
+
+    #[test]
+    fn worktree_choice_is_per_new_tab() {
+        let mut app = App::default();
+        app.settings.tabs = vec!["new:1".into(), "new:2".into()];
+        app.show_new("new:1".into());
+        assert!(!app.bench.new_worktree);
+        app.bench.new_worktree = true;
+        app.show_new("new:2".into());
+        assert!(!app.bench.new_worktree);
+        app.show_new("new:1".into());
+        assert!(app.bench.new_worktree);
+    }
 
     /// `+` makes a tab each time, and each keeps its own words and choices;
     /// what one starts takes its place, and so does what is opened from a
