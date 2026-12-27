@@ -28,18 +28,19 @@ fn main() {
     std::fs::write(file, out).unwrap();
 }
 
-/// Puts `assets/oak-icon.ico` in oak.exe as icon resource 1: what Explorer
-/// shows for the exe and for shortcuts to it, and the taskbar for an Oak
-/// started from one (whatever icon its window has). `window.rs` gives the
-/// windows theirs from it too.
+/// Puts the title bar's artwork (`assets/oak-icon.png`) in oak.exe as icon
+/// resource 1. Explorer uses it for the exe and shortcuts, the taskbar can
+/// use it even if the window sets its own icon, and `window.rs` loads it for
+/// the windows too.
 ///
 /// Written as a compiled resource file (.res), which Microsoft's linker
 /// takes as it is, so no resource compiler is needed.
 fn icon() {
-    const ICO: &str = "assets/oak-icon.ico";
+    const PNG: &str = "assets/oak-icon.png";
+    const SIZES: &[i32] = &[16, 20, 24, 28, 32, 36, 40, 48, 64, 96, 128, 256];
     const RT_ICON: u16 = 3;
     const RT_GROUP_ICON: u16 = 14;
-    println!("cargo:rerun-if-changed={ICO}");
+    println!("cargo:rerun-if-changed={PNG}");
     let target = |var: &str, is: &str| std::env::var(var).is_ok_and(|v| v == is);
     if !target("CARGO_CFG_TARGET_OS", "windows") || !target("CARGO_CFG_TARGET_ENV", "msvc") {
         return;
@@ -54,20 +55,44 @@ fn icon() {
         res.extend(data);
         res.resize(res.len().next_multiple_of(4), 0);
     }
-    let ico = std::fs::read(ICO).unwrap();
-    let u32_at = |i: usize| u32::from_le_bytes(ico[i..i + 4].try_into().unwrap()) as usize;
-    let count = u16::from_le_bytes([ico[4], ico[5]]);
+    let png = std::fs::read(PNG).unwrap();
+    let logo = image::load_from_memory_with_format(&png, image::ImageFormat::Png).expect("Oak logo decodes");
+    assert_eq!((logo.width(), logo.height()), (256, 256));
     let mut res = vec![];
     // A .res starts with an empty resource.
     resource(&mut res, 0, 0, &[]);
-    // The group is the .ico's directory with each picture's resource id in
-    // place of where it is in the file.
-    let mut group = ico[..6].to_vec();
-    for id in 1..=count {
-        let entry = 6 + 16 * (id as usize - 1);
-        let (size, at) = (u32_at(entry + 8), u32_at(entry + 12));
-        resource(&mut res, RT_ICON, id, &ico[at..at + size]);
-        group.extend(&ico[entry..entry + 12]);
+    // The icon group lists each size, with a resource id for its pixels.
+    let mut group = vec![0, 0, 1, 0];
+    group.extend((SIZES.len() as u16).to_le_bytes());
+    for (i, &size) in SIZES.iter().enumerate() {
+        let id = i as u16 + 1;
+        let dib;
+        let data = if size == 256 {
+            &png
+        } else {
+            // The small images use classic 32-bit icon bitmaps, with rows
+            // bottom-up and a 1-bit mask after the pixels. The logo is opaque.
+            let pixels = logo.resize_exact(size as u32, size as u32, image::imageops::FilterType::Nearest).into_rgba8();
+            let mut bitmap = Vec::new();
+            bitmap.extend(40u32.to_le_bytes()); // BITMAPINFOHEADER size
+            bitmap.extend(size.to_le_bytes());
+            bitmap.extend((size * 2).to_le_bytes()); // pixels and mask
+            bitmap.extend([1, 0, 32, 0]); // planes and bits per pixel
+            bitmap.extend([0; 24]);
+            for row in pixels.rows().rev() {
+                for image::Rgba([r, g, b, a]) in row.copied() {
+                    assert_eq!(a, 255, "Oak's tile must be opaque");
+                    bitmap.extend([b, g, r, a]);
+                }
+            }
+            let mask_len = (size as usize).div_ceil(32) * 4 * size as usize;
+            bitmap.resize(bitmap.len() + mask_len, 0);
+            dib = bitmap;
+            &dib
+        };
+        resource(&mut res, RT_ICON, id, data);
+        group.extend([size as u8, size as u8, 0, 0, 1, 0, 32, 0]); // 256 is encoded as 0
+        group.extend((data.len() as u32).to_le_bytes());
         group.extend(id.to_le_bytes());
     }
     resource(&mut res, RT_GROUP_ICON, 1, &group);

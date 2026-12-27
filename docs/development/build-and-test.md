@@ -56,7 +56,7 @@ Commit before running it: `build.rs` stamps the version from `git rev-list --cou
 
 ### Icon
 
-On Windows (MSVC) `build.rs` writes `assets/oak-icon.ico` to `OUT_DIR/oak-icon.res`, a compiled resource file made without a resource compiler, and links it into `oak.exe` as icon 1. The taskbar shows an Oak started from a shortcut with the executable's icon whatever icon the window sets, so the executable must have one. `assets/oak-icon.ico`, `assets/oak-icon.png` and `assets/oak-icon.svg` are the same drawing as `workbench::paint_logo` and change together; the `.ico` has each size drawn on whole pixels, not scaled.
+`assets/oak-icon.png` is the single source for the Oak logo: `workbench::paint_logo` draws it in the title bar, and Linux installs it as its desktop icon. On Windows (MSVC), `build.rs` renders that PNG at the native icon sizes with nearest-neighbor sampling, writes a compiled resource file to `OUT_DIR/oak-icon.res` without a resource compiler, and links it into `oak.exe` as icon 1. This supplies Explorer, shortcuts and the taskbar, even when Windows uses the executable's icon instead of the window's.
 
 ### Ripgrep
 

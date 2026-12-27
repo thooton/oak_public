@@ -26,6 +26,7 @@ mkdir -p "$(dirname "$bin")" "$apps" "$(dirname "$icon")"
 ln -sf "$here/oak" "$bin"
 if [ -x "$here/oak-worker" ]; then ln -sf "$here/oak-worker" "$worker"; fi
 [ -f "$here/oak.png" ] && cp "$here/oak.png" "$icon"
+rm -f "$icons/scalable/apps/oak.svg"
 sed "s|^Exec=.*|Exec=\"$here/oak\"|" "$here/oak.desktop" > "$desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$apps" 2>/dev/null || true
 echo "OAK is in the app launcher, and on PATH as $bin."

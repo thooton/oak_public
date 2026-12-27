@@ -3,13 +3,9 @@
 
 use super::*;
 
-/// OAK's icon (`workbench::paint_logo`), as a PNG and as an SVG. On Windows it
-/// is a resource of the executable (build.rs), which `client_area` gives
-/// the windows.
-#[cfg(not(windows))]
+/// The canonical Oak logo, shared by the title bar and desktop icons.
+/// On Windows `build.rs` generates an executable resource from this PNG.
 pub(crate) const ICON_PNG: &[u8] = include_bytes!("../assets/oak-icon.png");
-#[cfg(target_os = "linux")]
-const ICON_SVG: &[u8] = include_bytes!("../assets/oak-icon.svg");
 
 /// On Linux, a desktop shows a window's icon from the .desktop file named
 /// after its app id ("oak"): Wayland has no window icons, so without one
@@ -31,9 +27,7 @@ pub(crate) fn install_desktop_entry() {
             changed |= std::fs::write(&path, bytes).is_ok();
         }
     };
-    let icons = data.join("icons/hicolor");
-    put(icons.join("256x256/apps/oak.png"), ICON_PNG);
-    put(icons.join("scalable/apps/oak.svg"), ICON_SVG);
+    put(data.join("icons/hicolor/256x256/apps/oak.png"), ICON_PNG);
     let desktop = data.join("applications/oak.desktop");
     let entry = match std::fs::read_to_string(&desktop) {
         Ok(old) => set_line(&old, "Icon=", "Icon=oak"),
@@ -43,6 +37,9 @@ pub(crate) fn install_desktop_entry() {
         }
     };
     put(desktop, entry.as_bytes());
+    // Old installs also wrote a separate scalable icon; it must not take
+    // precedence over the current artwork.
+    changed |= std::fs::remove_file(data.join("icons/hicolor/scalable/apps/oak.svg")).is_ok();
     if changed {
         // Plasma's app list (where its taskbar finds icons) catches up now
         // rather than some time after the window shows.

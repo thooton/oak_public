@@ -104,7 +104,7 @@ pub(crate) fn visuals(v: &mut egui::Visuals, t: &Theme) {
 
 // ---------------------------------------------------------------- pictures
 
-use crate::workbench_icons::{self as icons, OAK, SPRITES};
+use crate::workbench_icons::{self as icons, SPRITES};
 
 /// Paints `bits` in `rect` (square), each pixel whole on the screen's grid.
 pub(crate) fn paint_bits(p: &Painter, rect: Rect, bits: &[&str; 9], color: Color32) {
@@ -124,10 +124,22 @@ pub(crate) fn paint_bits(p: &Painter, rect: Rect, bits: &[&str; 9], color: Color
     p.add(mesh);
 }
 
-/// Oak's logo in `rect`: the dark oak on its green tile.
+/// Oak's logo, from the same artwork as the executable and desktop icons.
 pub(crate) fn paint_logo(p: &Painter, rect: Rect) {
-    p.rect_filled(rect, 0.0, hex(ACCENT));
-    paint_bits(p, rect.shrink(1.0), &OAK, hex(ACCENT_INK));
+    let ctx = p.ctx();
+    let id = Id::unique("oak-logo-texture");
+    let cached = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id));
+    let tex = cached.unwrap_or_else(|| {
+        let icon = eframe::icon_data::from_png_bytes(crate::window::ICON_PNG).expect("Oak logo decodes");
+        let image = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
+        let tex = ctx.load_texture("Oak logo", image, egui::TextureOptions::NEAREST);
+        ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+        tex
+    });
+    let scale = ctx.pixels_per_point();
+    let snap = |pt: egui::Pos2| egui::pos2((pt.x * scale).round() / scale, (pt.y * scale).round() / scale);
+    let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
+    p.image(tex.id(), rect, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
 }
 
 /// The conversation's chosen picture, else one from its title.
