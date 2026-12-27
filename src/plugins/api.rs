@@ -208,6 +208,7 @@ unsafe fn rich(t: *const OakText) -> egui::WidgetText {
     let family = match t.font {
         OAK_FONT_CODE => Some(FontFamily::Name(look::CODE.into())),
         OAK_FONT_ICONS => Some(FontFamily::Name(look::ICONS.into())),
+        OAK_FONT_BOLD => Some(FontFamily::Name(crate::markdown::BOLD_FAMILY.into())),
         _ => None,
     };
     if t.color == 0 && family.is_none() && t.points <= 0.0 && looks.iter().all(|(flag, _)| t.flags & flag == 0) {
@@ -1404,6 +1405,7 @@ impl HostApi for Oak {
                 let family = match t.font {
                     OAK_FONT_CODE => FontFamily::Name(look::CODE.into()),
                     OAK_FONT_ICONS => FontFamily::Name(look::ICONS.into()),
+                    OAK_FONT_BOLD => FontFamily::Name(crate::markdown::BOLD_FAMILY.into()),
                     _ if t.flags & OAK_TEXT_MONOSPACE != 0 => FontFamily::Monospace,
                     _ => FontFamily::Proportional,
                 };

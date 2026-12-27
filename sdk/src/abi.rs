@@ -1144,6 +1144,8 @@ c_consts! {
     pub const OAK_FONT_CODE = 1;
     /// Nerd Font symbols.
     pub const OAK_FONT_ICONS = 2;
+    /// The active UI typeface’s bold face; degrades to regular on older hosts.
+    pub const OAK_FONT_BOLD = 3;
 
     /// `OakButton.flags`.
     pub const OAK_BUTTON_SMALL = 1 << 0;

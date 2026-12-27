@@ -17,6 +17,12 @@ use std::ffi::c_void;
 pub const ICONS: &str = "icons";
 /// The font family of code: code blocks, `code` and tool input and output.
 pub const CODE: &str = "code";
+/// The real bold face of Oak’s active text family.
+pub const BOLD: &str = "bold";
+
+pub fn bold_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(BOLD.into()))
+}
 
 pub fn code_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(CODE.into()))

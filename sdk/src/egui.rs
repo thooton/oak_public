@@ -171,7 +171,7 @@ margin_from!(f32, i8, i32);
 pub enum FontFamily {
     Proportional,
     Monospace,
-    /// Oak's "code" and "icons".
+    /// Oak's "code", "icons" and "bold".
     Name(Arc<str>),
 }
 
@@ -199,6 +199,7 @@ impl FontId {
             FontFamily::Proportional => (OAK_FONT_TEXT, 0),
             FontFamily::Monospace => (OAK_FONT_TEXT, OAK_TEXT_MONOSPACE),
             FontFamily::Name(n) if &**n == "icons" => (OAK_FONT_ICONS, 0),
+            FontFamily::Name(n) if &**n == "bold" => (OAK_FONT_BOLD, 0),
             FontFamily::Name(_) => (OAK_FONT_CODE, 0),
         }
     }
