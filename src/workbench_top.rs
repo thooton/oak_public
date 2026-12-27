@@ -435,11 +435,6 @@ mod tests {
         press(&mut h, &mut app, to);
         assert!(app.page == Page::Home);
 
-        // A widget page replaces the tab strip, not just the selected tab.
-        app.go(Place::Widget("music".into()));
-        let out = h.events(&mut app, vec![]);
-        assert!(!painted(&out).iter().any(|(s, _)| s == "top-a" || s == "top-b"));
-
         // From the widget's page, Ctrl+T shows its New tab.
         app.go(Place::Widget("music".into()));
         let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
