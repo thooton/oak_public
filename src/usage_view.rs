@@ -4,7 +4,6 @@
 // two series or more, the focus account in the accent with the others grey,
 // and a crosshair whose tooltip lists every series.
 
-use crate::usage::RecExt;
 use crate::time::{hour_min, local_offset_ms, month_day};
 use crate::{Theme, api, openrouter, usage};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
@@ -181,15 +180,15 @@ fn work_out(range: Range, acct: &Option<String>, current: &str) -> Data {
         let focus = acct.clone().or_else(|| (!current.is_empty()).then(|| current.to_string())).or_else(|| accounts.first().map(|a| a.0.clone()));
         let (s5, s7) = (usage::samples(recs, false), usage::samples(recs, true));
         let measured = |s: &[usage::Sample]| accounts.iter().map(|(a, _)| (a.clone(), Measured::of(s, a))).filter(|m| !m.1.raw.is_empty()).collect::<Vec<_>>();
-        let picked = |r: &usage::Rec| acct.as_ref().is_none_or(|a| &r.acct == a);
-        let claude = |r: &usage::Rec| r.claude() && picked(r);
+        let picked = |r: &usage::Row| acct.as_ref().is_none_or(|a| r.acct == a);
+        let claude = |r: &usage::Row| r.claude() && picked(r);
         let mut models: Vec<(String, bool, usage::Bucket)> = vec![];
         for r in recs.iter().filter(|r| r.ev == "req" && r.t >= from && picked(r)) {
             let or = r.acct == usage::OPENROUTER;
             let at = match models.iter().position(|m| m.0 == r.model && m.1 == or) {
                 Some(i) => i,
                 None => {
-                    models.push((r.model.clone(), or, usage::Bucket::default()));
+                    models.push((r.model.to_string(), or, usage::Bucket::default()));
                     models.len() - 1
                 }
             };

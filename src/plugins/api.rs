@@ -647,19 +647,12 @@ impl HostApi for Oak {
     }
 
     unsafe extern "C" fn usage_local(since: i64, out: OakSink, out_user: *mut c_void) -> bool {
-        let lines = crate::usage::local_records(|records| {
-            let mut text = String::new();
-            for r in records.filter(|r| r.t >= since) {
-                text.push_str(&serde_json::to_string(r).unwrap_or_default());
-                text.push('\n');
-            }
-            text
-        });
-        give_result(lines, out, out_user)
+        give_result(crate::usage::local_lines(since), out, out_user)
     }
 
     unsafe extern "C" fn usage_set_shared(source: OakStr, records: OakStr) {
-        crate::usage::set_remote(text(source), serde_json::from_str(str_of(records)).unwrap_or_default());
+        let records: Vec<crate::usage::Rec> = serde_json::from_str(str_of(records)).unwrap_or_default();
+        crate::usage::set_remote(text(source), &records);
     }
 
     unsafe extern "C" fn usage_add_shared(source: OakStr, records: OakStr) -> bool {

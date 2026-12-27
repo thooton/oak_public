@@ -12,7 +12,7 @@
 // percent bought.
 
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -26,7 +26,171 @@ pub const LOCAL: &str = "Local llama.cpp";
 /// it is left out.
 const IDLE_MS: i64 = 30 * 60_000;
 
-pub use oak_sdk::usage::{Rec, insert_sorted, keep_from, merge_records};
+pub use oak_sdk::usage::{Rec, keep_from};
+
+/// A record as Oak holds it. A log runs to hundreds of thousands of them,
+/// for months, so the names that repeat in nearly every one are shared and
+/// a record needs no memory of its own beyond this.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Row {
+    pub t: i64,
+    id: RowId,
+    pub ev: &'static str,
+    pub acct: &'static str,
+    pub plan: &'static str,
+    pub model: &'static str,
+    kind: &'static str,
+    conv: &'static str,
+    miss: &'static str,
+    thr: &'static str,
+    pub input: u64,
+    pub w5m: u64,
+    pub w1h: u64,
+    pub read: u64,
+    pub out: u64,
+    missed: u64,
+    think_dropped: u64,
+    think_mismatched: u64,
+    pub usd: f64,
+    pub u5: Option<f32>,
+    pub u7: Option<f32>,
+    pub r5: Option<i64>,
+    pub r7: Option<i64>,
+}
+
+/// A record's id: `new_id`'s 32 hex digits in half the bytes, or any other
+/// text as it is.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum RowId {
+    Hex([u8; 16]),
+    Text(Box<str>),
+}
+
+impl Default for RowId {
+    fn default() -> Self {
+        RowId::Text("".into())
+    }
+}
+
+impl From<&str> for RowId {
+    fn from(s: &str) -> Self {
+        let digit = |c: u8| match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        };
+        let mut hex = [0; 16];
+        let read = s.len() == 32
+            && s.as_bytes().chunks_exact(2).zip(&mut hex).all(|(pair, byte)| match (digit(pair[0]), digit(pair[1])) {
+                (Some(a), Some(b)) => {
+                    *byte = a << 4 | b;
+                    true
+                }
+                _ => false,
+            });
+        if read { RowId::Hex(hex) } else { RowId::Text(s.into()) }
+    }
+}
+
+impl std::fmt::Display for RowId {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            RowId::Hex(b) => f.write_str(&crate::api::hex(b)),
+            RowId::Text(s) => f.write_str(s),
+        }
+    }
+}
+
+/// The one copy of `s`, kept for good: accounts, models and conversations
+/// are few beside the records that name them.
+fn shared_name(s: &str) -> &'static str {
+    static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+    if s.is_empty() {
+        return "";
+    }
+    let mut names = NAMES.lock().unwrap();
+    let names = names.get_or_insert_default();
+    match names.get(s) {
+        Some(n) => n,
+        None => {
+            let n: &'static str = Box::leak(s.into());
+            names.insert(n);
+            n
+        }
+    }
+}
+
+impl From<&Rec> for Row {
+    fn from(r: &Rec) -> Row {
+        let n = |s: &String| shared_name(s);
+        Row {
+            t: r.t,
+            id: r.id.as_str().into(),
+            ev: n(&r.ev),
+            acct: n(&r.acct),
+            plan: n(&r.plan),
+            model: n(&r.model),
+            kind: n(&r.kind),
+            conv: n(&r.conv),
+            miss: n(&r.miss),
+            thr: n(&r.thr),
+            input: r.input,
+            w5m: r.w5m,
+            w1h: r.w1h,
+            read: r.read,
+            out: r.out,
+            missed: r.missed,
+            think_dropped: r.think_dropped,
+            think_mismatched: r.think_mismatched,
+            usd: r.usd,
+            u5: r.u5,
+            u7: r.u7,
+            r5: r.r5,
+            r7: r.r7,
+        }
+    }
+}
+
+impl From<&Row> for Rec {
+    fn from(r: &Row) -> Rec {
+        Rec {
+            t: r.t,
+            id: r.id.to_string(),
+            ev: r.ev.into(),
+            acct: r.acct.into(),
+            plan: r.plan.into(),
+            model: r.model.into(),
+            kind: r.kind.into(),
+            conv: r.conv.into(),
+            miss: r.miss.into(),
+            thr: r.thr.into(),
+            input: r.input,
+            w5m: r.w5m,
+            w1h: r.w1h,
+            read: r.read,
+            out: r.out,
+            missed: r.missed,
+            think_dropped: r.think_dropped,
+            think_mismatched: r.think_mismatched,
+            usd: r.usd,
+            u5: r.u5,
+            u7: r.u7,
+            r5: r.r5,
+            r7: r.r7,
+        }
+    }
+}
+
+/// Lists are kept by time, then id.
+fn order(a: &Row, b: &Row) -> std::cmp::Ordering {
+    a.t.cmp(&b.t).then_with(|| a.id.cmp(&b.id))
+}
+
+/// Where `r` is in `rows`, or where it goes. (An id is only ever one
+/// record, at one time.)
+fn find(rows: &[Row], r: &Row) -> Result<usize, usize> {
+    rows.binary_search_by(|x| order(x, r))
+}
 
 /// What a Claude reply's record says besides its tokens.
 #[derive(Clone, Debug, Default)]
@@ -109,35 +273,26 @@ fn model_version(id: &str) -> (&'static str, String) {
     (family, version)
 }
 
-/// What Oak works out from a record (`Rec` is the SDK's, so these are a
-/// trait's).
-pub trait RecExt {
-    fn dollars(&self) -> [f64; 4];
-    fn usd_total(&self) -> f64;
-    fn claude(&self) -> bool;
-    fn of_claude_account(&self) -> bool;
-}
-
-impl RecExt for Rec {
+impl Row {
     /// What the reply cost (OpenRouter) or would have cost on the API
     /// (Claude), in dollars, by part: cache reads, cache writes, input,
     /// output.
-    fn dollars(&self) -> [f64; 4] {
+    pub fn dollars(&self) -> [f64; 4] {
         if self.acct == OPENROUTER {
             // OpenRouter bills the whole reply; it goes under output.
             return [0.0, 0.0, 0.0, self.usd];
         }
-        let p = price_of(&self.model, self.input + self.w5m + self.w1h + self.read);
+        let p = price_of(self.model, self.input + self.w5m + self.w1h + self.read);
         let m = |n: u64, per: f64| n as f64 * per / 1e6;
         [m(self.read, p.read), m(self.w5m, p.w5m) + m(self.w1h, p.w1h), m(self.input, p.input), m(self.out, p.out)]
     }
 
-    fn usd_total(&self) -> f64 {
+    pub fn usd_total(&self) -> f64 {
         self.dollars().iter().sum()
     }
 
     /// A reply through a Claude account (not OpenRouter).
-    fn claude(&self) -> bool {
+    pub fn claude(&self) -> bool {
         self.ev == "req" && self.acct != OPENROUTER
     }
 
@@ -267,7 +422,7 @@ pub fn note_limits(acct: String, plan: String, util: Util) {
     if acct.is_empty() || (util.u5.is_none() && util.u7.is_none()) {
         return;
     }
-    let same = with(|l| l.last_util.get(&acct) == Some(&util.whole()));
+    let same = with(|l| l.last_util.get(acct.as_str()) == Some(&util.whole()));
     if !same {
         push(util.on(Rec { t: crate::api::now_ms(), ev: "limits".into(), acct, plan, ..Default::default() }));
     }
@@ -285,43 +440,64 @@ pub fn note_credits(left: f64) {
 
 #[derive(Default)]
 struct Log {
-    recs: Vec<Rec>,
+    /// This machine's records.
+    recs: Vec<Row>,
+    /// Those other machines made, from `remote_url`: what comes back of
+    /// this machine's own is left out.
     remote_url: Option<String>,
-    remote: Vec<Rec>,
-    view_url: Option<String>,
-    visible: Vec<Rec>,
-    dirty: bool,
+    remote: Vec<Row>,
     sync_error: Option<String>,
     /// Each account's last utilization (whole percents), to skip polls
     /// that say nothing new.
-    last_util: HashMap<String, (Option<i32>, Option<i32>)>,
+    last_util: HashMap<&'static str, (Option<i32>, Option<i32>)>,
     last_credits: Option<f64>,
-    /// Goes up with every record, so the UI knows to work things out again.
+    /// Goes up when what `version_for` showed last changes, so the UI knows
+    /// to work things out again.
     version: u64,
+    /// What was shown then: the source, and the oldest record.
+    seen: (Option<String>, i64),
+}
+
+/// The part of `rows` from `t` on.
+fn since(rows: &[Row], t: i64) -> &[Row] {
+    &rows[rows.partition_point(|r| r.t < t)..]
 }
 
 impl Log {
-    fn refresh(&mut self, url: Option<String>) {
-        if !self.dirty && self.view_url == url {
-            // (Sorted by time: what has expired since is at the front.)
-            let cut = keep_from();
-            let expired = self.visible.partition_point(|r| r.t < cut);
-            if expired > 0 {
-                self.visible.drain(..expired);
-                self.version += 1;
-            }
-            return;
+    /// The other machines' records that show with this one's from `url`.
+    fn others(&self, url: &Option<String>) -> &[Row] {
+        if url.is_some() && self.remote_url == *url { &self.remote } else { &[] }
+    }
+
+    /// Every record that shows, oldest first.
+    fn shown(&self, url: &Option<String>) -> Vec<&Row> {
+        let cut = keep_from();
+        let (mut a, mut b) = (since(&self.recs, cut).iter().peekable(), since(self.others(url), cut).iter().peekable());
+        let mut out = Vec::with_capacity(a.len() + b.len());
+        loop {
+            out.push(match (a.peek(), b.peek()) {
+                (Some(x), Some(y)) if order(x, y).is_gt() => b.next().unwrap(),
+                (Some(_), _) => a.next().unwrap(),
+                (None, Some(_)) => b.next().unwrap(),
+                (None, None) => return out,
+            });
         }
-        self.view_url = url;
-        let remote = if self.remote_url == self.view_url && self.view_url.is_some() { &self.remote[..] } else { &[] };
-        self.visible = merge_records(&self.recs, remote);
-        self.dirty = false;
-        self.version += 1;
+    }
+
+    fn version_for(&mut self, url: Option<String>) -> u64 {
+        let cut = keep_from();
+        let first = |rows: &[Row]| since(rows, cut).first().map_or(i64::MAX, |r| r.t);
+        let seen = (first(&self.recs).min(first(self.others(&url))), url);
+        if (&seen.1, seen.0) != (&self.seen.0, self.seen.1) {
+            self.seen = (seen.1, seen.0);
+            self.version += 1;
+        }
+        self.version
     }
 
     fn discard_before_at(&mut self, file: &Path, cutoff: i64) -> Result<(), String> {
         if self.recs.iter().any(|r| r.t < cutoff) {
-            let remaining: Vec<_> = self.recs.iter().filter(|r| r.t >= cutoff).cloned().collect();
+            let remaining = since(&self.recs, cutoff).to_vec();
             save_records(file, &remaining).map_err(|e| format!("Apply usage reset: {e}"))?;
             self.last_util.clear();
             self.last_credits = None;
@@ -330,41 +506,42 @@ impl Log {
             }
             self.recs = remaining;
             self.sync_error = None;
-            self.dirty = true;
+            self.version += 1;
         }
-        let before = self.remote.len();
-        self.remote.retain(|r| r.t >= cutoff);
-        self.dirty |= before != self.remote.len();
+        let gone = self.remote.partition_point(|r| r.t < cutoff);
+        if gone > 0 {
+            self.remote.drain(..gone);
+            self.version += 1;
+        }
         Ok(())
     }
 
-    /// Adds records to what is shown (`visible`) as they come, rather than
-    /// merging every record again: those with an id shown already are
-    /// left out, as `merge_records` leaves them.
-    fn add_visible(&mut self, recs: &[Rec]) {
-        if self.dirty {
-            return;
-        }
+    /// Takes in records from `remote_url`, those not held yet.
+    fn add_remote(&mut self, recs: &[Rec]) {
         let cut = keep_from();
-        let mut added = false;
         for r in recs.iter().filter(|r| r.t >= cut) {
-            added |= insert_sorted(&mut self.visible, r);
-        }
-        if added {
-            self.version += 1;
+            let r = Row::from(r);
+            if find(&self.recs, &r).is_err()
+                && let Err(at) = find(&self.remote, &r)
+            {
+                self.remote.insert(at, r);
+                self.version += 1;
+            }
         }
     }
 
     /// A record made on this machine.
-    fn add_local(&mut self, r: Rec) {
+    fn add_local(&mut self, r: Row) {
         self.take(&r);
-        self.add_visible(std::slice::from_ref(&r));
-        self.recs.push(r);
+        if let Err(at) = find(&self.recs, &r) {
+            self.recs.insert(at, r);
+            self.version += 1;
+        }
     }
 
-    fn take(&mut self, r: &Rec) {
+    fn take(&mut self, r: &Row) {
         if r.u5.is_some() || r.u7.is_some() {
-            self.last_util.insert(r.acct.clone(), Util { u5: r.u5, u7: r.u7, ..Default::default() }.whole());
+            self.last_util.insert(r.acct, Util { u5: r.u5, u7: r.u7, ..Default::default() }.whole());
         }
         if r.ev == "credits" {
             self.last_credits = Some(r.usd);
@@ -399,17 +576,19 @@ fn load_from(file: &Path) -> Log {
                     r.id = new_id();
                     dropped = true;
                 }
+                let r = Row::from(&r);
                 log.take(&r);
                 log.recs.push(r);
             }
             _ => dropped = true,
         }
     }
-    log.recs.sort_by_key(|r| r.t);
+    // (By time first: what comes last is an account's last utilization.)
+    log.recs.sort_by(order);
     if dropped && let Err(e) = save_records(file, &log.recs) {
         log.sync_error = Some(format!("Save usage IDs before syncing: {e}"));
     }
-    log.dirty = true;
+    log.recs.shrink_to_fit();
     log.version = 1;
     log
 }
@@ -431,32 +610,26 @@ pub(crate) fn push(mut r: Rec) {
         if let Err(e) = saved {
             l.sync_error = Some(format!("Save local usage before syncing: {e}"));
         }
-        l.add_local(r);
+        l.add_local(Row::from(&r));
     });
 }
 
-/// Goes up whenever a record is added.
+/// Goes up whenever what shows changes.
 pub fn version() -> u64 {
     let url = shown_source();
-    with(|l| {
-        l.refresh(url);
-        l.version
-    })
+    with(|l| l.version_for(url))
 }
 
 /// Works with every record, oldest first.
-pub fn read<R>(f: impl FnOnce(&[Rec]) -> R) -> R {
+pub fn read<R>(f: impl FnOnce(&[&Row]) -> R) -> R {
     let url = shown_source();
-    with(|l| {
-        l.refresh(url);
-        f(&l.visible)
-    })
+    with(|l| f(&l.shown(&url)))
 }
 
-fn save_records(file: &Path, recs: &[Rec]) -> std::io::Result<()> {
+fn save_records(file: &Path, rows: &[Row]) -> std::io::Result<()> {
     let mut out = Vec::new();
-    for r in recs {
-        serde_json::to_writer(&mut out, r)?;
+    for r in rows {
+        serde_json::to_writer(&mut out, &Rec::from(r))?;
         out.push(b'\n');
     }
     crate::store::write_private(file, &out)
@@ -466,17 +639,18 @@ fn new_id() -> String {
     crate::api::hex(&rand::random::<[u8; 16]>())
 }
 
-/// Works with this machine's records (only they are uploaded, never
-/// events downloaded from peers), without copying them.
-pub(crate) fn local_records<R>(f: impl FnOnce(&mut dyn Iterator<Item = &Rec>) -> R) -> Result<R, String> {
-    with(|l| {
+/// This machine's records from `from` on, oldest first, a line of JSON
+/// each (only they are uploaded, never those downloaded from peers).
+pub(crate) fn local_lines(from: i64) -> Result<String, String> {
+    let rows = with(|l| {
         if l.sync_error.is_some() {
             save_records(&path(), &l.recs).map_err(|e| format!("Save local usage before syncing: {e}"))?;
             l.sync_error = None;
         }
-        let cut = keep_from();
-        Ok(f(&mut l.recs.iter().filter(|r| r.t >= cut)))
-    })
+        Ok::<_, String>(since(&l.recs, from.max(keep_from())).to_vec())
+    })?;
+    // (Written out here: the window's thread waits for the log's lock.)
+    Ok(rows.iter().map(|r| serde_json::to_string(&Rec::from(r)).unwrap_or_default() + "\n").collect())
 }
 
 /// Honor a reset of the shared log on disk as well as in memory. A failed write
@@ -486,11 +660,18 @@ pub(crate) fn discard_before(cutoff: i64) -> Result<(), String> {
     with(|l| l.discard_before_at(&path(), cutoff))
 }
 
-pub(crate) fn set_remote(url: String, recs: Vec<Rec>) {
+pub(crate) fn set_remote(url: String, recs: &[Rec]) {
     with(|l| {
         l.remote_url = Some(url);
-        l.remote = recs;
-        l.dirty = true;
+        l.remote = vec![];
+        l.version += 1;
+        // Sorted first, so each goes in at the end.
+        let mut recs: Vec<&Rec> = recs.iter().collect();
+        recs.sort_by_key(|r| r.t);
+        for r in recs {
+            l.add_remote(std::slice::from_ref(r));
+        }
+        l.remote.shrink_to_fit();
     });
 }
 
@@ -498,16 +679,11 @@ pub(crate) fn set_remote(url: String, recs: Vec<Rec>) {
 /// `set_remote` gave. False when it gave another's (or none).
 pub(crate) fn add_remote(url: &str, recs: &[Rec]) -> bool {
     with(|l| {
-        if l.remote_url.as_deref() != Some(url) {
-            return false;
+        let ours = l.remote_url.as_deref() == Some(url);
+        if ours {
+            l.add_remote(recs);
         }
-        for r in recs {
-            insert_sorted(&mut l.remote, r);
-        }
-        if l.view_url.as_deref() == Some(url) {
-            l.add_visible(recs);
-        }
-        true
+        ours
     })
 }
 
@@ -555,7 +731,7 @@ pub struct Sample {
 /// measured only from a tick seen the same way (where in a percent the
 /// count started is unknown otherwise): not across a reset, a rise seen
 /// only by polling (use from elsewhere), or an idle gap.
-pub fn samples(recs: &[Rec], week: bool) -> Vec<Sample> {
+pub fn samples(recs: &[&Row], week: bool) -> Vec<Sample> {
     struct St<'a> {
         pct: i32,
         reset: i64,
@@ -566,9 +742,9 @@ pub fn samples(recs: &[Rec], week: bool) -> Vec<Sample> {
         /// Dollars by model (a handful).
         models: Vec<(&'a str, f64)>,
     }
-    let mut by: BTreeMap<&str, Vec<&Rec>> = BTreeMap::new();
-    for r in recs.iter().filter(|r| r.of_claude_account()) {
-        by.entry(r.acct.as_str()).or_default().push(r);
+    let mut by: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
+    for &r in recs.iter().filter(|r| r.of_claude_account()) {
+        by.entry(r.acct).or_default().push(r);
     }
     let mut out = vec![];
     for (acct, mut list) in by {
@@ -580,7 +756,7 @@ pub fn samples(recs: &[Rec], week: bool) -> Vec<Sample> {
             if let Some(u) = u {
                 let p = u.round() as i32;
                 let reset = reset.unwrap_or(0);
-                let fresh = |valid| St { pct: p, reset, spent: 0.0, valid, last: r.t, plan: &r.plan, models: vec![] };
+                let fresh = |valid| St { pct: p, reset, spent: 0.0, valid, last: r.t, plan: r.plan, models: vec![] };
                 match &mut st {
                     None => st = Some(fresh(false)),
                     Some(s) => {
@@ -607,7 +783,7 @@ pub fn samples(recs: &[Rec], week: bool) -> Vec<Sample> {
                 s.last = r.t;
                 match s.models.iter_mut().find(|m| m.0 == r.model) {
                     Some(m) => m.1 += usd,
-                    None => s.models.push((&r.model, usd)),
+                    None => s.models.push((r.model, usd)),
                 }
             }
         }
@@ -655,7 +831,7 @@ impl Bucket {
         self.input + self.w5m + self.w1h + self.read + self.out
     }
 
-    pub fn add(&mut self, r: &Rec) {
+    pub fn add(&mut self, r: &Row) {
         self.input += r.input as f64;
         self.w5m += r.w5m as f64;
         self.w1h += r.w1h as f64;
@@ -670,7 +846,7 @@ impl Bucket {
 
 /// The replies `keep` takes, added up into `n` buckets of `step` ms from
 /// `from`.
-pub fn buckets(recs: &[Rec], from: i64, step: i64, n: usize, keep: impl Fn(&Rec) -> bool) -> Vec<Bucket> {
+pub fn buckets(recs: &[&Row], from: i64, step: i64, n: usize, keep: impl Fn(&Row) -> bool) -> Vec<Bucket> {
     let mut out: Vec<Bucket> = (0..n).map(|i| Bucket { start: from + i as i64 * step, ..Default::default() }).collect();
     for r in recs.iter().filter(|r| r.ev == "req" && r.t >= from && keep(r)) {
         let i = ((r.t - from) / step) as usize;
@@ -682,7 +858,7 @@ pub fn buckets(recs: &[Rec], from: i64, step: i64, n: usize, keep: impl Fn(&Rec)
 }
 
 /// Everything `keep` takes between `from` and `to`, added up.
-pub fn total(recs: &[Rec], from: i64, to: i64, keep: impl Fn(&Rec) -> bool) -> Bucket {
+pub fn total(recs: &[&Row], from: i64, to: i64, keep: impl Fn(&Row) -> bool) -> Bucket {
     let mut b = Bucket { start: from, ..Default::default() };
     for r in recs.iter().filter(|r| r.ev == "req" && r.t >= from && r.t < to && keep(r)) {
         b.add(r);
@@ -692,7 +868,7 @@ pub fn total(recs: &[Rec], from: i64, to: i64, keep: impl Fn(&Rec) -> bool) -> B
 
 /// An account's utilization of the 5-hour (or `week`ly) limit over time:
 /// from its replies' headers and from polling.
-pub fn utilization(recs: &[Rec], acct: &str, week: bool, from: i64) -> Vec<(i64, f64)> {
+pub fn utilization(recs: &[&Row], acct: &str, week: bool, from: i64) -> Vec<(i64, f64)> {
     recs.iter()
         .filter(|r| r.acct == acct && r.t >= from && (r.ev == "req" || r.ev == "limits"))
         .filter_map(|r| Some((r.t, (if week { r.u7 } else { r.u5 })? as f64)))
@@ -700,17 +876,17 @@ pub fn utilization(recs: &[Rec], acct: &str, week: bool, from: i64) -> Vec<(i64,
 }
 
 /// The OpenRouter credits left over time.
-pub fn credits(recs: &[Rec], from: i64) -> Vec<(i64, f64)> {
+pub fn credits(recs: &[&Row], from: i64) -> Vec<(i64, f64)> {
     recs.iter().filter(|r| r.ev == "credits" && r.t >= from).map(|r| (r.t, r.usd)).collect()
 }
 
 /// The Claude accounts in the log, with their plan as last seen, the most
 /// recently used first.
-pub fn accounts(recs: &[Rec]) -> Vec<(String, String)> {
+pub fn accounts(recs: &[&Row]) -> Vec<(String, String)> {
     let mut seen: Vec<(String, String)> = vec![];
     for r in recs.iter().rev().filter(|r| r.of_claude_account()) {
         if !seen.iter().any(|s| s.0 == r.acct) {
-            seen.push((r.acct.clone(), r.plan.clone()));
+            seen.push((r.acct.into(), r.plan.into()));
         }
     }
     seen
@@ -724,6 +900,44 @@ mod tests {
         Rec { t, ev: "req".into(), acct: "a@x".into(), model: "m".into(), input, u5: Some(u5), r5: Some(1_000_000_000), ..Default::default() }
     }
 
+    /// The records as rows, and what the charts are given of them.
+    fn rows(recs: &[Rec]) -> Vec<Row> {
+        recs.iter().map(Row::from).collect()
+    }
+
+    fn ids(log: &Log, url: &str) -> Vec<String> {
+        log.shown(&Some(url.into())).iter().map(|r| r.id.to_string()).collect()
+    }
+
+    #[test]
+    fn a_row_gives_its_record_back() {
+        let full = Rec {
+            id: new_id(),
+            plan: "Max 20x".into(),
+            kind: "main".into(),
+            conv: "c".into(),
+            miss: "why".into(),
+            thr: "x".into(),
+            w5m: 1,
+            w1h: 2,
+            read: 3,
+            out: 4,
+            missed: 5,
+            think_dropped: 6,
+            think_mismatched: 7,
+            usd: 0.5,
+            u7: Some(8.0),
+            r7: Some(9),
+            ..req(1, 2.0, 3)
+        };
+        assert!(matches!(Row::from(&full).id, RowId::Hex(_)));
+        // Ids of another shape stay as they are, capitals among them.
+        for id in [full.id.clone(), full.id.to_uppercase(), "peer".into(), String::new(), "é".repeat(16)] {
+            let r = Rec { id, ..full.clone() };
+            assert_eq!(Rec::from(&Row::from(&r)), r);
+        }
+    }
+
     #[test]
     fn legacy_ids_survive_restart_and_remote_stays_separate() {
         let file = crate::temp_dir().join(format!("oak-usage-migration-{}.jsonl", new_id()));
@@ -731,46 +945,40 @@ mod tests {
         let a = req(now, 10.0, 100);
         std::fs::write(&file, format!("{}\n", serde_json::to_string(&a).unwrap())).unwrap();
         let mut log = load_from(&file);
-        let id = log.recs[0].id.clone();
-        assert!(!id.is_empty());
-        assert_eq!(load_from(&file).recs[0].id, id);
+        let own = Rec::from(&log.recs[0]);
+        assert!(!own.id.is_empty());
+        assert_eq!(load_from(&file).recs, log.recs);
         log.remote_url = Some("server-a".into());
-        log.remote = vec![log.recs[0].clone(), Rec { id: "peer".into(), ..req(now + 1, 11.0, 200) }];
-        log.refresh(Some("server-a".into()));
-        assert_eq!(log.visible.len(), 2); // own downloaded record isn't counted twice
+        log.add_remote(&[own, Rec { id: "peer".into(), ..req(now + 1, 11.0, 200) }]);
+        assert_eq!(ids(&log, "server-a").len(), 2); // own downloaded record isn't counted twice
         assert_eq!(log.recs.len(), 1); // peer never enters the upload queue
-        let version = log.version;
-        log.refresh(Some("server-b".into()));
-        assert_eq!(log.visible.len(), 1); // switching servers hides the previous server's cache
-        assert!(log.version > version);
-        log.refresh(None);
-        assert_eq!(log.visible.len(), 1);
+        let version = log.version_for(Some("server-a".into()));
+        assert_eq!(log.version_for(Some("server-a".into())), version);
+        assert_eq!(ids(&log, "server-b").len(), 1); // switching servers hides the previous server's cache
+        assert!(log.version_for(Some("server-b".into())) > version);
+        assert_eq!(log.shown(&None).len(), 1);
         std::fs::remove_file(file).unwrap();
     }
 
-    /// Records added one by one (this machine's, and those downloaded,
-    /// its own among them) show as merging them all again would.
+    /// Records added one by one, this machine's and those downloaded, its
+    /// own among them, show once each and in order.
     #[test]
-    fn records_added_as_they_come_show_as_a_full_merge() {
+    fn records_show_once_and_in_order() {
         let now = crate::api::now_ms();
         let rec = |id: &str, t: i64| Rec { id: id.into(), ..req(t, 10.0, 100) };
-        let mut log = Log { recs: vec![rec("a", now - 50), rec("b", now - 30)], remote_url: Some("s".into()), ..Default::default() };
-        log.remote = merge_records(&[rec("a", now - 50), rec("c", now - 40)], &[]);
-        log.dirty = true;
-        log.refresh(Some("s".into()));
-        let version = log.version;
-        log.add_local(rec("d", now - 10));
-        // Its own record back as the vault mended it, a peer's
-        // from earlier, one with the same time, and one already there.
-        let incoming = [Rec { u5: Some(100.0), ..rec("d", now - 10) }, rec("e", now - 100), rec("f", now - 10), rec("c", now - 40)];
-        for r in &incoming {
-            insert_sorted(&mut log.remote, r);
-        }
-        log.add_visible(&incoming);
-        assert_eq!(log.visible, merge_records(&log.recs, &log.remote));
-        assert!(log.version > version);
-        log.refresh(Some("s".into()));
-        assert_eq!(log.visible, merge_records(&log.recs, &log.remote));
+        let mut log = Log { recs: rows(&[rec("a", now - 50), rec("b", now - 30)]), remote_url: Some("s".into()), ..Default::default() };
+        log.add_remote(&[rec("a", now - 50), rec("c", now - 40)]);
+        assert_eq!(ids(&log, "s"), ["a", "c", "b"]);
+        let version = log.version_for(Some("s".into()));
+        log.add_local(Row::from(&rec("d", now - 10)));
+        assert!(log.version_for(Some("s".into())) > version);
+        // Its own record back as the vault mended it, a peer's from
+        // earlier, one with the same time, one already there, and one too
+        // old to show.
+        log.add_remote(&[Rec { u5: Some(100.0), ..rec("d", now - 10) }, rec("e", now - 100), rec("f", now - 10), rec("c", now - 40), rec("g", 5)]);
+        assert_eq!(ids(&log, "s"), ["e", "a", "c", "b", "d", "f"]);
+        assert_eq!(log.shown(&None).len(), 3);
+        assert_eq!(log.shown(&None)[2].u5, Some(10.0));
     }
 
     #[test]
@@ -779,17 +987,41 @@ mod tests {
         let now = crate::api::now_ms();
         let old = Rec { id: "old".into(), ..req(now - 1000, 10.0, 100) };
         let fresh = Rec { id: "new".into(), ..req(now + 1, 11.0, 200) };
-        save_records(&file, &[old.clone(), fresh.clone()]).unwrap();
+        save_records(&file, &rows(&[old.clone(), fresh.clone()])).unwrap();
         let mut log = load_from(&file);
-        log.remote = vec![old, fresh.clone()];
+        log.remote = rows(&[old, fresh.clone()]);
         log.discard_before_at(&file, now).unwrap();
-        assert_eq!(log.recs, vec![fresh.clone()]);
-        assert_eq!(log.remote, vec![fresh.clone()]);
-        assert_eq!(load_from(&file).recs, vec![fresh]);
+        let fresh = rows(&[fresh]);
+        assert_eq!(log.recs, fresh);
+        assert_eq!(log.remote, fresh);
+        assert_eq!(load_from(&file).recs, fresh);
         log.discard_before_at(&file, now + 2).unwrap();
         assert!(log.last_util.is_empty());
         assert!(load_from(&file).recs.is_empty());
         std::fs::remove_file(file).unwrap();
+    }
+
+    /// How long a log takes to read, show and measure: the file named in
+    /// OAK_BENCH_USAGE, or a made-up one of 100,000 records.
+    #[test]
+    #[ignore]
+    fn bench_usage() {
+        let made = crate::temp_dir().join(format!("oak-usage-bench-{}.jsonl", new_id()));
+        let file = std::env::var("OAK_BENCH_USAGE").map(std::path::PathBuf::from).unwrap_or_else(|_| {
+            let now = crate::api::now_ms();
+            let recs: Vec<Rec> = (0..100_000).map(|i| Rec { id: new_id(), conv: format!("{}", i / 500), ..req(now - 100_000_000 + i * 1000, (i / 1000) as f32, 100) }).collect();
+            save_records(&made, &rows(&recs)).unwrap();
+            made.clone()
+        });
+        let at = std::time::Instant::now();
+        let log = load_from(&file);
+        eprintln!("read {} records {:?}, {} bytes each", log.recs.len(), at.elapsed(), size_of::<Row>());
+        let at = std::time::Instant::now();
+        let shown = log.shown(&None);
+        eprintln!("shown {:?}", at.elapsed());
+        let at = std::time::Instant::now();
+        eprintln!("{} samples {:?}", samples(&shown, false).len(), at.elapsed());
+        let _ = std::fs::remove_file(made);
     }
 
     #[test]
@@ -806,9 +1038,9 @@ mod tests {
         assert_eq!(price_of("something-new", 0), OPUS_5_5);
         // A million cache reads and a million output tokens on Opus 5.5.
         let r = Rec { ev: "req".into(), acct: "a@x".into(), model: "claude-opus-5-5".into(), read: 1_000_000, out: 1_000_000, ..Default::default() };
-        assert_eq!(r.dollars(), [0.20, 0.0, 0.0, 20.0]);
+        assert_eq!(Row::from(&r).dollars(), [0.20, 0.0, 0.0, 20.0]);
         let o = Rec { ev: "req".into(), acct: OPENROUTER.into(), usd: 0.03, out: 9, ..Default::default() };
-        assert_eq!(o.usd_total(), 0.03);
+        assert_eq!(Row::from(&o).usd_total(), 0.03);
         use crate::oak::{Event, Usage};
         let mut m = Meter::default();
         m.see(&Event::Start { id: "m".into(), model: "claude-opus-5-5".into() });
@@ -836,7 +1068,7 @@ mod tests {
             req(6 * m, 12.0, 900),
             req(7 * m, 14.0, 50),  // 100 + 900 bought 2%: 500 each
         ];
-        let s = samples(&recs, false);
+        let s = samples(&rows(&recs).iter().collect::<Vec<_>>(), false);
         // In input tokens: the test model is priced as Opus 5.5, $4 a million.
         let tokens = |v: f64| (v * 1e6 / 4.0).round();
         assert_eq!(s.iter().map(|s| (tokens(s.value), s.step)).collect::<Vec<_>>(), vec![(1300.0, 1), (500.0, 2)]);
@@ -853,10 +1085,10 @@ mod tests {
         more.push(req(51 * m, 3.0, 10)); // a boundary
         more.push(req(52 * m, 3.0, 40));
         more.push(req(53 * m, 4.0, 10)); // 10 + 40
-        let s = samples(&more, false);
+        let s = samples(&rows(&more).iter().collect::<Vec<_>>(), false);
         assert_eq!(s.iter().map(|s| tokens(s.value)).collect::<Vec<_>>(), vec![1300.0, 500.0, 80.0, 50.0]);
         // The week has no utilization in these: no samples.
-        assert!(samples(&more, true).is_empty());
+        assert!(samples(&rows(&more).iter().collect::<Vec<_>>(), true).is_empty());
     }
 
     #[test]
@@ -865,15 +1097,15 @@ mod tests {
         let on = |t: i64, u5: f32, plan: &str| Rec { plan: plan.into(), ..req(t, u5, 1_000) };
         let recs = vec![on(0, 10.0, "Pro"), on(m, 11.0, "Pro"), on(2 * m, 12.0, "Pro"), on(3 * m, 12.0, "Max 20x"), on(4 * m, 13.0, "Max 20x"), on(5 * m, 14.0, "Max 20x")];
         // 11→12 on Pro, then nothing across the upgrade, then 13→14 on Max.
-        assert_eq!(samples(&recs, false).iter().map(|s| s.t).collect::<Vec<_>>(), vec![2 * m, 5 * m]);
+        assert_eq!(samples(&rows(&recs).iter().collect::<Vec<_>>(), false).iter().map(|s| s.t).collect::<Vec<_>>(), vec![2 * m, 5 * m]);
     }
 
     #[test]
     fn buckets_and_smoothing() {
         let recs = vec![req(0, 1.0, 10), req(999, 1.0, 20), req(1000, 1.0, 5), req(5000, 1.0, 7)];
-        let b = buckets(&recs, 0, 1000, 3, |_| true);
+        let b = buckets(&rows(&recs).iter().collect::<Vec<_>>(), 0, 1000, 3, |_| true);
         assert_eq!(b.iter().map(|b| b.input).collect::<Vec<_>>(), vec![30.0, 5.0, 0.0]);
-        assert_eq!(total(&recs, 0, 10_000, |_| true).replies, 4);
+        assert_eq!(total(&rows(&recs).iter().collect::<Vec<_>>(), 0, 10_000, |_| true).replies, 4);
         // $3 for 1%, then $12 for 2% ($6 a percent): $15 over 3%, $5 a percent.
         assert_eq!(pooled(&[(3.0, 1), (6.0, 2), (9.0, 1), (0.0, 1)], 2), vec![3.0, 5.0, 7.0, 4.5]);
         let line = serde_json::to_string(&recs[0]).unwrap();
