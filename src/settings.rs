@@ -299,7 +299,7 @@ impl App {
     }
 
     fn approve_row(&mut self, ui: &mut Ui, t: &Theme) {
-        self.on_off_row(ui, t, "Auto-approve attachments", |s| &mut s.auto_approve_attachments, crate::approval::set_auto_approve, "Automatically approve WINDOW (windows and desktop monitors) and BROWSER tab attachment requests without asking each time.");
+        self.on_off_row(ui, t, "Auto-approve attachments", |s| &mut s.auto_approve_attachments, crate::approval::set_auto_approve, "Automatically approve WINDOW (windows and desktop monitors) and BROWSER tab attachment requests without asking each time, also for agents you start on connected computers.");
     }
 
     /// The small models Oak uses, OpenRouter, the connections and rotation.

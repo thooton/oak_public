@@ -6,7 +6,8 @@
 //! the model's reason and its suggestion picked; the user picks one and
 //! allows it (once, or for the rest of this session), or declines. A global
 //! toggle in Settings (`auto_approve`) can also approve future attachments
-//! automatically.
+//! automatically; for a conversation another computer started here, that
+//! computer's toggle does too (`allow_from_peer`).
 
 use crate::theme::Theme;
 use eframe::egui::{self, Button, Margin, RichText, Stroke, Ui};
@@ -19,10 +20,25 @@ switch!(AUTO_APPROVE, auto_approve, set_auto_approve, false);
 /// Conversations where the user clicked "Always allow (this session)".
 static SESSION_ALLOWED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
-/// Whether `conv` automatically approves attachment requests (either globally
-/// via Settings, or for this session via the approval card).
+/// Conversations run here for a connected computer whose own Settings
+/// auto-approve attachments (`agent::peer`).
+static PEER_ALLOWED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// Whether `conv` automatically approves attachment requests (globally via
+/// Settings, here or on the computer that started it, or for this session via
+/// the approval card).
 pub fn is_auto_approved(conv: &str) -> bool {
-    auto_approve() || SESSION_ALLOWED.lock().unwrap().contains(conv)
+    auto_approve() || SESSION_ALLOWED.lock().unwrap().contains(conv) || PEER_ALLOWED.lock().unwrap().contains(conv)
+}
+
+/// Whether the computer that started `conv` here auto-approves attachments.
+pub(crate) fn allow_from_peer(conv: &str, on: bool) {
+    let mut all = PEER_ALLOWED.lock().unwrap();
+    if !on {
+        all.remove(conv);
+    } else if !all.contains(conv) {
+        all.insert(conv.to_string());
+    }
 }
 
 /// Automatically approve future attachments for conversation `conv`.
@@ -33,6 +49,7 @@ pub fn allow_session(conv: &str) {
 /// Cleans up per-session approval state when conversation `conv` ends.
 pub fn end(conv: &str) {
     SESSION_ALLOWED.lock().unwrap().remove(conv);
+    allow_from_peer(conv, false);
     cancel(conv);
 }
 

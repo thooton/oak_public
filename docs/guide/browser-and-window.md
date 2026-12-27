@@ -11,7 +11,7 @@ Oak's GUI-facing kits let the agent work with a real Chromium browser, GUI progr
 - **Blender code runs with the user's rights.** `execute_blender_code` runs arbitrary Python in Blender, both in a private instance and, after an explicit `use_users` attachment, in the user's own Blender. Work in the user's scene should be saved only when the user asks.
 - **A program on the hidden desktop runs on this machine.** `WINDOW action=launch` starts the program with the user's rights. The hidden desktop keeps it off the screen, but it is still a real process with real file access.
 
-Permission cards for `BROWSER action=attach` and `WINDOW action=attach` appear at the end of the transcript (`src/approval.rs`). Each card shows the model's reason and the user's tabs or windows, with the suggested one picked first. `Allow` grants the one picked and `Decline` refuses. Every request is asked anew. The status line says "Waiting for your permission", and a message from the user withdraws the request.
+Permission cards for `BROWSER action=attach` and `WINDOW action=attach` appear at the end of the transcript (`src/approval.rs`). Each card shows the model's reason and the user's tabs or windows, with the suggested one picked first. `Allow` grants the one picked and `Decline` refuses. Every request is asked anew, unless `Always allow (this session)` was clicked or `Settings → Auto-approve attachments` is on, here or on the [connected computer](computers.md) that started the agent. The status line says "Waiting for your permission", and a message from the user withdraws the request.
 
 ## The BROWSER kit
 

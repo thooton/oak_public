@@ -347,7 +347,9 @@ impl Worker {
                 l.status = format!("Starting on {}", peer.name);
                 l.error = None;
             });
-            let made = ask("new", peer.start.clone());
+            let mut with = peer.start.clone();
+            with["auto_approve"] = json!(crate::approval::auto_approve());
+            let made = ask("new", with);
             if !matches!(made, Ok(Some(_))) {
                 self.set(|l| {
                     l.busy = false;
@@ -484,6 +486,7 @@ impl Worker {
         PENDING.lock().unwrap().insert(id.clone());
         let mut with = start;
         with["key"] = json!(id);
+        with["auto_approve"] = json!(crate::approval::auto_approve());
         let made = peers::call(&to.id, "new", with).map_err(|e| format!("{}: {}", to.name, e.text()));
         let made = match made {
             Ok(v) => v,
@@ -549,7 +552,8 @@ pub(crate) fn follow(id: &str) {
                 std::thread::sleep(Duration::from_millis(500));
                 continue;
             }
-            match peers::call(&id, "look", json!({"have": have, "wait": if have.is_empty() { 0 } else { WAIT.as_secs() }})) {
+            let with = json!({"have": have, "wait": if have.is_empty() { 0 } else { WAIT.as_secs() }, "auto_approve": crate::approval::auto_approve()});
+            match peers::call(&id, "look", with) {
                 Ok(mut v) => {
                     for e in v.as_array_mut().into_iter().flatten() {
                         take_entry(&id, e.take());
@@ -1074,9 +1078,18 @@ fn once(s: &Session, id: &str) -> bool {
     true
 }
 
+/// Whether the computer that started `s` auto-approves attachments: then they
+/// are for `s` and its subagents here too, as no one there sees the card.
+fn auto_approve(s: &Session, on: bool) {
+    let id = s.conv.lock().unwrap().id.clone();
+    crate::approval::allow_from_peer(&id, on);
+    s.agent_convs().iter().filter_map(|a| find_session(a)).for_each(|a| auto_approve(&a, on));
+}
+
 /// The computer that started it has no more to do with it: it pauses, and
 /// is a conversation like the others here.
 fn release(s: &Session) {
+    auto_approve(s, false);
     let work = {
         let l = s.live.lock().unwrap();
         l.busy || l.ready_count() > 0
@@ -1144,6 +1157,7 @@ fn look(computer: &str, p: &Value) -> Value {
         let here: Vec<(String, Hosted)> = HOSTED.lock().unwrap().iter().filter(|((c, _), _)| c == computer).map(|((_, k), h)| (k.clone(), h.clone())).collect();
         let mut out: Vec<Value> = have.keys().filter(|k| !here.iter().any(|(x, _)| x == *k)).map(|k| json!({"key": k, "gone": true})).collect();
         let mut size = 0;
+        here.iter().for_each(|(_, h)| auto_approve(&h.session, p["auto_approve"] == true));
         for (key, h) in &here {
             if size > PART {
                 break; // (The rest with the next.)
@@ -1263,6 +1277,7 @@ fn new(from: &Computer, key: &str, p: &Value) -> Result<Value, String> {
     }
     let out = said(&conv);
     conv.save();
+    crate::approval::allow_from_peer(&id, p["auto_approve"] == true);
     let s = Session::start(conv, ctx.clone());
     SPAWNED.lock().unwrap().push((id, s));
     ctx.request_repaint();

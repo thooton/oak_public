@@ -23,6 +23,8 @@ The running side is an ordinary session with `Conversation::from`. The starting 
 - `live`: the streaming reply, status, error, queue and questions, as the difference from the last sent.
 - `out`: the agent's messages to its parent, numbered. They stay in `From::out` until the mirror says it has them.
 
+`new` and `look` also say whether the starting computer auto-approves attachments (`auto_approve`). The running side keeps that for the conversation and its subagents (`approval::allow_from_peer`), in memory, until a look says otherwise (within 20 seconds of a change) or the conversation is let go.
+
 Since both sides go by what the mirror has, either Oak can restart at any time.
 
 A subagent on another computer is a mirror in its parent's `agents`, so the `AGENT` actions work it like any other. There, its `parent` is `peer:<computer>:<key>`, which no session has; its messages to `0` go to `From::out`.
