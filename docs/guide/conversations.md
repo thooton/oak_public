@@ -230,7 +230,7 @@ Schedules run only while Oak is open, minimized too. What came due while it was 
 
 ### Conversation icons
 
-In the Oak look, right-click a conversation on Home, the Conversations page or the sidebar and open **Icon** to choose a pixel icon. Scroll the grid for more choices, or choose **From its title** to go back to an automatic icon.
+In the Oak look, right-click a conversation on Home, the Conversations page or the sidebar and open **Icon** to choose a pixel icon. Scroll the grid for more choices, or choose **From its title** to go back to an automatic icon. Oak recognizes programming topics such as worktrees, code review, tests, and tool calls, as well as general subjects.
 
 ### Delete and open folder
 
