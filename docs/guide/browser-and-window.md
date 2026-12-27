@@ -7,6 +7,7 @@ Oak's GUI-facing kits let the agent work with a real Chromium browser, GUI progr
 - **The browser acts as the user.** `BROWSER` drives a real Chromium profile that can hold the user's logins and cookies. It can open sites, click, type, upload files, run page scripts and submit forms as the user. A named profile can hold logins shared by every conversation that opens it. Page content is not trusted input.
 - **An attached browser tab is the user's real tab.** `BROWSER action=attach` asks the user to pick one of their own tabs in Brave, Chrome or Edge. Once allowed, the model works in that tab with the user's real logins and open pages. The browser shows its debugging bar while Oak holds the tab. The user is asked again for each attachment, and can decline.
 - **An attached window is the user's real window.** `WINDOW action=attach` asks the user to pick one of their own windows. Input posted there affects their real app on their screen, and the model can change or destroy their work. The model cannot close an attached window, but it can still act in it. The user is asked again for each attachment.
+- **On Linux, `WINDOW` is the user's real desktop.** It moves their mouse, types with their keyboard and sees the whole shared monitor, in any app that is open.
 - **Blender code runs with the user's rights.** `execute_blender_code` runs arbitrary Python in Blender, both in a private instance and, after an explicit `use_users` attachment, in the user's own Blender. Work in the user's scene should be saved only when the user asks.
 - **A program on the hidden desktop runs on this machine.** `WINDOW action=launch` starts the program with the user's rights. The hidden desktop keeps it off the screen, but it is still a real process with real file access.
 
@@ -79,7 +80,7 @@ Lines are framed quote-aware, so a newline inside quotes belongs to the argument
 
 ## The WINDOW kit
 
-`WINDOW` is Windows-only (`src/window_tool.rs`, `src/winctl.rs`). It drives GUI apps on the hidden desktop `oak-apps`, without touching the user's screen, mouse, keyboard or focus. The family's actions are the same as the tool's actions, for example `WINDOW action=click` is `WINDOW_CLICK`.
+On Linux `WINDOW` controls the user's own desktop instead: see [On Linux](#on-linux). The rest of this section is about Windows (`src/window_tool.rs`, `src/winctl.rs`), where it drives GUI apps on the hidden desktop `oak-apps`, without touching the user's screen, mouse, keyboard or focus. The family's actions are the same as the tool's actions, for example `WINDOW action=click` is `WINDOW_CLICK`.
 
 ### Actions
 
@@ -102,6 +103,15 @@ An attached user window gets input posted to it from the calling thread, is neve
 ### The window preview
 
 The current window of the shown conversation sits beside the transcript where the browser preview does, under the browser and Blender previews when those are shown. The picture is see-through until the pointer is on it and is renewed about once a second. A click expands it over the window, live and interactive at about fifteen pictures a second. The pointer, wheel and keys go to the app as posted input, while the user's real cursor and focus stay in Oak. The `X`, a click beside the picture, or `Esc` with the pointer off the picture goes back. Each window has its own worker, frame cache and texture, so one busy agent cannot overwrite or stall another agent's view.
+
+### On Linux
+
+`WINDOW` (`src/window_linux.rs`) has one target, `desktop:0`: the monitor the user shares, with their real mouse and keyboard. There is no hidden desktop, no background input and no control listing. Skydive attaches it; elsewhere `attach` asks the user in Oak first.
+
+- **Permission.** The first use shows the desktop's own remote control dialog (the RemoteDesktop portal). If the user lets it be remembered there, the next session starts without asking. The user can end control from the desktop at any time: the plan stops, the remembered permission is dropped, and the next use asks again. Stop Skydive, `detach` and deleting the conversation end it too.
+- **Actions.** `act`, `shot`, `list`, `attach`, `detach` and `start` (lists or opens installed apps). `act` takes `X,Y` targets in the last screenshot, and every plan returns a new one. `help` lists its commands.
+- **Desktops.** `focus`, `expect` and the window list need KDE Plasma. Screenshots come from Spectacle on KDE and from the Screenshot portal elsewhere. Only KDE Plasma has been tested.
+- **Skydive.** Bubbles, highlights and stopping with Esc are Windows only.
 
 ### `oak --window`
 

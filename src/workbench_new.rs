@@ -222,6 +222,7 @@ impl App {
         .filter(|k| !temporary || k.0 != Here::Skydive)
         .map(|(h, name, what)| {
             let off = (h == Here::Code && !crate::code_mode::available(ctx)).then(|| format!("Needs Node.js {} or later", crate::code_mode::NODE_MIN));
+            let off = off.or_else(|| (h == Here::Skydive && !crate::tools::WINDOW_TOOL).then(|| "Needs Windows or Linux".to_string()));
             (Kind::Here(h), name.to_string(), what.to_string(), off)
         })
         .collect();

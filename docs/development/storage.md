@@ -64,6 +64,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `models.json` | Cached model lists, output limits, context windows, effort levels and thinking-off capabilities (`src/api/models.rs`). |
 | `antigravity-models.json` | Cached Antigravity model catalog (`src/antigravity/catalog.rs`). |
 | `seats.json` | The account each conversation is seated on, by provider and conversation id, with when its cache was last used and its TTL (`src/rotation.rs`). |
+| `desktop-control.token` | Linux: the RemoteDesktop portal's single-use restore token, owner-only (`src/window_linux.rs`). |
 | `window.json` | Normal window size, position, scale and maximized state (`src/geometry.rs`). |
 | `wallpapers/` | Images offered by Settings → Wallpaper, in addition to Oak's built-in forest (`src/wallpaper.rs`). |
 | `browser/`, `browser-profiles/` | Chromium profiles: one folder per conversation and named shared profiles (`src/browser/state.rs`). |

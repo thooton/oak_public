@@ -131,6 +131,12 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
 
 /// System prompt instructions appended for Skydive conversations.
 pub(crate) fn prompt() -> &'static str {
+    if cfg!(target_os = "linux") {
+        return "You are in Skydive mode: a live, real-time desktop control session. The user's desktop (desktop:0) is already attached to your WINDOW tool.\n\
+            Act immediately and decisively using WINDOW action=act with batched commands (`;` chains them on one line). It is the user's real mouse and keyboard. Targets are X,Y pixels in the last screenshot, which every plan returns: start with `shot` if you haven't seen the screen. The first use shows the desktop's own permission dialog, which only the user can answer: if they decline or end it, ask before trying again.\n\
+            Open apps with `open \"App Name\"` and switch windows with `focus \"App\"` rather than by clicking around. Before typing into an app, pin it with `expect \"App\"`, which stops the plan if another window comes to the front.\n\
+            Keep replies short, crisp and direct.";
+    }
     "You are in Skydive mode: a live, real-time desktop control session. Your WINDOW tool is already loaded, attachments are auto-approved for this session, and monitor 0 (desktop:0) is already attached as your current target.\n\
     Act immediately and decisively using WINDOW action=act with fast batched commands (multiple targets per command like `click 100,200 300,400` or `click \"File\" \"Save\"`, and `;` to chain commands on one line). Coordinates match the screenshot 1:1 (including UIA listings, clicks, drags, bubbles, and highlights—no manual scaling needed). Before sending sensitive keyboard batches to a specific app, pin focus with `focus \"App\"` / `expect \"App\"` (aborts immediately if focus shifts), and use `pace MS` if a 3D viewport or game needs pacing between inputs.\n\
     Mouse input on desktop:0 is cursor-free by default (using UIA patterns and background window messages so you do NOT move or hijack the user's real mouse). Only fall back to `realclick` / `realdrag` if a specific app (e.g. a DirectInput game or custom canvas) visibly ignores background clicks.\n\
@@ -143,6 +149,8 @@ pub(crate) fn activate(conv: &str, monitor: usize) {
     crate::approval::allow_session(conv);
     #[cfg(windows)]
     let _ = crate::window_tool::attach_desktop_direct(conv, monitor);
+    #[cfg(target_os = "linux")]
+    crate::window_tool::attach_desktop_direct(conv);
     let mut s = STATE.lock().unwrap();
     let changed = s.active_conv.as_deref() != Some(conv);
     s.active_conv = Some(conv.to_string());
@@ -161,7 +169,7 @@ pub(crate) fn activate(conv: &str, monitor: usize) {
 /// Ends Skydive completely for `conv`: cancels running window plans, detaches
 /// desktop monitors, stops voice listening, and clears & destroys all overlays.
 pub(crate) fn deactivate(conv: &str) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         crate::window_tool::cancel_all();
         crate::window_tool::detach_desktops(conv);
@@ -444,7 +452,7 @@ pub(crate) fn show_overlays(ctx: &egui::Context, t: &Theme, working: bool, pause
     let esc_double_tap = false;
 
     if esc_double_tap {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         crate::window_tool::cancel_all();
         let mut s = STATE.lock().unwrap();
         let had_activity = working || s.voice_phase != VoicePhase::Idle || s.hands_free || s.reply.is_some() || !s.callouts.is_empty() || !s.highlights.is_empty();
@@ -754,7 +762,7 @@ pub(crate) fn show_overlays(ctx: &egui::Context, t: &Theme, working: bool, pause
         ctx.request_repaint();
     }
     if click_stop {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         crate::window_tool::cancel_all();
         {
             let mut s = STATE.lock().unwrap();

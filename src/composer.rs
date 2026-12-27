@@ -715,7 +715,7 @@ pub(crate) fn composer_notices(ui: &mut Ui, t: &Theme, session: Option<&Session>
             egui::Frame::new().fill(t.panel2).stroke(Stroke::new(1.0, if active { t.accent } else { t.line })).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(if active { "Skydive active on monitor 0 (double-tap Esc to stop)" } else { "Skydive stopped" }).color(if active { t.ink } else { t.ink2 }));
+                    ui.label(RichText::new(if active { if cfg!(windows) { "Skydive active on monitor 0 (double-tap Esc to stop)" } else { "Skydive active" } } else { "Skydive stopped" }).color(if active { t.ink } else { t.ink2 }));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if active {
                             if ui.add(Button::new(RichText::new("Stop Skydive").color(t.error))).clicked() {

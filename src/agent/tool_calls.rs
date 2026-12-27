@@ -524,7 +524,7 @@ impl Worker {
             if name == "BROWSER_ACT" {
                 crate::browser::fast::cancel(call["id"].as_str().unwrap_or(""));
             } else if name == "WINDOW_ACT" {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 crate::window_tool::cancel(call["id"].as_str().unwrap_or(""));
             } else if name == "TASK_WAIT"
                 || name == "TASK_CONTINUE"
@@ -560,7 +560,7 @@ impl Worker {
             return self.mcp_call(call, name, input);
         } else if call["name"] == "BROWSER" || name.starts_with("BROWSER_") {
             return self.browser_call(call, canon.as_ref().ok().map(|(n, i)| (n.as_str(), i)));
-        } else if cfg!(windows)
+        } else if tools::WINDOW_TOOL
             && (call["name"] == "WINDOW" || name.starts_with("WINDOW_"))
         {
             return self.window_call(call, canon.as_ref().ok().map(|(n, i)| (n.as_str(), i)));
@@ -717,7 +717,7 @@ impl Worker {
             if !loaded {
                 return fail(format!("Load {kit} first (LOAD without `input`)."));
             }
-            if kit == "WINDOW" && !cfg!(windows) {
+            if kit == "WINDOW" && !tools::WINDOW_TOOL {
                 return fail("WINDOW is instructions only: it has no tool to call.".into());
             }
             return self.run_call(
@@ -737,7 +737,7 @@ impl Worker {
             c.save();
         }
         let tool = match mode {
-            _ if kit == "WINDOW" && !cfg!(windows) => String::new(),
+            _ if kit == "WINDOW" && !tools::WINDOW_TOOL => String::new(),
             Some(crate::prefix::Mode::Generic) => format!(
                 "Its tool isn't in your tool list: {}, with name={kit} and the tool's input in `input`, e.g. {{\"name\": \"{kit}\", \"input\": {{\"action\": \"...\"}}}}.\n{}",
                 crate::prefix::THROUGH_LOAD,
@@ -997,7 +997,7 @@ impl Worker {
     /// A WINDOW call (`canon`: its action's tool and input). `act` streams
     /// commands as the model writes them; `shot` returns an image + UIA tree.
     fn window_call(&self, call: &Value, canon: Option<(&str, &Value)>) -> (Value, bool) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let (conv, folder, scratch, agent, policy) = {
                 let mut c = self.conv.lock().unwrap();
@@ -1062,11 +1062,11 @@ impl Worker {
                 Err(e) => (result_block(call, json!(e), true), interrupted),
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = canon;
             (
-                result_block(call, json!("WINDOW's tool is Windows only."), true),
+                result_block(call, json!("WINDOW's tool is for Windows and Linux only."), true),
                 false,
             )
         }
@@ -2266,9 +2266,9 @@ impl<'scope, 'env> Batch<'scope, 'env> {
                 // A Fast BROWSER or WINDOW plan may have started as it streamed in.
                 let call_id = self.calls[i]["id"].as_str().unwrap_or("");
                 let browser_started = crate::browser::fast::cancel(call_id);
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 let window_started = crate::window_tool::cancel(call_id);
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "linux")))]
                 let window_started = false;
                 let why = if browser_started || window_started {
                     format!("{why} (Its first commands had already run as they streamed in: look to see where it got to.)")

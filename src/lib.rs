@@ -93,6 +93,9 @@ mod uia;
 mod winctl;
 #[cfg(windows)]
 mod window_tool;
+#[cfg(target_os = "linux")]
+#[path = "window_linux.rs"]
+mod window_tool;
 #[cfg(windows)]
 mod window_view;
 mod wire_anthropic;

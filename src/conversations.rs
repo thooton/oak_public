@@ -43,7 +43,7 @@ impl App {
         browser::forget(id);
         approval::end(id);
         skydive::deactivate(id);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         crate::window_tool::end(id);
         crate::mcp::blender_run::end(id);
         // The folder Oak made for it goes when nothing was left in it.

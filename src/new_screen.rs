@@ -37,7 +37,7 @@ pub(crate) enum Here {
     /// Oak in an ordinary conversation: the logo's agent (`crate::overseer`),
     /// with its prompt and the OAK kit.
     Oak,
-    /// A Skydive live desktop control conversation (`Conversation::skydive`, Windows).
+    /// A Skydive live desktop control conversation (`Conversation::skydive`).
     Skydive,
 }
 
@@ -201,8 +201,8 @@ impl App {
                     ui.add_enabled(false, egui::Button::selectable(false, label)).on_disabled_hover_text(missing);
                     continue;
                 }
-                if h == Here::Skydive && !cfg!(windows) {
-                    ui.add_enabled(false, egui::Button::selectable(false, label)).on_disabled_hover_text("Skydive desktop control is currently Windows-only");
+                if h == Here::Skydive && !crate::tools::WINDOW_TOOL {
+                    ui.add_enabled(false, egui::Button::selectable(false, label)).on_disabled_hover_text("Skydive needs Windows or Linux");
                     continue;
                 }
                 if ui.selectable_label(here && self.new_here == h, label).on_hover_text(tip).clicked() {

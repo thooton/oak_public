@@ -211,7 +211,7 @@ fn load_tool(kits: &[&str], servers: &[(String, String)]) -> Value {
         if d.is_empty() {
             if LEAN && k == "BROWSER" {
                 "BROWSER: Oak's browser (a real Chromium you can open and drive)".to_string()
-            } else if k == "WINDOW" && !cfg!(windows) {
+            } else if k == "WINDOW" && !super::WINDOW_TOOL {
                 // (Instructions only: there is no hidden desktop here.)
                 "WINDOW: how to try GUI apps on a virtual display (Xvfb), off the user's screen".to_string()
             } else {
@@ -280,6 +280,7 @@ fn family_intro(family: &str, agent: bool) -> String {
         "GOAL" => "Only while a goal is set. A goal is separate from the user's ordinary requests: the user sets it explicitly, it arrives in a <goal> message and stays listed under \"Goal\" in your system prompt until finished. With no goal listed there, there is none: don't use this tool, even for a big task.".into(),
         "BROWSER" if LEAN => FAST_INTRO_LEAN.into(),
         "BROWSER" => FAST_INTRO.into(),
+        "WINDOW" if cfg!(target_os = "linux") => "The user's own desktop (desktop:0), with their real mouse and keyboard: only when they ask for it. The desktop shows its own permission dialog at first use and can end control at any time. You drive it with action=act, a plan in a compact command language.".into(),
         "WINDOW" => "GUI apps on Oak's hidden desktop, attached user windows (user:0x…), and full desktop monitors (desktop:0, …). You drive the current target with action=act: a fast plan in a compact command language, run immediately as you write it, with Windows UI Automation (UIA) control IDs/labels and pixel coordinates. On desktop:N, mouse actions use cursor-free UIA/background messages by default so the user's real mouse is not hijacked (`realclick`/`realdrag` available if an app ignores background clicks). Use action=start (or `apps`/`open` in action=act) to list and launch installed Windows Start Menu apps. Coordinates are pixels in the window's client area (or monitor pixels for desktop:N), as in screenshots.".into(),
         "MONITOR" => "Watches in the background, for you: a command's output or a task's, each new line (or matching line) sent to you as a <task-notification> as it appears, while your turns go on or you are idle. Nothing to wait or poll for.".into(),
         "SWARM" => "Your swarm (/swarm): its members, each an Oak agent in its own conversation in this folder, and the board they share. There are no private messages: everything goes on the board, and a post reaches at once (waking them) only the members it names: @name, @group for numbered members (fix for fix-1, fix-2...), @all".into(),
@@ -372,6 +373,20 @@ say "text" | status "2-4 words" | bubble T "note" | highlight T [W H] ["note"] |
 look (stops here, returns fresh UIA listing) | shot (stops here, returns screenshot + UIA listing)
 # text (a note to yourself; nothing runs)
 Write full multi-step plans in one call. Pin risky keyboard batches with `expect "AppName"` (or `focus "AppName"; expect "AppName"`). For desktop:N targets, tapping Escape stops a running plan immediately."#;
+
+/// WINDOW act on Linux (`window_linux.rs`).
+const WINDOW_LINUX_ACT: &str = r#"run `commands`, a plan of commands (one per line, or separated by `;`), on the user's desktop. The first error ends the plan. `sent` means the input was sent, not that the app took it: the screenshot every plan ends with shows that.
+Targets T are `X,Y` pixels in the last screenshot (there is no control listing).
+click T [x3] ... | dblclick T ... | rclick T ... | move T ... (several targets on one line: click 100,200 300,400)
+type "text" (where the focus is; \n and \t work) | type T "text" (clicks T, Ctrl+A, types) | append T "text"
+key KEY ... (enter, tab, escape, backspace, delete, up/down/left/right, home, end, pageup, pagedown, f1-f12, space, ctrl+s, alt+f4, super; several: key tab tab enter)
+drag T to T [right] | scroll [T] N (wheel notches: positive up, negative down) | scroll up|down [N]
+focus "Title or program" (brings that window to the front; KDE) | expect "Title or program" (stops the plan unless that window is in front, checked before every input; `expect off` clears; KDE)
+apps [filter] (installed apps) | open "App Name" | wait S (up to 10) | pace MS (a pause after each input, up to 500)
+say "text" | status "2-4 words" (Skydive's bar)
+shot (stops here with a screenshot)
+# text (a note to yourself; nothing runs)
+Pin risky keyboard input with `focus "App"; expect "App"`."#;
 
 /// BROWSER action=help: each action, what it does and its fields.
 pub fn browser_help() -> String {
@@ -559,8 +574,8 @@ fn definitions_with(agent: bool) -> Value {
     if !LEAN {
         list.extend(monitor_definitions().as_array().cloned().unwrap_or_default());
     }
-    // WINDOW's (Windows only: elsewhere WINDOW is instructions).
-    if cfg!(windows) {
+    // WINDOW's (where it has no tool, WINDOW is instructions).
+    if super::WINDOW_TOOL {
         list.extend(window_definitions().as_array().cloned().unwrap_or_default());
     }
     if LEAN {
@@ -639,6 +654,17 @@ fn window_definitions() -> Value {
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({"name": name, "description": description, "input_schema": {"type": "object", "properties": properties, "required": required}, "eager_input_streaming": true})
     };
+    if cfg!(target_os = "linux") {
+        return json!([
+            tool("WINDOW_LIST", "the desktop and its open windows", json!({}), &[]),
+            tool("WINDOW_SHOT", "a screenshot of the desktop", json!({}), &[]),
+            tool("WINDOW_ACT", WINDOW_LINUX_ACT, json!({"commands": {"type": "string", "description": "The plan: one command per line (or `;`-separated)"}}), &["commands"]),
+            tool("WINDOW_ATTACH", "ask the user for control of their desktop (already given in Skydive); returns a screenshot", json!({"why": {"type": "string", "description": "What you will do, shown to the user"}}), &["why"]),
+            tool("WINDOW_DETACH", "let go of the desktop", json!({}), &[]),
+            tool("WINDOW_START", "with `app`, opens an installed app; without, lists them (filtered by `query`)", json!({"app": {"type": "string", "description": "The app's name, or part of it"}, "query": {"type": "string"}}), &[]),
+            tool("WINDOW_HELP", "this help", json!({}), &[]),
+        ]);
+    }
     let window = json!({"type": "string", "description": "Target id from list (hidden:0x…, user:0x…, or desktop:0); default your current target"});
     json!([
         tool("WINDOW_LAUNCH", "start `program` (a path, relative to the working folder, or a program on the PATH) with `args` on the hidden desktop, its window `width`x`height` (default 1280x800); waits for its window (up to 60 s) and returns a screenshot + UIA controls. It is yours until close (or Oak exits)",

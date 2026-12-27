@@ -38,6 +38,7 @@ At start Oak reads only each conversation's metadata and the positions of its me
 
 - `settings.json`: all user settings (theme, font, wallpaper, zoom, provider, model, effort, role, custom prompts, Allowed tools defaults, smart context settings, prompt cache, title model, OpenRouter routing and added models, notes limit and reminder, scratchpad clearing age, tabs and more). Each setting saves as it changes.
 - `schedule.json`: scheduled messages, with their text, folder and model, and how the last ones went (`src/schedule.rs`).
+- `desktop-control.token`: on Linux, what lets the desktop skip its remote control dialog, if the user chose that (`src/window_linux.rs`).
 - `window.json`: the window's size, place and maximized state (`src/geometry.rs`).
 - `seats.json`: the account each conversation is on, by provider, with its cache time (`src/rotation.rs`).
 - `models.json`: the last model list seen per provider.
@@ -126,7 +127,7 @@ Pictures in messages are sent to the provider making the request and written to 
 - **SEARCH images:** images come from Google Images through Serper when `SERPER_API_KEY` is set, and otherwise from Brave's image search page read with `curl` (`src/tools/image_search.rs`). Image files and index data are saved in the scratchpad.
 - **FETCH and SCREENSHOT:** direct HTTP requests go to the URL the tool names (`src/web.rs`). `render` and SCREENSHOT start headless Chrome with a fresh temporary profile, so the user's browser profile is never touched. Requests carry a Chrome user agent.
 - **BROWSER kit:** the agent's browser is a Chromium process on the conversation's own profile or a named shared profile, driven over the DevTools protocol (`src/browser.rs`, `src/cdp.rs`). Browser traffic goes to the sites visited. In Fast browsing plans, the pages are read and the model receives their contents.
-- **WINDOW kit:** actions act on the user's own hidden desktop or attached windows on the local machine; no network traffic goes out for input. Blender and the browser extension run locally, except for sites they visit or downloads they make.
+- **WINDOW kit:** actions act on the user's own hidden desktop or attached windows on the local machine; no network traffic goes out for input. On Linux they act on the user's own desktop, and the model receives a screenshot of the shared monitor after every plan. Blender and the browser extension run locally, except for sites they visit or downloads they make.
 
 ### Update checks and downloads
 

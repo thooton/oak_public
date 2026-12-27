@@ -1059,7 +1059,7 @@ impl Session {
         crate::approval::end(&id);
         crate::skydive::deactivate(&id);
         crate::mcp::blender_run::end(&id);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         crate::window_tool::end(&id);
         self.tasks.kill_all();
         self.tasks.forget();

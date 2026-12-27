@@ -51,6 +51,8 @@ libc = "0.2"
 # The interface model requests are bound to (`src/route.rs`); in the tree already.
 socket2 = { version = "0.6", features = ["all"] }
 x11rb = { version = "0.13", default-features = false, features = ["allow-unsafe-code", "dl-libxcb", "randr"] }
+# The desktop portals and KWin, for WINDOW (`src/window_linux.rs`); in the tree already.
+zbus = "5"
 
 [target.'cfg(windows)'.dependencies]
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }

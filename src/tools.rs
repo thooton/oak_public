@@ -68,6 +68,9 @@ pub fn allowed(name: &str, agent: bool, spawner: bool) -> bool {
     !agent || !main_only(name) || (spawner && SPAWNER_TOO.contains(&name))
 }
 
+/// Whether the WINDOW kit has a tool here (elsewhere it is instructions).
+pub const WINDOW_TOOL: bool = cfg!(any(windows, target_os = "linux"));
+
 /// Tools the model gets as one, picked by its `action`: (the tool, its
 /// actions and the tool OAK runs for each). OAK runs, checks and shows
 /// the calls by those names (`canonical`), so a conversation from before

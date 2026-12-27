@@ -13,7 +13,7 @@ Oak is a coding agent app for Windows and Linux, written in Rust with egui. Its 
 | [guide/conversations.md](guide/conversations.md) | Users, QA | Conversation kinds, session and message box controls, streaming, goals, notes, smart context, conversation management, forks, side chats and rewrites. |
 | [guide/agent-and-tools.md](guide/agent-and-tools.md) | Users, QA, AI agents | System prompt roles, Allowed tools, the tool catalog and families, instruction files, overviews of subagents, super agents, Code Mode, Chats, Advisor and protocols. |
 | [guide/providers-and-accounts.md](guide/providers-and-accounts.md) | Users, QA | Every provider, models and effort, signing in, the vault, rotation, usage limits, fallbacks, switching models, AWS Quick and Cloud sessions. |
-| [guide/browser-and-window.md](guide/browser-and-window.md) | Users, QA | The BROWSER kit and Fast browsing, the Windows WINDOW kit, the Blender protocol and add-on, and their trust warnings. |
+| [guide/browser-and-window.md](guide/browser-and-window.md) | Users, QA | The BROWSER kit and Fast browsing, the WINDOW kit, the Blender protocol and add-on, and their trust warnings. |
 | [guide/swarms.md](guide/swarms.md) | Users, QA | `/swarm`, the coordinator and members, SWARM actions, the board and wake rules, member lifecycle, limits and the Swarm view. |
 | [guide/phone.md](guide/phone.md) | Users, QA | Remote control: Oak on a phone, its tokens, phone conversations and Music there. |
 | [guide/computers.md](guide/computers.md) | Users, QA | Other computers: connecting two Oaks, and agents and subagents on the other one. |
