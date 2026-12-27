@@ -12,7 +12,7 @@ The window opens with the size, place and maximized state it was closed with (`s
 
 ## Tabs
 
-The first tab is Home, a forest picture (Alt+H). Conversation and plugin tabs follow in their opening order, kept across restarts. Drag a tab to move it; `x` or a middle click closes it. The right-click menu has **Rename…**, **Fork conversation**, **Close tab**, **Close others**, **Close tabs to the left**, **Close tabs to the right**, **Close inactive tabs**, **Close all tabs** and **Reopen closed tab**. Tabs scroll when they do not fit.
+The first tab is Home, a forest picture (Alt+H). Conversation and plugin tabs follow in their opening order, kept across restarts. Drag a tab to move it; `x` or a middle click closes it. The right-click menu has everything the conversation's menu has in the lists (below), then **Close tab**, **Close others**, **Close tabs to the left**, **Close tabs to the right**, **Close inactive tabs**, **Close all tabs** and **Reopen closed tab**. Tabs scroll when they do not fit.
 
 The `+` tab opens the New conversation screen with the message box focused. Browser-like shortcuts apply:
 
@@ -81,7 +81,7 @@ The **Oak** theme, the default, has its own layout. A settings file from an earl
   - **Context**: what the next message sends, by kind and size (estimated), beside the provider's own count, and the summary in use.
   - **Trace**: every piece of it, the newest first, as the model gets it, with a search.
   - **Tasks**: background tasks and their output.
-- A right-click on a conversation offers **Pin to Home**, **Icon**, **Add to folder**, **Schedule a message…**, **Rename…**, **Fork conversation** and **Delete conversation**.
+- A right-click on a conversation, in a list or on its tab, offers **Pin to Home**, **Icon**, **Add to folder**, **Schedule a message…**, **Rename…**, **Fork conversation**, **Clear scratchpad** and **Delete conversation**. The other looks have the last four. A temporary conversation can't be pinned, put in a folder or scheduled.
 
 ## Settings
 

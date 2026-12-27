@@ -386,7 +386,7 @@ impl App {
             wb::text(ui, egui::pos2(row.left() + 12.0, row.top() + 33.0), &chat.folder, 12.5, row.width() - 24.0, t.ink3);
         }
         self.carry_from(&resp, &chat.id, &chat.title);
-        resp.context_menu(|ui| self.conversation_menu(ui, chat));
+        resp.context_menu(|ui| _ = self.conversation_menu(ui, &chat.id));
         let clicked = resp.clicked();
         resp.on_hover_text(format!("{}\n{}\n{}", chat.title, chat.folder_path, chat.model));
         clicked

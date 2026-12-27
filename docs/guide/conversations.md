@@ -226,7 +226,7 @@ Schedules run only while Oak is open, minimized too. What came due while it was 
 
 ### Delete and open folder
 
-A Home row's right-click menu offers `Delete conversation`. The confirmation says: `The conversation, its side chat, its agents and its transcript files go. This can't be undone.` Deleting stops the conversation, closes its side chat, ends its browser, hidden windows and private Blender instances, and removes its files. Deleting a swarm's coordinator also removes its swarm folder.
+A conversation's right-click menu, on its tab or in a list, offers `Delete conversation`. The confirmation says: `The conversation, its side chat, its agents and its transcript files go. This can't be undone.` Deleting stops the conversation, closes its side chat, ends its browser, hidden windows and private Blender instances, and removes its files. Deleting a swarm's coordinator also removes its swarm folder.
 
 The same menu offers `Clear scratchpad`, which deletes the files in the session's `.oak/tmp` folder; it is disabled when the scratchpad is empty. `Open folder` opens the working folder, and the folder row in the session box does the same.
 

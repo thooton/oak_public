@@ -88,7 +88,6 @@ impl App {
         } else {
             self.home_corner(ui, t, rect);
         }
-        self.delete_chat_dialog(ui.ctx(), t);
         self.reset_dialog(ui.ctx(), t);
         let calm =
             self.deleting_chat.is_none() && self.reset_dialog.is_none() && self.renaming.is_none();
@@ -436,11 +435,13 @@ impl App {
                 FontId::proportional(12.5),
                 t.ink3,
             );
-            ChatListAction::default()
+            None
         } else {
-            let mut menu = |ui: &mut Ui, row: &ChatRow| self.conversation_menu(ui, row);
+            let mut menu = |ui: &mut Ui, id: &str| {
+                self.conversation_menu(ui, id);
+            };
             ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-                chat_list(ui, t, &rows, true, if bench { Some(&mut menu) } else { None })
+                chat_list(ui, t, &rows, Some(&mut menu))
             })
             .inner
         };
@@ -451,20 +452,7 @@ impl App {
         {
             self.open(first.id.clone());
         }
-        if let Some(id) = pick.rename {
-            self.start_rename(&id);
-        }
-        if let Some(id) = pick.fork {
-            self.fork_conversation(&id, None, ui.ctx());
-        }
-        if let Some(id) = pick.delete {
-            self.deleting_chat = Some(id);
-        }
-        if let Some(id) = pick.clear_scratch {
-            std::thread::spawn(move || crate::scratch::clear_conversation(&id));
-            ui.ctx().request_repaint_after(Duration::from_millis(50));
-        }
-        if let Some(id) = pick.open {
+        if let Some(id) = pick {
             self.open(id);
         }
     }
@@ -1829,8 +1817,8 @@ pub(crate) fn paint_cover(p: &egui::Painter, rect: Rect, tex: &egui::TextureHand
     p.image(tex.id(), rect, uv, tint)
 }
 
-/// What draws a row's right-click menu.
-pub(crate) type RowMenu<'a> = &'a mut dyn FnMut(&mut Ui, &ChatRow);
+/// What draws a row's right-click menu, given its conversation.
+pub(crate) type RowMenu<'a> = &'a mut dyn FnMut(&mut Ui, &str);
 
 /// A conversation in Home's list.
 #[derive(Default)]
@@ -2048,37 +2036,14 @@ fn drop_button(ui: &mut Ui, t: &Theme, rect: Rect, id: &str, label: &str, tip: &
     if open { resp } else { resp.on_hover_text(tip) }
 }
 
-/// What a click or right-click in the list asked for.
-#[derive(Default)]
-pub(crate) struct ChatListAction {
-    /// The conversation clicked (opened).
-    pub(crate) open: Option<String>,
-    /// The conversation whose "Rename…" was picked.
-    pub(crate) rename: Option<String>,
-    /// The conversation to fork (`fork_conversation`).
-    pub(crate) fork: Option<String>,
-    /// The conversation whose "Delete conversation" was picked.
-    pub(crate) delete: Option<String>,
-    /// The conversation whose "Clear scratchpad" was picked.
-    pub(crate) clear_scratch: Option<String>,
-}
-
 /// The Chats list, after claude.dev's post list: the title with the folder
 /// under it, and on the right when it last changed with the date
 /// (mm/dd/yy) under that; a faint line between rows, and a soft highlight
 /// under the pointer. A dot before the title shows OAK working (hollow:
-/// paused). The rows stop short of the scroll bar. A click opens a
-/// conversation; with `can_delete`, a right-click offers to rename it, clear
-/// its scratchpad or delete it (or `menu`, the Workbench look's, before
-/// clearing it).
-pub(crate) fn chat_list(
-    ui: &mut Ui,
-    t: &Theme,
-    rows: &[ChatRow],
-    can_delete: bool,
-    mut menu: Option<RowMenu>,
-) -> ChatListAction {
-    let mut action = ChatListAction::default();
+/// paused). The rows stop short of the scroll bar. Gives the conversation
+/// clicked, to open; a right-click opens `menu`, if any.
+pub(crate) fn chat_list(ui: &mut Ui, t: &Theme, rows: &[ChatRow], mut menu: Option<RowMenu>) -> Option<String> {
+    let mut open = None;
     let bench = crate::workbench::is(t);
     list_rows(
         ui,
@@ -2147,63 +2112,45 @@ pub(crate) fn chat_list(
                     t.ink4,
                 ),
             };
-            if can_delete {
-                resp.context_menu(|ui| {
-                let own = menu.is_some();
-                if let Some(menu) = &mut menu {
-                    menu(ui, row);
-                }
-                if !own && row.renamable && ui.button("Rename…").clicked() {
-                    action.rename = Some(row.id.clone());
-                    ui.close();
-                }
-                if !own && row.renamable && ui.button("Fork conversation").on_hover_text("A new conversation with this one's transcript and notes, and no running work. Files are shared.").clicked() {
-                    action.fork = Some(row.id.clone());
-                    ui.close();
-                }
-                ui.separator();
-                let clearing = crate::scratch::clearing();
-                let size = crate::scratch::scan(Duration::from_secs(15), ui.ctx()).of(&row.id);
-                let mine = clearing
-                    .as_ref()
-                    .is_some_and(|s| s.conversation.as_deref() == Some(row.id.as_str()));
-                let label = match &clearing {
-                    Some(s) if mine => match clear_percent(s) {
-                        Some(p) => format!("Clearing scratchpad… {p}%"),
-                        None => "Clearing scratchpad…".to_string(),
-                    },
-                    Some(s) if s.conversation.is_none() => match clear_percent(s) {
-                        Some(p) => format!("Clearing scratchpads… {p}%"),
-                        None => "Clearing scratchpads…".to_string(),
-                    },
-                    _ => match size {
-                        Some(n) if n > 0 => format!("Clear scratchpad ({})", crate::scratch::fmt_bytes(n)),
-                        _ => "Clear scratchpad".to_string(),
-                    },
-                };
-                let clear = ui.add_enabled(clearing.is_none() && size.is_some_and(|n| n > 0), Button::new(label));
-                let clear = clear.on_hover_text("Deletes the files in the session's .oak/tmp folder.");
-                let clear = if clearing.is_some() {
-                    clear
-                } else {
-                    clear.on_disabled_hover_text("Its scratchpad is empty.")
-                };
-                if clear.clicked() {
-                    action.clear_scratch = Some(row.id.clone());
-                    ui.close();
-                }
-                if !own && ui.button("Delete conversation").on_hover_text("Removes the conversation and its transcript file.").clicked() {
-                    action.delete = Some(row.id.clone());
-                    ui.close();
-                }
-            });
+            if let Some(menu) = &mut menu {
+                resp.context_menu(|ui| menu(ui, &row.id));
             }
             if resp.clicked() {
-                action.open = Some(row.id.clone());
+                open = Some(row.id.clone());
             }
         },
     );
-    action
+    open
+}
+
+/// "Clear scratchpad" in conversation `id`'s right-click menu, with its size,
+/// or how far the clearing running now has got. Whether it was clicked.
+pub(crate) fn scratch_button(ui: &mut Ui, id: &str) -> bool {
+    let clearing = crate::scratch::clearing();
+    let size = crate::scratch::scan(Duration::from_secs(15), ui.ctx()).of(id);
+    let progress = |what: &str, s: &crate::scratch::ClearStatus| match clear_percent(s) {
+        Some(p) => format!("{what} {p}%"),
+        None => what.to_string(),
+    };
+    let label = match &clearing {
+        Some(s) if s.conversation.as_deref() == Some(id) => progress("Clearing scratchpad…", s),
+        Some(s) if s.conversation.is_none() => progress("Clearing scratchpads…", s),
+        _ => match size {
+            Some(n) if n > 0 => format!("Clear scratchpad ({})", crate::scratch::fmt_bytes(n)),
+            _ => "Clear scratchpad".to_string(),
+        },
+    };
+    let mut clear = ui.add_enabled(clearing.is_none() && size.is_some_and(|n| n > 0), Button::new(label)).on_hover_text("Deletes the files in the session's .oak/tmp folder.");
+    if clearing.is_none() {
+        clear = clear.on_disabled_hover_text("Its scratchpad is empty.");
+    }
+    let clicked = clear.clicked();
+    if clicked {
+        let id = id.to_string();
+        std::thread::spawn(move || crate::scratch::clear_conversation(&id));
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+    }
+    clicked
 }
 
 /// The search field's height over Home's conversations.

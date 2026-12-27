@@ -53,7 +53,7 @@ pub(crate) fn cloud_list_view(ui: &mut Ui, t: &Theme, provider: cloud::Provider)
             phone: false,
         })
         .collect();
-    ui.scope_builder(UiBuilder::new().max_rect(r), |ui| chat_list(ui, t, &rows, false, None)).inner.open
+    ui.scope_builder(UiBuilder::new().max_rect(r), |ui| chat_list(ui, t, &rows, None)).inner
 }
 
 /// The New screen's lines about a cloud session through `provider`: what

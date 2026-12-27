@@ -154,7 +154,7 @@ impl App {
             _ => None,
         };
         let font = FontId::proportional(13.0);
-        let (mut show, mut close, mut rename, mut fork) = (None, None, None, None);
+        let (mut show, mut close) = (None, None);
         let (can_reopen, mut reopen) = (!self.closed_tabs.is_empty(), false);
         let mut rows: Vec<Rect> = vec![];
         let pointer = ui.input(|i| {
@@ -177,7 +177,8 @@ impl App {
         ScrollArea::vertical().id_salt("side-tabs").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             for i in 0..n {
-                let id = self.settings.tabs[i].clone();
+                // (A tab's menu may have opened or closed others.)
+                let Some(id) = self.settings.tabs.get(i).cloned() else { continue };
                 let on = current.as_deref() == Some(id.as_str());
                 let lifted = dragging.as_deref() == Some(id.as_str());
                 ui.horizontal(|ui| {
@@ -226,18 +227,9 @@ impl App {
                         draw_x(p, xr, if x_resp.hovered() { t.ink } else { t.ink3 });
                     }
                     let resp = resp.on_hover_text(&title);
-                    let renamable = self.can_rename(&id);
                     resp.context_menu(|ui| {
-                        if renamable {
-                            if ui.button("Rename\u{2026}").clicked() {
-                                rename = Some(id.clone());
-                                ui.close();
-                            }
+                        if self.conversation_menu(ui, &id) {
                             ui.separator();
-                        }
-                        if self.sessions.contains_key(&id) && ui.button("Fork conversation").on_hover_text("A new conversation with this one's transcript and notes, and no running work. Files are shared.").clicked() {
-                            fork = Some(id.clone());
-                            ui.close();
                         }
                         let any_inactive = self.settings.tabs.iter().any(|id| self.tab_inactive(id));
                         if let Some(action) = crate::tabs::tab_menu(ui, i, n, on, any_inactive, can_reopen, &mut reopen) {
@@ -278,12 +270,6 @@ impl App {
                 store::save_settings(&self.settings);
             }
             (None, _) => {}
-        }
-        if let Some(id) = rename {
-            self.start_rename(&id);
-        }
-        if let Some(id) = fork {
-            self.fork_conversation(&id, None, ui.ctx());
         }
         if let Some(id) = show {
             self.open(id);

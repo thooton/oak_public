@@ -52,11 +52,10 @@ fn cloud_views_draw() {
     assert_eq!(cloud::tab_info(&key), ("A test session".to_string(), false));
 }
 
-/// A right-click on a conversation offers "Delete conversation", and
-/// picking it asks to delete that conversation (not open it); a list
-/// whose rows can't be deleted (cloud sessions) offers nothing.
+/// A right-click on a conversation opens its menu, for that conversation, and
+/// doesn't open it; a list without a menu (cloud sessions) offers nothing.
 #[test]
-fn chat_list_delete_menu() {
+fn chat_list_menu() {
     let (ctx, t) = test_ctx(false, false);
     let now = api::now_ms();
     let rows: Vec<ChatRow> = DUMMY_CHATS
@@ -80,30 +79,25 @@ fn chat_list_delete_menu() {
         })
         .collect();
     let mut time = 0.0;
-    let mut run = |can_delete: bool, events: Vec<egui::Event>| {
-        let mut action = ChatListAction::default();
-        let out = run_frame(&ctx, vec2(900.0, 500.0), &mut time, 1.0 / 60.0, events, |ui| action = chat_list(ui, &t, &rows, can_delete, None));
-        let menu = painted(&out).into_iter().rfind(|(s, _)| s == "Delete conversation").map(|(_, r)| r.center());
-        (action, menu)
+    let mut run = |menu: bool, events: Vec<egui::Event>| {
+        let (mut open, mut of) = (None, None);
+        run_frame(&ctx, vec2(900.0, 500.0), &mut time, 1.0 / 60.0, events, |ui| {
+            let mut show = |ui: &mut Ui, id: &str| {
+                ui.label("The menu");
+                of = Some(id.to_string());
+            };
+            open = chat_list(ui, &t, &rows, if menu { Some(&mut show) } else { None });
+        });
+        (open, of)
     };
     let at = egui::pos2(300.0, 87.0);
-    for can_delete in [false, true] {
-        run(can_delete, vec![]);
-        run(can_delete, vec![egui::Event::PointerMoved(at)]);
-        run(can_delete, click(at, Secondary));
-        let (action, menu) = run(can_delete, vec![egui::Event::PointerGone]);
-        if !can_delete {
-            // Cloud sessions, which aren't Oak conversations: no menu.
-            assert!(menu.is_none(), "cloud rows offer no Delete conversation");
-            continue;
-        }
-        // A conversation: right-click opens the menu.
-        assert!(action.open.is_none() && action.delete.is_none(), "right-click neither opens nor deletes");
-        let menu = menu.expect("no Delete conversation in the menu");
-        run(true, vec![egui::Event::PointerMoved(menu)]);
-        let (action, _) = run(true, click(menu, Primary));
-        assert_eq!(action.delete.as_deref(), Some("1"), "the second row's conversation is deleted");
-        assert!(action.open.is_none(), "picking Delete doesn't open it");
+    for menu in [false, true] {
+        run(menu, vec![]);
+        run(menu, vec![egui::Event::PointerMoved(at)]);
+        run(menu, click(at, Secondary));
+        let (open, of) = run(menu, vec![egui::Event::PointerGone]);
+        assert!(open.is_none(), "a right-click doesn't open it");
+        assert_eq!(of.as_deref(), menu.then_some("1"), "the second row's conversation");
     }
 }
 

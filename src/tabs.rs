@@ -472,33 +472,21 @@ impl App {
             .collect();
         let mut grabbed = None;
         let (can_reopen, mut reopen) = (!self.closed_tabs.is_empty(), false);
-        let mut rename = None;
-        let mut fork = None;
         let bench = crate::workbench::is(t);
         for i in order {
-            let id = &self.settings.tabs[i];
+            // (A tab's menu may have opened or closed others.)
+            let Some(id) = self.settings.tabs.get(i).cloned() else { continue };
             let lifted = dragged.is_some_and(|d| d.0 == i);
-            let (title, paused, busy, icon) = self.tab_look(id);
+            let (title, paused, busy, icon) = self.tab_look(&id);
             let on = current.as_deref() == Some(id.as_str());
             // (In view too, in another pane.)
-            let beside = !on && current.is_some() && self.shown_view().is_some_and(|v| v.has(id));
+            let beside = !on && current.is_some() && self.shown_view().is_some_and(|v| v.has(&id));
             let tab = dragged.filter(|d| d.0 == i).map_or(s.slot(i, self.tab_scroll), |d| d.1);
             // A tab half scrolled out answers only where it shows.
-            let resp = ui.interact(tab.intersect(area), Id::unique(("tab", id)), Sense::click_and_drag()).on_hover_text(&title);
-            let renamable = self.can_rename(id);
+            let resp = ui.interact(tab.intersect(area), Id::unique(("tab", &id)), Sense::click_and_drag()).on_hover_text(&title);
             resp.context_menu(|ui| {
-                if renamable {
-                    if ui.button("Rename…").clicked() {
-                        rename = Some(id.clone());
-                        ui.close();
-                    }
+                if self.conversation_menu(ui, &id) {
                     ui.separator();
-                }
-                // A fork is a conversation of its own: Oak's, not a cloud
-                // session's or a plugin's tab.
-                if self.sessions.contains_key(id) && ui.button("Fork conversation").on_hover_text("A new conversation with this one's transcript and notes, and no running work. Files are shared.").clicked() {
-                    fork = Some(id.clone());
-                    ui.close();
                 }
                 let any_inactive = self.settings.tabs.iter().any(|id| self.tab_inactive(id));
                 if let Some(action) = tab_menu(ui, i, n, on, any_inactive, can_reopen, &mut reopen) {
@@ -506,7 +494,7 @@ impl App {
                 }
             });
             let xr = Rect::from_center_size(egui::pos2(tab.right() - 15.0, tab.center().y), vec2(20.0, 20.0));
-            let x_resp = ui.interact(xr.intersect(area), Id::unique(("tab-x", id)), Sense::click()).on_hover_text(format!("Close tab\n{title}"));
+            let x_resp = ui.interact(xr.intersect(area), Id::unique(("tab-x", &id)), Sense::click()).on_hover_text(format!("Close tab\n{title}"));
             if resp.drag_started()
                 && let Some(origin) = ui.input(|i| i.pointer.press_origin())
             {
@@ -568,12 +556,6 @@ impl App {
         if dragged.is_some() {
             // No closing or switching mid-drag.
             return (None, None, false);
-        }
-        if let Some(id) = rename {
-            self.start_rename(&id);
-        }
-        if let Some(id) = fork {
-            self.fork_conversation(&id, None, ui.ctx());
         }
         (show, close, reopen)
     }
@@ -651,7 +633,8 @@ impl Strip {
     }
 }
 
-/// A tab's right-click menu: the closes (`n` tabs, this one `i`, `on` if
+/// What a tab's right-click menu has of its own, under its conversation's
+/// (`App::conversation_menu`): the closes (`n` tabs, this one `i`, `on` if
 /// shown, `any_inactive` if there are inactive tabs) and reopening a closed tab, which sets `reopen`. Gives the close
 /// picked.
 pub(crate) fn tab_menu(ui: &mut Ui, i: usize, n: usize, on: bool, any_inactive: bool, can_reopen: bool, reopen: &mut bool) -> Option<TabClose> {
@@ -801,6 +784,59 @@ mod tests {
         press(&mut h, &mut app, Key::T, shift);
         press(&mut h, &mut app, Key::T, shift);
         assert_eq!(app.settings.tabs, ids);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tab's right-click menu has all that its conversation's has in the
+    /// lists, in every look, and the closes under that; Delete conversation
+    /// asks with the conversation shown, and deletes it with its tab.
+    #[test]
+    #[ignore]
+    fn whole_app_tab_menu() {
+        use crate::app_hover_test::painted;
+        let ids = ["tabmenu-a", "tabmenu-b"];
+        let (dir, mut h, mut app) = Headless::start("tab-menu", &ids.map(|id| conv_json(id, id, serde_json::json!([]))));
+        app.settings.tabs = ids.iter().map(|s| s.to_string()).collect();
+        let click = |h: &mut Headless, app: &mut App, at, button| {
+            h.events(app, vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                h.events(app, vec![egui::Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE }]);
+            }
+            h.events(app, vec![]);
+            painted(&h.events(app, vec![]))
+        };
+        let find = |seen: &[(String, Rect)], s: &str| seen.iter().rfind(|x| x.0 == s).map(|x| x.1.center());
+        for theme in ["oak", "antigravity", crate::workbench::ID] {
+            app.settings.theme = theme.into();
+            app.open(ids[0].into());
+            for _ in 0..3 {
+                h.events(&mut app, vec![]);
+            }
+            let bench = theme == crate::workbench::ID;
+            assert_eq!(crate::workbench::on(), bench, "{theme}");
+            // Its tab: the title highest up, right of Workbench's sidebar.
+            let out = h.events(&mut app, vec![]);
+            let left = if bench { app.settings.side_width } else { 0.0 };
+            let tab = painted(&out).into_iter().filter(|x| x.0 == ids[1] && x.1.left() > left).min_by(|a, b| a.1.top().total_cmp(&b.1.top())).expect("no tab").1.center();
+            let menu = click(&mut h, &mut app, tab, egui::PointerButton::Secondary);
+            for item in ["Rename…", "Fork conversation", "Clear scratchpad", "Delete conversation", "Close tab", "Reopen closed tab"] {
+                assert!(find(&menu, item).is_some(), "{theme}: no {item}");
+            }
+            for item in ["Pin to Home", "Icon", "Add to folder", "Schedule a message…"] {
+                assert_eq!(find(&menu, item).is_some(), bench, "{theme}: {item}");
+            }
+            let asks = click(&mut h, &mut app, find(&menu, "Delete conversation").unwrap(), egui::PointerButton::Primary);
+            assert_eq!(app.deleting_chat.as_deref(), Some(ids[1]), "{theme}");
+            assert!(app.page == Page::Chats && find(&asks, "Delete tabmenu-b?").is_some(), "{theme}: asked over the conversation shown");
+            if bench {
+                click(&mut h, &mut app, find(&asks, "Delete").unwrap(), egui::PointerButton::Primary);
+                assert_eq!(app.settings.tabs, [ids[0]]);
+                assert!(!app.sessions.contains_key(ids[1]));
+            } else {
+                click(&mut h, &mut app, find(&asks, "Cancel").unwrap(), egui::PointerButton::Primary);
+                assert!(app.deleting_chat.is_none() && app.sessions.contains_key(ids[1]), "{theme}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -276,7 +276,7 @@ impl App {
         }
         wb::bold(ui, egui::pos2(x, r.center().y - 10.0), &row.title, 14.5, right - x, t.ink);
         wb::text(ui, egui::pos2(x, r.center().y + 11.0), &row.folder, 12.5, r.right() - 12.0 - x, t.ink3);
-        resp.context_menu(|ui| self.conversation_menu(ui, row));
+        resp.context_menu(|ui| _ = self.conversation_menu(ui, &row.id));
         let clicked = resp.clicked();
         resp.on_hover_text(format!("{}\n{}\n{}", row.title, row.folder_path, row.model));
         clicked
@@ -339,7 +339,7 @@ impl App {
         let folder = wb::text(ui, egui::pos2(x, y + 10.0), &row.folder, 12.5, (state_left - 14.0 - x) * 0.6, t.ink3);
         let at = folder.right() + 14.0;
         wb::text(ui, egui::pos2(at, y + 10.0), &row.model, 12.5, state_left - 14.0 - at, t.ink4);
-        resp.context_menu(|ui| self.conversation_menu(ui, row));
+        resp.context_menu(|ui| _ = self.conversation_menu(ui, &row.id));
         let clicked = resp.clicked();
         resp.on_hover_text(format!("{}\n{}\n{}", row.title, row.folder_path, row.model));
         clicked

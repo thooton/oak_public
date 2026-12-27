@@ -494,12 +494,20 @@ impl App {
         }
     }
 
-    /// A conversation's right-click menu, in the sidebar, on Home and on the
-    /// Conversations page.
-    pub(crate) fn conversation_menu(&mut self, ui: &mut Ui, row: &home::ChatRow) {
-        let id = &row.id;
+    /// A conversation's right-click menu, the same wherever one is listed: in
+    /// the sidebar, on Home, on the Conversations page and on its tab (which
+    /// adds its own under it, `tabs::tab_menu`). In the other looks it is
+    /// without what only this one has. Whether there is one: `id` may be a
+    /// tab that isn't a conversation of Oak's.
+    pub(crate) fn conversation_menu(&mut self, ui: &mut Ui, id: &str) -> bool {
+        let Some(s) = self.sessions.get(id) else { return false };
+        let phone = s.conv.lock().unwrap().phone;
+        let renamable = self.can_rename(id);
+        let overseer = crate::overseer::is(id);
         let mut done = false;
-        if row.renamable {
+        // (A temporary conversation goes with its tab, and the Oak agent's is
+        // in no list.)
+        if on() && renamable && !overseer && !self.is_temporary(id) {
             let pinned = self.settings.pins.contains(id);
             let room = pinned || self.settings.pins.free().is_some();
             let label = if pinned { "Unpin from Home" } else { "Pin to Home" };
@@ -507,8 +515,6 @@ impl App {
                 self.set_pinned(id, !pinned);
                 done = true;
             }
-        }
-        if row.renamable {
             let mut pick = None;
             ui.menu_button("Icon", |ui| {
                 ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
@@ -536,7 +542,7 @@ impl App {
                 if name.is_empty() {
                     self.settings.chat_icons.remove(id);
                 } else {
-                    self.settings.chat_icons.insert(id.clone(), name);
+                    self.settings.chat_icons.insert(id.to_string(), name);
                 }
                 store::save_settings(&self.settings);
                 self.bench.forget_seen();
@@ -546,10 +552,10 @@ impl App {
             if !self.settings.top_bar {
                 done |= self.folder_menu(ui, id);
             }
-            if self.settings.remote || row.phone {
-                let label = if row.phone { "Take out of Phone conversations" } else { "Move to Phone conversations" };
+            if self.settings.remote || phone {
+                let label = if phone { "Take out of Phone conversations" } else { "Move to Phone conversations" };
                 if ui.button(label).clicked() {
-                    self.set_phone(id, !row.phone);
+                    self.set_phone(id, !phone);
                     done = true;
                 }
             }
@@ -557,23 +563,26 @@ impl App {
                 self.new_task(Some(id));
                 done = true;
             }
-            if ui.button("Rename…").clicked() {
-                self.start_rename(id);
-                done = true;
-            }
-            if ui.button("Fork conversation").on_hover_text("A new conversation with this one's transcript and notes, and no running work. Files are shared.").clicked() {
-                self.fork_conversation(id, None, ui.ctx());
-                done = true;
-            }
-            ui.separator();
         }
-        if ui.button("Delete conversation").on_hover_text("Removes the conversation and its transcript file.").clicked() {
-            self.deleting_chat = Some(id.clone());
+        if renamable && ui.button("Rename…").clicked() {
+            self.start_rename(id);
+            done = true;
+        }
+        if ui.button("Fork conversation").on_hover_text("A new conversation with this one's transcript and notes, and no running work. Files are shared.").clicked() {
+            self.fork_conversation(id, None, ui.ctx());
+            done = true;
+        }
+        ui.separator();
+        done |= home::scratch_button(ui, id);
+        // (The Oak agent's is restarted instead, from the logo's menu.)
+        if !overseer && ui.button("Delete conversation").on_hover_text("Removes the conversation and its transcript file.").clicked() {
+            self.deleting_chat = Some(id.to_string());
             done = true;
         }
         if done {
             ui.close();
         }
+        true
     }
 
     /// The title bar's left end: the logo, the name and the sidebar's
@@ -632,8 +641,7 @@ impl App {
             .frame(egui::Frame::new().fill(band()))
             .show_separator_line(false)
             .show(ui, |ui| self.tab_bar(ui, t));
-        // (Home's own dialogs, as its menus open from everywhere here.)
-        self.delete_chat_dialog(ui.ctx(), t);
+        // (Home's own dialog, as its menus open from everywhere here.)
         self.reset_dialog(ui.ctx(), t);
     }
 

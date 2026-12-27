@@ -937,6 +937,7 @@ impl eframe::App for App {
         self.dictation_widget(ui.ctx(), &t);
         self.overseer_board(ui.ctx());
         self.rename_dialog(ui.ctx(), &t);
+        self.delete_chat_dialog(ui.ctx(), &t);
         if let Some(r) = cloud::take_started() {
             self.cloud_started(r);
         }
