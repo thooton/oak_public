@@ -1,191 +1,188 @@
-//! The holidays on the Oak look's pages (`Settings::festive`), from the
-//! first of December to the sixth of January: a string of lights along the
-//! page's top, stars that twinkle, and Pip, an acorn in a leaf scarf, who
-//! crosses the sky in a hollow log on runners that two moths pull, now one
-//! way, now the other.
-//!
-//! The drawings are Oak's own. All of it follows from the time alone, so
-//! there is nothing to keep, and it takes no pointer input. It is painted
-//! before a page's things, which stay in front of it.
+//! Winter decorations for the Oak look, from December 1 to January 6.
+//! Clawd takes a flight in an original pixel sleigh, under warm string
+//! lights and a few stars. Everything is drawn from the clock, behind
+//! the page's contents and without taking pointer input.
 
 use chrono::Datelike;
-use eframe::egui::{Color32, Mesh, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use std::time::Duration;
 
-/// How long Pip takes to cross, and how long the sky is empty after it.
-const CROSSING: f64 = 24.0;
-const REST: f64 = 14.0;
-/// A pixel of the drawings, in points.
-const PX: f32 = 3.0;
-/// From the log's front to the first moth, and from moth to moth.
-const LEAD: f32 = 7.0;
-const APART: f32 = 13.0;
+const CROSSING: f64 = 22.0;
+const REST: f64 = 26.0;
+const PX: f32 = 2.0;
+const WAKE: f32 = 42.0;
 
-/// Pip in the log, on the way to the right. The scarf's end flies behind.
-const PIP: [&str; 15] = [
-    ".........k..........",
-    ".......cccccc.......",
-    "......cCccCccC......",
-    "......ccCccCcc......",
-    "......nnnnnnnn......",
-    "......nnnnennen.....",
-    "......nnnnnnnn......",
-    "...ggggGggGggg......",
-    "..gG...nnnnnn.......",
-    "bb.....nnnnnn.....bb",
-    "bBbbbbbbbbbbbbbbbbrr",
-    "bbbBBBbbbbBBBBbbbrRr",
-    ".bbbbbbBBBbbbbbbbbrr",
-    "...k.........k......",
-    "kkkkkkkkkkkkkkkkkkkk",
+/// Facing right, in Oak's green Clawd palette. The eyes can blink.
+const SLEIGH: [&[u8; 39]; 21] = [
+    b"............GGGGGGGGGGGGG..............",
+    b"...........GGGGGGGGGGGGGGGG............",
+    b"..........GGGGGGGGGGGGGGGGg............",
+    b"..........SSSggggeeggggeegg............",
+    b"...RRRR...SSSggggeeggggeegg............",
+    b"...rrrrRRggSSggggeeggggeeSSS...........",
+    b"..rrrrrrrRRRRRRggggggggggSSggS......hhh",
+    b"....dssrrrrrrrrrrggggggggSSSSSssssshddd",
+    b"....hhhhSSrrrrRRrggggggggSSSSSddddhddd.",
+    b"....ddddhsSSSgRRggggggggggg.shhhhhdddd.",
+    b"....ddsddhhSSgggggggggggggshhdsssssdd..",
+    b"....dddssddhhhhhhhhhhhhhhhhdssssbsdd...",
+    b"....dddssssssssssssssssssssssssbssdd.b.",
+    b".....dddsssssssssssssssssssssbbssdd..bB",
+    b"......ddssbbbbbbbbbbbbbbbbbbbssdd...bB.",
+    b".......dddsssssssssssssssssssddd....bB.",
+    b".........ddbddddddddddddddbddd....bbB..",
+    b"..B.........b............b......bb.B...",
+    b"...BB.bbbbbbbbbbbbbbbbbbbbbbbbbb.bb....",
+    b".....BB.....b...........b......bb......",
+    b"......bbbbbbbbbbbbbbbbbbbbbbbbb........",
 ];
 
-/// A moth with leaves for wings: these up, and down.
-const MOTH: [[&str; 7]; 2] = [
-    [".gg.gg...", ".gGgGg...", "..gGg..k.", ".mmmmmm..", ".........", ".........", "........."],
-    [".........", ".........", ".......k.", ".mmmmmm..", "..gGg....", ".gGgGg...", ".gg.gg..."],
-];
-/// The row of a moth's body, and of the log its line is tied to.
-const MOTH_BODY: f32 = 3.0;
-const TIED: f32 = 11.0;
-
-const BULBS: [Color32; 4] = [Color32::from_rgb(222, 92, 78), Color32::from_rgb(240, 190, 92), Color32::from_rgb(120, 190, 104), Color32::from_rgb(112, 166, 214)];
+const IVORY: Color32 = Color32::from_rgb(236, 221, 183);
+const FROST: Color32 = Color32::from_rgb(202, 223, 212);
 
 fn color(c: u8) -> Option<Color32> {
     let (r, g, b) = match c {
-        b'k' => (118, 92, 66),
-        b'c' => (134, 92, 56),
-        b'C' => (104, 70, 42),
-        b'n' => (214, 164, 98),
-        b'e' => (44, 32, 24),
-        b'g' => (108, 170, 88),
-        b'G' => (74, 128, 62),
-        b'b' => (112, 78, 52),
-        b'B' => (86, 58, 38),
-        b'r' => (204, 170, 122),
-        b'R' => (150, 112, 74),
-        b'm' => (226, 214, 188),
+        b'G' => (142, 212, 128), // Clawd's lit top, front, side and eyes
+        b'g' => (108, 184, 95),
+        b'S' => (74, 134, 65),
+        b'e' => (14, 25, 13),
+        b'R' => (207, 108, 90), // scarf
+        b'r' => (141, 62, 54),
+        b'h' => (153, 178, 159), // sleigh's rim, body and interior
+        b's' => (60, 84, 70),
+        b'd' => (31, 46, 37),
+        b'B' => (210, 182, 126), // brass
+        b'b' => (149, 125, 80),
         _ => return None,
     };
     Some(Color32::from_rgb(r, g, b))
 }
 
-/// Whether it is the season.
 fn season() -> bool {
     let now = chrono::Local::now();
     now.month() == 12 || now.month() == 1 && now.day() <= 6
 }
 
 /// A number from 0 to 1 that belongs to `i`.
-fn of(i: usize, k: u32) -> f32 {
-    (crate::hash_of(&(i, k)) % 1009) as f32 / 1009.0
+fn of(i: usize, salt: u32) -> f32 {
+    (crate::hash_of(&(i, salt)) % 1009) as f32 / 1009.0
 }
 
-/// Paints it over `area`, with Pip about `sky` of the way down.
+/// Paints it over `area`, with Clawd about `sky` of the way down.
 pub(crate) fn paint(ui: &Ui, area: Rect, sky: f32) {
-    if !season() || area.width() < 200.0 || area.height() < 100.0 {
+    let clip = area.intersect(ui.clip_rect());
+    if area.width() < 200.0 || area.height() < 100.0 || !clip.is_positive() || !season() {
         return;
     }
     let (time, focused) = ui.input(|i| (i.time, i.focused));
-    let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-    let mut mesh = Mesh::default();
-    stars(&mut mesh, area, time);
-    p.add(mesh);
-    let flying = pip(&p, area, sky, time);
-    lights(&p, area, time);
-    // (A window nobody looks at stands still.)
+    let p = ui.painter().with_clip_rect(clip);
+    stars(&p, area, time);
+    let flying = sleigh(&p, area, sky, time);
+    lights(&p, area);
     if focused {
-        ui.ctx().request_repaint_after(Duration::from_millis(if flying { 33 } else { 120 }));
+        ui.ctx().request_repaint_after(Duration::from_millis(if flying { 33 } else { 125 }));
     }
 }
 
-fn stars(mesh: &mut Mesh, area: Rect, time: f64) {
-    let count = (area.width() * area.height() / 26_000.0).clamp(6.0, 60.0) as usize;
+fn stars(p: &Painter, area: Rect, time: f64) {
+    let depth = (area.height() * 0.42).clamp(48.0, 230.0);
+    let count = (area.width() * depth / 15_000.0).clamp(4.0, 32.0) as usize;
+    let band = area.shrink2(vec2(16.0, 0.0));
+    let mut mesh = Mesh::default();
     for i in 0..count {
-        let at = area.min + vec2(of(i, 0) * area.width(), 24.0 + of(i, 1) * (area.height() * 0.6 - 24.0).max(1.0));
-        let beat = (time * (0.5 + f64::from(of(i, 2))) + f64::from(of(i, 3)) * 7.0).sin() as f32;
-        let c = Color32::from_rgb(244, 232, 200).gamma_multiply(0.10 + 0.26 * (0.5 + 0.5 * beat));
-        mesh.add_colored_rect(Rect::from_center_size(at, vec2(2.0, 2.0)), c);
-        // Now and then one sparkles.
-        if beat > 0.8 && of(i, 4) > 0.55 {
-            let c = c.gamma_multiply(0.5);
-            mesh.add_colored_rect(Rect::from_center_size(at, vec2(8.0, 1.0)), c);
-            mesh.add_colored_rect(Rect::from_center_size(at, vec2(1.0, 8.0)), c);
+        // Space them across the page instead of letting them bunch up.
+        let x = (i as f32 + 0.1 + 0.8 * of(i, 0)) / count as f32;
+        let at = pos2(band.left() + x * band.width(), band.top() + 26.0 + of(i, 1) * (depth - 26.0));
+        let beat = (time * 0.95 + f64::from(of(i, 2)) * std::f64::consts::TAU).sin() as f32;
+        let color = if i % 3 == 0 { IVORY } else { FROST };
+        if i % 5 == 0 {
+            sparkle(&mut mesh, at, 5.0, color.gamma_multiply(0.24 + 0.13 * beat));
+        } else {
+            dot(&mut mesh, at, vec2(1.5, 1.5), color.gamma_multiply(0.26 + 0.12 * beat));
         }
     }
+    p.add(mesh);
 }
 
-/// The lights: a wire in even bows, a bulb every so often along it.
-fn lights(p: &eframe::egui::Painter, area: Rect, time: f64) {
-    let bows = (area.width() / 170.0).round().max(1.0);
-    let bow = area.width() / bows;
-    let wire = |x: f32| {
-        let k = (x / bow).fract();
-        pos2(area.left() + x, area.top() + 2.0 + 44.0 * k * (1.0 - k))
-    };
-    let steps = (area.width() / 8.0).ceil() as usize;
-    let line: Vec<Pos2> = (0..=steps).map(|i| wire(area.width() * i as f32 / steps as f32)).collect();
-    p.add(Shape::line(line, Stroke::new(1.0, Color32::from_rgb(70, 92, 62))));
-    let count = bows as usize * 5;
-    for i in 0..count {
-        let at = wire((i as f32 + 0.5) * bow / 5.0) + vec2(0.0, 4.0);
-        let glow = 0.5 + 0.5 * (time * 1.3 + (i % 4) as f64 * std::f64::consts::FRAC_PI_2).sin() as f32;
-        let c = BULBS[i % BULBS.len()];
-        p.circle_filled(at, 7.0, c.gamma_multiply(0.14 * glow));
-        p.rect_filled(Rect::from_center_size(at - vec2(0.0, 3.0), vec2(2.0, 2.0)), 0.0, Color32::from_rgb(70, 92, 62));
-        p.circle_filled(at, 2.5, c.gamma_multiply(0.45 + 0.55 * glow));
+/// Shallow bows with small, steady lamps. Keep the large areas of color out
+/// of the header: just a thin pine wire and a few warm or frosted pixels.
+fn lights(p: &Painter, area: Rect) {
+    let spans = ((area.width() - 24.0) / 142.0).round().max(1.0) as usize;
+    let span = (area.width() - 24.0) / spans as f32;
+    let at = |bow: usize, x: f32| pos2(area.left() + 12.0 + (bow as f32 + x) * span, area.top() + 4.0 + 24.0 * x * (1.0 - x));
+    let mut wire = Vec::with_capacity(spans * 16 + 1);
+    let mut lamps = Mesh::default();
+    wire.push(at(0, 0.0));
+    for bow in 0..spans {
+        wire.extend((1..=16).map(|i| at(bow, i as f32 / 16.0)));
+        for i in 0..4 {
+            let at = at(bow, (i as f32 + 0.5) / 4.0);
+            let color = if (bow + i) % 3 == 0 { FROST } else { IVORY };
+            dot(&mut lamps, at + vec2(0.0, 1.0), vec2(1.0, 2.0), Color32::from_rgb(87, 114, 92));
+            dot(&mut lamps, at + vec2(0.0, 3.0), vec2(2.0, 2.0), color.gamma_multiply(0.76));
+            dot(&mut lamps, at + vec2(0.0, 4.5), vec2(1.0, 1.0), color.gamma_multiply(0.52));
+        }
     }
+    p.add(Shape::line(wire.clone(), Stroke::new(2.0, Color32::from_black_alpha(128))));
+    p.add(Shape::line(wire, Stroke::new(0.8, Color32::from_rgb(68, 91, 74))));
+    p.add(lamps);
 }
 
-/// Pip and the moths; whether they are in the sky.
-fn pip(p: &eframe::egui::Painter, area: Rect, sky: f32, time: f64) -> bool {
-    let round = CROSSING + REST;
-    let since = time.rem_euclid(round);
-    if since > CROSSING {
+fn dot(mesh: &mut Mesh, at: Pos2, size: Vec2, color: Color32) {
+    mesh.add_colored_rect(Rect::from_center_size(at, size), color);
+}
+
+fn sparkle(mesh: &mut Mesh, at: Pos2, size: f32, color: Color32) {
+    // The bars touch but don't overlap, so the center isn't blended twice.
+    dot(mesh, at, vec2(1.0, size), color);
+    let arm = (size - 1.0) * 0.5;
+    let offset = vec2((arm + 1.0) * 0.5, 0.0);
+    dot(mesh, at - offset, vec2(arm, 1.0), color);
+    dot(mesh, at + offset, vec2(arm, 1.0), color);
+}
+
+/// Whether the sleigh is crossing. It takes the same route back after a rest.
+fn sleigh(p: &Painter, area: Rect, sky: f32, time: f64) -> bool {
+    let cycle = CROSSING + REST;
+    let since = time.rem_euclid(cycle);
+    if since >= CROSSING {
         return false;
     }
-    let trip = (time / round).floor() as i64;
-    let right = trip.rem_euclid(2) == 0;
-    let log = PIP[0].len() as f32;
-    let long = (log + LEAD + APART + MOTH[0][0].len() as f32) * PX;
-    // How far the log's back end has come, from out of sight to out of sight.
-    let gone = -long + (area.width() + long) * (since / CROSSING) as f32;
-    let bob = |behind: f64| ((time - behind) * 1.7).sin() as f32 * 5.0;
-    let height = area.top() + (area.height() * sky).max(44.0) + (trip.rem_euclid(3) as f32 - 1.0) * 10.0;
-    // `x` pixels ahead of the back end and `y` down, whichever way it goes.
-    let at = |x: f32, y: f32, bob: f32| {
-        let along = gone + x * PX;
-        pos2(if right { area.left() + along } else { area.right() - along }, height + y * PX + bob)
-    };
+    let right = (time / cycle).floor().rem_euclid(2.0) == 0.0;
+    let scale = p.ctx().pixels_per_point();
+    let px = (PX * scale).round().max(1.0) / scale;
+    let snap = |x: f32| (x * scale).round() / scale;
+    let width = SLEIGH[0].len() as f32 * px;
+    let height = SLEIGH.len() as f32 * px;
+    let along = -width - px + (area.width() + width + WAKE + 2.0 * px) * (since / CROSSING) as f32;
+    let x = snap(if right { area.left() + along } else { area.right() - along });
+    let bob = |t: f64| (t * 1.65).sin() as f32 * 3.5;
+    let sky_y = (area.height() * sky).clamp(24.0, (area.height() - height - 6.0).max(24.0));
+    let y = area.top() + sky_y;
+    let at = |dx: f32, y: f32| pos2(if right { x + dx } else { x - dx }, y);
     let mut mesh = Mesh::default();
-    let mut put = |rows: &[&str], x0: f32, y0: f32, bob: f32| {
-        for (y, row) in rows.iter().enumerate() {
-            for (x, c) in row.bytes().enumerate() {
-                if let Some(c) = color(c) {
-                    let (a, b) = (at(x0 + x as f32, y0 + y as f32, bob), at(x0 + x as f32 + 1.0, y0 + y as f32 + 1.0, bob));
-                    mesh.add_colored_rect(Rect::from_two_pos(a, b), c.gamma_multiply(0.8));
-                }
+    for i in 0..10 {
+        let age = (since * 0.9 + f64::from(of(i, 3))).fract() as f32;
+        let at = at(-WAKE * age, y + height - 8.0 + bob(time - f64::from(age)) + 7.0 * of(i, 4));
+        let color = FROST.gamma_multiply(0.48 * (1.0 - age));
+        if i % 4 == 0 {
+            sparkle(&mut mesh, at, 3.0, color);
+        } else {
+            dot(&mut mesh, at, vec2(1.5, 1.5), color);
+        }
+    }
+    let top = snap(y + bob(time));
+    let blink = (since + 1.2).rem_euclid(4.1) < 0.14;
+    for (row, cells) in SLEIGH.iter().enumerate() {
+        let y = top + row as f32 * px;
+        for (col, &cell) in cells.iter().enumerate() {
+            let cell = if blink && cell == b'e' && row != 4 { b'g' } else { cell };
+            if let Some(color) = color(cell) {
+                let dx = col as f32 * px;
+                mesh.add_colored_rect(Rect::from_two_pos(at(dx, y), at(dx + px, y + px)), color);
             }
         }
-    };
-    put(&PIP, 0.0, 0.0, bob(0.3));
-    let up = TIED - MOTH_BODY - 3.0;
-    let beat = |i: usize| ((time * 7.0) as usize + i) % 2;
-    let moths = [log + LEAD, log + LEAD + APART];
-    for (i, x) in moths.into_iter().enumerate() {
-        put(&MOTH[beat(i)], x, up, bob(0.15 - 0.15 * i as f64));
     }
-    // Glitter in its wake.
-    for i in 0..14 {
-        let age = (time * 0.7 + f64::from(of(i, 5))).fract() as f32;
-        let q = at(-2.0 - age * 26.0, 8.0 + of(i, 6) * 6.0 + age * 5.0, bob(0.4));
-        let c = Color32::from_rgb(244, 214, 140).gamma_multiply(0.6 * (1.0 - age));
-        mesh.add_colored_rect(Rect::from_center_size(q, vec2(2.0, 2.0)), c);
-    }
-    let line = Stroke::new(1.0, Color32::from_rgb(204, 170, 122).gamma_multiply(0.7));
-    let body = |i: usize, x: f32| at(moths[i] + x, up + MOTH_BODY + 0.5, bob(0.15 - 0.15 * i as f64));
-    p.line_segment([at(log, TIED, bob(0.3)), body(0, 1.0)], line);
-    p.line_segment([body(0, 7.0), body(1, 1.0)], line);
     p.add(mesh);
     true
 }

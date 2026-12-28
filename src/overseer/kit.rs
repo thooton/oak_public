@@ -167,7 +167,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("wallpaper", ""),
     ("zoom", "a percentage, 50 to 300"),
     ("snow", "on or off (on New tabs)"),
-    ("festive", "on or off: lights, stars and a sleigh on Oak's pages, December 1 to January 6"),
+    ("festive", "on or off: warm lights, stars and Clawd's sleigh on Oak's pages, December 1 to January 6"),
     ("spinner", ""),
     ("top_bar", "on or off: icons in the title bar and a session box in conversations, instead of the sidebar"),
     ("sidebar", "on or off (never there with top_bar on)"),

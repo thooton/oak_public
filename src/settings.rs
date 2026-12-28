@@ -226,7 +226,7 @@ impl App {
         if option_row(ui, t, "Snow", &mut self.settings.snow, OFF_ON, Some("Snow on New tabs. Roll it up and stack it into a snowman.")) {
             store::save_settings(&self.settings);
         }
-        if option_row(ui, t, "Festive", &mut self.settings.festive, OFF_ON, Some("Lights, stars and Pip the acorn's sleigh on Oak's pages, from December 1 to January 6.")) {
+        if option_row(ui, t, "Festive", &mut self.settings.festive, OFF_ON, Some("Warm lights, stars and Clawd's sleigh on Oak's pages, from December 1 to January 6.")) {
             store::save_settings(&self.settings);
         }
         self.pointer_rows(ui, t);
