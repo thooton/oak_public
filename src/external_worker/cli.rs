@@ -8,7 +8,8 @@ const USAGE: &str = "Usage: oak-worker run --name LABEL --task-file PATH --repor
     \x20      oak-worker status --session ID\n\
     \x20      oak-worker stop --session ID\n\
     \x20      oak-worker list\n\
-    Models: freebuff (default for a new session), codex, claude, or an exact model ID.\n\
+    Models: freebuff (default for a new session), codex, claude, local\n\
+    \x20       (the llama.cpp server added in Oak), or an exact model ID.\n\
     No timeout unless specified. Requires the running Oak app (same OAK_DIR).";
 
 fn parse(

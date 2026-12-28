@@ -379,6 +379,12 @@ fn serve(
         Request::Run(s) => Some(Run::new(s.timeout)),
         _ => None,
     };
+    // The local server may serve another model since Oak last asked it.
+    if let Request::Run(Start { session: None, model: Some(m), .. }) = &request
+        && (m.eq_ignore_ascii_case("local") || crate::local::serves(m))
+    {
+        crate::local::refresh();
+    }
     let (reply, rx) = mpsc::sync_channel(1);
     if tx
         .try_send(Incoming {
@@ -433,7 +439,7 @@ fn serve(
 fn allowed(provider: api::Provider) -> bool {
     matches!(
         provider,
-        api::Provider::Codex | api::Provider::Claude | api::Provider::Freebuff
+        api::Provider::Codex | api::Provider::Claude | api::Provider::Freebuff | api::Provider::Local
     )
 }
 
@@ -446,11 +452,15 @@ fn resolve_model(
         "codex" => Some(Codex),
         "claude" => Some(Claude),
         "freebuff" => Some(Freebuff),
+        "local" => Some(Local),
         _ => None,
     };
     let provider = alias.unwrap_or_else(|| api::Provider::of(model));
     if !allowed(provider) {
-        return Err("External workers support only Codex, Claude and Freebuff.".into());
+        return Err("External workers support only Codex, Claude, Freebuff and local models.".into());
+    }
+    if provider == Local {
+        return local_model(alias.is_some(), model, crate::local::model_id());
     }
     if !provider.on() {
         return Err(format!("Sign in to {} in Oak first.", provider.name()));
@@ -480,6 +490,18 @@ fn resolve_model(
                 provider.name()
             )
         })
+}
+
+/// The user's own server's model (`id`, when a server was added), for the
+/// `local` alias or its exact ID. Another `local/` ID is refused, though
+/// the one server would answer it: its results would go under a wrong name.
+fn local_model(alias: bool, model: &str, id: Option<String>) -> Result<(api::Provider, String), String> {
+    let id = id.ok_or("Add a local server in Oak first: Home, + Add account, Local llama.cpp server.")?;
+    if alias || model == id {
+        Ok((api::Provider::Local, id))
+    } else {
+        Err(format!("The local server serves {id}, not {model}."))
+    }
 }
 
 fn same_workspace(left: &Path, right: &Path) -> bool {
@@ -614,6 +636,7 @@ impl App {
                 let alias = match provider {
                     api::Provider::Codex => "codex",
                     api::Provider::Claude => "claude",
+                    api::Provider::Local => "local",
                     _ => "freebuff",
                 };
                 if !choice.eq_ignore_ascii_case(alias) && choice != &c.model {
@@ -621,7 +644,7 @@ impl App {
                 }
             }
             if !allowed(c.provider()) || !c.provider().on() {
-                return Err("Sign in to the session's original provider in Oak first.".into());
+                return Err("Sign in to the session's original provider in Oak first (for a local model, add its server).".into());
             }
             drop(c);
             (s.clone(), false)
@@ -629,21 +652,19 @@ impl App {
             let (provider, model) =
                 resolve_model(start.model.as_deref().unwrap_or("freebuff"), &self.settings)?;
             let native = provider == api::Provider::Freebuff;
-            let custom_prompt = if native {
-                None
-            } else {
-                Some(
-                    self.settings
-                        .custom_prompts
-                        .iter()
-                        .find(|p| p.name.trim() == PRESET && !p.text.trim().is_empty())
-                        .cloned()
-                        .ok_or_else(|| {
-                            format!(
-                                "Create the {PRESET} custom system prompt in Oak Settings first."
-                            )
-                        })?,
-                )
+            let preset = self
+                .settings
+                .custom_prompts
+                .iter()
+                .find(|p| p.name.trim() == PRESET && !p.text.trim().is_empty())
+                .cloned();
+            let custom_prompt = match provider {
+                api::Provider::Freebuff => None,
+                // (Without the preset, a local model gets the Normal prompt.)
+                api::Provider::Local => preset,
+                _ => Some(preset.ok_or_else(|| {
+                    format!("Create the {PRESET} custom system prompt in Oak Settings first.")
+                })?),
             };
             let now = api::now_ms();
             let conv = Conversation {
