@@ -39,7 +39,7 @@ use std::ffi::{c_char, c_void};
 /// Changes only if the interface is ever broken (never, by intent).
 pub const OAK_ABI: u32 = 1;
 /// Counts up whenever functions are added at the table's end.
-pub const OAK_API_VERSION: u32 = 25;
+pub const OAK_API_VERSION: u32 = 26;
 /// The symbol a plugin exports: `const OakPlugin *oak_plugin(void)`.
 pub const ENTRY_SYMBOL: &[u8] = b"oak_plugin\0";
 
@@ -1076,6 +1076,22 @@ c_structs! {
         /// `images` whether it sees pictures); asked often and from any
         /// thread, so answer quickly. `logo`: a PNG of its logo, for the
         /// pickers (without it, Oak's own).
+        pub call: Option<OakCall>,
+    }
+
+    /// A composer slash command (`add_slash_command`, version 26): `/<name>` at
+    /// the start of the message box, followed by whitespace or nothing.
+    pub struct OakSlashCommand {
+        pub size: u32,
+        pub flags: u32,
+        pub user: *mut c_void,
+        /// The command word without the leading `/` (lower case, no whitespace).
+        pub name: OakStr,
+        /// Composer border color while typed (`0xRRGGBBAA`; 0: theme accent).
+        pub color: u32,
+        /// "run" {arg}: runs on the UI thread with the window lent; returning
+        /// >= 0 clears the message box, returning < 0 shows the output text as
+        /// the hint and leaves the input intact.
         pub call: Option<OakCall>,
     }
 }
@@ -2170,6 +2186,19 @@ c_api! {
     /// `take_files` reads them to attach. False: none were. Call it only
     /// while showing somewhere they go.
     fn dropped_paths(out: OakSink, out_user: *mut c_void) -> bool;
+
+    // Version 26: plugin slash commands and transcript export.
+
+    /// Registers a composer slash command (`/<name>`). Only inside `init`.
+    fn add_slash_command(part: *const OakSlashCommand);
+
+    /// Exports the transcript of tab `key` (local conversation, cloud session,
+    /// or plugin chat; empty: the shown tab) as JSON
+    /// `{"id", "title", "folder", "text", "start_line"}`, where `text` matches
+    /// `/export` and `start_line` is the 1-based line where the active
+    /// compaction begins (null when none). False with a reason in `out` when
+    /// the tab has no transcript.
+    fn app_export_transcript(key: OakStr, out: OakSink, out_user: *mut c_void) -> bool;
 }
 
 /// The C header: everything declared above, in C.

@@ -538,6 +538,19 @@ impl HostApi for Oak {
         registering(|p| p.providers.push(Arc::new(parts::Provider::new(&d))));
     }
 
+    unsafe extern "C" fn add_slash_command(part: *const OakSlashCommand) {
+        let d = read(part);
+        let cmd = parts::SlashCommand::new(&d);
+        if cmd.name.is_empty()
+            || cmd.name.chars().any(|c| c.is_whitespace() || c.is_control() || c == '/')
+            || matches!(cmd.name.as_str(), "goal" | "swarm" | "export")
+        {
+            crate::log_crash(&format!("a plugin's slash command has an unusable name ({:?}): left out", cmd.name));
+            return;
+        }
+        registering(|p| p.slash_commands.push(Arc::new(cmd)));
+    }
+
     // ---- services
 
     unsafe extern "C" fn version(out: OakSink, out_user: *mut c_void) {
@@ -1844,6 +1857,17 @@ impl HostApi for Oak {
         }
         give_text(out, out_user, &json!(paths).to_string());
         true
+    }
+
+    unsafe extern "C" fn app_export_transcript(key: OakStr, out: OakSink, out_user: *mut c_void) -> bool {
+        let key = str_of(key);
+        let key = (!key.is_empty()).then_some(key);
+        let result = match app(|a| a.plugin_export_transcript(key)) {
+            Some(Ok(exported)) => serde_json::to_string(&exported).map_err(|e| e.to_string()),
+            Some(Err(why)) => Err(why),
+            None => Err("Oak's window isn't available.".into()),
+        };
+        give_result(result, out, out_user)
     }
 
     unsafe extern "C" fn pick_files(filter: OakStr, extensions: OakStr, out: OakSink, out_user: *mut c_void) -> bool {

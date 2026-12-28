@@ -496,6 +496,20 @@ pub trait ModelProvider: Send + Sync {
     fn stream(&self, request: crate::provider::Request, event: &mut dyn FnMut(Value) -> bool) -> Result<(), String>;
 }
 
+/// A composer slash command (`/<name>`, Oak 26): typed at the start of the
+/// message box, followed by whitespace or nothing.
+pub trait SlashCommand: Send + Sync {
+    /// Command word without the leading `/` (lower case, no whitespace).
+    fn name(&self) -> String;
+    /// Message box border color while typed (`None`: the theme's accent).
+    fn color(&self) -> Option<egui::Color32> {
+        None
+    }
+    /// Runs on the UI thread with the window lent. `Ok(())` clears the message
+    /// box; `Err(why)` shows `why` as the hint and leaves the input intact.
+    fn run(&self, app: &mut dyn App, arg: &str) -> Result<(), String>;
+}
+
 
 /// What one of a part's named calls answers (`abi::OakCall`).
 enum Reply {
@@ -623,6 +637,7 @@ type Life = Box<dyn Hooks>;
 type Words = Box<dyn Rewriter>;
 type Switches = Box<dyn ComposerBox>;
 type Models = Box<dyn ModelProvider>;
+type Slash = Box<dyn SlashCommand>;
 
 unsafe extern "C" fn home_shown(user: *mut c_void) -> bool {
     outer(|| false, || unsafe { part::<Home>(user) }.shown())
@@ -896,6 +911,15 @@ unsafe extern "C" fn provider_call(user: *mut c_void, method: OakStr, args: OakS
     }
 }
 
+unsafe extern "C" fn slash_call(user: *mut c_void, method: OakStr, args: OakStr, data: OakBytes, out: OakSink, out_user: *mut c_void) -> i64 {
+    unsafe {
+        called::<Slash>(user, method, args, data, out, out_user, |c, method, a, _| match method {
+            "run" => c.run(&mut Window::default(), text(a, "arg")).into(),
+            _ => Reply::Unknown,
+        })
+    }
+}
+
 fn size_of<T>() -> u32 {
     std::mem::size_of::<T>() as u32
 }
@@ -1087,5 +1111,20 @@ impl Registrar {
         let (id, name) = (p.id(), p.name());
         let d = OakProvider { size: size_of::<OakProvider>(), flags: 0, user: keep::<Models>(Box::new(p)), id: s(&id), name: s(&name), stream: Some(provider_stream), call: Some(provider_call) };
         unsafe { (api().add_provider)(&d) };
+    }
+
+    /// A composer slash command (`/<name>`, Oak 26).
+    pub fn slash_command(&mut self, cmd: impl SlashCommand + 'static) {
+        let name = cmd.name();
+        let color = cmd.color().map_or(0, egui::color_in);
+        let d = OakSlashCommand {
+            size: size_of::<OakSlashCommand>(),
+            flags: 0,
+            user: keep::<Slash>(Box::new(cmd)),
+            name: s(&name),
+            color,
+            call: Some(slash_call),
+        };
+        unsafe { (api().add_slash_command)(&d) };
     }
 }

@@ -38,7 +38,7 @@ mod parts;
 
 use crate::{App, api as accounts, store};
 use oak_sdk::abi::{ENTRY_SYMBOL, OAK_ABI, OAK_API_VERSION, OakInit, OakPlugin};
-pub(crate) use parts::{CloudBackend, HomeTab, Hooks, Info, NewKind, Parts, SessionKit, TabKind, Tags, Vault};
+pub(crate) use parts::{CloudBackend, HomeTab, Hooks, Info, NewKind, Parts, SessionKit, SlashCommand, TabKind, Tags, Vault};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -828,7 +828,7 @@ pub fn report() -> i32 {
     }
     let p = parts();
     println!(
-        "Registered: {} Home tab{}, {} tab kind{}, {} New kind{}, {} cloud backend{}, {} session kit{}, {} theme{}, {} font{}, {} role{}, {} settings section{}, {} gate{}, {} hook set{}, {} rewriter{}, {} composer box{}, {} provider{}, {}.",
+        "Registered: {} Home tab{}, {} tab kind{}, {} New kind{}, {} cloud backend{}, {} session kit{}, {} theme{}, {} font{}, {} role{}, {} settings section{}, {} gate{}, {} hook set{}, {} rewriter{}, {} composer box{}, {} provider{}, {} slash command{}, {}.",
         p.home_tabs.len(), oak_sdk::plural(p.home_tabs.len()),
         p.tab_kinds.len(), oak_sdk::plural(p.tab_kinds.len()),
         p.new_kinds.len(), oak_sdk::plural(p.new_kinds.len()),
@@ -843,6 +843,7 @@ pub fn report() -> i32 {
         p.rewriters.len(), oak_sdk::plural(p.rewriters.len()),
         p.composer_boxes.len(), oak_sdk::plural(p.composer_boxes.len()),
         p.providers.len(), oak_sdk::plural(p.providers.len()),
+        p.slash_commands.len(), oak_sdk::plural(p.slash_commands.len()),
         if p.vault.is_some() { "a vault" } else { "no vault" },
     );
     found.iter().any(|f| f.trouble.is_some()) as i32
@@ -986,6 +987,16 @@ pub(crate) fn composer_corner(ui: &mut eframe::egui::Ui, app: &mut App, hooks: &
 /// The plugin tab kind that owns `key`, if one does.
 pub(crate) fn tab_kind(key: &str) -> Option<&'static Arc<TabKind>> {
     parts().tab_kinds.iter().find(|k| k.owns(key))
+}
+
+/// The plugin slash command `text` starts with (`/<name>` at the very first
+/// character, followed by whitespace or nothing), and its trimmed argument.
+pub(crate) fn slash_command(text: &str) -> Option<(&'static Arc<SlashCommand>, &str)> {
+    let rest = text.strip_prefix('/')?;
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let word = &rest[..end];
+    let cmd = parts().slash_commands.iter().find(|c| c.name.eq_ignore_ascii_case(word))?;
+    Some((cmd, rest[end..].trim()))
 }
 
 /// The vault, when a plugin brought one.

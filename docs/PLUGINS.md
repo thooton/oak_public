@@ -31,6 +31,7 @@ A plugin can add:
 | Models for conversations | `ModelProvider` | `OakProvider` | Models Oak's normal conversations can run on, served by the plugin (interface version 10): listed in the pickers under the provider's name with its logo, named `plugin:<id>/<model>`. Each request comes whole (`provider::Request`: the system prompt, the messages in Oak's format, the tools), and the reply streams back as events (`provider::event`: text, thinking, whole tool calls, retries, usage, stop); Oak runs the calls as for any model. Their conversations get the basic tools (files, commands, tasks, the web, ASK and DISPLAY), and so does a subagent on one (with AGENT, to message the main session and its siblings); chats, Code Mode, Mix and swarms don't use them. A failure starting `provider::TOO_LONG` has Oak summarize and ask again. One per id: the first. |
 | Claude subscription cutoff | `Registrar::claude_usage_cutoff` | `add_claude_usage_cutoff` (version 18): sets inclusive five-hour and weekly percentages for admitting model requests on each Claude login. The lowest registered percentage per window applies. Registrations take effect while the plugin is loaded. |
 | A box beside the message box | `ComposerBox` | `OakComposerBox` | Framed like smart context's and as tall, left of the message box's buttons (version 9): switches for what the plugin does to every conversation. The row makes room for it only while there is one, and drops it before smart context when the window is narrow. The first registered. |
+| A slash command | `SlashCommand` | `OakSlashCommand` | A composer command (`/<name>`, version 26): matched at the start of the message box, coloring its border (`color`, or the theme's accent) and running on Enter with the trimmed argument and the window lent (`Ok` clears the input, `Err` shows a hint). Built-in commands (`/goal`, `/swarm`, `/export`) take precedence; one plugin command per name (the first). |
 
 Two examples to copy: `plugins/hello` (Rust: a Home tab built from Oak's components, with state
 kept between runs and work on a thread; a theme, a settings page, a system prompt) and
@@ -195,7 +196,9 @@ What a plugin works with:
   so something drawn there can stand on a line and scroll with it).
   A plugin can also work a conversation it is shown: `session(key)` says what it is, what it is
   doing and how its last turn went (its status, in which Oak says when a safety classifier
-  declined a reply), `set_model` switches it without the picker's question, `send` writes to it as
+  declined a reply), `export_transcript(key)` (interface version 26) exports the full transcript
+  of a local, cloud, or plugin chat tab (`None` for the shown tab) together with the 1-based line
+  where active compaction begins, `set_model` switches it without the picker's question, `send` writes to it as
   the message box does, `interrupt` stops its turn and `resume` has it answer its last message
   again. A conversation started from `NewConversation` may name a folder, model, provider, effort
   and chat of its own, so a plugin can carry work on where another conversation was, on the model

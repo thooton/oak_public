@@ -401,6 +401,51 @@ impl App {
         s.resume_next();
         Ok(())
     }
+
+    /// Exports the full transcript of tab `key` (or the shown conversation tab
+    /// when `None`), along with the 1-based line where active compaction starts.
+    pub(crate) fn plugin_export_transcript(&self, key: Option<&str>) -> Result<oak_sdk::host::ExportedTranscript, String> {
+        let owned;
+        let id = match key {
+            Some(k) => k,
+            None => match &self.screen {
+                Screen::Chat(id) => {
+                    owned = id.clone();
+                    &owned
+                }
+                Screen::New => return Err("Open a conversation to export its transcript".into()),
+            },
+        };
+        let (conv, source) = if let Some(s) = self.sessions.get(id) {
+            let c = s.conv.lock().unwrap().clone();
+            let source = store::conversations_dir().join(c.file_name());
+            let source = source.is_file().then_some(source);
+            (c, source)
+        } else if let Some(cloud) = cloud::chat(id) {
+            let chat = cloud.lock().unwrap();
+            let mut c = chat.conv.clone();
+            c.id.clone_from(&chat.id);
+            c.title.clone_from(&chat.title);
+            (c, None)
+        } else if let Some((_, c, _)) = self.plugin_chats.get(id) {
+            let mut c = c.clone();
+            if let Some(kind) = plugins::tab_kind(id) {
+                c.title = kind.look(id).title;
+            }
+            (c, None)
+        } else {
+            return Err("This tab has no transcript to export".into());
+        };
+        let folder = if conv.folder.as_os_str().is_empty() { String::new() } else { conv.folder.display().to_string() };
+        let (text, start_line) = crate::transcript_dump::export_text_with_start_line(&conv, source.as_deref());
+        Ok(oak_sdk::host::ExportedTranscript {
+            id: conv.id,
+            title: conv.title,
+            folder,
+            text,
+            start_line,
+        })
+    }
 }
 
 /// A plugin's transcript as the conversation Oak's transcript code draws.

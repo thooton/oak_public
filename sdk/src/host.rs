@@ -689,6 +689,25 @@ pub trait App {
     /// one does (a transcript that ends in a message from the user that
     /// nothing woke to answer). Err: why it couldn't.
     fn resume(&mut self, key: &str) -> Result<(), String>;
+    /// Exports the full transcript of tab `key` (or the shown tab when `None`;
+    /// interface version 26). `start_line` is the 1-based line in `text` where
+    /// the active compaction begins, if any.
+    fn export_transcript(&self, _key: Option<&str>) -> Result<ExportedTranscript, String> {
+        Err("This window cannot export transcripts.".into())
+    }
+}
+
+/// An exported conversation transcript (`App::export_transcript`, Oak 26).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportedTranscript {
+    pub id: String,
+    pub title: String,
+    pub folder: String,
+    pub text: String,
+    /// 1-based line number in `text` where the active compaction summary or
+    /// cut begins, when one is in use.
+    pub start_line: Option<usize>,
 }
 
 /// A conversation of this machine's, as `App::session` shows it: what it
@@ -963,6 +982,11 @@ impl App for Window {
     fn resume(&mut self, key: &str) -> Result<(), String> {
         self.settle();
         checked(|out, user| unsafe { (api().app_resume)(s(key), out, user) }).map(drop)
+    }
+
+    fn export_transcript(&self, key: Option<&str>) -> Result<ExportedTranscript, String> {
+        let json = checked(|out, user| unsafe { (api().app_export_transcript)(s(key.unwrap_or("")), out, user) })?;
+        serde_json::from_str(&json).map_err(|e| format!("Oak's exported transcript didn't read: {e}"))
     }
 }
 

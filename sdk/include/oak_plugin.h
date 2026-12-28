@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 25
+#define OAK_API_VERSION 26
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -78,6 +78,7 @@ typedef struct OakLook OakLook;
 typedef struct OakRewriter OakRewriter;
 typedef struct OakComposerBox OakComposerBox;
 typedef struct OakProvider OakProvider;
+typedef struct OakSlashCommand OakSlashCommand;
 
 /* Text, borrowed for the call: UTF-8, `len` bytes, no terminator needed. */
 struct OakStr {
@@ -1037,6 +1038,24 @@ struct OakProvider {
      * `images` whether it sees pictures); asked often and from any
      * thread, so answer quickly. `logo`: a PNG of its logo, for the
      * pickers (without it, Oak's own).
+     */
+    OakCall call;
+};
+
+/* A composer slash command (`add_slash_command`, version 26): `/<name>` at
+ * the start of the message box, followed by whitespace or nothing.
+ */
+struct OakSlashCommand {
+    uint32_t size;
+    uint32_t flags;
+    void *user;
+    /* The command word without the leading `/` (lower case, no whitespace). */
+    OakStr name;
+    /* Composer border color while typed (`0xRRGGBBAA`; 0: theme accent). */
+    uint32_t color;
+    /* "run" {arg}: runs on the UI thread with the window lent; returning
+     * >= 0 clears the message box, returning < 0 shows the output text as
+     * the hint and leaves the input intact.
      */
     OakCall call;
 };
@@ -2278,6 +2297,18 @@ struct OakApi {
      * while showing somewhere they go.
      */
     bool (*dropped_paths)(OakSink out, void *out_user);
+
+    /* Registers a composer slash command (`/<name>`). Only inside `init`. */
+    void (*add_slash_command)(const OakSlashCommand *part);
+
+    /* Exports the transcript of tab `key` (local conversation, cloud session,
+     * or plugin chat; empty: the shown tab) as JSON
+     * `{"id", "title", "folder", "text", "start_line"}`, where `text` matches
+     * `/export` and `start_line` is the 1-based line where the active
+     * compaction begins (null when none). False with a reason in `out` when
+     * the tab has no transcript.
+     */
+    bool (*app_export_transcript)(OakStr key, OakSink out, void *out_user);
 };
 
 /* Text from a C string, and from a literal. */

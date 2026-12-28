@@ -858,6 +858,32 @@ impl oak_providers::host::PluginProvider for Provider {
     }
 }
 
+/// A composer slash command (`/<name>`).
+pub(crate) struct SlashCommand {
+    pub(crate) name: String,
+    pub(crate) color: Option<egui::Color32>,
+    calls: Calls,
+}
+
+impl SlashCommand {
+    /// # Safety
+    /// As `HomeTab::new`.
+    pub(crate) unsafe fn new(d: &OakSlashCommand) -> SlashCommand {
+        let color = (d.color != 0).then(|| {
+            egui::Color32::from_rgba_unmultiplied((d.color >> 24) as u8, (d.color >> 16) as u8, (d.color >> 8) as u8, d.color as u8)
+        });
+        SlashCommand {
+            name: unsafe { text(d.name) }.trim_start_matches('/').to_ascii_lowercase(),
+            color,
+            calls: Calls { call: d.call, user: User(d.user) },
+        }
+    }
+
+    pub(crate) fn run(&self, app: &mut App, arg: &str) -> Result<(), String> {
+        api::with_app(app, || self.calls.done("run", json!({"arg": arg}), "This slash command can't run."))
+    }
+}
+
 /// Everything plugins registered (or one of them did: `plugins::Running`).
 #[derive(Clone, Default)]
 pub(crate) struct Parts {
@@ -878,6 +904,7 @@ pub(crate) struct Parts {
     pub(crate) rewriters: Vec<Arc<Rewriter>>,
     pub(crate) composer_boxes: Vec<Arc<ComposerBox>>,
     pub(crate) providers: Vec<Arc<Provider>>,
+    pub(crate) slash_commands: Vec<Arc<SlashCommand>>,
     pub(crate) claude_usage_cutoff: Option<crate::api::UsageCutoff>,
 }
 
@@ -909,6 +936,12 @@ impl Parts {
         for p in more.providers {
             if !self.providers.iter().any(|q| q.id == p.id) {
                 self.providers.push(p);
+            }
+        }
+        // (One slash command per name: the first.)
+        for c in more.slash_commands {
+            if !self.slash_commands.iter().any(|q| q.name == c.name) {
+                self.slash_commands.push(c);
             }
         }
     }

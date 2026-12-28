@@ -183,10 +183,15 @@ impl App {
         let r = ui.scope_builder(UiBuilder::new().max_rect(Rect::from_x_y_ranges(x, top..=top + max_h)), |ui| {
             let v = ui.visuals();
             // A slash command at the box's start colors its border: /goal
-            // green, /swarm yellow, /export the theme accent.
+            // green, /swarm yellow, /export the theme accent, plugin slash
+            // commands their own color or the theme accent.
             let stroke = match slash(&self.input) {
                 Some((cmd, _)) => Stroke::new(1.5, cmd.color()),
                 None if slash_arg(&self.input, "/export").is_some() => Stroke::new(1.5, t.accent),
+                None if plugins::slash_command(&self.input).is_some() => {
+                    let color = plugins::slash_command(&self.input).and_then(|(c, _)| c.color).unwrap_or(t.accent);
+                    Stroke::new(1.5, color)
+                }
                 None if focused && crate::gravity::is(t) => Stroke::new(1.0, t.accent.gamma_multiply(0.7)),
                 // (Its caret says it has the keyboard.)
                 None if bench => Stroke::new(1.0, if focused { t.ink4 } else { t.line }),
@@ -346,6 +351,16 @@ impl App {
             && self.slash_applies()
         {
             return self.send_slash(cmd, ctx);
+        }
+        if let Some((cmd, arg)) = plugins::slash_command(&self.input) {
+            let arg = arg.to_string();
+            return match cmd.run(self, &arg) {
+                Ok(()) => {
+                    self.input.clear();
+                    self.hint = None;
+                }
+                Err(why) => self.hint = Some(why),
+            };
         }
         self.send_input(|app, text, images| {
             // The CLI seals this prompt's typing profile here; the

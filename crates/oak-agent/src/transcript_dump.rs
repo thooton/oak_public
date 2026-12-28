@@ -56,7 +56,14 @@ impl Default for Opts {
 
 /// The desktop export uses the same text as `oak --transcript <id> --full`.
 pub fn export_text(c: &Conversation, path: Option<&Path>) -> String {
-    stored(c, path, &Opts { full: true, ..Opts::default() })
+    export_text_with_start_line(c, path).0
+}
+
+/// Like `export_text`, also returning the 1-based line number where the active
+/// compaction begins (the earliest of the active summary cut marker and the
+/// latest `Summarized` mark), or `None` when no compaction summary is in use.
+pub fn export_text_with_start_line(c: &Conversation, path: Option<&Path>) -> (String, Option<usize>) {
+    stored_with_start_line(c, path, &Opts { full: true, ..Opts::default() })
 }
 
 /// Runs `oak --transcript <args>`; the exit code.
@@ -372,9 +379,13 @@ fn mark_text(out: &mut String, m: &store::Mark, full: bool, tools: bool) {
 
 /// The transcript as stored: messages and the lines before each.
 fn stored(c: &Conversation, path: Option<&Path>, o: &Opts) -> String {
+    stored_with_start_line(c, path, o).0
+}
+
+fn stored_with_start_line(c: &Conversation, path: Option<&Path>, o: &Opts) -> (String, Option<usize>) {
     let (from, to) = (o.from.min(c.messages.len()), o.to.min(c.messages.len()));
     if o.json {
-        return serde_json::to_string_pretty(&c.messages[from..to.max(from)]).unwrap_or_default() + "\n";
+        return (serde_json::to_string_pretty(&c.messages[from..to.max(from)]).unwrap_or_default() + "\n", None);
     }
     let mut out = String::new();
     header(&mut out, c);
@@ -382,21 +393,38 @@ fn stored(c: &Conversation, path: Option<&Path>, o: &Opts) -> String {
         let _ = writeln!(out, "file {}", path.display());
     }
     let _ = writeln!(out, "\nThe transcript as stored (not what the model is sent: --sent shows that). Lines are the user's only; their \"sent with it\" parts are what the model got with them.");
+    let last_summary_mark = c.rolling.summary.is_some().then(|| {
+        c.marks.iter().rposition(|m| m.kind == store::MarkKind::Summarized)
+    }).flatten();
+    let mut start_line: Option<usize> = None;
+    let mut note_start = |out: &str| {
+        // Both `mark_text` and the summary divider begin with `\n--- ...`, so
+        // the header line sits two lines after the last newline already written.
+        let line = out.bytes().filter(|&b| b == b'\n').count() + 2;
+        start_line = Some(start_line.map_or(line, |prev| prev.min(line)));
+    };
     for i in from..to.max(from) {
-        for m in c.marks.iter().filter(|m| m.at == i) {
+        for (mi, m) in c.marks.iter().enumerate().filter(|(_, m)| m.at == i) {
+            if last_summary_mark == Some(mi) {
+                note_start(&out);
+            }
             mark_text(&mut out, m, o.full, o.tools);
         }
         if c.rolling.summary.as_ref().is_some_and(|s| s.cut == i && i > 0) {
+            note_start(&out);
             let _ = writeln!(out, "\n--- the summary in use replaces everything before this ---");
         }
         message_text(&mut out, &format!("#{i}"), &c.messages[i], o.full);
     }
     if to == c.messages.len() {
-        for m in c.marks.iter().filter(|m| m.at >= to) {
+        for (mi, m) in c.marks.iter().enumerate().filter(|(_, m)| m.at >= to) {
+            if last_summary_mark == Some(mi) {
+                note_start(&out);
+            }
             mark_text(&mut out, m, o.full, o.tools);
         }
     }
-    out
+    (out, start_line)
 }
 
 /// What the latest request sent, as the agent builds it from this state.
