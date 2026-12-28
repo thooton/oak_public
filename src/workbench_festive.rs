@@ -12,19 +12,25 @@ const REST: f64 = 26.0;
 const PX: f32 = 2.0;
 const WAKE: f32 = 42.0;
 
-/// Facing right, in Oak's green Clawd palette. The eyes can blink.
-const SLEIGH: [&[u8; 39]; 21] = [
-    b"............GGGGGGGGGGGGG..............",
-    b"...........GGGGGGGGGGGGGGGG............",
-    b"..........GGGGGGGGGGGGGGGGg............",
-    b"..........SSSggggeeggggeegg............",
-    b"...RRRR...SSSggggeeggggeegg............",
-    b"...rrrrRRggSSggggeeggggeeSSS...........",
-    b"..rrrrrrrRRRRRRggggggggggSSggS......hhh",
-    b"....dssrrrrrrrrrrggggggggSSSSSssssshddd",
-    b"....hhhhSSrrrrRRrggggggggSSSSSddddhddd.",
-    b"....ddddhsSSSgRRggggggggggg.shhhhhdddd.",
-    b"....ddsddhhSSgggggggggggggshhdsssssdd..",
+/// Facing right. The rider matches the green mascot plugin's
+/// `LookingAroundEyesOnly` pose, with a scarf tucked under his arms.
+const SLEIGH: [&[u8; 39]; 26] = [
+    b"............gggggggggggggggg...........",
+    b"............gggggggggggggggg...........",
+    b"............gggeeggggggggeeg...........",
+    b"............gggeeggggggggeeg...........",
+    b"........gggggggggggggggggggggggg.......",
+    b"........gggggggggggggggggggggggg.......",
+    b"........gggggggggggggggggggggggg.......",
+    b"........gggggggggggggggggggggggg.......",
+    b".......RRRRRRRRRRRrggggggggg...........",
+    b"..RRRRRrrrrrrrrrRRrggggggggg...........",
+    b"..rrrrrrrrrrrrggRRgggggggggg...........",
+    b"..rrrr......gggggggggggggggg........hhh",
+    b"....dsss....gg..gg....gg..gg.dssssshddd",
+    b"....hhhhs...gg..gg....gg..ggdsddddhddd.",
+    b"....ddddhs..gg..gg....gg..ggshhhhhdddd.",
+    b"....ddsddhhsggssggssssggssghhdsssssdd..",
     b"....dddssddhhhhhhhhhhhhhhhhdssssbsdd...",
     b"....dddssssssssssssssssssssssssbssdd.b.",
     b".....dddsssssssssssssssssssssbbssdd..bB",
@@ -42,10 +48,8 @@ const FROST: Color32 = Color32::from_rgb(202, 223, 212);
 
 fn color(c: u8) -> Option<Color32> {
     let (r, g, b) = match c {
-        b'G' => (142, 212, 128), // Clawd's lit top, front, side and eyes
-        b'g' => (108, 184, 95),
-        b'S' => (74, 134, 65),
-        b'e' => (14, 25, 13),
+        b'g' => (108, 184, 95), // the mascot plugin's body and eyes
+        b'e' => (20, 20, 19),
         b'R' => (207, 108, 90), // scarf
         b'r' => (141, 62, 54),
         b'h' => (153, 178, 159), // sleigh's rim, body and interior
@@ -176,7 +180,7 @@ fn sleigh(p: &Painter, area: Rect, sky: f32, time: f64) -> bool {
     for (row, cells) in SLEIGH.iter().enumerate() {
         let y = top + row as f32 * px;
         for (col, &cell) in cells.iter().enumerate() {
-            let cell = if blink && cell == b'e' && row != 4 { b'g' } else { cell };
+            let cell = if blink && cell == b'e' && row == 2 { b'g' } else { cell };
             if let Some(color) = color(cell) {
                 let dx = col as f32 * px;
                 mesh.add_colored_rect(Rect::from_two_pos(at(dx, y), at(dx + px, y + px)), color);
