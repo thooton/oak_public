@@ -543,6 +543,19 @@ impl Vault {
     }
 }
 
+impl oak_providers::host::VaultHost for Vault {
+    fn connected(&self) -> bool { self.connected() }
+    fn name(&self) -> String { self.name() }
+    fn takes_new(&self) -> bool { self.takes_new() }
+    fn failed(&self, e: &str) -> bool { self.failed(e) }
+    fn unreachable(&self, e: &str) -> bool { self.unreachable(e) }
+    fn cannot_keep(&self, e: &str) -> bool { self.cannot_keep(e) }
+    fn list(&self, kind: &str) -> Result<Vec<Value>, String> { self.list(kind) }
+    fn add(&self, kind: &str, login: &Value) -> Result<Value, String> { self.add(kind, login) }
+    fn remove(&self, kind: &str, id: &str) -> Result<(), String> { self.remove(kind, id) }
+    fn token(&self, kind: &str, id: &str, refused: Option<&str>) -> Result<Value, String> { self.token(kind, id, refused) }
+}
+
 /// Rows on a plugin's settings page (`App::plugin_settings_page`).
 pub(crate) struct SettingsSection {
     title: String,
@@ -830,6 +843,16 @@ impl Provider {
         // live through the call.
         let (ok, out) = bytes_from(|out, user| unsafe { f(self.user.0, s(&json), emit, e, out, user) });
         if ok { Ok(()) } else { Err(String::from_utf8_lossy(&out).into_owned()) }
+    }
+}
+
+impl oak_providers::host::PluginProvider for Provider {
+    fn id(&self) -> &str { &self.id }
+    fn name(&self) -> &str { &self.name }
+    fn models(&self) -> Vec<Value> { self.models() }
+    fn logo(&self) -> Option<Vec<u8>> { self.logo() }
+    fn stream(&self, body: &Value, on_event: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+        self.stream(body, on_event)
     }
 }
 

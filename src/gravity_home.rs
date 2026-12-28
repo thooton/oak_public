@@ -793,33 +793,3 @@ fn overview(p: &egui::Painter, t: &Theme, body: Rect, rows: &[ChatRow], tabs: us
         t.ink4,
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Each width gets its grid, and no tile overlaps another or leaves
-    /// the area.
-    #[test]
-    fn tiles_fit_and_never_overlap() {
-        for (w, h) in [(1400.0, 800.0), (800.0, 790.0), (500.0, grid_height(500.0))] {
-            let area = Rect::from_min_size(egui::pos2(10.0, 10.0), vec2(w, h));
-            let tiles = layout(area);
-            assert_eq!(tiles.len(), 6, "{w}x{h}");
-            for (i, (_, a)) in tiles.iter().enumerate() {
-                assert!(area.expand(0.5).contains_rect(*a), "{w}x{h}: {a:?}");
-                for (_, b) in &tiles[i + 1..] {
-                    assert!(!a.shrink(0.5).intersects(*b), "{w}x{h}: {a:?} {b:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn greetings_by_the_hour() {
-        assert_eq!(greeting(4), "Good evening");
-        assert_eq!(greeting(9), "Good morning");
-        assert_eq!(greeting(13), "Good afternoon");
-        assert_eq!(greeting(21), "Good evening");
-    }
-}

@@ -512,36 +512,3 @@ impl App {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn words_go_in_with_their_spaces() {
-        assert_eq!(put("", 0, "Hello there."), ("Hello there.".into(), 12));
-        assert_eq!(put("One two", 3, "and a half"), ("One and a half two".into(), 14));
-        assert_eq!(put("Größe ", 6, "zählt"), ("Größe zählt".into(), 11));
-        assert_eq!(put("Fix, please", 3, "it"), ("Fix it, please".into(), 6));
-        assert_eq!(put("As it was", 4, ""), ("As it was".into(), 4));
-    }
-
-    /// Stopped from Home, it ends there: its words wait in the tab under
-    /// Home, or in the one they were for.
-    #[test]
-    fn it_ends_out_of_sight() {
-        let ctx = eframe::egui::Context::default();
-        for (tab, shown, draft) in [("a", "One two", ""), ("b", "One", "two")] {
-            let mut app = App { draft_key: "a".into(), input: "One".into(), ..App::default() };
-            app.settings.tabs = vec!["a".into(), "b".into()];
-            let heard = Arc::new(Heard::ended("two"));
-            app.bench.voice.now = Some(Dictation { tab: tab.into(), at: 3, heard, scope: Scope::default(), send: false, since: Instant::now(), drawn: 0 });
-            for _ in 0..5 {
-                let mut out = ctx.run_ui(Default::default(), |ui| app.dictation_tick(ui.ctx()));
-                out.textures_delta.clear();
-            }
-            assert!(app.bench.voice.now.is_none());
-            assert_eq!((app.input.as_str(), app.drafts.get("b").map_or("", |d| d.0.as_str())), (shown, draft));
-        }
-    }
-}

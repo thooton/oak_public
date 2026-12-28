@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 24
+#define OAK_API_VERSION 25
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -1102,6 +1102,8 @@ struct OakProvider {
 #define OAK_FONT_CODE 1u
 /* Nerd Font symbols. */
 #define OAK_FONT_ICONS 2u
+/* The active UI typeface’s bold face; degrades to regular on older hosts. */
+#define OAK_FONT_BOLD 3u
 /* `OakButton.flags`. */
 #define OAK_BUTTON_SMALL 1u
 #define OAK_BUTTON_SELECTED 2u

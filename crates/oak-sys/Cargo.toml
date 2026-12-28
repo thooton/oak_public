@@ -1,0 +1,29 @@
+[package]
+name = "oak-sys"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "Platform, OS, process, command-guard, disk-sizing, CDP, and bundled ripgrep utilities for Oak."
+
+[dependencies]
+base64 = "0.23.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+dirs = "7.0.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+oak-core = { path = "../../core", features = ["net"] }
+oak-sdk = { path = "../../sdk" }
+oak-version = { path = "../oak-version" }
+rand = "0.10.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+ab_glyph = "0.2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_Security", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+flate2 = "1.1"
+sha2 = "0.11.1"

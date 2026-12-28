@@ -15,21 +15,7 @@ pub(crate) struct Renaming {
     pub(crate) focus: bool,
 }
 
-/// The longest name kept, in characters.
-const MAX_NAME: usize = 200;
-
-/// Sets `c`'s title to `name` (one line, trimmed, at most `MAX_NAME`
-/// characters) and marks it titled. False, changing nothing, when the name
-/// is empty or the title already.
-pub(crate) fn apply_rename(c: &mut store::Conversation, name: &str) -> bool {
-    let name: String = crate::tools::one_line(name).trim().head(MAX_NAME);
-    if name.is_empty() || (name == c.title && c.titled) {
-        return false;
-    }
-    c.title = name;
-    c.titled = true;
-    true
-}
+pub(crate) use oak_agent::rename::{MAX_NAME, apply_rename};
 
 impl App {
     /// Conversation `id` can be renamed: one on this machine that isn't a
@@ -105,40 +91,5 @@ impl App {
             }
         }
         self.renaming = None;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A rename sets the title and keeps the id and messages; the file is
-    /// renamed after it and the old one goes.
-    #[test]
-    fn rename_keeps_the_conversation() {
-        let mut c = store::Conversation { id: format!("unit-test-rename-{}", api::now_ms()), title: "First line of the message".into(), ..Default::default() };
-        c.messages.push(serde_json::json!({"role": "user", "content": "Fix the parser"}));
-        c.save();
-        store::flush();
-        let old = store::conversations_dir().join(c.file_name());
-        assert!(old.is_file());
-        assert!(!apply_rename(&mut c, "  \n "), "an empty name changes nothing");
-        assert!(apply_rename(&mut c, "  Parser\nwork  "));
-        assert_eq!((c.title.as_str(), c.titled, c.messages.len()), ("Parser work", true, 1));
-        assert!(!apply_rename(&mut c, "Parser work"), "the same name changes nothing");
-        c.save();
-        store::flush();
-        assert!(!old.exists(), "the old file goes");
-        let loaded = store::load_conversations().into_iter().find(|l| l.id == c.id).unwrap();
-        assert_eq!((loaded.title.as_str(), loaded.titled, loaded.messages.len()), ("Parser work", true, 1));
-        store::remove_conversation(&c.id);
-    }
-
-    /// A long name is cut to `MAX_NAME` characters.
-    #[test]
-    fn rename_caps_long_names() {
-        let mut c = store::Conversation::default();
-        assert!(apply_rename(&mut c, &"é".repeat(MAX_NAME + 50)));
-        assert_eq!(c.title.chars().count(), MAX_NAME);
     }
 }

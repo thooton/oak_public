@@ -2523,8 +2523,16 @@ dependencies = [
  "libc",
  "libloading",
  "memchr",
+ "oak-agent",
+ "oak-browser",
  "oak-core",
+ "oak-protocols",
+ "oak-providers",
+ "oak-render",
  "oak-sdk",
+ "oak-sys",
+ "oak-version",
+ "oak-visuals",
  "open",
  "pulldown-cmark",
  "rand",
@@ -2545,6 +2553,59 @@ dependencies = [
  "windows-sys 0.61.2",
  "x11rb",
  "zbus",
+]
+
+[[package]]
+name = "oak-agent"
+version = "0.2.0"
+dependencies = [
+ "ab_glyph",
+ "base64",
+ "chrono",
+ "dirs",
+ "eframe",
+ "image",
+ "libc",
+ "memchr",
+ "oak-browser",
+ "oak-core",
+ "oak-protocols",
+ "oak-providers",
+ "oak-render",
+ "oak-sdk",
+ "oak-sys",
+ "oak-version",
+ "oak-visuals",
+ "open",
+ "pulldown-cmark",
+ "rand",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml_edit",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "oak-browser"
+version = "0.2.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "dirs",
+ "eframe",
+ "image",
+ "oak-core",
+ "oak-sdk",
+ "oak-sys",
+ "oak-visuals",
+ "rand",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2577,6 +2638,75 @@ dependencies = [
 ]
 
 [[package]]
+name = "oak-protocols"
+version = "0.2.0"
+dependencies = [
+ "base64",
+ "dirs",
+ "eframe",
+ "image",
+ "oak-browser",
+ "oak-core",
+ "oak-sdk",
+ "oak-sys",
+ "oak-version",
+ "oak-visuals",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+ "x11rb",
+ "zbus",
+]
+
+[[package]]
+name = "oak-providers"
+version = "0.2.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "dirs",
+ "ed25519-dalek",
+ "eframe",
+ "iana-time-zone",
+ "image",
+ "libc",
+ "memchr",
+ "oak-browser",
+ "oak-core",
+ "oak-protocols",
+ "oak-sdk",
+ "oak-sys",
+ "oak-version",
+ "rand",
+ "reqwest",
+ "ring",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2",
+ "socket2",
+ "webpki-roots",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "oak-render"
+version = "0.2.0"
+dependencies = [
+ "eframe",
+ "oak-core",
+ "oak-sdk",
+ "oak-sys",
+ "oak-visuals",
+ "open",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oak-sdk"
 version = "0.3.0"
 dependencies = [
@@ -2585,6 +2715,49 @@ dependencies = [
  "emath",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "oak-sys"
+version = "0.2.0"
+dependencies = [
+ "ab_glyph",
+ "base64",
+ "chrono",
+ "dirs",
+ "flate2",
+ "image",
+ "libc",
+ "oak-core",
+ "oak-sdk",
+ "oak-version",
+ "rand",
+ "serde",
+ "serde_json",
+ "sha2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "oak-version"
+version = "0.2.0"
+
+[[package]]
+name = "oak-visuals"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "cpal",
+ "eframe",
+ "image",
+ "libloading",
+ "oak-sdk",
+ "oak-sys",
+ "rand",
+ "serde_json",
+ "windows",
+ "windows-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

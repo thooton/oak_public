@@ -1,0 +1,17 @@
+[package]
+name = "oak-render"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "Core egui rendering, markdown, fonts, virtual list, Liquid Glass shaders, Antigravity theme geometry, and shared widgets for Oak."
+
+[dependencies]
+eframe = "0.37"
+oak-core = { path = "../../core", features = ["net"] }
+oak-sdk = { path = "../../sdk" }
+oak-sys = { path = "../oak-sys" }
+oak-visuals = { path = "../oak-visuals" }
+open = "5.4.5"
+pulldown-cmark = { version = "0.13.5", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }

@@ -22,85 +22,11 @@
 use super::*;
 use crate::theme::hex;
 use egui::Painter;
-use oak_sdk::theme::Palette;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The theme's id in the settings, and its name.
-pub(crate) const ID: &str = "workbench";
-pub(crate) const NAME: &str = "Oak";
-/// The font it starts with (`markdown::NIPHRA`).
-pub(crate) const FONT: &str = "niphra";
-
-const BG: u32 = 0x1b1b1b;
-pub(crate) const ACCENT: u32 = 0xb9d49e;
-/// Dark ink on the accent: the logo's oak.
-pub(crate) const ACCENT_INK: u32 = 0x20281a;
-
-/// Its corners.
-pub(crate) const R: f32 = 6.0;
-/// The title bar's height.
-pub(crate) const TITLE_H: f32 = 44.0;
-
-pub(crate) fn theme() -> Theme {
-    Theme::from_palette(Palette {
-        bg: BG,
-        panel: 0x2e2e2e,
-        panel2: 0x3d3d3d,
-        ink: 0xf6f6f6,
-        ink2: 0xc6c6c6,
-        ink3: 0xa0a0a0,
-        ink4: 0x757575,
-        accent: ACCENT,
-        error: 0xe89089,
-        line_alpha: 0x32,
-    })
-}
-
-/// `t` is this look (a scope's look may have changed its other colors).
-pub(crate) fn is(t: &Theme) -> bool {
-    t.bg == hex(BG) && t.accent == hex(ACCENT)
-}
-
-static ON: AtomicBool = AtomicBool::new(false);
-
-/// The window is drawn in this look, for what has no theme at hand (set
-/// each frame by `App::ui`).
-pub(crate) fn on() -> bool {
-    ON.load(Ordering::Relaxed)
-}
-
-pub(crate) fn set_on(on: bool) {
-    ON.store(on, Ordering::Relaxed);
-}
-
-/// The title bar and the tab strip, darker than the page.
-pub(crate) fn band() -> Color32 {
-    hex(0x161616)
-}
-
-/// The row of the place or conversation shown, and one under the pointer.
-pub(crate) fn selected() -> Color32 {
-    hex(0x3a3a3a)
-}
-pub(crate) fn hover() -> Color32 {
-    hex(0x2c2c2c)
-}
-
-/// egui's widgets in this look.
-pub(crate) fn visuals(v: &mut egui::Visuals, t: &Theme) {
-    let r = egui::CornerRadius::same(R as u8);
-    v.window_corner_radius = r;
-    v.menu_corner_radius = r;
-    v.window_fill = hex(0x242424);
-    v.extreme_bg_color = hex(0x222222);
-    v.window_shadow = egui::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(130) };
-    v.popup_shadow = egui::Shadow { offset: [0, 6], blur: 16, spread: 0, color: Color32::from_black_alpha(110) };
-    v.selection.bg_fill = t.accent.gamma_multiply(0.28);
-    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-        w.corner_radius = r;
-    }
-}
+pub(crate) use oak_render::workbench_theme::{
+    ACCENT, ACCENT_INK, ID, NAME, R, TITLE_H, band, hover, is, on, selected, set_on, theme,
+};
 
 // ---------------------------------------------------------------- pictures
 

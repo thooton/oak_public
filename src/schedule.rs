@@ -352,34 +352,7 @@ pub(crate) fn change<R>(f: impl FnOnce(&mut Book) -> R) -> R {
 }
 
 /// The conversation a model's TIME call comes from.
-#[derive(Clone)]
-pub(crate) struct Me {
-    pub(crate) id: String,
-    pub(crate) folder: String,
-    pub(crate) provider: String,
-    pub(crate) model: String,
-    pub(crate) effort: String,
-    pub(crate) beats: Vec<store::Heartbeat>,
-    /// A subagent, whose reminders are only its own.
-    pub(crate) sub: bool,
-    /// Whether it may run commands.
-    pub(crate) runs: bool,
-}
-
-impl Me {
-    pub(crate) fn of(c: &Conversation) -> Me {
-        Me {
-            id: c.id.clone(),
-            folder: c.folder.display().to_string(),
-            provider: c.provider().id().to_string(),
-            model: c.model.clone(),
-            effort: c.effort.clone(),
-            beats: c.heartbeats.clone(),
-            sub: c.parent.is_some(),
-            runs: !c.chat && c.tool_policy.allows("EXECUTE"),
-        }
-    }
-}
+pub(crate) use oak_agent::host::ScheduleMe as Me;
 
 /// `s` with its first letter small, for the middle of a sentence.
 pub(crate) fn lower(s: &str) -> String {

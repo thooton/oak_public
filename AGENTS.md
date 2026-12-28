@@ -11,16 +11,25 @@ appending notes. Don't edit README.md.
 
 ```sh
 cargo check
+cargo check -p <crate>   # fast check when editing one workspace crate
 ```
 
-`cargo check` is the quick compile check; run `cargo clippy --all-targets` once when you want lint
-coverage. Don't run `cargo build` (debug) unless you need `target/debug/oak`, and don't run repeated
-builds: build and install ONCE at the end with `../oak/scripts/install-app.sh`.
+The app is split into workspace crates under `crates/` (`oak-version`, `oak-sys`, `oak-visuals`,
+`oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`) plus `sdk/`, `core/`,
+and the UI/app crate in `src/` (`oak`). Use `cargo check -p <crate>` while iterating on a single
+crate and `cargo check` once before committing. **Fix every compiler warning** your change
+introduces — leave zero warnings. Don't run `cargo clippy` or `cargo build` (debug) as part of
+routine work, and don't run repeated builds: build and install ONCE at the end with
+`../oak/scripts/install-app.sh`.
 
-Don't add or run tests unless the work is complex enough to need them (`cargo test`, or
-`cargo test <name>` for the ones it touches).
+**Tests:** Do NOT write new tests or run `cargo test` for normal bug fixes, UI changes, small
+features, or refactors. Only add or run tests when the user explicitly asks for them, or when
+changing a core invariant (the plugin C ABI in `sdk/`, prefix cache pinning in `oak-agent::prefix`,
+smart-context cuts in `oak-agent::rolling`, atomic storage in `oak-agent::store`, or command-safety
+guards in `oak-sys::guard`). When tests are needed, run only the targeted test
+(`cargo test -p <crate> <name>`), never the full workspace suite in a loop.
 
-There is one target folder, `target/` (gitignored): `target/debug` serves tests, clippy and dev
+There is one target folder, `target/` (gitignored): `target/debug` serves check, tests and dev
 runs, and `target/release` is shared by `cargo build --release` and `install-app.sh`. Never create
 another target folder (`CARGO_TARGET_DIR`, `--target-dir`, a second `target/install`): the caches
 are large and a cold dependency rebuild takes minutes. `target/install` is obsolete and can be
@@ -29,7 +38,7 @@ deleted. Keep `target/` warm; it is disposable, but rebuilding all dependencies 
 ## When you're finished
 
 1. **If you changed Oak** (this repository): **commit first**, then build and install once with
-   `../oak/scripts/install-app.sh`. `build.rs` stamps the version from
+   `../oak/scripts/install-app.sh`. `crates/oak-version/build.rs` stamps the version from
    `git rev-list --count HEAD` and the commit hash of `HEAD` at build time: a build made before
    committing reports the previous commit, and CI's release of the new commit is then offered as
    an update to identical code. The script builds a release in `target/release` and installs it as

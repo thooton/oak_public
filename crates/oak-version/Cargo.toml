@@ -1,0 +1,6 @@
+[package]
+name = "oak-version"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "Build-time Oak version, commit hash, and update repository."

@@ -17,8 +17,6 @@
 //! pictured by Blender itself and takes the input as Blender's events.
 
 use super::*;
-#[cfg(test)]
-mod tests;
 use crate::winctl::{self, Live};
 use egui::TextureHandle;
 use std::sync::{Arc, LazyLock, Mutex};

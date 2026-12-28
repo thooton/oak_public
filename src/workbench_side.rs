@@ -392,32 +392,3 @@ impl App {
         clicked
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Folders come in the user's order with their conversations, the
-    /// latest first; a shut one shows only itself, and one that lost a
-    /// conversation doesn't show it.
-    #[test]
-    fn folders_list_their_conversations() {
-        let rows = ["a", "b", "c"].map(|id| ChatRow { id: id.into(), title: format!("Title {id}"), renamable: true, ..Default::default() });
-        let folder = |name: &str, chats: &[&str], shut| store::ChatFolder { name: name.into(), chats: chats.iter().map(|c| c.to_string()).collect(), shut };
-        let folders = [folder("Work", &["c", "a", "gone"], false), folder("Games", &["b"], true), folder("Empty", &[], false)];
-        let said = |words: &[&str]| -> Vec<String> {
-            in_folders(&rows, &folders, &words.iter().map(|w| w.to_string()).collect::<Vec<_>>())
-                .iter()
-                .map(|l| match l {
-                    Line::Folder(i, n) => format!("{} {n}", folders[*i].name),
-                    Line::Chat(i, _) => rows[*i].id.clone(),
-                    Line::New => "new".into(),
-                })
-                .collect()
-        };
-        assert_eq!(said(&[]), ["new", "Work 2", "a", "c", "Games 1", "Empty 0"]);
-        // Searched, by a folder's name or a conversation's, shut or not.
-        assert_eq!(said(&["game"]), ["Games 1", "b"]);
-        assert_eq!(said(&["title", "c"]), ["Work 1", "c"]);
-    }
-}

@@ -1,0 +1,28 @@
+[package]
+name = "oak-protocols"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "MCP client/server infrastructure, built-in Blender protocol, WINDOW automation, and Skydive overlay controller for Oak."
+
+[dependencies]
+base64 = "0.23.1"
+dirs = "7.0.0"
+eframe = "0.37"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+oak-browser = { path = "../oak-browser" }
+oak-core = { path = "../../core", features = ["net"] }
+oak-sdk = { path = "../../sdk" }
+oak-sys = { path = "../oak-sys" }
+oak-version = { path = "../oak-version" }
+oak-visuals = { path = "../oak-visuals" }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "gzip", "brotli", "deflate", "zstd", "socks"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", default-features = false, features = ["allow-unsafe-code", "dl-libxcb", "randr"] }
+zbus = "5"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_Security", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

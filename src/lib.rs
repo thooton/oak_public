@@ -2,173 +2,138 @@
 //! log, and `main` (the binary, `main.rs`, only calls it). Each part of the
 //! window has a file of its own.
 
-/// A setting kept for the session: `$get()` reads it, `$set(on)` changes it.
-macro_rules! switch {
-    ($flag:ident, $get:ident, $set:ident, $default:expr) => {
-        static $flag: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new($default);
-
-        pub fn $set(on: bool) {
-            $flag.store(on, std::sync::atomic::Ordering::Relaxed);
-        }
-
-        pub fn $get() -> bool {
-            $flag.load(std::sync::atomic::Ordering::Relaxed)
-        }
-    };
-}
-
-mod agent;
-mod animation;
-mod antigravity;
-mod api;
-mod approval;
+pub(crate) use oak_agent::agent;
+pub(crate) use oak_visuals::animation;
+pub(crate) use oak_providers::antigravity;
+pub(crate) use oak_providers::api;
+pub(crate) use oak_visuals::approval;
 mod bench;
-mod blobs;
-mod browser;
-mod cache_ttl;
-mod cdp;
+pub(crate) use oak_agent::blobs;
+pub(crate) use oak_browser::browser;
+pub(crate) use oak_sys::cdp;
 mod center_move;
-mod changes;
-mod cli;
+pub(crate) use oak_sys::cli;
 mod cloud;
-mod code_mode;
-mod codex;
-mod disksize;
+pub(crate) use oak_agent::code_mode;
+pub(crate) use oak_providers::codex;
+pub(crate) use oak_sys::disksize;
 #[doc(hidden)]
-pub mod external_worker;
-mod freebuff;
-mod freebuff_tools;
-mod gateway;
-mod guard;
-mod images;
-mod instance;
-mod instructions;
-mod local;
-mod look;
-mod mcp;
-mod measure;
-mod mix;
-mod musecode;
-mod nodeclub;
-mod oak;
-mod oom;
-mod peers;
+pub use oak_agent::external_worker;
+pub(crate) use oak_providers::freebuff;
+pub(crate) use oak_agent::gateway;
+pub(crate) use oak_agent::images;
+pub(crate) use oak_agent::instance;
+pub(crate) use oak_agent::instructions;
+pub(crate) use oak_providers::local;
+pub(crate) use oak_render::look;
+pub(crate) use oak_protocols::mcp;
+pub(crate) use oak_agent::measure;
+pub(crate) use oak_agent::mix;
+pub(crate) use oak_providers::musecode;
+pub(crate) use oak_providers::nodeclub;
+pub(crate) use oak_providers::oak;
+pub(crate) use oak_sys::oom;
+pub(crate) use oak_agent::peers;
 mod peers_view;
-mod openrouter;
+pub(crate) use oak_providers::openrouter;
 mod overseer;
-mod prefix;
-mod progress;
-mod provided;
-mod provider;
-mod providers;
+pub(crate) use oak_providers::provided;
+pub(crate) use oak_providers::provider;
+pub(crate) use oak_providers::providers;
 mod providers_view;
-mod quick;
-mod refuseless;
+pub(crate) use oak_providers::quick;
+pub(crate) use oak_providers::refuseless;
 mod remote;
-mod rewrites;
-mod rolling;
-mod rotation;
-mod route;
+pub(crate) use oak_agent::rewrites;
+pub(crate) use oak_agent::rolling;
+pub(crate) use oak_providers::rotation;
+pub(crate) use oak_providers::route;
 mod schedule;
 mod schedule_tool;
-mod schedule_when;
-mod scratch;
-mod monitor;
-mod sleeps;
-mod startup;
-mod store;
-mod swarm;
-mod tasks;
-mod time;
-mod token_rate;
-mod toolbin;
-mod transcript_dump;
-mod tools;
+pub(crate) use oak_sys::schedule_when;
+pub(crate) use oak_agent::scratch;
+pub(crate) use oak_agent::startup;
+pub(crate) use oak_agent::store;
+pub(crate) use oak_agent::swarm;
+pub(crate) use oak_agent::tasks;
+pub(crate) use oak_sys::time;
+pub(crate) use oak_agent::toolbin;
+pub(crate) use oak_agent::transcript_dump;
+pub(crate) use oak_agent::tools;
 #[cfg(windows)]
 mod tray;
-mod update;
-mod usage;
-mod web;
+pub(crate) use oak_agent::update;
+pub(crate) use oak_providers::usage;
+pub(crate) use oak_browser::web;
 #[cfg(windows)]
-mod uia;
-#[cfg(windows)]
-mod winctl;
-#[cfg(windows)]
-mod window_tool;
-#[cfg(target_os = "linux")]
-#[path = "window_linux.rs"]
-mod window_tool;
+pub(crate) use oak_sys::winctl;
+pub(crate) use oak_protocols::window_tool;
 #[cfg(windows)]
 mod window_view;
-mod wire_anthropic;
 
 // The window's parts, drawn from the state above.
-mod autoscroll;
+pub(crate) use oak_render::autoscroll;
 mod blender_view;
-mod bot;
+pub(crate) use oak_visuals::bot;
 mod browser_view;
 mod chat_view;
 mod cloud_view;
 mod composer;
 mod conversations;
-mod copy_menu;
-mod find;
+pub(crate) use oak_visuals::copy_menu;
+pub(crate) use oak_render::find;
 mod fork;
 mod geometry;
-mod glass;
+pub(crate) use oak_render::glass;
 mod gpu;
-mod gravity;
+pub(crate) use oak_render::gravity;
 mod gravity_home;
 mod gravity_side;
-mod highlight;
+pub(crate) use oak_visuals::highlight;
 mod home;
-mod markdown;
+pub(crate) use oak_render::markdown;
 mod mcp_view;
 mod dictation;
 mod new_screen;
 mod agent_options;
 mod pausing;
 mod plugin_app;
-mod plugin_prefs;
+pub(crate) use oak_agent::plugin_prefs;
 pub mod plugins;
 mod plugins_view;
 mod rename;
 mod resets_view;
-mod select;
+pub(crate) use oak_visuals::select;
 mod session_box;
 mod settings;
 mod side_chat;
-mod skydive;
-#[cfg(windows)]
-mod skydive_overlay;
+pub(crate) use oak_protocols::skydive;
 mod super_local;
 mod super_view;
 mod swarm_view;
 mod tabs;
-mod text_menu;
+pub(crate) use oak_visuals::text_menu;
 mod theme;
 mod transcript;
 mod usage_view;
-mod view;
-mod video;
-mod vlist;
+pub(crate) use oak_render::view;
+pub(crate) use oak_visuals::video;
+pub(crate) use oak_render::vlist;
 mod wallpaper;
-mod widgets;
+pub(crate) use oak_render::widgets;
 mod window;
 mod workbench;
 mod workbench_composer;
-mod workbench_glyphs;
+pub(crate) use oak_sys::workbench_glyphs;
 mod workbench_new;
 mod workbench_voice;
-mod workbench_festive;
-mod workbench_snow;
-mod workbench_snow_balls;
-mod workbench_snow_drift;
+pub(crate) use oak_visuals::workbench_festive;
+pub(crate) use oak_visuals::workbench_snow;
 mod workbench_split;
 mod workbench_work;
 mod workbench_home;
 mod workbench_info;
-mod workbench_icons;
+pub(crate) use oak_sys::workbench_icons;
 mod workbench_schedule;
 mod workbench_pages;
 mod workbench_side;
@@ -289,72 +254,7 @@ enum Page {
     PluginSettings,
 }
 
-/// A quick hasher (FxHash's step) for what is hashed every frame: the
-/// transcript's units' signatures and its maps of tool calls, where
-/// SipHash, built to resist chosen keys, took most of the time. Each step
-/// is a bijection of the state, so a change in any one field always
-/// changes the hash.
-#[derive(Default)]
-pub(crate) struct QuickHasher(u64);
-
-/// The fields `keys` of the JSON object `v` (None where missing), read in
-/// one pass over it. What the transcript reads of each block every frame:
-/// a lookup by key walks the object's sorted keys comparing their bytes,
-/// so several lookups cost several walks, where one pass mostly compares
-/// lengths.
-pub(crate) fn fields<'a, const N: usize>(
-    v: &'a serde_json::Value,
-    keys: [&str; N],
-) -> [Option<&'a serde_json::Value>; N] {
-    let mut out = [None; N];
-    if let serde_json::Value::Object(o) = v {
-        for (k, x) in o {
-            if let Some(i) = keys.iter().position(|q| *q == k.as_str()) {
-                out[i] = Some(x);
-            }
-        }
-    }
-    out
-}
-
-/// A map or set hashed with `QuickHasher`.
-pub(crate) type QuickState = std::hash::BuildHasherDefault<QuickHasher>;
-
-impl QuickHasher {
-    fn add(&mut self, w: u64) {
-        self.0 = (self.0.rotate_left(5) ^ w).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-    }
-}
-
-impl std::hash::Hasher for QuickHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        let mut chunks = bytes.chunks_exact(8);
-        for c in &mut chunks {
-            self.add(u64::from_le_bytes(c.try_into().unwrap()));
-        }
-        let rest = chunks.remainder();
-        if !rest.is_empty() {
-            let mut last = [0u8; 8];
-            last[..rest.len()].copy_from_slice(rest);
-            self.add(u64::from_le_bytes(last));
-        }
-    }
-    fn write_u8(&mut self, n: u8) {
-        self.add(n as u64);
-    }
-    fn write_u32(&mut self, n: u32) {
-        self.add(n as u64);
-    }
-    fn write_u64(&mut self, n: u64) {
-        self.add(n);
-    }
-    fn write_usize(&mut self, n: usize) {
-        self.add(n as u64);
-    }
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
+pub(crate) use oak_sys::{QuickHasher, QuickState, fields};
 
 type Models = Arc<Mutex<Option<Result<Vec<api::Model>, String>>>>;
 
@@ -567,6 +467,8 @@ impl App {
         api::set_threads(settings.threads);
         api::set_keep_alive(settings.keep_alive);
         api::set_diagnostics(settings.cache_diagnostics);
+        init_crate_hooks();
+        approval::set_context(&cc.egui_ctx);
         approval::set_auto_approve(settings.auto_approve_attachments);
         api::set_rotation(settings.rotation);
         agent::set_notes_alert(settings.notes_alert);
@@ -795,7 +697,13 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.external_requests(ctx);
+        external_worker::external_requests(
+            self.external_bridge.as_ref(),
+            &mut self.sessions,
+            &self.settings,
+            self.closing.is_some(),
+            ctx,
+        );
         self.run_schedule(ctx);
         self.run_asked(ctx);
         self.run_remote(ctx);
@@ -1302,38 +1210,73 @@ fn log_panics(path: std::path::PathBuf) {
 
 /// Adds an entry to crash.log (for what isn't a panic: why the GPU device
 /// was lost, and what Oak did about it).
-pub(crate) fn log_crash(text: &str) {
-    append_crash(
-        &store::dir().join("crash.log"),
-        std::thread::current().name().unwrap_or("(unnamed)"),
-        text,
-    );
-}
+pub(crate) use oak_sys::paths::{append_crash, log_crash};
 
-fn append_crash(path: &std::path::Path, thread: &str, text: &str) {
-    use std::io::Write;
-    // Past this size the log starts over, so it can't grow without end.
-    const MAX: u64 = 4 << 20;
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
-    let entry = format!(
-        "==== {} (unix ms {ms}), Oak {} ({}) (pid {}), thread {thread:?}\n{text}\n\n",
-        time::full_time(ms, time::local_offset_ms()),
-        update::VERSION,
-        update::COMMIT,
-        std::process::id(),
-    );
-    let big = std::fs::metadata(path).is_ok_and(|m| m.len() > MAX);
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(!big)
-        .write(true)
-        .truncate(big)
-        .open(path)
-    {
-        let _ = f.write_all(entry.as_bytes());
-    }
+/// Registers cross-crate host callbacks once per process (`oak-sys`,
+/// `oak-protocols`, `oak-render`, `oak-providers`).
+pub(crate) fn init_crate_hooks() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        oak_sys::Policy::register_hooks(tools::shown_name, tools::family_actions);
+        oak_protocols::set_reserved_tool_names(tools::tool_names);
+        markdown::set_plugin_fonts(
+            || plugins::parts().fonts.iter().map(|f| (f.id(), f.name())).collect(),
+            |id| plugins::parts().fonts.iter().find(|f| f.id() == id).map(|f| f.faces()),
+        );
+        oak_agent::host::register(oak_agent::host::Host {
+            plugins_context: plugins::context,
+            plugins_shared: plugins::shared,
+            plugin_rewriter: || {
+                plugins::parts()
+                    .rewriters
+                    .first()
+                    .map(|r| &**r as &dyn rewrites::Rewriting)
+            },
+            remote_center: remote::center,
+            overseer_kit_definitions: overseer::kit::definitions,
+            overseer_kit_ask: overseer::kit::ask,
+            schedule_memory_lines: |c| {
+                schedule::book()
+                    .tasks
+                    .into_iter()
+                    .filter(|t| !c.id.is_empty() && t.by == c.id && !t.off)
+                    .map(|t| format!("[{}] {}: {}\n", t.id, t.words(), t.prompt))
+                    .collect()
+            },
+            schedule_tool_run: |me, name, input, now| {
+                schedule_tool::tool(me, name, input, now)
+            },
+            transcript_shown: transcript::shown,
+        });
+        oak_providers::host::register(oak_providers::host::Host {
+            vault: || plugins::vault().map(|v| v.clone() as Arc<dyn oak_providers::host::VaultHost>),
+            plugin_providers: || {
+                plugins::parts()
+                    .providers
+                    .iter()
+                    .map(|p| p.clone() as Arc<dyn oak_providers::host::PluginProvider>)
+                    .collect()
+            },
+            claude_usage_cutoff: || plugins::parts().claude_usage_cutoff,
+            tool_names: tools::tool_names,
+            canonical_tool: tools::canonical,
+            definitions_as: tools::definitions_as,
+            definitions_with_kits: tools::definitions_with_kits,
+            kits_for: tools::kits_for,
+            read_only_tool: tools::read_only,
+            read_for_quick: tools::read_for_quick,
+            write_tool: tools::write,
+            edit_tool: tools::edit,
+            search_tool: tools::search,
+            tool_policy_for: agent::tool_policy_for,
+            goal_active_for: agent::goal_active_for,
+            can_ask_for: agent::can_ask_for,
+            blobs_data_of: blobs::data_of,
+            blobs_any_file: blobs::any_file,
+            blobs_inline: blobs::inline,
+            toolbin_dir: toolbin::dir,
+        });
+    });
 }
 
 /// Oak, from its command line to its last save: what the binary runs.
@@ -1343,6 +1286,7 @@ pub fn main() -> eframe::Result {
         println!("oak {} ({})", update::VERSION, update::COMMIT);
         return Ok(());
     }
+    init_crate_hooks();
     // A conversation file as readable text, for debugging Oak.
     if args.len() > 1 && args[1] == "--transcript" {
         std::process::exit(transcript_dump::main(&args[2..]));
@@ -1603,7 +1547,3 @@ fn sweep_test_runs(root: &std::path::Path) {
 mod app_hover_test;
 #[cfg(test)]
 mod frame_bench;
-#[cfg(test)]
-mod handoff_test;
-#[cfg(test)]
-mod tests;

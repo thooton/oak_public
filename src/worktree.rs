@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-pub(crate) struct Pending {
+pub struct Pending {
     result: Receiver<Result<PathBuf, String>>,
     conv: Conversation,
     text: String,
@@ -17,11 +17,11 @@ pub(crate) struct Pending {
 }
 
 impl App {
-    pub(crate) fn preparing_worktree(&self) -> bool {
+    pub fn preparing_worktree(&self) -> bool {
         matches!(self.screen, Screen::New) && self.bench.worktree_jobs.contains_key(&self.bench.new_tab)
     }
 
-    pub(crate) fn start_in_worktree(&mut self, tab: String, mut conv: Conversation, text: String, images: Vec<Value>, cmd: Option<Command>, ctx: &egui::Context) {
+    pub fn start_in_worktree(&mut self, tab: String, mut conv: Conversation, text: String, images: Vec<Value>, cmd: Option<Command>, ctx: &egui::Context) {
         conv.id = format!("{}-{:08x}", conv.id, rand::random::<u32>());
         let dest = store::dir().join("worktrees").join(&conv.id);
         let branch = format!("oak/{}", conv.id);
@@ -40,7 +40,7 @@ impl App {
         }
     }
 
-    pub(crate) fn finish_worktrees(&mut self, ctx: &egui::Context) {
+    pub fn finish_worktrees(&mut self, ctx: &egui::Context) {
         let done: Vec<_> = self
             .bench
             .worktree_jobs

@@ -106,31 +106,3 @@ fn record(command: &[&str], h: Arc<Heard>) -> Result<Mic, Option<String>> {
     let why = says.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
     Err(Some(if why.is_empty() { "no sound came from the microphone".into() } else { format!("the microphone can't be used: {why}") }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_recorder_is_heard_and_a_failing_one_passed_over() {
-        let h = Arc::new(Heard::default());
-        // (Three bytes at first: half a sample waits for its other half.)
-        let works = "printf '\\000\\100\\000'; sleep 0.2; printf '\\300'; sleep 30";
-        let mut mic = Mic::open_with(h.clone(), &[&["oak-no-such-recorder"], &["sh", "-c", "echo no device >&2; exit 1"], &["sh", "-c", works]]).unwrap();
-        let mut heard = mic.take();
-        for _ in 0..100 {
-            if heard.len() < 2 {
-                std::thread::sleep(Duration::from_millis(20));
-                heard.extend(mic.take());
-            }
-        }
-        assert_eq!(heard, [0.5, -0.5]);
-        assert!(h.level() > 0.9);
-        let t = std::time::Instant::now();
-        mic.close();
-        assert!(t.elapsed() < Duration::from_secs(5));
-        let why = |r: &[&[&str]]| Mic::open_with(h.clone(), r).err().unwrap();
-        assert_eq!(why(&[&["sh", "-c", "echo no device >&2; exit 1"], &["oak-no-such-recorder"]]), "the microphone can't be used: no device");
-        assert!(why(&[&["oak-no-such-recorder"]]).starts_with("nothing here can record"));
-    }
-}

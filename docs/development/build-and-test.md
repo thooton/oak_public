@@ -1,10 +1,10 @@
 # Build and test
 
-How to build, run and test Oak, including the build script, command-line modes, test layout and environment variables. Source files: `build.rs`, `Cargo.toml`, `clippy.toml`, `src/cli.rs`, `src/lib.rs`, `src/bench.rs`, `src/startup.rs`, `src/window.rs`, `src/measure.rs`, `src/gateway.rs`, `src/winctl.rs`, `src/tray.rs`, `src/agent/prompt.rs`, and the test modules under `src/` and `sdk/`.
+How to build, run and test Oak, including the workspace crates, build scripts, command-line modes, test layout and environment variables. Source files: `Cargo.toml`, `build.rs`, `crates/oak-version/build.rs`, `crates/oak-sys/build.rs`, `clippy.toml`, `crates/oak-sys/src/cli.rs`, `src/lib.rs`, `src/bench.rs`, `crates/oak-agent/src/startup.rs`, `src/window.rs`, `crates/oak-agent/src/measure.rs`, `crates/oak-agent/src/gateway.rs`, `crates/oak-sys/src/winctl.rs`, `src/tray.rs`, `crates/oak-agent/src/agent/prompt.rs`, and the test modules under `crates/`, `src/` and `sdk/`.
 
 ## Requirements
 
-- Rust stable with edition 2024 support. `Cargo.toml` sets `edition = "2024"` and the workspace includes `sdk` and `plugins/hello`.
+- Rust stable with edition 2024 support. `Cargo.toml` sets `edition = "2024"` and the workspace includes `crates/*` (`oak-version`, `oak-sys`, `oak-visuals`, `oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`), `sdk`, `core`, `core/ffi` and `plugins/hello`.
 - Windows 10 or 11 with [Git for Windows](https://gitforwindows.org/). Agent commands run in the MSYS bash installed by Git, with Oak's `bin` folder first on `PATH`.
 - Linux with X11 or Wayland and `bash`. The release workflow installs `build-essential`, `pkg-config`, `libudev-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libegl1-mesa-dev`, `libgl1-mesa-dev`, `libx11-dev`, `libxi-dev`, `libxcursor-dev`, `libxrandr-dev` and `libxinerama-dev`.
 - Optional, for agent tools: Chrome, Chromium, Brave or Edge for FETCH render, SCREENSHOT and the BROWSER kit; `curl` on `PATH` for image search without a key and for the build script's ripgrep download; Blender for the BLENDER kit.
@@ -14,19 +14,19 @@ How to build, run and test Oak, including the build script, command-line modes, 
 
 ```sh
 cargo check
-cargo clippy --all-targets
-cargo test
+cargo check -p <crate>
+cargo test -p <crate> <name>
 cargo run --release
 cargo build --release --locked
 ```
 
-`src/main.rs` only calls `oak::main` in `src/lib.rs`. The app lives in the library so plugins build against the same crate graph. `plugins/hello` is the Rust example plugin; `plugins/hello-c/hello.c` is the C example, compiled by its test.
+`src/main.rs` only calls `oak::main` in `src/lib.rs`. The app is split across workspace crates under `crates/` plus `sdk/`, `core/` and root `src/`, so focused edits can type-check a single crate quickly (`cargo check -p oak-providers`, `cargo check -p oak-agent`, etc.). `plugins/hello` is the Rust example plugin; `plugins/hello-c/hello.c` is the C example, compiled by its test.
 
-`cargo check` (and `cargo clippy --all-targets` when lint coverage is wanted) is the quick check: it type-checks without linking or writing an executable. Run `cargo build` (debug) only when `target/debug/oak` itself is needed. Build and install once at the end with `../oak/scripts/install-app.sh`, after committing so the version and commit match the commit; see [`install-app.sh`](#install-appsh) below.
+`cargo check` (or `cargo check -p <crate>`) is the quick compile check: it type-checks without linking or writing an executable. Fix every compiler warning introduced by a change. Run `cargo build` (debug) only when `target/debug/oak` itself is needed. Build and install once at the end with `../oak/scripts/install-app.sh`, after committing so the version and commit match the commit; see [`install-app.sh`](#install-appsh) below.
 
-There is one target folder, `target/` (gitignored): `target/debug` holds tests, clippy and dev runs, and `target/release` is shared by `cargo build --release`, `cargo run --release` and `install-app.sh`. Do not create another target folder (`CARGO_TARGET_DIR`, `--target-dir`, a second `target/install`): each duplicates all dependencies and incremental caches. `target/install` is obsolete and can be deleted. `target/` is disposable, but a cold build of all dependencies takes minutes, so prefer keeping it warm.
+There is one target folder, `target/` (gitignored): `target/debug` holds checks, tests and dev runs, and `target/release` is shared by `cargo build --release`, `cargo run --release` and `install-app.sh`. Do not create another target folder (`CARGO_TARGET_DIR`, `--target-dir`, a second `target/install`): each duplicates all dependencies and incremental caches. `target/install` is obsolete and can be deleted. `target/` is disposable, but a cold build of all dependencies takes minutes, so prefer keeping it warm.
 
-The release workflow runs `cargo build --release --locked` on Windows and Linux and does not run the test suite or clippy; see [releases.md](releases.md). `AGENTS.md` asks for `cargo check` (or `cargo clippy --all-targets`) while working and one `install-app.sh` build after committing.
+The release workflow runs `cargo build --release --locked` on Windows and Linux and does not run the test suite or clippy; see [releases.md](releases.md). `AGENTS.md` asks for `cargo check` with zero compiler warnings while working and one `install-app.sh` build after committing.
 
 ### `install-app.sh`
 
@@ -46,21 +46,21 @@ Commit before running it: `build.rs` stamps the version from `git rev-list --cou
 - `[profile.dev.package.image]` sets `opt-level = 3` for image decoding and scaling, keeping debug builds and tests quick without optimizing the rest of the crate.
 - `reqwest` is built with `rustls-no-provider`, and `rustls` uses the `ring` provider. `api::tls_provider` installs it; every HTTP client must be made through `api::client_builder`. `clippy.toml` sets `disallowed-methods` for `reqwest::Client::builder`, `reqwest::Client::new`, `reqwest::blocking::Client::builder` and `reqwest::blocking::Client::new` so the plain constructors are rejected.
 
-## Build script
+## Build scripts
 
-`build.rs` generates the built-in roles, bundles ripgrep, computes the version and gives `oak.exe` its icon. It runs for `oak` and for workspace builds.
+Build-time work is split into three small build scripts so a new git commit does not re-download ripgrep or re-render the icon, and prompt edits do not rerun any build script:
 
 ### Roles
 
-`build.rs` embeds `prompts/normal.md`, `prompts/normal-codex.md` and `prompts/super.md` into `OUT_DIR/roles.rs` as the built-in `Role` entries (`normal` offered, `normal-codex` offered, `super` not offered, and `oak`, the Oak agent's, from `prompts/oak.md`, not offered). `cargo:rerun-if-changed=prompts` reruns the script when a prompt changes. `src/agent/prompt.rs` includes `prompts/tools.md` and `prompts/chat.md` directly and includes the generated `roles.rs`.
+`crates/oak-agent/src/agent/prompt.rs` embeds `prompts/normal.md`, `prompts/normal-codex.md`, `prompts/super.md`, `prompts/oak.md`, `prompts/tools.md` and `prompts/chat.md` directly via `include_str!`.
 
 ### Icon
 
-`assets/oak-icon.png` is the single source for the Oak logo: `workbench::paint_logo` draws it in the title bar, and Linux installs it as its desktop icon. On Windows (MSVC), `build.rs` renders that PNG at the native icon sizes with nearest-neighbor sampling, writes a compiled resource file to `OUT_DIR/oak-icon.res` without a resource compiler, and links it into `oak.exe` as icon 1. This supplies Explorer, shortcuts and the taskbar, even when Windows uses the executable's icon instead of the window's.
+`assets/oak-icon.png` is the single source for the Oak logo: `workbench::paint_logo` draws it in the title bar, and Linux installs it as its desktop icon. On Windows (MSVC), root `build.rs` renders that PNG at the native icon sizes with nearest-neighbor sampling, writes a compiled resource file to `OUT_DIR/oak-icon.res` without a resource compiler, and links it into `oak.exe` as icon 1. This supplies Explorer, shortcuts and the taskbar, even when Windows uses the executable's icon instead of the window's.
 
 ### Ripgrep
 
-`build.rs` downloads the latest [ripgrep](https://github.com/BurntSushi/ripgrep/releases) release for the target with `curl`, checks the archive against the release's `.sha256`, extracts the executable and writes `OUT_DIR/ripgrep.rs` with `RG_VERSION` and the bytes as `RG`.
+`crates/oak-sys/build.rs` downloads the latest [ripgrep](https://github.com/BurntSushi/ripgrep/releases) release for the target with `curl`, checks the archive against the release's `.sha256`, extracts the executable and writes `OUT_DIR/ripgrep.rs` with `RG_VERSION` and the bytes as `RG`.
 
 - The latest tag comes from the `Location` header of `releases/latest` (`curl -sSI --max-time 20`), so no GitHub API rate limit applies. Archives are `ripgrep-<version>-<triple>.zip` on Windows and `.tar.gz` elsewhere.
 - Triples are `<arch>-unknown-linux-musl` for Linux x86_64 and aarch64, `<arch>-pc-windows-msvc` for Windows x86_64 and aarch64, and `<arch>-apple-darwin` for macOS x86_64 and aarch64. Other targets fail with "ripgrep publishes no build for <arch> <os>".
@@ -68,11 +68,11 @@ Commit before running it: `build.rs` stamps the version from `git rev-list --cou
 - `OAK_RIPGREP=<path>` bundles that executable instead and labels its version `"custom"`. The path must be a file.
 - With neither a download nor `OAK_RIPGREP`, a release build (`OAK_RELEASE=1`) panics and fails; any other build emits a warning and bundles no ripgrep.
 
-`src/toolbin.rs` writes the bundled executable to `bin/rg` (`bin/rg.exe` on Windows) in the data folder and puts `bin` first on the `PATH` of every agent command. It also writes `oak-size` and `oakdu` shell wrappers there (0755 and LF endings) that exec the current Oak executable with `--size "$@"`; they point at the running executable's path, so a self-update that keeps the path leaves them working. Files are written once, to a temporary file and renamed into place; an existing identical file is left alone so its time is untouched, a different one is replaced, and a build without ripgrep leaves any existing rg. `bin` is the folder `src/toolbin.rs` manages; see [storage.md](storage.md).
+`crates/oak-agent/src/toolbin.rs` writes the bundled executable to `bin/rg` (`bin/rg.exe` on Windows) in the data folder and puts `bin` first on the `PATH` of every agent command. It also writes `oak-size` and `oakdu` shell wrappers there (0755 and LF endings) that exec the current Oak executable with `--size "$@"`; they point at the running executable's path, so a self-update that keeps the path leaves them working. Files are written once, to a temporary file and renamed into place; an existing identical file is left alone so its time is untouched, a different one is replaced, and a build without ripgrep leaves any existing rg. `bin` is the folder `toolbin.rs` manages; see [storage.md](storage.md).
 
 ### Version and update repository
 
-`build.rs` also sets the compile-time values used by `src/update.rs`:
+`crates/oak-version/build.rs` sets the compile-time values exposed as statics by `oak-version` and used by `crates/oak-agent/src/update.rs`:
 
 - `OAK_VERSION`: `MAJOR.MINOR` from `Cargo.toml` and the patch equal to `git rev-list --count HEAD`, with a `-dev` suffix unless `OAK_RELEASE=1`. `OAK_BUILD_VERSION` overrides the whole string when non-empty.
 - `OAK_COMMIT`: the short (10 character) commit hash, or `unknown` when git fails.
@@ -114,12 +114,12 @@ The separate `oak-worker` console binary (`src/bin/oak-worker.rs`) never opens a
 ## Tests
 
 ```sh
-cargo test
-cargo test <name>
-cargo test --release <name> -- --ignored --nocapture
+cargo test -p <crate> <name>
+cargo test --workspace
+cargo test --release -p <crate> <name> -- --ignored --nocapture
 ```
 
-Tests are ordinary Rust tests in the `oak` crate and the workspace. Most live inline in `#[cfg(test)] mod tests` beside the code; 125 files contain test modules. Dedicated test files include `src/agent/tests.rs`, `src/agent/switch_tests.rs`, `src/antigravity/tests.rs`, `src/api/limits/tests.rs`, `src/quick/live_test.rs`, `src/quick/models_test.rs`, `src/quick/outpost_test.rs`, `src/quick/switch_test.rs`, `src/window_view/tests.rs`, `src/tests.rs`, `src/app_hover_test.rs`, `src/handoff_test.rs` and `src/wire_anthropic_switch_test.rs`.
+Tests live beside the code in each workspace crate (`crates/*`, `src/`, `sdk/`, `core/`). Keep the suite focused on core invariants (plugin ABI, prefix cache pinning, smart-context cuts, atomic storage, destructive-command guards, wire translation, and tool execution) rather than UI layout or one-off bug micro-tests. Dedicated test files include `crates/oak-agent/src/agent/tests.rs`, `crates/oak-agent/src/agent/switch_tests.rs`, `crates/oak-providers/src/antigravity/tests.rs`, `crates/oak-providers/src/api/limits/tests.rs`, `crates/oak-providers/src/wire_anthropic_switch_test.rs`, `crates/oak-providers/src/quick/live_test.rs`, `crates/oak-providers/src/quick/models_test.rs`, `crates/oak-providers/src/quick/outpost_test.rs`, `src/center_move_tests.rs` and `src/app_hover_test.rs`.
 
 Tests use `crate::temp_dir()` (a per-process folder under the system temp folder) and give test conversations, images and task output their own folders, so they do not touch the user's conversations. Live tests use `OAK_DIR` pointed at a scratch folder or a real profile as noted below.
 

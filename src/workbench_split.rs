@@ -21,14 +21,7 @@ const HEAD_H: f32 = 32.0;
 /// No pane is made smaller than this.
 const MIN: egui::Vec2 = vec2(300.0, 230.0);
 
-/// The side of a pane that a conversation goes on.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Side {
-    Left,
-    Right,
-    Up,
-    Down,
-}
+pub(crate) use crate::store::SplitSide as Side;
 
 /// A conversation being dragged.
 pub(crate) struct Carry {
@@ -51,69 +44,7 @@ pub(crate) struct Panes {
     pub(crate) drawing: bool,
 }
 
-/// `shares` with room for one more, as large as the rest are on average.
-fn make_room(shares: &mut [&mut f32]) -> f32 {
-    let n = shares.len() as f32;
-    shares.iter_mut().for_each(|s| **s *= n / (n + 1.0));
-    1.0 / (n + 1.0)
-}
 
-impl SplitView {
-    pub(crate) fn has(&self, id: &str) -> bool {
-        self.ids().any(|c| c == id)
-    }
-
-    pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
-        self.columns.iter().flat_map(|c| c.panes.iter().map(|p| p.conv.as_str()))
-    }
-
-    /// Takes the panes `gone` says out; the others share their room.
-    fn retain(&mut self, keep: impl Fn(&str) -> bool) {
-        for c in &mut self.columns {
-            c.panes.retain(|p| keep(&p.conv));
-            let all: f32 = c.panes.iter().map(|p| p.share).sum();
-            c.panes.iter_mut().for_each(|p| p.share /= all);
-        }
-        self.columns.retain(|c| !c.panes.is_empty());
-        let all: f32 = self.columns.iter().map(|c| c.share).sum();
-        self.columns.iter_mut().for_each(|c| c.share /= all);
-    }
-
-    /// Puts `id` on `side` of `beside`, out of where it was.
-    fn put(&mut self, id: &str, beside: &str, side: Side) {
-        if id == beside || !self.has(beside) {
-            return;
-        }
-        self.retain(|c| c != id);
-        let Some((c, r)) = self.columns.iter().enumerate().find_map(|(c, col)| Some((c, col.panes.iter().position(|p| p.conv == beside)?))) else { return };
-        let after = matches!(side, Side::Right | Side::Down) as usize;
-        if matches!(side, Side::Left | Side::Right) {
-            let share = make_room(&mut self.columns.iter_mut().map(|c| &mut c.share).collect::<Vec<_>>());
-            self.columns.insert(c + after, SplitColumn { share, panes: vec![SplitPane { conv: id.into(), share: 1.0 }] });
-        } else {
-            let panes = &mut self.columns[c].panes;
-            let share = make_room(&mut panes.iter_mut().map(|p| &mut p.share).collect::<Vec<_>>());
-            panes.insert(r + after, SplitPane { conv: id.into(), share });
-        }
-    }
-
-    /// Where each pane is in `area`.
-    fn rects(&self, area: Rect) -> Vec<(String, Rect)> {
-        let mut out = vec![];
-        let mut x = area.left();
-        for (i, c) in self.columns.iter().enumerate() {
-            let right = if i + 1 == self.columns.len() { area.right() } else { (x + c.share * area.width()).round() };
-            let mut y = area.top();
-            for (j, p) in c.panes.iter().enumerate() {
-                let bottom = if j + 1 == c.panes.len() { area.bottom() } else { (y + p.share * area.height()).round() };
-                out.push((p.conv.clone(), Rect::from_min_max(egui::pos2(x, y), egui::pos2(right, bottom))));
-                y = bottom;
-            }
-            x = right;
-        }
-        out
-    }
-}
 
 /// The side of `r` that `at` is nearest to, a stack only from its top and
 /// bottom quarters; and the half there. None where a half is too small.
@@ -411,103 +342,5 @@ impl App {
                 None => self.open(id),
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::app_hover_test::{Headless, conv_json, key};
-
-    #[test]
-    fn panes_go_where_they_are_put() {
-        let mut v = SplitView { columns: vec![SplitColumn { share: 1.0, panes: vec![SplitPane { conv: "a".into(), share: 1.0 }] }] };
-        v.put("b", "a", Side::Right);
-        v.put("c", "a", Side::Left);
-        assert_eq!(v.ids().collect::<Vec<_>>(), ["c", "a", "b"]);
-        assert!(v.columns.iter().all(|c| (c.share - 1.0 / 3.0).abs() < 1e-5), "evenly");
-        v.put("d", "b", Side::Down);
-        // Moved: out of its column, over b.
-        v.put("c", "b", Side::Up);
-        assert_eq!(v.columns.iter().map(|c| c.panes.iter().map(|p| p.conv.as_str()).collect()).collect::<Vec<Vec<_>>>(), [vec!["a"], vec!["c", "b", "d"]]);
-        v.put("a", "a", Side::Up);
-        let area = Rect::from_min_size(egui::pos2(100.0, 50.0), vec2(900.0, 600.0));
-        let rects = v.rects(area);
-        assert_eq!((rects[0].1, rects[3].1.max), (Rect::from_min_size(area.min, vec2(450.0, 600.0)), area.max));
-        v.retain(|c| c != "a");
-        assert_eq!((v.columns.len(), v.columns[0].share), (1, 1.0));
-        // Which side a place is on, and none where it gets too small.
-        let side = |x, y| side_at(area, area.min + vec2(x, y)).map(|s| s.0);
-        assert_eq!([side(100.0, 300.0), side(800.0, 200.0), side(450.0, 40.0), side(450.0, 580.0)], [Some(Side::Left), Some(Side::Right), Some(Side::Up), Some(Side::Down)]);
-        assert_eq!(side_at(Rect::from_min_size(area.min, vec2(400.0, 300.0)), area.min), None);
-    }
-
-    /// Dragged from the sidebar, conversations are shown side by side, each
-    /// with a tab, its own message box and draft; a click works in another;
-    /// closing a pane keeps its tab, and closing a tab its pane goes.
-    #[test]
-    #[ignore]
-    fn whole_app_conversations_dragged_side_by_side() {
-        let name = "split-drag";
-        let dir = crate::temp_dir().join(format!("oak-{name}-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("settings.json"), r#"{"look": 1, "theme": "workbench", "tabs": ["sp-a"]}"#).unwrap();
-        let convs = ["sp-a", "sp-b", "sp-c"].map(|id| conv_json(id, id, serde_json::json!([])));
-        let (dir, mut h, mut app) = Headless::start(name, &convs);
-        h.screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0));
-        app.open("sp-a".into());
-        let settle = |h: &mut Headless, app: &mut App| (0..3).for_each(|_| drop(h.events(app, vec![])));
-        settle(&mut h, &mut app);
-        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-        let drag = |h: &mut Headless, app: &mut App, from: egui::Pos2, to: egui::Pos2| {
-            h.events(app, vec![egui::Event::PointerMoved(from)]);
-            h.events(app, vec![button(from, true)]);
-            for k in 1..=4 {
-                h.events(app, vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0))]);
-            }
-            h.events(app, vec![button(to, false)]);
-            settle(h, app);
-        };
-        let row = |h: &Headless, id: &str| h.ctx.read_response(Id::unique(("bench-chat", id))).unwrap().rect.center();
-        let from = row(&h, "sp-b");
-        drag(&mut h, &mut app, from, egui::pos2(1500.0, 450.0));
-        let ids = |app: &App| app.shown_view().map(|v| v.ids().map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
-        assert_eq!((ids(&app), app.settings.tabs.clone()), (vec!["sp-a".to_string(), "sp-b".into()], vec!["sp-a".to_string(), "sp-b".into()]));
-        assert_eq!(app.current_tab(), Some("sp-b"));
-        // Written in b, then in a after a click in its message box.
-        h.ctx.memory_mut(|m| m.request_focus(Id::unique("composer")));
-        settle(&mut h, &mut app);
-        h.events(&mut app, vec![egui::Event::Text("for b".into())]);
-        let a = h.ctx.read_response(Id::unique(("side-composer", "sp-a"))).unwrap().rect.center();
-        h.events(&mut app, vec![egui::Event::PointerMoved(a)]);
-        h.events(&mut app, vec![button(a, true)]);
-        h.events(&mut app, vec![button(a, false)]);
-        settle(&mut h, &mut app);
-        assert_eq!(app.current_tab(), Some("sp-a"));
-        assert_eq!(h.ctx.memory(|m| m.focused()), Some(Id::unique("composer")));
-        h.events(&mut app, vec![egui::Event::Text("for a".into())]);
-        settle(&mut h, &mut app);
-        assert_eq!((app.input.as_str(), app.drafts["sp-b"].0.as_str()), ("for a", "for b"));
-        // A third, under b.
-        let from = row(&h, "sp-c");
-        let b = h.ctx.read_response(Id::unique(("side-composer", "sp-b"))).unwrap().rect;
-        drag(&mut h, &mut app, from, egui::pos2(b.center().x, b.bottom()));
-        assert_eq!(ids(&app), ["sp-a", "sp-b", "sp-c"]);
-        assert_eq!(app.settings.split_views[0].columns.len(), 2, "c is under b");
-        // Another tab shows alone, and the split is there again after it.
-        app.leave_split("sp-b");
-        settle(&mut h, &mut app);
-        assert_eq!((ids(&app), app.settings.tabs.len()), (vec!["sp-a".to_string(), "sp-c".into()], 3));
-        app.open("sp-b".into());
-        settle(&mut h, &mut app);
-        assert!(app.shown_view().is_none());
-        app.open("sp-c".into());
-        settle(&mut h, &mut app);
-        assert_eq!(ids(&app).len(), 2);
-        // Its tab closed, the other pane has the page, and what was written.
-        h.events(&mut app, vec![key(Key::W, Modifiers::COMMAND)]);
-        settle(&mut h, &mut app);
-        assert_eq!((app.current_tab(), app.settings.split_views.len(), app.input.as_str()), (Some("sp-a"), 0, "for a"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

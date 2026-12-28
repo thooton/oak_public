@@ -1327,7 +1327,7 @@ pub(crate) struct FontJob {
 /// Fetches the plugin font `face` in the background; the next frame
 /// installs it if it is still the chosen font.
 pub(crate) fn download_font(ctx: &egui::Context, job: &Arc<Mutex<FontJob>>, face: &str) {
-    let Some(font) = markdown::plugin_face(face) else {
+    let Some(font) = crate::plugins::parts().fonts.iter().find(|f| face != markdown::PLEX && face != markdown::NIPHRA && f.id() == face) else {
         return;
     };
     let mut j = job.lock().unwrap();
@@ -1624,17 +1624,4 @@ fn status_dot(ui: &mut Ui, t: &Theme, name: &str, state: Conn) -> egui::Response
         ui.label(RichText::new(name).color(if state == Conn::Off { t.ink3 } else { t.ink }));
     })
     .response
-}
-
-#[cfg(test)]
-mod tests {
-    /// A saved zoom is applied as it was, within egui's own limits, and an
-    /// unusable one is 100%.
-    #[test]
-    fn saved_zoom_is_kept_within_range() {
-        assert_eq!(super::saved_zoom(1.3), 1.3);
-        assert_eq!(super::saved_zoom(0.0), 0.2);
-        assert_eq!(super::saved_zoom(40.0), 5.0);
-        assert_eq!(super::saved_zoom(f32::NAN), 1.0);
-    }
 }

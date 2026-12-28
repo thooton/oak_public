@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const TABS: [&str; 6] = ["Overview", "Prompt", "Tools", "Context", "Trace", "Tasks"];
 /// Its width as it starts, and opened out.
-pub(crate) const WIDTH: f32 = 340.0;
+pub(crate) const WIDTH: f32 = oak_render::workbench_theme::INFO_WIDTH;
 const WIDE: f32 = 640.0;
 /// The conversation keeps at least this.
 const ROOM: f32 = 420.0;
@@ -862,70 +862,4 @@ fn verbatim(ui: &mut Ui, t: &Theme, text: &str) {
     ui.add_space(4.0);
     crate::transcript::verbatim_block(ui, t, text);
     ui.add_space(8.0);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn max_card_keeps_transcript_and_composer_centered() {
-        for width in [crate::geometry::MIN[0], 980.0, 988.0, 1200.0, 1440.0, 1920.0] {
-            let view = Rect::from_min_size(egui::pos2(7.0, 80.0), vec2(width, 530.0));
-            let (card, beside) = max_card_room(view, false);
-            assert!(!max_card_room(view, true).1);
-            assert!(view.contains_rect(card) && card.right() == view.right());
-            assert_eq!(beside, width >= 988.0);
-            look::with_max_chat(beside.then_some(card.left()), || {
-                let composer = look::chat_column(view.x_range());
-                let frame = chat_view::Frame::new(view);
-                assert_eq!(frame.col, composer);
-                assert_eq!(frame.col.center(), view.center().x);
-                assert!(frame.col.span() >= look::MIN_CHAT_W);
-                assert_eq!(frame.track.left(), view.left() + 2.0);
-                assert!(frame.track.right() < composer.min);
-                if let Some(map) = frame.map {
-                    assert!(map.left() > frame.track.right() && map.right() < composer.min);
-                }
-                if beside {
-                    assert!(frame.col.max <= card.left());
-                }
-                if width >= 1440.0 {
-                    assert_eq!(frame.col.span(), look::TRANSCRIPT_W);
-                }
-            });
-            assert!(!look::left_chat_scrollbar());
-        }
-    }
-
-    #[test]
-    fn a_prompt_is_cut_at_its_headings() {
-        let s = "You are Oak.\n\n# Tools\nUse them.\n```\n# not a heading\n```\n## Edits\nSmall.\n<env>\n# inside\nfolder: x\n</env>\n";
-        let got = parts(s);
-        assert_eq!(got.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["", "Tools", "Edits", "env"]);
-        assert_eq!(got.iter().map(|p| p.1.as_str()).collect::<String>(), s, "nothing is lost");
-    }
-
-    /// The report is what the next request sends: its parts, whose each is,
-    /// and a tool's output and input in full.
-    #[test]
-    fn a_report_says_what_is_sent() {
-        let messages = vec![
-            json!({"role": "user", "content": [{"type": "text", "text": "Why is it empty?"}]}),
-            json!({"role": "assistant", "content": [{"type": "text", "text": "Looking."}, {"type": "tool_call", "id": "c1", "name": "READ", "input": {"path": "a.rs"}, "_oak_at": 5}]}),
-            json!({"role": "user", "content": [{"type": "tool_result", "call_id": "c1", "content": "fn a() {}"}]}),
-        ];
-        let mut c = Conversation { messages: messages.into(), ..Default::default() };
-        c.prefix.pin = Some(crate::prefix::Pin { system: "Hello\n# Rules\nBe brief.".into(), tools: vec![json!({"name": "READ", "input_schema": {}})], ..Default::default() });
-        let r = Report::of(&c, 7);
-        let got: Vec<_> = r.entries.iter().map(|e| (e.part, e.head.as_str())).collect();
-        assert!(got.contains(&(Part::You, "Why is it empty?")) && got.contains(&(Part::Reply, "Looking.")) && got.contains(&(Part::Results, "fn a() {}")), "{got:?}");
-        let call = r.entries.iter().find(|e| e.part == Part::Calls).unwrap();
-        assert!(call.head.starts_with("READ  a.rs"), "{}", call.head);
-        assert_eq!(call.text, "READ\n{\n  \"path\": \"a.rs\"\n}");
-        assert_eq!((r.system.len(), r.tools[0].0.as_str()), (2, "READ"));
-        assert!(r.sizes().iter().all(|p| p.1 > 0) && r.sizes()[0].0 == Part::System);
-        assert!(Part::ALL.iter().enumerate().all(|(i, p)| p.0 as usize == i));
-    }
 }

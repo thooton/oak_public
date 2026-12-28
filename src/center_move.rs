@@ -327,7 +327,8 @@ fn pack<W: Write>(picked: &BTreeSet<PathBuf>, out: W, read: &AtomicU64) -> Resul
             let name = name.trim_start_matches('/');
             let mut h = tar::Header::new_gnu();
             h.set_metadata_in_mode(m, tar::HeaderMode::Complete);
-            (h.set_uid(0), h.set_gid(0));
+            h.set_uid(0);
+            h.set_gid(0);
             let e = if m.is_symlink() {
                 let Ok(to) = std::fs::read_link(f) else { return Ok(()) };
                 h.set_size(0);

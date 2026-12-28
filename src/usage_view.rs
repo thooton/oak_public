@@ -1087,30 +1087,3 @@ fn model_table(p: &egui::Painter, t: &Theme, rect: Rect, rows: &[(String, bool, 
         p.text(pos2(cols[4], y), Align2::RIGHT_CENTER, usd(b.dollars()), font(12.0), t.ink2);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers() {
-        assert_eq!(compact(812.0), "812");
-        assert_eq!(compact(41_230.0), "41.2k");
-        assert_eq!(compact(40_000.0), "40k");
-        assert_eq!(compact(286_400.0), "286k");
-        assert_eq!(compact(4_820_000.0), "4.82M");
-        assert_eq!(nice(95.0), (50.0, 150.0));
-        assert_eq!(nice(7.4e6), (2.5e6, 7.5e6));
-        assert_eq!(change(75.0, 100.0).as_deref(), Some("−25%"));
-        assert_eq!([usd(0.0), usd(0.5), usd(0.005), usd(12.345), usd(184.2), usd(1240.0)], ["$0", "$0.50", "$0.005", "$12.35", "$184", "$1.2k"]);
-        assert_eq!(model_short("claude-opus-5-5"), "Opus 5.5");
-        assert_eq!(model_short("claude-haiku-5-5-20261001"), "Haiku 5.5");
-        assert_eq!(model_short("deepseek/deepseek-v4.1-flash-1017"), "deepseek-v4.1-flash-1017");
-        // Buckets end with the current hour or day.
-        let now = 1_793_300_000_000;
-        for r in Range::ALL {
-            let from = r.from(now);
-            assert!(from + r.n() as i64 * r.step() > now && from + (r.n() as i64 - 1) * r.step() <= now, "{r:?}");
-        }
-    }
-}

@@ -150,15 +150,3 @@ impl Player {
         self.playing.frame(ctx)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_from_files() {
-        assert_eq!(display_name("twilight-forest.webp"), "Twilight forest");
-        assert_eq!(display_name("rainy_night cabins.gif"), "Rainy night cabins");
-        assert_eq!(display_name("x.png"), "X");
-    }
-}

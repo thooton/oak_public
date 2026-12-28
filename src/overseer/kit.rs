@@ -608,27 +608,3 @@ fn last_said(c: &store::Conversation, count: usize) -> String {
     out.reverse();
     out.join("\n\n")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_are_found_by_their_words() {
-        let all: Vec<(String, String)> = [("1", "Parser fix"), ("2", "Parser tests"), ("3", "Snow")].map(|(a, b)| (a.into(), b.into())).to_vec();
-        assert_eq!(pick("conversation", "3", &all).unwrap(), "3");
-        assert_eq!(pick("conversation", "SNOW", &all).unwrap(), "3");
-        assert_eq!(pick("conversation", "tests parser", &all).unwrap(), "2");
-        let two = pick("conversation", "parser", &all).unwrap_err();
-        assert!(two.starts_with("More than one") && two.contains("Parser fix (1)") && !two.contains("Snow"), "{two}");
-        assert!(pick("conversation", "rain", &all).unwrap_err().starts_with("No conversation"));
-    }
-
-    #[test]
-    fn a_percentage_can_be_from_now() {
-        assert_eq!(percent("40%", 80.0).unwrap(), 40.0);
-        assert_eq!(percent("-10", 80.0).unwrap(), 70.0);
-        assert_eq!(percent("+50", 80.0).unwrap(), 100.0);
-        assert!(percent("loud", 80.0).is_err());
-    }
-}

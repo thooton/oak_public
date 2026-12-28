@@ -31,7 +31,7 @@ impl Headless {
             std::fs::write(dir.join("settings.json"), r#"{"look": 1, "theme": "oak"}"#).unwrap();
         }
         for c in convs {
-            std::fs::write(store::conversations_dir().join(format!("{}.json", c["id"].as_str().unwrap())), c.to_string()).unwrap();
+            std::fs::write(dir.join("conversations").join(format!("{}.json", c["id"].as_str().unwrap())), c.to_string()).unwrap();
         }
         unsafe { std::env::set_var("OAK_DIR", &dir) };
         let ctx = egui::Context::default();

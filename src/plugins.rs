@@ -38,7 +38,7 @@ mod parts;
 
 use crate::{App, api as accounts, store};
 use oak_sdk::abi::{ENTRY_SYMBOL, OAK_ABI, OAK_API_VERSION, OakInit, OakPlugin};
-pub(crate) use parts::{CloudBackend, FontDef, HomeTab, Hooks, Info, NewKind, Parts, SessionKit, TabKind, Tags, Vault};
+pub(crate) use parts::{CloudBackend, HomeTab, Hooks, Info, NewKind, Parts, SessionKit, TabKind, Tags, Vault};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;

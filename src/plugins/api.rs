@@ -2785,9 +2785,12 @@ mod tests {
         assert_eq!(take_answer(handle).unwrap().bytes().unwrap(), vec![1, 2, 3]);
     }
 
+    static OAK_DIR_LOCK: Mutex<()> = Mutex::new(());
+
     /// What plugins tell each other.
     #[test]
     fn the_blackboard() {
+        let _dir_lock = OAK_DIR_LOCK.lock().unwrap();
         oak_sdk::rt::attach(&TABLE);
         let host = oak_sdk::host();
         assert_eq!(host.shared("api-test"), None);
@@ -3170,7 +3173,8 @@ mod tests {
         assert_eq!((role.id.as_str(), role.name.as_str(), role.text.as_str(), role.offered, role.icon.as_str()), ("terse", "Terse", "Be brief.", true, "t"));
 
         // The parts that are given the window: what they do to it lands.
-        let (dir, h, mut app) = Headless::start("plugin-parts", &[]);
+        let _dir_lock = OAK_DIR_LOCK.lock().unwrap();
+        let (_dir, h, mut app) = Headless::start("plugin-parts", &[]);
         app.input = "typed".into();
         let ctx = h.ctx.clone();
         let t = Theme::oak();
@@ -3208,7 +3212,6 @@ mod tests {
 
         let asked = ASKED.lock().unwrap().clone();
         assert_eq!(asked, ["limit a1 1234", "remove claude 1", "send t:1 hello 1", "frame false", "exiting"]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// What a frame painted, shape by shape, as text: what it is, where,

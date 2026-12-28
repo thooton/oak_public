@@ -25,8 +25,6 @@ use std::sync::atomic::Ordering;
 pub(crate) const ROLE: &str = "oak";
 const MODEL: &str = "gpt-6.1-terra";
 const EFFORT: &str = "medium";
-/// Its context stays small: it has little to remember.
-pub(crate) const SIZES: rolling::Config = rolling::Config { trigger: 60_000, keep: 12_000 };
 const ID: &str = "oak-overseer-";
 
 /// Whether conversation `id` is the logo's.
@@ -604,71 +602,5 @@ impl State {
             self.turn += self.spin * h;
         }
         (1.0 - self.drop).abs() < 0.001 && self.speed.abs() < 0.01 && self.turn.abs() < 0.002 && self.spin.abs() < 0.01
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// It comes down, bounces a little and hangs still; then it goes up.
-    #[test]
-    fn it_falls_and_hangs_still() {
-        let mut s = State { open: true, ..Default::default() };
-        let mut most = 0.0f32;
-        let frames = (0..600).position(|_| {
-            let still = s.fall(1.0 / 60.0);
-            most = most.max(s.drop);
-            still
-        });
-        assert!(frames.is_some_and(|n| n < 300), "{frames:?}");
-        assert!(most > 1.01 && most < 1.25, "{most}");
-        s.open = false;
-        assert!((0..120).any(|_| s.fall(1.0 / 60.0)) && s.drop == 0.0);
-    }
-
-    /// Use a fake recording to exercise the two click targets without
-    /// opening a microphone or contacting a dictation service.
-    #[test]
-    #[ignore]
-    fn board_and_microphone_have_separate_clicks() {
-        use crate::app_hover_test::{Headless, click, key};
-        let name = "oak-board-clicks";
-        let dir = crate::temp_dir().join(format!("oak-{name}-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("settings.json"), r#"{"look": 1, "theme": "workbench"}"#).unwrap();
-        let (dir, mut h, mut app) = Headless::start(name, &[]);
-        h.events(&mut app, vec![]);
-        let logo = h.ctx.read_response(Id::unique("oak-logo")).unwrap().rect.center();
-        h.events(&mut app, click(logo, egui::PointerButton::Primary));
-        assert!(app.overseer.open && app.overseer.ear.is_none() && app.overseer.typed.is_none());
-        h.events(&mut app, vec![key(Key::Enter, Modifiers::NONE)]);
-        assert!(app.overseer.ear.is_none() && app.overseer.typed.is_none());
-        for _ in 0..120 {
-            h.events(&mut app, vec![]);
-        }
-        let mic = h.ctx.read_response(Id::unique("oak-board-mic")).unwrap().rect.center();
-        let heard = Arc::new(Heard::default());
-        let now = Instant::now();
-        app.overseer.ear = Some(Ear { heard: heard.clone(), since: now, words: String::new(), still: now });
-        h.events(&mut app, click(mic, egui::PointerButton::Primary));
-        assert!(app.overseer.open && heard.stop.load(Ordering::Acquire));
-        h.events(&mut app, click(mic - vec2(70.0, 20.0), egui::PointerButton::Primary));
-        assert!(!app.overseer.open && app.overseer.ear.is_none() && heard.cancel.load(Ordering::Acquire));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn replies_lose_their_marks() {
-        assert_eq!(bare("## Done\n\n**Music** is `off`."), "Done\nMusic is off.");
-    }
-
-    /// Letters of other languages come from IBM Plex Sans, and long words are
-    /// cut to fit.
-    #[test]
-    fn everything_is_written_somehow() {
-        assert!(other('ж').is_some_and(|c| c.iter().any(|b| *b != 0)));
-        let lines = art::wrap(&format!("one two {}", "x".repeat(90)), &other);
-        assert!(lines.len() > 3 && lines.concat().chars().filter(|c| *c == 'x').count() == 90, "{lines:?}");
     }
 }

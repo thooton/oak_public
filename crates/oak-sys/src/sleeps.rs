@@ -1,0 +1,13 @@
+// Long sleeps in EXECUTE commands: refused before they start, with what to
+// do instead (`oak_core::sleep` has the check).
+
+pub use oak_core::sleep::simple_commands;
+
+/// How to wait with OAK's tools.
+const ADVICE: &str = "). To wait for a command you started, run it with TASK action=new (or EXECUTE with timeout 0): \
+     you are told when it finishes, so keep working or end your turn.";
+
+/// Err with the message for the model when the command sleeps too long.
+pub fn check(command: &str) -> Result<(), String> {
+    oak_core::sleep::check(command, ADVICE)
+}

@@ -1,0 +1,132 @@
+// Oak's own programs for the agent's commands: `bin/` in Oak's folder,
+// first on the PATH of every command (`tasks::bash`). It holds ripgrep
+// (`rg`, `rg.exe` on Windows), the latest release when Oak was built,
+// bundled into the binary by build.rs; the prompt tells the model to use it
+// instead of grep. It also holds `oak-size` and `oakdu`, shell wrappers that
+// run the current Oak executable with `--size` (a parallel folder-size scan,
+// `disksize.rs`), so agents measure sizes without the slow `du`. They are
+// written there on the first command of each run that finds them missing or
+// different (another version of Oak wrote them, or none has yet): to a
+// temporary file, then renamed over it, so a command running the old one
+// keeps it. On Windows a running rg.exe can't be replaced; the old one then
+// stays until a later run. A self-update keeps the executable's path, so the
+// wrappers keep working.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use oak_sys::ripgrep::{RG, RG_VERSION};
+
+/// The wrapper names written into `bin/` beside `rg`.
+const WRAPPERS: [&str; 2] = ["oak-size", "oakdu"];
+
+/// The folder to put first on commands' PATH, with rg and the size wrappers
+/// in it (written the first time it is asked for). None when it can't be
+/// made.
+pub fn dir() -> Option<&'static Path> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = crate::store::dir().join("bin");
+        let rg = install(&dir, RG);
+        // Wrappers never stop rg from installing, and rg errors don't stop them.
+        // (Not under test: the test binary isn't Oak.)
+        if !cfg!(test) {
+            match oak_exe() {
+                Some(exe) => install_wrappers(&dir, &exe),
+                None => eprintln!("oak: couldn't find this executable's path for the oak-size wrappers"),
+            }
+        }
+        match rg {
+            Ok(()) => Some(dir),
+            Err(e) => {
+                eprintln!("oak: couldn't put ripgrep {RG_VERSION} in {}: {e}", dir.display());
+                // An rg written by an earlier run still serves.
+                dir.join(exe_name()).is_file().then_some(dir)
+            }
+        }
+    })
+    .as_deref()
+}
+
+fn exe_name() -> &'static str {
+    if cfg!(windows) { "rg.exe" } else { "rg" }
+}
+
+/// Makes `dir` and puts `rg` in it as an executable, unless it is there
+/// already, byte for byte. An empty `rg` (a build without it) writes nothing.
+fn install(dir: &Path, rg: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    if rg.is_empty() {
+        return Ok(());
+    }
+    put(dir, exe_name(), rg)
+}
+
+/// Writes `bytes` to `dir/name` (0755 on Unix) unless the file there is
+/// already the same, through a temporary file renamed into place.
+fn put(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let path = dir.join(name);
+    if std::fs::read(&path).is_ok_and(|have| have == bytes) {
+        return Ok(());
+    }
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let written = (|| {
+        std::fs::write(&tmp, bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        }
+        std::fs::rename(&tmp, &path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// The running Oak executable as a path a POSIX shell can run: forward
+/// slashes on Windows (MSYS bash takes `C:/...`), and no `\\?\` prefix.
+fn oak_exe() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    #[cfg(windows)]
+    {
+        let exe = if exe.is_file() { exe } else { std::fs::canonicalize(&exe).unwrap_or(exe) };
+        let s = exe.to_string_lossy().replace('\\', "/");
+        Some(s.strip_prefix("//?/").map(str::to_string).unwrap_or(s))
+    }
+    #[cfg(not(windows))]
+    {
+        let exe = if exe.is_file() { exe } else { std::fs::canonicalize(&exe).unwrap_or(exe) };
+        Some(exe.to_string_lossy().into_owned())
+    }
+}
+
+/// `s` as one single-quoted shell word (`'` becomes `'\''`).
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// What `oak-size` and `oakdu` run: the current Oak executable with `--size`.
+fn wrapper_script(exe: &str) -> String {
+    format!("#!/bin/sh\nexec {} --size \"$@\"\n", sh_quote(exe))
+}
+
+/// Writes `oak-size` and `oakdu` into `dir` pointing at `exe`; an error is
+/// logged and leaves the other wrapper (and rg) alone.
+fn install_wrappers(dir: &Path, exe: &str) {
+    let script = wrapper_script(exe);
+    for name in WRAPPERS {
+        if let Err(e) = put(dir, name, script.as_bytes()) {
+            eprintln!("oak: couldn't put {name} in {}: {e}", dir.display());
+        }
+    }
+}
+
+/// `PATH` with Oak's bin folder in front, as `std::env::join_paths` makes it.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn path_with_bin() -> Option<std::ffi::OsString> {
+    let bin = dir()?;
+    let rest = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&rest))).ok()
+}
