@@ -2540,6 +2540,8 @@ dependencies = [
  "tar",
  "toml_edit",
  "webpki-roots",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
  "x11rb",
  "zbus",

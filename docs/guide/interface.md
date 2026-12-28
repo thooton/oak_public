@@ -163,6 +163,12 @@ While a model's browser is open, a small preview sits beside the transcript; a c
 - **Text fields and recall.** Every text field has a right-click menu with **Cut**, **Copy**, **Paste** and **Select all** that keeps selection and focus; a masked field has no Cut or Copy. Up in an empty message box brings back the last message sent from that tab (after a restart, the conversation's last user message), cursor at the end, to edit or send again; it sends nothing. With text in the box, Up moves the cursor.
 - **Drag and drop, menus and dialogs.** Dropped files and pasted images attach to the message. Menus close on Esc or a click outside; dialogs close with their X, Esc or a click outside where dismissible, and destructive choices ask first.
 
+### Videos
+
+A video shown by `DISPLAY` starts paused on its first frame. Click the video to play or pause it. The controls let you seek, mute and **Enlarge** the video. In the enlarged player, Space plays or pauses, and Esc or a click outside returns to the transcript. Scrolling the video out of view or switching tabs pauses it and keeps your place.
+
+Windows uses its installed codecs. Oak also uses `ffmpeg` and `ffprobe` on `PATH` as a fallback on Windows and for playback on Linux. On Linux, audio uses `pacat`, `pw-play` or `aplay`. If Oak can't play a video, it displays a file link instead. Oak keeps the video's path, not a copy of the file.
+
 ## Notifications, closing and tray
 
 App toasts appear at the window's top right below the title bar and tabs. They stay for 4 seconds (8 for errors), fade out over their last 0.4 seconds, and at most four show at once; a click dismisses one.

@@ -4,6 +4,7 @@
 // edge down itself (slower, same cost); OAK does that scaling up front, so
 // a 4K screenshot isn't sent and stored at full size.
 
+use crate::animation::{Player, Source};
 use base64::Engine;
 use eframe::egui::{self, ColorImage, TextureHandle, Ui};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Longest edge the API uses without scaling.
 const MAX_EDGE: u32 = 1568;
@@ -232,9 +233,104 @@ pub fn forget_unseen(ctx: &egui::Context) {
             }
         }
     });
+    MOVING.with_borrow_mut(|m| {
+        for e in m.values_mut().filter(|e| e.player.is_some()) {
+            let at = e.used + KEEP_UNSEEN;
+            if at <= now {
+                e.player = None;
+            } else {
+                next = Some(next.map_or(at, |n: f64| n.min(at)));
+            }
+        }
+    });
     if let Some(at) = next {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(at - now));
     }
+}
+
+/// Stands in for a picture that isn't on screen, so the minimap still draws
+/// one there.
+pub(crate) fn paint_placeholder(ui: &Ui, rect: egui::Rect) {
+    egui::Image::new(&placeholder(ui.ctx())).paint_at(ui, rect);
+}
+
+/// A picture of a shown file that may move (`show_file`).
+struct Moving {
+    size: Option<[usize; 2]>,
+    player: Option<Player>,
+    /// When it was last drawn, as `Cached::used`.
+    used: f64,
+}
+
+thread_local! {
+    /// By the key `show_file` is given.
+    static MOVING: RefCell<HashMap<u64, Moving>> = RefCell::new(HashMap::new());
+}
+
+/// Draws the image of a file DISPLAY shows (`tools::display`), as `show`
+/// does; an animated GIF or WebP plays. One small enough to be kept whole
+/// plays from the conversation; of a larger one the conversation has only a
+/// still, shown when the file is gone. `key` tells it from every other.
+pub fn show_file(ui: &mut Ui, key: u64, file: &Value, max_h: f32) -> Option<egui::Response> {
+    let block = &file["image"];
+    let path = Path::new(file["path"].as_str().unwrap_or(""));
+    let may_move = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif") || e.eq_ignore_ascii_case("webp"));
+    let whole = matches!(block["media_type"].as_str(), Some("image/gif" | "image/webp"));
+    if !whole && !may_move(path) {
+        return show(ui, block, max_h);
+    }
+    let size = MOVING.with_borrow_mut(|m| m.entry(key).or_insert_with(|| Moving { size: read_size(block), player: None, used: 0.0 }).size);
+    let Some(size) = size else { return show(ui, block, max_h) };
+    let playing = |ctx: &egui::Context| {
+        MOVING.with_borrow_mut(|m| {
+            let m = m.get_mut(&key)?;
+            m.used = ctx.input(|i| i.time);
+            let player = m.player.get_or_insert_with(|| {
+                let source = if whole { Source::Data(crate::blobs::bytes_of(block).unwrap_or_default()) } else { Source::File(path.to_path_buf()) };
+                Player::new(source, MAX_EDGE, 0)
+            });
+            let tex = player.frame(ctx).cloned();
+            Some((tex, player.failed()))
+        })
+    };
+    let mut failed = false;
+    let (rect, resp, seen) = place(ui, size, max_h);
+    if seen || resp.clicked() {
+        match playing(ui.ctx()) {
+            Some((Some(tex), _)) => {
+                egui::Image::new(&tex).paint_at(ui, rect);
+                if resp.clicked() {
+                    open_viewer(ui.ctx(), block, tex, Some(path));
+                }
+            }
+            Some((None, false)) => {}
+            _ => failed = true,
+        }
+    } else {
+        paint_placeholder(ui, rect);
+    }
+    if failed && let Some(tex) = texture(ui.ctx(), self::key(block), block) {
+        egui::Image::new(&tex).paint_at(ui, rect);
+        if resp.clicked() {
+            open_viewer(ui.ctx(), block, tex, None);
+        }
+    }
+    Some(hint(resp, size))
+}
+
+/// Room for a picture of `size` at most `max_h` tall (and as wide as there
+/// is), and whether it is on screen.
+fn place(ui: &mut Ui, size: [usize; 2], max_h: f32) -> (egui::Rect, egui::Response, bool) {
+    let [w, h] = size.map(|v| v as f32);
+    let scale = (max_h / h).min(ui.available_width() / w).min(1.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w * scale, h * scale), egui::Sense::click());
+    let seen = ui.is_rect_visible(rect) && ui.ctx().content_rect().intersects(rect);
+    (rect, resp, seen)
+}
+
+/// What the pointer over a picture says.
+fn hint(resp: egui::Response, [w, h]: [usize; 2]) -> egui::Response {
+    resp.on_hover_text(format!("{w}×{h}, click to view")).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Draws an image block at most `max_h` tall (and as wide as there is
@@ -242,30 +338,24 @@ pub fn forget_unseen(ctx: &egui::Context) {
 /// are only decoded when it is on screen.
 pub fn show(ui: &mut Ui, block: &Value, max_h: f32) -> Option<egui::Response> {
     let key = key(block);
-    let Some([w, h]) = size(key, block).map(|s| s.map(|v| v as f32)) else {
+    let Some(size) = size(key, block) else {
         ui.label(egui::RichText::new("[image that couldn't be shown]").small());
         return None;
     };
-    let scale = (max_h / h).min(ui.available_width() / w).min(1.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w * scale, h * scale), egui::Sense::click());
-    let seen = ui.is_rect_visible(rect) && ui.ctx().content_rect().intersects(rect);
+    let (rect, resp, seen) = place(ui, size, max_h);
     if (seen || resp.clicked())
         && let Some(tex) = texture(ui.ctx(), key, block)
     {
         egui::Image::new(&tex).paint_at(ui, rect);
         if resp.clicked() {
-            open_viewer(ui.ctx(), block, tex);
+            open_viewer(ui.ctx(), block, tex, None);
         }
     } else if !seen {
         // Off screen (measured for the list, or clipped): a clear stand-in
         // in its place, so the minimap still draws a picture there.
-        egui::Image::new(&placeholder(ui.ctx())).paint_at(ui, rect);
+        paint_placeholder(ui, rect);
     }
-    let resp = resp.on_hover_text(format!("{}×{}, click to view", w as u32, h as u32));
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    Some(resp)
+    Some(hint(resp, size))
 }
 
 // ------------------------------------------------------------ the viewer
@@ -284,6 +374,8 @@ pub fn show(ui: &mut Ui, block: &Value, max_h: f32) -> Option<egui::Response> {
 struct Viewer {
     tex: TextureHandle,
     block: Value,
+    /// Its file, when what is shown is that and not the block (`show_file`).
+    path: Option<PathBuf>,
     zoom: f32,
     offset: egui::Vec2,
 }
@@ -312,9 +404,9 @@ pub enum ZoomMode {
     Click,
 }
 
-fn open_viewer(ctx: &egui::Context, block: &Value, tex: TextureHandle) {
+fn open_viewer(ctx: &egui::Context, block: &Value, tex: TextureHandle, path: Option<&Path>) {
     let id = viewer_id(ctx);
-    ctx.data_mut(|d| d.insert_temp(id, Viewer { tex, block: block.clone(), zoom: 1.0, offset: egui::Vec2::ZERO }));
+    ctx.data_mut(|d| d.insert_temp(id, Viewer { tex, block: block.clone(), path: path.map(Path::to_path_buf), zoom: 1.0, offset: egui::Vec2::ZERO }));
 }
 
 /// Keeps the zoomed image covering the frame (no empty edges).
@@ -372,7 +464,7 @@ pub fn viewer(ctx: &egui::Context, top: f32, style: &ViewerStyle, mode: ZoomMode
             ZoomMode::Click => "click to zoom, drag to pan",
         };
         let caption = format!("{}×{}, {:.0}%, {how}", iw as u32, ih as u32, frame.width() * v.zoom / iw * ppp * 100.0);
-        caption_row(ui, frame, caption, style, &v.block);
+        caption_row(ui, frame, caption, style, &v.block, v.path.as_deref());
         close |= close_button(ui, rect, style);
     });
     ctx.data_mut(|d| {
@@ -447,7 +539,7 @@ fn wheel_factor(ui: &Ui) -> f32 {
 
 /// The caption under the image in `frame` (size, zoom and how to use
 /// it), and the button opening the image in the system viewer.
-fn caption_row(ui: &Ui, frame: egui::Rect, caption: String, style: &ViewerStyle, block: &Value) {
+fn caption_row(ui: &Ui, frame: egui::Rect, caption: String, style: &ViewerStyle, block: &Value, path: Option<&Path>) {
     let p = ui.painter();
     let font = egui::FontId::proportional(12.0);
     let y = frame.bottom() + 16.0;
@@ -461,7 +553,10 @@ fn caption_row(ui: &Ui, frame: egui::Rect, caption: String, style: &ViewerStyle,
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if ext_resp.on_hover_text("Open in image viewer").clicked() {
-        open_externally(block);
+        match path.filter(|p| p.exists()) {
+            Some(p) => drop(open::that(p)),
+            None => open_externally(block),
+        }
     }
 }
 

@@ -149,6 +149,7 @@ These use real services or the desktop and are ignored by default:
 - `live_page_text` fetches GitHub and docs.rs pages for real and prints their cleaned text.
 - `live_images_search` uses `OAK_TEST_QUERY`.
 - `live_hidden_desktop` (Windows, after `cargo build`) opens Oak on a hidden desktop.
+- `live_videos_are_read` generates clips with FFmpeg (on `PATH`), exercises both video decoders, and checks playback and seeking.
 - `closes_tk_apps_and_cmd_wrappers` (Windows, after `cargo build`, Python with Tk required) checks literal argument passing, quoted `cmd.exe /c` assignments, normal close and the five-second forced-close fallback. `OAK_TEST_PYTHON` overrides the Python path; `OAK_WINDOW_TEST_DIR` sets fixture and log folders.
 - `quick_live_turn` drives one real AWS Quick turn end to end (`OAK_DIR` with `quick.json`; `OAK_QUICK_PROMPT` sets the prompt, `OAK_QUICK_PROMPT_FILE` reads it from a file). Other `quick_live_*` tests cover file reads, folder listing, interrupt and carry-on, pause, large-message upload, switching conversations, editing, swarm members, clearing memories, incognito and compaction. Their variables include `OAK_QUICK_THREAD`, `OAK_QUICK_MODEL`, `OAK_QUICK_REPEAT`, `OAK_QUICK_CONV`, `OAK_QUICK_ASK`, `OAK_QUICK_EFFORT`, `OAK_QUICK_BIG`, `OAK_QUICK_UPLOAD_LINES` and `OAK_QUICK_ACCOUNT`.
 - `quick_models_are_listed` (`OAK_DIR` pointing at a real profile, read only) prints the picker's model list and checks Quick's models are present.

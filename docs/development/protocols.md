@@ -38,7 +38,7 @@ File tool details in `src/tools.rs`:
 - `WRITE` creates parent folders, keeps a UTF-16 file in UTF-16 and reports the line count.
 - `EDIT` requires a non-empty `old_string` different from `new_string`. It tries an exact match first, accepting an LF pattern against a CRLF file. If that fails it tries a loose match that ignores trailing whitespace and reads typographic quotes, Unicode dashes and special spaces as ASCII. It refuses multiple matches unless `replace_all` is true, refuses an unchanged result, reports edited line ranges and preserves encoding and line endings.
 - Output limits: `clip` keeps head and tail of text over `MAX_OUTPUT` (30,000 bytes) with the omitted count. `persist` writes output over `PERSIST_CHARS` (50,000 characters) to the first free `tool_results/N.txt` with `create_new`, then returns the path, size and a 2 KB preview. Long `EXECUTE` and `TASK` output uses this scratchpad persistence.
-- `display` implements `DISPLAY`: at most `DISPLAY_MAX` (10) files; images become image blocks, text gets at most `DISPLAY_LINES` (40) lines and `DISPLAY_CHARS` (8,000) characters, other files become links. Shown data is stored under `_oak_display` and never sent back to the model.
+- `display` implements `DISPLAY`: at most `DISPLAY_MAX` (10) files; images become image blocks, playable videos (`video::probe`) keep their path and dimensions but not their bytes, text gets at most `DISPLAY_LINES` (40) lines and `DISPLAY_CHARS` (8,000) characters, other files become links. Shown data is stored under `_oak_display` and never sent back to the model.
 
 ## SEARCH, image search and web tools
 

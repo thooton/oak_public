@@ -18,6 +18,7 @@ macro_rules! switch {
 }
 
 mod agent;
+mod animation;
 mod antigravity;
 mod api;
 mod approval;
@@ -149,6 +150,7 @@ mod theme;
 mod transcript;
 mod usage_view;
 mod view;
+mod video;
 mod vlist;
 mod wallpaper;
 mod widgets;
@@ -856,6 +858,8 @@ impl eframe::App for App {
         };
         images::viewer(ui.ctx(), title_h, &style, mode);
         images::forget_unseen(ui.ctx());
+        video::enlarged(ui.ctx(), title_h, &t);
+        video::rest_unseen(ui.ctx());
         // Messages nothing needs are let go every few seconds.
         if self
             .messages_swept

@@ -4466,7 +4466,7 @@ fn draw_revert(p: &egui::Painter, r: Rect, c: Color32) {
 }
 
 /// A DISPLAY call: the files it shows, right in the chat. Images as
-/// pictures, text files as the start of their text, anything else as its
+/// pictures (those that move, moving), videos to play, text files as the start of their text, anything else as its
 /// name; each name opens the file.
 fn display_view(ui: &mut Ui, t: &Theme, b: &Value, results: &Results) {
     ui.add_space(4.0);
@@ -4482,12 +4482,16 @@ fn display_view(ui: &mut Ui, t: &Theme, b: &Value, results: &Results) {
         );
         return;
     }
-    for f in out.display {
+    for (i, f) in out.display.iter().enumerate() {
+        let key = crate::hash_of(&(b["id"].as_str().unwrap_or(""), i));
         let path = f["path"].as_str().unwrap_or("");
         let name = f["name"].as_str().unwrap_or(path);
         if f.get("image").is_some() {
-            images::show(ui, &f["image"], 420.0);
+            images::show_file(ui, key, f, 420.0);
             file_link(ui, t, name, path, "");
+        } else if f.get("video").is_some() {
+            crate::video::show(ui, t, key, f, 420.0);
+            file_link(ui, t, name, path, &size_text(f["bytes"].as_u64().unwrap_or(0)));
         } else if let Some(text) = f["text"].as_str() {
             let lines = f["lines"].as_u64().unwrap_or(0);
             crate::widgets::inset(ui, t, t.panel, 10, |ui| {

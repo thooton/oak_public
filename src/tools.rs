@@ -429,7 +429,8 @@ const DISPLAY_CHARS: usize = 8_000;
 
 /// DISPLAY: the files as the chat shows them (kept with the result, under
 /// `_oak_display`, never sent), and the confirmation for the model. Each
-/// is `{path, name, bytes}` plus `image` (an image block) for an image or
+/// is `{path, name, bytes}` plus `image` (an image block) for an image,
+/// `video` (`{size: [w, h]}`) for a video that can be played here or
 /// `text` and `lines` for a text file. Files that can't be read are named
 /// in the confirmation; with none readable, it fails.
 pub fn display(folder: &Path, input: &Value) -> Result<(String, Vec<Value>), String> {
@@ -440,8 +441,28 @@ pub fn display(folder: &Path, input: &Value) -> Result<(String, Vec<Value>), Str
     let (mut shown, mut said, mut failed) = (vec![], vec![], vec![]);
     for p in paths {
         let path = resolve(folder, p.trim());
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
         let bytes = match std::fs::metadata(&path) {
-            Ok(m) if m.is_dir() => Err("it is a folder".to_string()),
+            Ok(m) if !m.is_file() => Err("it is not a regular file".to_string()),
+            Ok(m) if crate::video::is_video_path(&path) => {
+                // A video stays in its file, even when we can't play it.
+                if let Err(e) = std::fs::File::open(&path) {
+                    failed.push(format!("{}: {e}", path.display()));
+                    continue;
+                }
+                let mut file = json!({"path": path.display().to_string(), "name": name, "bytes": m.len()});
+                match crate::video::probe(&path) {
+                    Ok(v) => {
+                        let (w, h) = v.size;
+                        let length = if v.length > 0.0 { format!(", {:.1} s", v.length) } else { String::new() };
+                        said.push(format!("{} (video, {w}x{h}{length})", path.display()));
+                        file["video"] = json!({"size": [w, h]});
+                    }
+                    Err(_) => said.push(format!("{} (a link that opens it)", path.display())),
+                }
+                shown.push(file);
+                continue;
+            }
             _ => std::fs::read(&path).map_err(|e| e.to_string()),
         };
         let bytes = match bytes {
@@ -451,7 +472,6 @@ pub fn display(folder: &Path, input: &Value) -> Result<(String, Vec<Value>), Str
                 continue;
             }
         };
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
         let mut file = json!({"path": path.display().to_string(), "name": name, "bytes": bytes.len()});
         let image = (crate::images::is_image_path(&path) || image::guess_format(&bytes).is_ok()).then(|| crate::images::from_bytes(&bytes).ok()).flatten();
         if let Some(img) = image {

@@ -533,7 +533,7 @@ fn definitions_with(agent: bool) -> Value {
                        "options": {"type": "array", "items": {"type": "string"}, "description": "Choices to click (may be empty)"},
                        "multiple": {"type": "boolean", "description": "Allow picking several options"}},
                    "required": ["question"]}}}), &["questions"]),
-        tool("DISPLAY", &format!("Show files to the user in the chat: images as pictures, text files as a preview, others as a link. Use it to show results (screenshots, charts, reports) instead of only naming their paths. Only the user sees them. 1 to {DISPLAY_MAX} files."),
+        tool("DISPLAY", &format!("Show files to the user in the chat: images as pictures (GIFs play), videos in a player, text files as a preview, others as a link. Use it to show results (screenshots, charts, recordings, reports) instead of only naming their paths. Only the user sees them. 1 to {DISPLAY_MAX} files."),
             json!({"paths": {"type": "array", "items": {"type": "string"}, "description": "File paths, absolute or relative to the working folder"}}), &["paths"]),
         tool("AGENT_NEW", "start one on the task in `prompt`, which must be complete and self-contained (it sees nothing of this conversation; give agents that change files separate parts); returns its ID at once",
             agent_new_properties(), &["name", "prompt"]),
