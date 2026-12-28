@@ -6,13 +6,17 @@
 //! differs from what runs. A click on a row flips its switch; switching
 //! one on switches on the plugins it needs. A running plugin with settings
 //! (`SettingsSection`s) has a gear on its row, and Settings in its menu,
-//! that open its own settings page (`App::plugin_settings_page`).
+//! that open its own settings page (`App::plugin_settings_page`). In the
+//! Oak look each has a pixel picture (`workbench_icons::of_plugin`), which
+//! its menu's Icon changes.
 
+use crate::App;
 use crate::look::{BAR_ROOM, list_rows, row_title_color};
 use crate::plugins::{self, Found};
 use crate::theme::Theme;
 use crate::widgets::{clip_width, paint_switch};
 use eframe::egui::{self, Align, Align2, Button, FontId, Layout, Rect, RichText, Ui, UiBuilder, vec2};
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -26,6 +30,33 @@ const HEAD_H: f32 = 28.0;
 const SWITCH: egui::Vec2 = vec2(34.0, 18.0);
 /// A row's settings gear, square.
 const GEAR: f32 = 26.0;
+
+/// What was asked for in the manager.
+#[derive(Default)]
+pub(crate) struct Asked {
+    /// The settings page of the plugin with this id.
+    configure: Option<String>,
+    /// A picture for a plugin: its id and the picture's name (empty: the
+    /// automatic one).
+    icon: Option<(String, String)>,
+}
+
+impl App {
+    /// Does what was asked for in the manager.
+    pub(crate) fn plugins_asked(&mut self, asked: Asked) {
+        if let Some((id, name)) = asked.icon {
+            if name.is_empty() {
+                self.settings.plugin_icons.remove(&id);
+            } else {
+                self.settings.plugin_icons.insert(id, name);
+            }
+            crate::store::save_settings(&self.settings);
+        }
+        if let Some(id) = asked.configure {
+            self.open_plugin_settings(&id);
+        }
+    }
+}
 
 /// The id a row's switch acts on: a plugin's, when the library is one.
 fn id_of(f: &Found) -> Option<&str> {
@@ -67,9 +98,9 @@ fn outcome(c: &plugins::Changes) -> String {
 }
 
 /// The manager, in `area` (the left cell of Home), with the plugins whose
-/// name, id or description has every word of `filter`. Gives the id of the
-/// plugin whose settings page was asked for.
-pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect, filter: &str) -> Option<String> {
+/// name, id or description has every word of `filter`; `icons` are the
+/// pictures picked for them.
+pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect, filter: &str, icons: &BTreeMap<String, String>) -> Asked {
     // (Changes on disk show without the pointer moving.)
     if !plugins::none_loaded() {
         ui.ctx().request_repaint_after(plugins::DISK_EVERY);
@@ -78,7 +109,7 @@ pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect, filter: &str) -> Option<S
     let head = Rect::from_min_max(egui::pos2(area.left() + 12.0, area.top() + 8.0), egui::pos2(area.right() - BAR_ROOM - 8.0, area.top() + 8.0 + HEAD_H));
     let list = Rect::from_min_max(egui::pos2(area.left(), head.bottom() + 6.0), area.max);
     head_row(ui, t, head, &found);
-    let mut configure = None;
+    let mut asked = Asked::default();
     ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
         if found.is_empty() {
             let note = if plugins::none_loaded() { "Started without plugins" } else { "No plugins found" };
@@ -98,12 +129,10 @@ pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect, filter: &str) -> Option<S
             })
             .collect();
         list_rows(ui, t, "home-plugins", shown.len(), "No matching plugins", |ui, i, rect, resp| {
-            if row(ui, t, shown[i], changed.contains(&shown[i].path), rect, resp) {
-                configure = id_of(shown[i]).map(str::to_string);
-            }
+            row(ui, t, shown[i], changed.contains(&shown[i].path), icons, rect, resp, &mut asked);
         });
     });
-    configure
+    asked
 }
 
 /// The heading: how many run (or for a while what the last Reload did),
@@ -167,18 +196,31 @@ fn head_row(ui: &mut Ui, t: &Theme, head: Rect, found: &[Found]) {
     });
 }
 
-/// One library's row: its name and version, what it is (or why it isn't
+/// One library's row: its picture, its name and version, what it is (or why it isn't
 /// running), its switch with what a reload will change (`changed`: its
 /// file changed since it was loaded), and its settings' gear when it has
-/// any. True when its settings page was asked for.
-fn row(ui: &mut Ui, t: &Theme, f: &Found, changed: bool, rect: Rect, resp: egui::Response) -> bool {
+/// any.
+#[allow(clippy::too_many_arguments)]
+fn row(ui: &mut Ui, t: &Theme, f: &Found, changed: bool, icons: &BTreeMap<String, String>, rect: Rect, resp: egui::Response, asked: &mut Asked) {
     let p = ui.painter().clone();
     let y = rect.center().y;
-    let (x, right) = (rect.left() + 12.0, rect.right() - 12.0);
+    let (mut x, right) = (rect.left() + 12.0, rect.right() - 12.0);
     let file = f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let id = id_of(f).map(str::to_string);
     let on = id.as_deref().map(plugins::enabled);
     let lit = running(f) || on == Some(true);
+    let bench = crate::workbench::is(t);
+    let picked = id.as_ref().and_then(|id| icons.get(id)).map(String::as_str);
+
+    // Its picture, dimmed while it is off.
+    if bench {
+        let (name, about) = f.info.as_ref().map_or((file.clone(), ""), |i| (plugins::name_of(i), i.about.as_str()));
+        let s = crate::workbench_icons::of_plugin(id.as_deref().unwrap_or_default(), &name, about, picked);
+        let pic = Rect::from_center_size(egui::pos2(x + 10.0, y), vec2(18.0, 18.0));
+        let color = crate::theme::hex(s.color);
+        crate::workbench::paint_bits(&p, pic, &s.bits, if lit { color } else { color.gamma_multiply(0.6) });
+        x = pic.right() + 12.0;
+    }
 
     // The switch, and left of it what the next start does differently.
     let mut text_right = right;
@@ -256,6 +298,13 @@ fn row(ui: &mut Ui, t: &Theme, f: &Found, changed: bool, rect: Rect, resp: egui:
             configure = true;
             ui.close();
         }
+        if bench
+            && let Some(id) = &id
+            && let Some(name) = crate::workbench::icon_menu(ui, picked.is_some(), "Automatic")
+        {
+            asked.icon = Some((id.clone(), name));
+            ui.close();
+        }
         if ui.button("Open folder").clicked() {
             if let Some(dir) = f.path.parent() {
                 let _ = open::that_detached(dir);
@@ -267,12 +316,14 @@ fn row(ui: &mut Ui, t: &Theme, f: &Found, changed: bool, rect: Rect, resp: egui:
             ui.close();
         }
     });
+    if configure {
+        asked.configure = id.clone();
+    }
     if resp.clicked()
         && let (Some(id), Some(on)) = (id, on)
     {
         plugins::set_enabled(&[id], !on);
     }
-    configure
 }
 
 /// A row's settings gear in `rect`, lit under the pointer. True when

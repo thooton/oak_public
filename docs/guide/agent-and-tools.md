@@ -4,7 +4,7 @@ Oak's agent works in a conversation's folder with a chosen model, a system promp
 
 ## System prompt roles
 
-A conversation's system prompt is one role, with no separate shared instructions: the built-in roles (`prompts/normal.md`, `prompts/normal-codex.md`, `prompts/super.md`) include the harness text verbatim and place explicit variables (`{{window}}`, `{{agents}}`, `{{swarm}}`, `{{mcp}}`, `{{mode}}`, `{{memory}}`) for dynamic sections. Prompts are rendered verbatim: only the variables and blocks written in the prompt are expanded, and nothing else is appended.
+A conversation's system prompt is one role, with no separate shared instructions: the built-in roles (`prompts/normal.md`, `prompts/normal-codex.md`, `prompts/super.md`) include the harness text verbatim and place explicit variables (`{{window}}`, `{{agents}}`, `{{swarm}}`, `{{mcp}}`, `{{mode}}`, `{{memory}}`) for dynamic sections. Prompts are rendered verbatim: only the variables and blocks written in the prompt are expanded, and nothing is appended but your [extra instructions](#extra-instructions).
 
 - `Normal` and `Normal codex` are built-in, read-only presets offered under System prompt on New > Local folder and in Code Mode (`prompts/normal.md`, `prompts/normal-codex.md`). Right-clicking a built-in preset or clicking `Edit copy…` in `View presets…` opens a full copy in the custom prompt editor.
 - `Super agent` is the built-in role for the New screen's Super agent choice (`prompts/super.md`). It is not offered in the System prompt picker.
@@ -12,6 +12,12 @@ A conversation's system prompt is one role, with no separate shared instructions
 - The `+` beside the picker adds a custom named prompt. Right-click a custom prompt to edit it. The editor lists every variable and conditional block the prompt can use beside the text: those in the prompt have a check mark, the others are grey, a filled colored box sits behind each placeholder in the editor, and clicking one inserts it at the cursor in the prompt.
 
 The New screen saves the chosen preset in Settings, and each new conversation keeps its own copy of the role. Oak fills `{{folder}}`, `{{scratch}}`, `{{date}}`, `{{os}}`, `{{model}}` and `{{agent}}` everywhere, plus `{{window}}`, `{{agents}}`, `{{swarm}}`, `{{mcp}}`, `{{mode}}` and `{{memory}}`. Conditional blocks such as `{{#windows}}` and `{{#unix}}`, `{{#main}}` and `{{#agent}}`, `{{#full}}` and `{{#local}}`, and the kit blocks are kept only where they apply. HTML comments in prompts are dropped. Changing the prompt starts a new prompt cache, so the next request costs more.
+
+### Extra instructions
+
+**Extra instructions**, under **Options** on a New tab, is a switch with a text field: while it is on, the text goes at the end of the system prompt under "Extra instructions from the user", as you wrote it (`{{variables}}` aren't filled in). It is one setting for every conversation on this computer, of any kind and with any prompt, subagents too, and stays between restarts; switched off, the text is kept for the next time. A conversation already started takes a change at its next summary, or at its next message on Antigravity's own prompt. Quick gets the text in the message that sets it up, and Freebuff in its briefing; with `Use only Freebuff’s tools` it isn't sent. Cloud sessions and agents on other computers don't get it from here.
+
+### Providers with their own prompts
 
 Quick and Antigravity Gemini models use their own system prompts. By default, Freebuff receives Oak’s prompt and tools as part of its setup briefing, not as its native system prompt. Turn on `Use only Freebuff’s tools` on the New screen to skip the briefing and Oak’s extra tools.
 

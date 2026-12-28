@@ -107,6 +107,8 @@ impl App {
                 self.local_rows(ui, t);
                 self.freebuff_tools_row(ui, t);
                 ui.add_space(16.0);
+                self.extra_instructions(ui, t);
+                ui.add_space(16.0);
                 if ui.button("Create").on_hover_text("Or send its first message below").clicked() {
                     let ctx = ui.ctx().clone();
                     self.start_conversation(String::new(), vec![], None, &ctx);
@@ -119,6 +121,8 @@ impl App {
                 ui.add_space(16.0);
                 self.effort_row(ui, t);
                 ui.add_space(16.0);
+                self.extra_instructions(ui, t);
+                ui.add_space(16.0);
                 return;
             }
             if self.new_here == Here::Skydive {
@@ -127,6 +131,8 @@ impl App {
                 self.effort_row(ui, t);
                 ui.add_space(16.0);
                 self.folder_row(ui, t);
+                ui.add_space(16.0);
+                self.extra_instructions(ui, t);
                 ui.add_space(16.0);
                 if ui.button("Start Skydive").on_hover_text("Opens the floating top-of-screen pill on monitor 0, or send your first message below").clicked() {
                     let ctx = ui.ctx().clone();
@@ -144,6 +150,8 @@ impl App {
             } else if !self.new_freebuff_native() {
                 self.role_row(ui, t);
             }
+            ui.add_space(12.0);
+            self.extra_instructions(ui, t);
             ui.add_space(12.0);
             self.new_tools(ui, height);
         }));
@@ -397,6 +405,48 @@ impl App {
     }
 
     /// Who the model is and how it works with the user.
+    /// The user's extra instructions, for every conversation: their switch,
+    /// and the text while it is on.
+    pub(crate) fn extra_instructions(&mut self, ui: &mut Ui, t: &Theme) {
+        let id = Id::unique("extra-instructions");
+        let native = self.new_freebuff_native();
+        let s = &mut self.settings;
+        let toggle = ui.checkbox(&mut s.extra_instructions_on, "Extra instructions")
+            .on_hover_text("Added to the end of the system prompt in every conversation. One already started picks up changes at its next summary.");
+        let mut typed = false;
+        if s.extra_instructions_on {
+            ui.add_space(6.0);
+            let field = TextEdit::multiline(&mut s.extra_instructions).id(id).desired_width(ui.available_width()).desired_rows(3).hint_text("e.g. Keep answers short, and use British spelling");
+            typed = crate::text_menu::add(ui, field).changed();
+            if toggle.changed() {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            if native {
+                ui.label(RichText::new("Not sent with Freebuff's own prompt and tools.").small().color(t.ink3));
+            }
+        }
+        if typed || toggle.changed() {
+            agent::prompt::set_extra(s.extra_instructions_on, &s.extra_instructions);
+        }
+        if toggle.changed() {
+            store::save_settings(s);
+        } else if typed {
+            self.bench.extra_typed = Some(std::time::Instant::now());
+        }
+    }
+
+    /// Saves the extra instructions once typing in them rests, or Oak
+    /// closes: a save waits for the disk, too long for each key.
+    pub(crate) fn save_extra(&mut self, ctx: &egui::Context) {
+        const REST: std::time::Duration = std::time::Duration::from_millis(400);
+        let Some(at) = self.bench.extra_typed else { return };
+        if at.elapsed() < REST && !ctx.input(|i| i.viewport().close_requested()) {
+            return ctx.request_repaint_after(REST - at.elapsed().min(REST));
+        }
+        self.bench.extra_typed = None;
+        store::save_settings(&self.settings);
+    }
+
     pub(crate) fn role_row(&mut self, ui: &mut Ui, t: &Theme) {
         caption(ui, "System prompt", t.ink3);
         crate::agent_options::prompt_picker(ui, t, &mut self.settings);

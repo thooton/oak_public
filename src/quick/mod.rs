@@ -1768,11 +1768,15 @@ fn briefing(r: &Request) -> String {
     let team = team(&r.seat);
     // The goal and notes the session has, as Oak's system prompt ends with
     // them (`agent::memory::render_memory`).
-    let memory = r
-        .system
+    // After it, the user's extra instructions (`agent::prompt::with_extra`).
+    let (system, extra) = crate::agent::prompt::split_extra(&r.system);
+    let mut memory = system
         .split_once("# Session memory\n")
         .map(|(_, m)| format!("\nFor context, this session's goal and notes so far:\n{}\n", m.trim()))
         .unwrap_or_default();
+    if let Some(extra) = extra {
+        memory.push_str(&format!("\nMy extra instructions, for all my conversations:\n{}\n", extra.trim()));
+    }
     let next = if main { "That's the setup. Here's my message:" } else { "That's the setup. Here's what came in for you:" };
     format!(
         "Hi! I'm working with you from Oak, the coding app on my computer. Oak is what's connected to Quick as this device (in place of Quick's desktop app), and it adds its own tools to your device Python tool: Python runs on my machine as usual, in the working folder, and a snippet made only of Oak's tool calls runs those tools instead. They're what I'd like you to use for the work: they do more than a Python script (edits I can review as diffs, shell commands, background tasks, search, the web) and answer faster.\n\n{setup}\nTo call them, use your device Python tool (run_python_on_device, with or without write) with one call per line, written like a Python call with literal arguments. For example:\n\nREAD(path=\"src/main.rs\")\nEXECUTE(command=\"cargo test 2>&1 | tail -30\", summary=\"Run the tests\", timeout=300)\n\nArguments go by name (a tool's required ones may also come first without names, in order), as Python literals: strings (triple-quoted and raw ones too), numbers, True/False/None, lists and dicts. A snippet is either Oak's calls or plain Python, not both: Oak's tools aren't Python functions, so their results come back to you rather than into variables. A tool with actions takes its action as an argument, as in TASK(action=\"output\", id=1).\n\nThe tools:\n<tools_loaded>{tools}</tools_loaded>\n{team}\nA few tips:\n{tips}{memory}\n{next}"
@@ -3755,6 +3759,10 @@ mod tests {
         // A summary sends its instruction alone.
         r.instruction = Some("Summarize.".into());
         assert_eq!(sent(&r), "Summarize.");
+        // Of the prompt, the goal and notes and the user's extra instructions.
+        r.system = "You are Oak.\n\n# Session memory\nGoal: ship\n\n# Extra instructions from the user\n\nBe brief.".into();
+        let b = briefing(&r);
+        assert!(b.contains("goal and notes so far:\nGoal: ship\n\nMy extra instructions, for all my conversations:\nBe brief.\n") && !b.contains("You are Oak"), "{b}");
     }
 
     /// Quick's compaction leaves Oak's briefing out of its summary: the

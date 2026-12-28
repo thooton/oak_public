@@ -92,6 +92,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `look` | `0` | The version of the Oak look the file was moved to (`Settings::take_look`); `1` once moved, so picking Oak Classic later sticks. |
 | `pins` | `[]` | Conversation ids by slot on Home. An empty string leaves that slot open; trailing empty slots are omitted. An older dense list fills the first slots in its original order. |
 | `chat_icons` | `{}` | Pixel icons picked for conversations, by id. |
+| `plugin_icons` | `{}` | Pixel icons picked for plugins, by plugin id. |
 | `split_views` | `[]` | The split views (Oak look): columns, each with its share of the width and its panes (a conversation and its share of the height). |
 | `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Oak look's sidebar: width, hidden, showing the user's folders. |
 | `top_bar`, `top_bar_max` | `false`, `false` | Sidebar when `top_bar` is false; otherwise title-bar navigation. `top_bar_max` opts into the right-hand summary (`src/workbench_info.rs`); without it, use the top-left session box (`src/workbench_top.rs`). |
@@ -112,6 +113,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `provider`, `model`, `effort` | unset / `""` / `"medium"` | Model choices for new conversations. |
 | `role` | `""` | System prompt role id for new conversations. |
 | `custom_prompts` | `[]` | User-created prompt presets, copied into conversations at creation. |
+| `extra_instructions`, `extra_instructions_on` | `""`, `false` | Text for the end of every system prompt, and whether it goes there. |
 | `tool_policy` | default | Default Allowed tools for new folder conversations. |
 | `rolling` | `true` | Smart context on for new conversations. |
 | `roll_trigger`, `roll_keep`, `roll_recent` | `120000`, `40000`, default recent value | Smart context trigger, kept tail and recent tool-output size, in tokens. |

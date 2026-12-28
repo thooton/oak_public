@@ -1,7 +1,8 @@
 //! The pixel pictures of the Workbench look (`workbench.rs`): the logo's
-//! oak, and the pictures conversations have. A conversation's picture is
-//! the one the user picked, else the one its title is about (`for_title`),
-//! else one of the forest's by its id.
+//! oak, and the pictures conversations and plugins have. A conversation's
+//! picture is the one the user picked, else the one its title is about
+//! (`for_title`), else one of the forest's by its id. A plugin's is
+//! `of_plugin`.
 
 /// A picture of 9 by 9 pixels, a row a string.
 pub(crate) type Bits = [&'static str; 9];
@@ -121,6 +122,50 @@ pub(crate) static SPRITES: &[Sprite] = &[
     s("Lightbulb", GOLD, ["...111...", "..11111..", ".11...11.", ".11...11.", "..11.11..", "...111...", "...111...", ".........", "...111..."]),
     s("Puzzle", TEAL, ["...111...", "...1.1...", ".111.1...", ".1....11.", ".1.....11", ".1....11.", ".1...1...", ".1...1...", ".11111..."]),
     s("Compass", SAND, ["..11111..", ".1.....1.", "1.....1.1", "1...111.1", "1..111..1", "1.111...1", "1.1.....1", ".1.....1.", "..11111.."]),
+    s("Clawd", GREEN, [".........", ".1111111.", ".1.111.1.", "111111111", "111111111", ".1111111.", ".1.1.1.1.", ".1.1.1.1.", "........."]),
+    s("Claude", CLAY, ["....1....", ".1..1..1.", "..1.1.1..", "...111...", "111111111", "...111...", "..1.1.1..", ".1..1..1.", "....1...."]),
+    s("Palette", CLAY, ["..11111..", ".1.111.1.", "111111111", "1.11111.1", "1111111..", "11111....", "1.1111...", ".11111...", "..1111..."]),
+    s("Opinions", BLUE, ["1111111..", "1111111..", "11.......", "11.111111", "11.1....1", ".1.1....1", "1..111111", "......1..", ".......1."]),
+    s("Bot", TEAL, ["1.......1", ".1.....1.", "..11111..", ".1111111.", "11.111.11", "111111111", ".........", "111111111", "111111111"]),
+    s("Detour", SAND, [".11111...", "1.....1..", "1.....1..", "1.11..1..", "1.11..1..", "1.11..1..", "1...11111", "1....111.", "1.....1.."]),
+    s("Command", BLUE, [".11...11.", "1..1.1..1", "1..1.1..1", ".1111111.", "...1.1...", ".1111111.", "1..1.1..1", "1..1.1..1", ".11...11."]),
+    s("Bat", STONE, [".........", "...1.1...", "1..111..1", "111111111", "111111111", "11.111.11", "1...1...1", ".........", "........."]),
+    s("Delta", TEAL, ["....1....", "...111...", "...1.1...", "..11.11..", "..1...1..", ".11...11.", ".1.....1.", "111111111", "111111111"]),
+    s("Waveform", LILAC, ["....1....", "..1.1....", "..1.1.1..", "1.1.1.1.1", "1.1.1.1.1", "1.1.1.1.1", "..1.1.1..", "..1.1....", "....1...."]),
+    s("Duck", GOLD, ["....111..", "...11.1..", "...111111", "....111..", "1...111..", "11.11111.", "111111111", ".1111111.", "..11111.."]),
+    s("Burger", SAND, ["..11111..", ".1111111.", "111111111", ".........", "111111111", "1.11.11.1", ".........", "111111111", ".1111111."]),
+    s("Wrench", STONE, ["......11.", ".....11..", ".....11.1", "....11111", "...11111.", "..111....", ".111.....", "111......", "11......."]),
+    s("Headphones", LILAC, ["..11111..", ".1.....1.", "1.......1", "1.......1", "11.....11", "111...111", "111...111", "11.....11", "........."]),
+    s("Relay", TEAL, ["111......", "11111....", "111.1....", "...111...", "...1.1...", "...111...", "....1.111", "....11111", "......111"]),
+    s("Smile", GOLD, [".1111111.", "111111111", "11.111.11", "11.111.11", "111111111", "1.11111.1", "11.....11", "111111111", ".1111111."]),
+    s("Mask", LILAC, [".........", "1.......1", "111111111", "11..1..11", "11..1..11", "1111.1111", ".11...11.", ".........", "........."]),
+    s("Capitol", BLUE, ["....1....", "...111...", "..11111..", ".1111111.", ".........", ".1.1.1.1.", ".1.1.1.1.", ".........", "111111111"]),
+    s("Crown", GOLD, ["....1....", "1...1...1", "1..111..1", "11.111.11", "111111111", "111111111", ".........", "111111111", "........."]),
+    s("Broom", GREEN, [".......1.", "......1..", ".....1...", "....1....", "..111....", ".11111...", "111111...", "1.1.11...", "..1.1...."]),
+];
+
+/// The pictures of the plugins that have one of their own, by plugin id.
+const PLUGINS: &[(&str, &str)] = &[
+    ("advisor", "Opinions"),
+    ("bots", "Bot"),
+    ("classifier-avoidance", "Detour"),
+    ("claude-theme", "Palette"),
+    ("command-center", "Command"),
+    ("conserve-claude", "Claude"),
+    ("decomp", "Bat"),
+    ("delta", "Delta"),
+    ("dictation", "Waveform"),
+    ("duck", "Duck"),
+    ("kitchen", "Burger"),
+    ("maintenance", "Wrench"),
+    ("mascot", "Clawd"),
+    ("music", "Headphones"),
+    ("proxy", "Relay"),
+    ("quick", "Smile"),
+    ("roles", "Mask"),
+    ("sam", "Capitol"),
+    ("superagent", "Crown"),
+    ("unslop", "Broom"),
 ];
 
 /// A phrase can disambiguate a subject that its individual words don't (a
@@ -251,6 +296,11 @@ const SUBJECTS: &[(&str, &str)] = &[
     ("Comet", "comet cometary meteor meteors"),
     ("Planet", "planet planets exoplanet astronomy"),
     ("Coffee", "coffee espresso barista"),
+    ("Clawd", "clawd mascot"),
+    ("Duck", "duck duckduckgo"),
+    ("Burger", "burger hamburger"),
+    ("Bat", "batman arkham"),
+    ("Wrench", "maintenance"),
     ("Pizza", "pizza pizzas pizzeria"),
 ];
 const CONTEXT: &[(&str, &str)] = &[
@@ -312,6 +362,14 @@ pub(crate) fn of(id: &str, title: &str, picked: Option<&str>) -> &'static Sprite
     &SPRITES[picked.and_then(at).or_else(|| for_title(title)).unwrap_or_else(of_id)]
 }
 
+/// The picture of plugin `id`: the one `picked`, else its own (`PLUGINS`),
+/// else the one its name or what it says of itself is about, else a plug.
+pub(crate) fn of_plugin(id: &str, name: &str, about: &str, picked: Option<&str>) -> &'static Sprite {
+    let own = || PLUGINS.iter().find(|p| p.0 == id).and_then(|p| at(p.1));
+    let i = picked.and_then(at).or_else(own).or_else(|| for_title(name)).or_else(|| for_title(about)).or_else(|| at("Plug"));
+    &SPRITES[i.unwrap_or(0)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +385,20 @@ mod tests {
         for (name, _) in PHRASES.iter().chain(SUBJECTS).chain(CONTEXT).chain(DOINGS) {
             assert!(at(name).is_some(), "{name}");
         }
+        for (id, name) in PLUGINS {
+            assert!(at(name).is_some(), "{id}: {name}");
+        }
+    }
+
+    #[test]
+    fn a_plugin_has_its_picture() {
+        let name = |id: &str, name: &str, about: &str, picked| of_plugin(id, name, about, picked).name;
+        assert_eq!(name("mascot", "Mascot", "", None), "Clawd");
+        assert_eq!(name("mascot", "Mascot", "", Some("Moon")), "Moon");
+        assert_eq!(name("mascot", "Mascot", "", Some("no such picture")), "Clawd");
+        assert_eq!(name("x", "Weekly calendar", "", None), "Watch");
+        assert_eq!(name("x", "Zed", "Plays your music", None), "Music");
+        assert_eq!(name("x", "Zed", "", None), "Plug");
     }
 
     #[test]

@@ -569,6 +569,7 @@ impl App {
         api::set_rotation(settings.rotation);
         agent::set_notes_alert(settings.notes_alert);
         agent::set_notes_limit(settings.notes_limit);
+        agent::prompt::set_extra(settings.extra_instructions_on, &settings.extra_instructions);
         openrouter::set_title_model(&settings.title_model);
         openrouter::set_routing(&settings.or_routing);
         route::set(&settings.model_route);
@@ -796,6 +797,7 @@ impl eframe::App for App {
         self.run_schedule(ctx);
         self.run_asked(ctx);
         self.run_remote(ctx);
+        self.save_extra(ctx);
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {

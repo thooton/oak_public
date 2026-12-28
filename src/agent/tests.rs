@@ -1120,6 +1120,33 @@ fn a_kit_loaded_in_view_is_called_through_load_where_tools_cant_be_added() {
     );
 }
 
+/// The user's extra instructions end the system prompt of every kind of
+/// conversation, and one that has sent its prompt keeps it as it was.
+#[test]
+fn extra_instructions_end_every_system_prompt() {
+    const END: &str = "\n\n# Extra instructions from the user\n\nBe brief.";
+    let extra = |s: &str| super::prompt::TEST_EXTRA.set(Some(s.into()));
+    let user = json!({"role": "user", "content": [{"type": "text", "text": "hi"}]});
+    let base = || Conversation { provider: Some(crate::providers::Kind::OpenRouter), model: "openai/gpt-5".into(), messages: vec![user.clone()].into(), ..Default::default() };
+    for (name, c) in [
+        ("extra-agent", base()),
+        ("extra-chat", Conversation { chat: true, ..base() }),
+        ("extra-mini", Conversation { mini_swe: true, ..base() }),
+        ("extra-goal", Conversation { goal: "Ship it".into(), ..base() }),
+    ] {
+        extra("Be brief.");
+        let (w, _s) = idle_worker(name, c.clone());
+        let (r, ..) = w.request_body();
+        assert!(r.system.ends_with(END) && r.system.len() > END.len(), "{name}: {}", r.system);
+        extra("Be thorough.");
+        assert_eq!(w.request_body().0.system, r.system, "{name}: kept as sent");
+        extra("");
+        let (w, _s) = idle_worker(&format!("{name}-none"), c);
+        assert!(!w.request_body().0.system.contains("Extra instructions"), "{name}");
+    }
+    super::prompt::TEST_EXTRA.set(None);
+}
+
 /// A revert to before a LOAD unloads its kit, and what was told after
 /// the revert's point goes with it.
 #[test]

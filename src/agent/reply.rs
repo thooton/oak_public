@@ -640,6 +640,7 @@ impl Worker {
                 }
             }
         };
+        let render = |pin: &crate::prefix::Pin| super::prompt::with_extra(render(pin));
         let (pin, system) = match mode {
             Some(mode) => {
                 let add = last_is(&c, "user");

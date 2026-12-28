@@ -281,7 +281,15 @@ impl App {
             let (card, used) = (used.inner, used.response.rect);
             let form = Rect::from_x_y_ranges(col.min + 14.0..=col.max - 14.0, used.bottom() + 14.0..=used.bottom() + 4000.0);
             let form = ui.scope_builder(UiBuilder::new().max_rect(form), |ui| {
+                let top = ui.cursor().top();
                 self.new_form(ui, t, &kind, area.height());
+                // (Everything started here has them, not only what has Options.)
+                if matches!(kind, Kind::Here(_)) {
+                    if ui.cursor().top() > top {
+                        ui.add_space(8.0);
+                    }
+                    self.extra_instructions(ui, t);
+                }
                 ui.add_space(24.0);
             });
             if let Some(snow) = &mut snow {
@@ -873,6 +881,42 @@ mod tests {
         let at = app.settings.tabs.iter().position(|t| *t == two).unwrap();
         app.close_tabs(at, tabs::TabClose::One);
         assert!(app.sessions.contains_key(&two));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The extra instructions sit under Options: switched on, what is typed
+    /// goes in the settings and at the end of the system prompt.
+    #[test]
+    #[ignore]
+    fn whole_app_extra_instructions() {
+        use crate::app_hover_test::{click, painted, rect_of};
+        let name = "extra-instructions";
+        let dir = crate::temp_dir().join(format!("oak-{name}-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), r#"{"look": 1, "theme": "workbench"}"#).unwrap();
+        let (dir, mut h, mut app) = Headless::start(name, &[]);
+        app.add_new_tab();
+        for _ in 0..3 {
+            h.events(&mut app, vec![]);
+        }
+        let shown = painted(&h.events(&mut app, vec![]));
+        let (options, extra) = (rect_of(&shown, "Options"), rect_of(&shown, "Extra instructions"));
+        assert!(extra.top() > options.bottom() && extra.top() < options.bottom() + 24.0, "{options:?} {extra:?}");
+        h.events(&mut app, click(extra.center(), egui::PointerButton::Primary));
+        h.events(&mut app, vec![]);
+        h.events(&mut app, vec![egui::Event::Text("Be brief.".into())]);
+        assert!(app.input.is_empty(), "nothing went to the message box");
+        assert_eq!(crate::agent::prompt::with_extra("Oak.".into()), "Oak.\n\n# Extra instructions from the user\n\nBe brief.");
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        app.save_extra(&h.ctx.clone());
+        let saved = store::load_settings();
+        assert!(saved.extra_instructions_on && saved.extra_instructions == "Be brief.");
+        // Switched off, the text stays for the next time.
+        h.events(&mut app, click(extra.center(), egui::PointerButton::Primary));
+        h.events(&mut app, vec![]);
+        assert_eq!(crate::agent::prompt::with_extra("Oak.".into()), "Oak.");
+        let saved = store::load_settings();
+        assert!(!saved.extra_instructions_on && saved.extra_instructions == "Be brief.");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

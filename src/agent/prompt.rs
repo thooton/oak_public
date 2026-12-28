@@ -254,6 +254,46 @@ pub(crate) fn system_prompt_on(
     if mcp.is_empty() { out } else { format!("{}\n\n{mcp}", out.trim_end()) }
 }
 
+/// What the user's extra instructions go under, at a system prompt's end.
+const EXTRA_HEAD: &str = "# Extra instructions from the user\n\n";
+
+/// The extra instructions in force (empty: none).
+static EXTRA_TEXT: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own extra instructions, for this thread only.
+    pub(crate) static TEST_EXTRA: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Puts the "Extra instructions" setting in force.
+pub(crate) fn set_extra(on: bool, text: &str) {
+    *EXTRA_TEXT.write().unwrap_or_else(|e| e.into_inner()) = if on { text.trim().to_string() } else { String::new() };
+}
+
+/// `system` with the user's extra instructions at its end, if there are any.
+pub(crate) fn with_extra(system: String) -> String {
+    #[cfg(test)]
+    if let Some(extra) = TEST_EXTRA.with_borrow(Clone::clone) {
+        return join_extra(system, &extra);
+    }
+    join_extra(system, &EXTRA_TEXT.read().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// (As the user wrote them: a `{{variable}}` in them isn't filled in.)
+fn join_extra(system: String, extra: &str) -> String {
+    match (system.trim_end(), extra) {
+        (_, "") => system,
+        ("", extra) => format!("{EXTRA_HEAD}{extra}"),
+        (system, extra) => format!("{system}\n\n{EXTRA_HEAD}{extra}"),
+    }
+}
+
+/// A system prompt without the extra instructions, and those.
+pub(crate) fn split_extra(system: &str) -> (&str, Option<&str>) {
+    system.split_once(EXTRA_HEAD).map_or((system, None), |(system, extra)| (system, Some(extra)))
+}
+
 fn collapse_blanks(text: &str) -> String {
     let mut out = text.replace("\r\n", "\n");
     while out.contains("\n\n\n") {
@@ -538,6 +578,19 @@ mod tests {
             assert!(loaded.contains("Subagents (AGENT) suit") && loaded.contains("# You are the swarm coordinator"));
             assert!(!loaded.contains("Oak is the harness") && !loaded.contains("{{"));
         }
+    }
+
+    #[test]
+    fn extra_instructions_go_at_the_end() {
+        let system = "You are Oak.\n\n# Session memory\nGoal: ship";
+        assert_eq!(join_extra(system.into(), ""), system);
+        let with = join_extra(system.into(), "Be {{brief}}.");
+        assert!(with.starts_with(system) && with.ends_with("\n\n# Extra instructions from the user\n\nBe {{brief}}."), "{with}");
+        let (own, extra) = split_extra(&with);
+        assert_eq!((own.trim_end(), extra), (system, Some("Be {{brief}}.")));
+        assert_eq!(split_extra(system), (system, None));
+        // A role with an empty prompt has them alone.
+        assert_eq!(join_extra(String::new(), "Be brief."), "# Extra instructions from the user\n\nBe brief.");
     }
 
     /// A role without `{{tools}}` gets them after its text.

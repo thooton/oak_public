@@ -304,14 +304,13 @@ impl App {
                 .inner
             }
             crate::plugins_view::TAB => {
-                if let Some(id) = ui
+                let icons = &self.settings.plugin_icons;
+                let asked = ui
                     .scope_builder(UiBuilder::new().max_rect(chats), |ui| {
-                        crate::plugins_view::show(ui, t, chats, "")
+                        crate::plugins_view::show(ui, t, chats, "", icons)
                     })
-                    .inner
-                {
-                    self.open_plugin_settings(&id);
-                }
+                    .inner;
+                self.plugins_asked(asked);
                 None
             }
             crate::mcp_view::TAB => {

@@ -87,10 +87,9 @@ impl App {
         // (At least a few rows, in a window short for all the tiles.)
         let list = Rect::from_min_max(egui::pos2(body.left() - 12.0, y.min(body.bottom() - 190.0)), egui::pos2(body.right() + 20.0, body.bottom() - 8.0));
         let filter = self.bench.plugin_filter.clone();
-        let configure = ui.scope_builder(UiBuilder::new().max_rect(list), |ui| crate::plugins_view::show(ui, t, list, &filter)).inner;
-        if let Some(id) = configure {
-            self.open_plugin_settings(&id);
-        }
+        let icons = &self.settings.plugin_icons;
+        let asked = ui.scope_builder(UiBuilder::new().max_rect(list), |ui| crate::plugins_view::show(ui, t, list, &filter, icons)).inner;
+        self.plugins_asked(asked);
     }
 
     /// Opens what a tile stands for: a page under Plugins, a page of its

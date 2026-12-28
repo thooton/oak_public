@@ -2869,6 +2869,10 @@ pub struct Settings {
     pub role: String,
     /// User-created system prompt presets, in display order.
     pub custom_prompts: Vec<crate::agent::prompt::CustomPrompt>,
+    /// The user's own words at the end of every conversation's system
+    /// prompt, and whether they go there (`agent::prompt::with_extra`).
+    pub extra_instructions: String,
+    pub extra_instructions_on: bool,
     /// Default tool choices for new folder conversations.
     pub tool_policy: crate::tools::Policy,
     /// Default for new Freebuff conversations: do not add Oak’s prompt and tools.
@@ -2966,6 +2970,9 @@ pub struct Settings {
     /// The pixel icons picked for conversations, by id
     /// (`crate::workbench_icons`); one without has its title's.
     pub chat_icons: std::collections::BTreeMap<String, String>,
+    /// Those picked for plugins, by plugin id; one without has its own or
+    /// its name's (`crate::workbench_icons::of_plugin`).
+    pub plugin_icons: std::collections::BTreeMap<String, String>,
     /// The sidebar's width, whether it is shut, and whether it shows the
     /// user's folders (`chat_folders`, `crate::workbench_side`).
     pub side_width: f32,
@@ -3071,6 +3078,8 @@ impl Default for Settings {
             effort: "medium".into(),
             role: String::new(),
             custom_prompts: vec![],
+            extra_instructions: String::new(),
+            extra_instructions_on: false,
             tool_policy: Default::default(),
             freebuff_native_tools: false,
             rolling: true,
@@ -3107,6 +3116,7 @@ impl Default for Settings {
             pins: Default::default(),
             split_views: vec![],
             chat_icons: Default::default(),
+            plugin_icons: Default::default(),
             side_width: 240.0,
             side_shut: false,
             side_folders: false,

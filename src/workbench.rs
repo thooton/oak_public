@@ -148,6 +148,38 @@ pub(crate) fn paint_sprite(p: &Painter, rect: Rect, row: &home::ChatRow) {
     paint_bits(p, rect, &s.bits, hex(s.color));
 }
 
+/// A right-click menu's **Icon**: every picture to pick from, and `auto`,
+/// which takes back the one `picked`. Gives the name of the picture to have,
+/// empty for `auto`.
+pub(crate) fn icon_menu(ui: &mut Ui, picked: bool, auto: &str) -> Option<String> {
+    let mut pick = None;
+    ui.menu_button("Icon", |ui| {
+        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+        ScrollArea::vertical().max_height(245.0).auto_shrink([true, true]).show(ui, |ui| {
+            for row in SPRITES.chunks(8) {
+                ui.horizontal(|ui| {
+                    for s in row {
+                        let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                        if resp.hovered() {
+                            ui.painter().rect_filled(r, R, selected());
+                        }
+                        paint_bits(ui.painter(), r.shrink(5.0), &s.bits, hex(s.color));
+                        if resp.on_hover_text(s.name).clicked() {
+                            pick = Some(s.name.to_string());
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+        if ui.add_enabled(picked, Button::new(auto)).clicked() {
+            pick = Some(String::new());
+            ui.close();
+        }
+    });
+    pick
+}
+
 // ------------------------------------------------------------------ parts
 
 pub(crate) use crate::workbench_glyphs as glyph;
@@ -406,6 +438,8 @@ pub(crate) struct State {
     pub(crate) title_widget: Option<usize>,
     /// The model the Conversations page is narrowed to ("": every one).
     pub(crate) model: String,
+    /// The extra instructions were typed in then, and aren't saved yet.
+    pub(crate) extra_typed: Option<std::time::Instant>,
     /// The searches of Home's recents and the Plugins page.
     pub(crate) home_filter: String,
     pub(crate) plugin_filter: String,
@@ -529,31 +563,7 @@ impl App {
                 self.set_pinned(id, !pinned);
                 done = true;
             }
-            let mut pick = None;
-            ui.menu_button("Icon", |ui| {
-                ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-                ScrollArea::vertical().max_height(245.0).auto_shrink([true, true]).show(ui, |ui| {
-                    for row in SPRITES.chunks(8) {
-                        ui.horizontal(|ui| {
-                            for s in row {
-                                let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
-                                if resp.hovered() {
-                                    ui.painter().rect_filled(r, R, selected());
-                                }
-                                paint_bits(ui.painter(), r.shrink(5.0), &s.bits, hex(s.color));
-                                if resp.on_hover_text(s.name).clicked() {
-                                    pick = Some(s.name.to_string());
-                                    ui.close();
-                                }
-                            }
-                        });
-                    }
-                });
-                if ui.add_enabled(self.settings.chat_icons.contains_key(id), Button::new("From its title")).clicked() {
-                    pick = Some(String::new());
-                    ui.close();
-                }
-            });
+            let pick = icon_menu(ui, self.settings.chat_icons.contains_key(id), "From its title");
             if let Some(name) = pick {
                 if name.is_empty() {
                     self.settings.chat_icons.remove(id);
