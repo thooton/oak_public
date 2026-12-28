@@ -2991,6 +2991,9 @@ pub struct Settings {
     /// Whether it snows on the Workbench look's New tabs
     /// (`crate::workbench_snow`).
     pub snow: bool,
+    /// Whether the Workbench look's pages are decorated in the holidays
+    /// (`crate::workbench_festive`).
+    pub festive: bool,
     /// The folders the user made in the sidebar, in order.
     pub chat_folders: Vec<ChatFolder>,
     /// The conversations that go when their tab closes
@@ -3115,6 +3118,7 @@ impl Default for Settings {
             dictation_no_fillers: false,
             spinner: String::new(),
             snow: true,
+            festive: true,
             chat_folders: vec![],
             temporary: vec![],
             session_info: false,

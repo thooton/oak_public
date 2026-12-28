@@ -104,6 +104,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `temporary` | `[]` | Conversations that are deleted when their tab closes. |
 | `spinner` | `""` | What turns while a conversation works: `""`, `"pi"`, `"oak"` or `"logo"`. |
 | `snow` | `true` | Snow on the Oak look's New tabs. |
+| `festive` | `true` | Holiday decorations on the Oak look's pages, shown from December 1 to January 6. |
 | `dictation_model`, `dictation_language`, `dictation_no_fillers` | `""`, `""`, `false` | Dictation in the Oak look: Hex's model (or `"claude"`: Anthropic) and language, and leaving out "um". |
 | `session_info`, `info_width` | `false`, `340` | Session info is open beside conversations in Sidebar or Top bar, and the session panel's width in all three Oak layouts. Top bar (Max) switches between its summary and inspector in memory. |
 | `normal_compaction` | `false` | Compaction waits until the context is nearly full (`rolling::normal`). |

@@ -167,6 +167,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("wallpaper", ""),
     ("zoom", "a percentage, 50 to 300"),
     ("snow", "on or off (on New tabs)"),
+    ("festive", "on or off: lights, stars and a sleigh on Oak's pages, December 1 to January 6"),
     ("spinner", ""),
     ("top_bar", "on or off: icons in the title bar and a session box in conversations, instead of the sidebar"),
     ("sidebar", "on or off (never there with top_bar on)"),
@@ -512,6 +513,7 @@ impl App {
                 "spinner" => called(&s.spinner),
                 "zoom" => format!("{}%", (s.zoom * 100.0).round()),
                 "snow" => on(s.snow),
+                "festive" => on(s.festive),
                 "top_bar" => on(s.top_bar),
                 "sidebar" => on(s.side_shown()),
                 "folders" => on(s.side_folders),
@@ -542,6 +544,7 @@ impl App {
                 return Ok(format!("The zoom is {}%.", p.clamp(50.0, 300.0).round()));
             }
             "snow" => self.settings.snow = on_off(value)?,
+            "festive" => self.settings.festive = on_off(value)?,
             "top_bar" => {
                 if !on_off(value)? {
                     self.settings.set_navigation(store::Navigation::Sidebar);

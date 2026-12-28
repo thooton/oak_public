@@ -158,6 +158,7 @@ mod workbench_composer;
 mod workbench_glyphs;
 mod workbench_new;
 mod workbench_voice;
+mod workbench_festive;
 mod workbench_snow;
 mod workbench_snow_balls;
 mod workbench_snow_drift;

@@ -97,6 +97,7 @@ Settings opens from the gear in a conversation's bottom left corner or in Home's
 | **Navigation** | (Oak look) **Sidebar** (default), **Top bar** (title-bar icons and a left session box), or **Top bar (Max)** (title-bar icons and a resizable right session panel). |
 | **While working** | (Oak look) **Normal** (default), **Pi** (Pi Roam's comet), **Oak through the seasons**, or **Oak's logo through the seasons**, a faster pixel logo with a continuous loop. |
 | **Snow** | (Oak look) Snow on New tabs. **On** (default) or **Off**. |
+| **Festive** | (Oak look) Lights, stars and Pip the acorn's sleigh behind Home, New tabs and Oak's other pages, from December 1 to January 6. **On** (default) or **Off**. |
 | **Prompt cache** | **Auto** (default), **5 minutes** or **1 hour**; Auto uses conversation timing. |
 | **Server threads** | Off/On experimental server-side conversation threads (default off). |
 | **Keep cache warm** | On (default): Claude refreshes an idle conversation's cache for up to 30 minutes. |

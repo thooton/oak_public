@@ -252,6 +252,9 @@ impl App {
         let area = ui.max_rect();
         let key = self.bench.new_tab.clone();
         let mut snow = self.settings.snow.then(|| self.bench.snow.remove(&key).unwrap_or_else(crate::workbench_snow::Snow::new));
+        if self.settings.festive {
+            crate::workbench_festive::paint(ui, area, 0.09);
+        }
         ScrollArea::vertical().id_salt(("bench-new", &key)).auto_shrink([false, false]).show(ui, |ui| {
             let dt = snow.as_mut().map_or(0.0, |snow| snow.behind(ui, area));
             let r = ui.available_rect_before_wrap();

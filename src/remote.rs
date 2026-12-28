@@ -822,7 +822,7 @@ impl App {
                 let s = &self.settings;
                 let on = |b: bool| if b { "on" } else { "off" }.to_string();
                 let row = |k: &str, label: &str, group: &str, now: String| {
-                    let choices = if ["snow", "normal_compaction"].contains(&k) { vec![("off".to_string(), "Off".to_string()), ("on".to_string(), "On".to_string())] } else { App::choices(k) };
+                    let choices = if ["snow", "festive", "normal_compaction"].contains(&k) { vec![("off".to_string(), "Off".to_string()), ("on".to_string(), "On".to_string())] } else { App::choices(k) };
                     json!({"k": k, "label": label, "group": group, "now": now, "choices": choices})
                 };
                 Ok(json!([
@@ -830,6 +830,7 @@ impl App {
                     row("wallpaper", "Wallpaper", "Look", s.wallpaper.clone()),
                     row("spinner", "While working", "Look", s.spinner.clone()),
                     row("snow", "Snow", "Look", on(s.snow)),
+                    row("festive", "Festive", "Look", on(s.festive)),
                     row("normal_compaction", "Wait until the context is nearly full to compact", "Conversations", on(s.normal_compaction)),
                     json!({"k": "remote_apart", "label": "Phone conversations", "group": "Conversations", "now": on(s.remote_apart), "choices": [["on", "Listed apart"], ["off", "With the others"]]}),
                 ]))
