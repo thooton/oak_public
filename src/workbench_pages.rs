@@ -49,30 +49,36 @@ impl App {
         };
         // What they add: each opens as a page under this one (or, for a
         // link, what it opens).
-        let mut tiles: Vec<(String, String, bool, String, String, bool)> = vec![(
+        // Each: its id, its plugin's, its name, what it is, whether it is a link.
+        let mut tiles: Vec<(String, String, String, String, bool)> = vec![(
             crate::mcp_view::TAB.into(),
-            crate::mcp_view::ICON.into(),
-            false,
+            String::new(),
             "Protocols".into(),
             "Programs your conversations can work in, such as Blender and the browser".into(),
             false,
         )];
         for tab in plugins::parts().home_tabs.iter().filter(|x| x.shown() && !x.id().is_empty()) {
-            tiles.push((tab.id(), tab.icon(), tab.icon_is_text(), tab.label(), tab.tip(), tab.link()));
+            tiles.push((tab.id(), tab.of.clone(), tab.label(), tab.tip(), tab.link()));
         }
-        tiles.retain(|x| has(&[&x.3, &x.4]));
+        tiles.retain(|x| has(&[&x.2, &x.3]));
+        let found = plugins::found();
         let mut y = field.bottom() + 22.0;
         if !tiles.is_empty() {
             let gap = 8.0;
             let cols = ((body.width() + gap) / (TILE_W + gap)).floor().max(1.0) as usize;
             let w = (body.width() - gap * (cols - 1) as f32) / cols as f32;
-            for (i, (id, icon, icon_is_text, label, tip, link)) in tiles.iter().enumerate() {
+            for (i, (id, of, label, tip, link)) in tiles.iter().enumerate() {
                 let r = Rect::from_min_size(egui::pos2(body.left() + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (TILE_H + gap)), vec2(w, TILE_H));
                 let resp = ui.interact(r, Id::unique(("bench-tile", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let lit = resp.hovered();
                 ui.painter().rect(r, wb::R, if lit { wb::hover() } else { t.bg }, Stroke::new(1.0, if lit { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
-                let font = if *icon_is_text { FontId::proportional(17.0) } else { markdown::icon_font(17.0) };
-                ui.painter().text(egui::pos2(r.left() + 26.0, r.center().y), Align2::CENTER_CENTER, icon, font, t.accent);
+                // The same picture as its plugin's row below, unless it has its own.
+                let s = crate::workbench_icons::of_page(id).unwrap_or_else(|| {
+                    let info = found.iter().filter_map(|f| f.info.as_ref()).find(|i| i.id == *of);
+                    let (name, about) = info.map_or((label.clone(), tip.as_str()), |i| (plugins::name_of(i), i.about.as_str()));
+                    crate::workbench_icons::of_plugin(of, &name, about, self.settings.plugin_icons.get(of).map(String::as_str))
+                });
+                wb::paint_bits(ui.painter(), Rect::from_center_size(egui::pos2(r.left() + 26.0, r.center().y), vec2(18.0, 18.0)), &s.bits, crate::theme::hex(s.color));
                 let x = r.left() + 50.0;
                 wb::bold(ui, egui::pos2(x, r.center().y - 10.0), label, 14.5, r.right() - 12.0 - x, t.ink);
                 wb::text(ui, egui::pos2(x, r.center().y + 10.0), tip, 12.5, r.right() - 12.0 - x, t.ink3);

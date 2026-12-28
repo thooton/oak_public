@@ -672,6 +672,9 @@ fn apply(first: bool) -> Changes {
         for k in parts.tab_kinds.iter_mut().filter_map(Arc::get_mut) {
             k.of.clone_from(&info.id);
         }
+        for t in parts.home_tabs.iter_mut().filter_map(Arc::get_mut) {
+            t.of.clone_from(&info.id);
+        }
         for (of, _) in &mut parts.settings {
             of.clone_from(&info.id);
         }

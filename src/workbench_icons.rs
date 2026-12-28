@@ -2,7 +2,8 @@
 //! oak, and the pictures conversations and plugins have. A conversation's
 //! picture is the one the user picked, else the one its title is about
 //! (`for_title`), else one of the forest's by its id. A plugin's is
-//! `of_plugin`.
+//! `of_plugin`, and that of a page on the Plugins page `of_page` or its
+//! plugin's.
 
 /// A picture of 9 by 9 pixels, a row a string.
 pub(crate) type Bits = [&'static str; 9];
@@ -142,6 +143,10 @@ pub(crate) static SPRITES: &[Sprite] = &[
     s("Capitol", BLUE, [".........", "....1....", "...111...", "..11111..", ".........", "..1.1.1..", "..1.1.1..", ".1111111.", "........."]),
     s("Crown", GOLD, [".........", ".........", ".1..1..1.", ".1.111.1.", ".1111111.", "..11111..", ".........", "..11111..", "........."]),
     s("Broom", GREEN, [".......1.", "......1..", ".....1...", "....1....", "..111....", ".11111...", "111111...", "1.1.11...", "..1.1...."]),
+    s("Connector", GREEN, [".........", "..1...1..", "..1...1..", ".1111111.", ".1111111.", "..11111..", "...111...", "....1....", "........."]),
+    s("Oak", GREEN, [".........", "...111...", "..11111..", ".1111111.", ".1111111.", "..1.1.1..", "....1....", "...111...", "........."]),
+    s("Beehive", GOLD, [".........", "...111...", "..11111..", ".........", ".1111111.", ".........", ".111.111.", "..11.11..", "........."]),
+    s("Envelope", BLUE, [".........", ".........", "1.11111.1", "11.111.11", "111.1.111", "1111.1111", "111111111", ".........", "........."]),
 ];
 
 /// The pictures of the plugins that have one of their own, by plugin id.
@@ -167,6 +172,23 @@ const PLUGINS: &[(&str, &str)] = &[
     ("superagent", "Crown"),
     ("unslop", "Broom"),
 ];
+
+/// The pictures of the pages on the Plugins page that aren't their plugin's
+/// own: Protocols, which no plugin adds, and those of a plugin with several.
+/// By the page's id.
+const PAGES: &[(&str, &str)] = &[
+    (crate::mcp_view::TAB, "Connector"),
+    ("oak", "Oak"),
+    ("wave-agent", "Wave"),
+    ("swarm", "Beehive"),
+    ("email", "Envelope"),
+];
+
+/// The picture of page `id` on the Plugins page, if it has one of its own.
+/// Any other has its plugin's (`of_plugin`).
+pub(crate) fn of_page(id: &str) -> Option<&'static Sprite> {
+    PAGES.iter().find(|p| p.0 == id).and_then(|p| at(p.1)).map(|i| &SPRITES[i])
+}
 
 /// A phrase can disambiguate a subject that its individual words don't (a
 /// "pull request" isn't a network request, and a "voice model" isn't just AI).
@@ -385,7 +407,7 @@ mod tests {
         for (name, _) in PHRASES.iter().chain(SUBJECTS).chain(CONTEXT).chain(DOINGS) {
             assert!(at(name).is_some(), "{name}");
         }
-        for (id, name) in PLUGINS {
+        for (id, name) in PLUGINS.iter().chain(PAGES) {
             assert!(at(name).is_some(), "{id}: {name}");
         }
     }
