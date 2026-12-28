@@ -11,5 +11,7 @@ pub mod id;
 pub mod login;
 #[cfg(feature = "net")]
 pub mod net;
+pub mod quick;
 pub mod sleep;
 pub mod text;
+pub mod ws;
