@@ -653,7 +653,7 @@ impl Worker {
             });
         }
         let c = self.conv.lock().unwrap();
-        if c.chat || crate::local::basic(&c.model) {
+        if c.chat || crate::local::basic_tools(&c.model) {
             return None;
         }
         let agent = c.parent.is_some();
@@ -679,7 +679,7 @@ impl Worker {
             };
         }
         if let Some(server) = crate::mcp::find(input["name"].as_str().unwrap_or(""))
-            .filter(|_| !crate::local::basic(&self.conv.lock().unwrap().model))
+            .filter(|_| !crate::local::basic_tools(&self.conv.lock().unwrap().model))
         {
             return self.load_server(call, &server, input);
         }

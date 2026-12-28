@@ -487,7 +487,7 @@ pub(crate) struct ToolMode {
     pub(crate) chat: bool,
     pub(crate) code: bool,
     pub(crate) mini_swe: bool,
-    pub(crate) local: bool,
+    pub(crate) basic: bool,
     pub(crate) agy: Option<crate::antigravity::agy::Role>,
     pub(crate) mix: bool,
 }
@@ -510,7 +510,7 @@ pub(crate) fn tool_groups(mode: &ToolMode) -> std::collections::BTreeMap<String,
     let mut catalog = if mode.mini_swe {
         [("Commands".into(), vec![(agent::mini_swe::POLICY_TOOL.into(), agent::mini_swe::TOOL.into())])].into()
     } else {
-        tools::catalog(mode.chat, mode.code, mode.local, mode.agy.as_ref())
+        tools::catalog(mode.chat, mode.code, mode.basic, mode.agy.as_ref())
     };
     if mode.mix {
         let name = crate::mix::TOOL;

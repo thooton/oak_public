@@ -1002,7 +1002,7 @@ struct OakComposerBox {
  * to `stream`: the system prompt, the conversation in Oak's format
  * and the tools, whole each time. Oak runs the tools the replies
  * call, as it does for every provider. Their conversations get the
- * basic tools (a local model's).
+ * basic tools.
  */
 struct OakProvider {
     uint32_t size;

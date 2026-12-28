@@ -14,12 +14,12 @@ Oak's tool layer includes the tool registry, validation and guards, the kit mech
 
 `src/tools/defs.rs` builds model definitions:
 
-- `run_definitions` returns one definition per canonical tool, with `SEARCH` built by `search_tool`, `ADVISOR_SEND` added when the Advisor plugin is installed, Fast browsing filtering `BROWSER_*`, and `agent`, `spawner` and `local` restrictions applied.
+- `run_definitions` returns one definition per canonical tool, with `SEARCH` built by `search_tool`, `ADVISOR_SEND` added when the Advisor plugin is installed, Fast browsing filtering `BROWSER_*`, and `agent`, `spawner` and `basic` restrictions applied.
 - `definitions_with_policy` and `definitions_with_kits` keep tools whose kit is loaded (`kit_of`), hide unloaded family tools, rebuild `LOAD` through `load_tool`, and add loaded MCP servers' tools through `crate::mcp::tool_defs`.
 - `families` merges each family's canonical tools into one tool: first `family_intro`, then each action's description and fields, with `action` as an enum. `kit_help_for` renders the same as text for kits called through `LOAD` where a model cannot take new tools mid-conversation.
 - `chat_definitions_for` returns only `CHAT_TOOLS`: `WEB` (`search`, `fetch`) and `ASK`.
 - `kits_for` and `available_kits` list loadable kits. `KITS` holds `WEB`, `TIME`, `PROGRESS`, `ACCOUNTS`, `AGENT`, `ADVISOR`, `BROWSER`, `WINDOW` and `SWARM` (subagents may load `WEB`, `TIME`, `ACCOUNTS`, `WINDOW` and MCP servers). `BROWSER` and `WINDOW` are native protocols offered only while switched on.
-- `LOCAL_TOOLS` is the smaller set for a local llama.cpp model: file tools, `EXECUTE`, `TASK` actions, `SEARCH`, `FETCH`, `ASK`, `DISPLAY`, plus `GOAL` only while a goal is set. It sees no images, so `SEARCH` omits image fields.
+- `BASIC_TOOLS` is the smaller set for a plugin's model (`local::basic_tools`): file tools, `EXECUTE`, `TASK` actions, `SEARCH`, `FETCH`, `ASK`, `DISPLAY`, plus `GOAL` only while a goal is set. `SEARCH` omits image fields.
 - `MAIN_ONLY` and `SPAWNER_TOO` in `src/tools.rs` restrict subagents: `ASK`, agent management, schedules and progress meters are main-session tools; a sub-orchestrator (`AGENT_NEW` with `can_spawn`) also gets agent management. `BROWSER_*` stays main-only.
 
 The core definitions in `src/tools/defs.rs` cover `READ`, `WRITE`, `EDIT`, `EXECUTE`, `CD`, `TASK_*`, `SEARCH`, `NOTE_*`, `HEARTBEAT_*`, `TIME_*`, `PROGRESS_*`, `GOAL_*`, `FETCH`, `SCREENSHOT`, `ASK`, `DISPLAY`, `AGENT_*`, `ACCOUNTS`, `BROWSER_*`, `LOAD`, `UNLOAD`, `SWARM_*`, `MONITOR_*` and, on Windows and Linux (`tools::WINDOW_TOOL`), `WINDOW_*`; `LEAN` leaves out `NOTE_*`, `HEARTBEAT_*` and `MONITOR_*`. On other systems the `WINDOW` kit is instructions only (Xvfb). `AGENT_NEW` builds its model enum from known models except local and plugin models, with effort notes for OpenRouter models and `ultra` (see [providers.md](providers.md)).

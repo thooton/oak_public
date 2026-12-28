@@ -6,7 +6,7 @@
 
 Start a swarm with `/swarm <task>` in the message box of a conversation, or on the New screen. `/swarm` is recognized only as a whole command at the very start of the message box, followed by a space, a line break or nothing; the border turns yellow while it is typed. An empty command shows `Write the task after /swarm` and keeps the text. On the New screen it starts a new conversation whose title is the first line of the task, cut to 60 characters.
 
-Only a conversation the user started can coordinate a swarm. `/swarm` is refused in a chat (`A chat can't run a swarm`), in Code Mode (`Code Mode can't run a swarm`), and on a super agent (`A super agent can't run a swarm`). In an existing conversation it is also refused in a side chat, in a subagent, and in a conversation on a local server, Freebuff or a plugin model. Cloud sessions and plugin tabs treat `/swarm` as ordinary text. The task is checked when the command runs, so the refusal appears as a hint above the message box and the text stays.
+Only a conversation the user started can coordinate a swarm. `/swarm` is refused in a chat (`A chat can't run a swarm`), in Code Mode (`Code Mode can't run a swarm`), and on a super agent (`A super agent can't run a swarm`). In an existing conversation it is also refused in a side chat, in a subagent, and in a conversation on Freebuff or a plugin model. Cloud sessions and plugin tabs treat `/swarm` as ordinary text. The task is checked when the command runs, so the refusal appears as a hint above the message box and the text stays.
 
 The coordinator keeps its id and gets the task in a hidden `<swarm>` message; the transcript marks `swarm started on <task>`. The conversation gets a swarm seat (`Conversation::swarm`, name `coordinator`) and is added to the roster. A conversation with nothing sent yet loads the `SWARM` kit from its first request and gets the coordinator instructions in its system prompt. A conversation already under way is told to `LOAD` the `SWARM` kit; `LOAD` refuses `SWARM` when the conversation has no seat. Running `/swarm` again on an existing coordinator gives the same swarm another task.
 
@@ -34,7 +34,7 @@ The brief is everything the member gets. Its first message is a post on the boar
 
 ### Model, effort and switching
 
-`SWARM action=models` lists the available models by provider, as `AGENT new` lists them; local, Freebuff and plugin models are left out. `SWARM add` and `SWARM model` refuse a model on Antigravity's own harness (as well as local, Freebuff and plugin models) with a message to pick another.
+`SWARM action=models` lists the available models by provider, as `AGENT new` lists them; local, Freebuff and plugin models are left out. `SWARM add` and `SWARM model` refuse a model on Antigravity's own harness (as well as Freebuff and plugin models, and a local model unless the caller is on it) with a message to pick another.
 
 Omitting `model` on `add` uses the adder's model. Omitting `model` on `SWARM model` for another member puts that member on the caller's model; giving an effort alone changes only the effort. The coordinator may switch any member. A member may switch itself and the members it added; anyone else it is refused with `isn't yours to switch: ask @coordinator`. A killed member cannot be switched.
 

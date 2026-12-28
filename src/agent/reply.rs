@@ -436,15 +436,14 @@ impl Worker {
             .parent
             .is_some()
             .then(|| super::swarm::self_label(&c));
-        // A model on the user's own server (or a plugin's) gets the basics
-        // only, and the goal's tools while there is one.
-        let local = crate::local::basic(&c.model);
+        // A plugin's model gets the basics only, and the goal's tools while there is one.
+        let basic = crate::local::basic_tools(&c.model);
         let policy = c.tool_policy.clone();
         let mut kits: Vec<String> = if mini { vec![] } else { c.prefix.kits.iter().filter(|k| policy.kit(k)).cloned().collect() };
         if !mini && c.skydive && !kits.iter().any(|k| k == "WINDOW") && policy.kit("WINDOW") {
             kits.push("WINDOW".into());
         }
-        if local && !c.goal.is_empty() {
+        if basic && !c.goal.is_empty() {
             kits.push("GOAL".into());
         }
         // (A model without effort levels goes without.)
@@ -465,7 +464,7 @@ impl Worker {
         // Code Mode's one tool is REPL; the others are functions in it.
         let (code_mode, spawner) = (c.code_mode && !c.chat, c.spawner);
         let inner =
-            |kits: &[String]| tools::definitions_with_policy(agent.is_some(), spawner, local, kits, &policy);
+            |kits: &[String]| tools::definitions_with_policy(agent.is_some(), spawner, basic, kits, &policy);
         let is_chat = c.chat;
         // A Mix has SWITCH too (`crate::mix`).
         let mix = c.mix.is_some() && !c.chat && !code_mode;
@@ -508,7 +507,7 @@ impl Worker {
         }
         let model = c.model.clone();
         let tools = defs(&kits);
-        // (A session with no NOTE tool, a local model's, has no notes limit to tell.)
+        // (A session with no NOTE tool, a plugin model's, has no notes limit to tell.)
         let has_notes = |tools: &[Value]| {
             tools
                 .iter()

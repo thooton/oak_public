@@ -456,8 +456,8 @@ fn queued_switch(s: &Session, model: &str, effort: &str) -> Option<(String, Stri
 }
 
 /// AGENT new's and set's `model` and `effort`, checked: a model this Oak
-/// can use (not the local server's, which serves one request at a time)
-/// and an effort level.
+/// can use (the local server's isn't one to pick: an agent of a session on
+/// it gets it by leaving `model` out) and an effort level.
 /// Whether `word` names `model` (served by `provider`): its id, a word of
 /// it with a letter in it ("opus" for claude-opus-4-7, "sol" for
 /// gpt-6.1-sol), or its provider ("codex", "Claude").

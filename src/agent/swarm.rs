@@ -40,7 +40,6 @@ pub(crate) fn refuses(c: &Conversation) -> Option<String> {
         return Some("Mini SWE can't run a swarm".into());
     }
     match c.provider() {
-        api::Provider::Local => Some("A model on your own server can't run a swarm".into()),
         api::Provider::Freebuff | api::Provider::Plugin => Some("This model runs its own agent: it can't coordinate a swarm".into()),
         _ => None,
     }
@@ -413,7 +412,11 @@ impl Worker {
         };
         let model = model.unwrap_or_else(|| my_model.clone());
         let provider = if model == my_model { my_provider } else { api::Provider::of(&model) };
-        if crate::provided::serves(&model) || matches!(provider, api::Provider::Freebuff | api::Provider::Local | api::Provider::Plugin) {
+        // (The user's own server is only for a session already on it.)
+        if crate::provided::serves(&model)
+            || matches!(provider, api::Provider::Freebuff | api::Provider::Plugin)
+            || (provider == api::Provider::Local && model != my_model)
+        {
             return Err(format!("{model} can't run a swarm member: pick another (SWARM action=models)."));
         }
         if super::agy::harness_model(provider, &model) {
@@ -497,10 +500,10 @@ impl Worker {
             Some(m) => Some(m),
             None if target == seat.name && effort.is_none() => return Err("Give a `model` (SWARM action=models lists them).".into()),
             None if effort.is_some() => None,
-            None => Some(my_model),
+            None => Some(my_model.clone()),
         };
         if let Some(m) = &model
-            && (crate::provided::serves(m) || matches!(api::Provider::of(m), api::Provider::Freebuff | api::Provider::Local))
+            && (crate::provided::serves(m) || api::Provider::of(m) == api::Provider::Freebuff || (crate::local::serves(m) && *m != my_model))
         {
             return Err(format!("{m} can't run a swarm member: pick another (SWARM action=models)."));
         }

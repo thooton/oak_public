@@ -136,15 +136,15 @@ impl Worker {
     /// `done` message, or why there is none. The bool is true when the user
     /// interrupted it.
     fn run_script(&self, conv: &str, host: &Arc<code_mode::Host>, call_id: &str, code: &str, note: Option<String>, script: &Script) -> (Result<Value, String>, bool) {
-        let (agent, spawner, local, mut kits, policy) = {
+        let (agent, spawner, basic, mut kits, policy) = {
             let c = self.conv.lock().unwrap();
             let kits = c.prefix.kits.clone();
-            (c.parent.is_some(), c.spawner, crate::local::basic(&c.model), kits, c.tool_policy.clone())
+            (c.parent.is_some(), c.spawner, crate::local::basic_tools(&c.model), kits, c.tool_policy.clone())
         };
-        if local && !self.conv.lock().unwrap().goal.is_empty() {
+        if basic && !self.conv.lock().unwrap().goal.is_empty() {
             kits.push("GOAL".into());
         }
-        let tools = tools::definitions_with_policy(agent, spawner, local, &kits, &policy);
+        let tools = tools::definitions_with_policy(agent, spawner, basic, &kits, &policy);
         if let Err(e) = host.send(&json!({"t": "eval", "code": code, "tools": tools, "note": note})) {
             code_mode::drop_host(conv, host);
             return (Err(e), false);

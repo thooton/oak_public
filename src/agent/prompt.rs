@@ -57,8 +57,8 @@ pub(crate) const BLOCKS: &[(&str, &str)] = &[
     ("unix", "Kept on Linux and other Unixes"),
     ("main", "Kept in conversations the user started"),
     ("agent", "Kept in subagents"),
-    ("full", "Kept for every model but one on the user's own server"),
-    ("local", "Kept for a model on the user's own server"),
+    ("full", "Kept for every model but a plugin's"),
+    ("local", "Kept for a model on the user's own server or a plugin's"),
     ("goal", "Kept while the conversation has a goal"),
     ("window", "Kept once the WINDOW kit is loaded"),
     ("agents", "Kept once the AGENT kit is loaded"),
@@ -161,9 +161,10 @@ pub(crate) struct Extras<'a> {
 
 /// Renders a built-in role around the shared tool instructions in tests.
 /// `agent` names a subagent; `model` is the conversation's
-/// model id, which the prompt names. A model on the user's own server
-/// (`local::basic`, or a plugin's) gets only the `{{#local}}` blocks (the tools it has),
-/// and `{{#goal}}` only with a goal. Every kit loaded.
+/// model id, which the prompt names. A model with a short window
+/// (`local::basic`) gets the `{{#local}}` blocks; one with the basic tools
+/// only (`local::basic_tools`) none of the `{{#full}}` ones, and `{{#goal}}`
+/// only with a goal. Every kit loaded.
 #[cfg(test)]
 pub(crate) fn system_prompt(folder: &Path, scratch: &Path, model: &str, agent: Option<&str>, goal: bool, role: &str) -> String {
     let mut kits: Vec<String> = ["AGENT", "WINDOW"].map(String::from).to_vec();
@@ -173,7 +174,7 @@ pub(crate) fn system_prompt(folder: &Path, scratch: &Path, model: &str, agent: O
     system_prompt_on(&crate::time::today_utc(), folder, scratch, model, agent, &kits, self::role(role).text, false, crate::agent::notes_limit(), Extras::default())
 }
 
-/// `system_prompt` dated `day`, with `kits` loaded (LOAD; a local model's
+/// `system_prompt` dated `day`, with `kits` loaded (LOAD; a plugin model's
 /// GOAL with a goal): a kit's block (`{{#window}}`, `{{#agents}}`,
 /// `{{#goal}}`) only once it is. A conversation keeps the date and kits its
 /// cache was written with (`prefix::Pin`), and the notes' limit it names.
@@ -195,7 +196,7 @@ pub(crate) fn system_prompt_on(
     extras: Extras<'_>,
 ) -> String {
     let has = |k: &str| kits.iter().any(|x| x == k);
-    let local = crate::local::basic(model);
+    let (short, basic) = (crate::local::basic(model), crate::local::basic_tools(model));
     let swarm = has("SWARM");
     if crate::tools::LEAN {
         // Built-in roles already include harness instructions verbatim;
@@ -208,9 +209,9 @@ pub(crate) fn system_prompt_on(
         let text = keep_blocks(
             &text,
             &[
-                ("full", !local),
-                ("local", local),
-                ("goal", !local || has("GOAL")),
+                ("full", !basic),
+                ("local", short),
+                ("goal", !basic || has("GOAL")),
                 ("window", has("WINDOW")),
                 ("monitor", false),
                 ("agents", has("AGENT")),
@@ -220,10 +221,10 @@ pub(crate) fn system_prompt_on(
             ],
         );
         let filled = fill_prompt(&text, folder, scratch, day, &crate::api::model_name(model), agent);
-        let window = if !local && has("WINDOW") { kit_prompt("WINDOW", agent) } else { String::new() };
-        let agents = if !local && agent.is_none() && has("AGENT") { kit_prompt("AGENT", agent) } else { String::new() };
+        let window = if !basic && has("WINDOW") { kit_prompt("WINDOW", agent) } else { String::new() };
+        let agents = if !basic && agent.is_none() && has("AGENT") { kit_prompt("AGENT", agent) } else { String::new() };
         let swarm_text = if swarm { kit_prompt("SWARM", agent) } else { String::new() };
-        let mcp = if local { String::new() } else { crate::mcp::prompt_section(kits) };
+        let mcp = if basic { String::new() } else { crate::mcp::prompt_section(kits) };
         let out = filled
             .replace("{{window}}", window.trim())
             .replace("{{agents}}", agents.trim())
@@ -238,7 +239,7 @@ pub(crate) fn system_prompt_on(
         // still joins the prefix, as it does for loaded MCP servers below.
         let mut text = strip_comments(role_text);
         let tools = strip_comments(TOOLS);
-        for (block, active) in [("window", !local && has("WINDOW")), ("monitor", !local && has("MONITOR")), ("agents", !local && agent.is_none() && has("AGENT")), ("swarm", swarm)] {
+        for (block, active) in [("window", !basic && has("WINDOW")), ("monitor", !basic && has("MONITOR")), ("agents", !basic && agent.is_none() && has("AGENT")), ("swarm", swarm)] {
             if let Some(body) = active.then(|| block_body(&tools, block)).flatten() {
                 text.push_str("\n\n");
                 text.push_str(body.trim());
@@ -246,10 +247,10 @@ pub(crate) fn system_prompt_on(
         }
         text
     });
-    let text = keep_blocks(&text, &[("full", !local), ("local", local), ("goal", !local || has("GOAL")), ("window", has("WINDOW")), ("monitor", has("MONITOR")), ("agents", has("AGENT")), ("swarm", swarm), ("member", swarm), ("solo", !swarm)]);
+    let text = keep_blocks(&text, &[("full", !basic), ("local", short), ("goal", !basic || has("GOAL")), ("window", has("WINDOW")), ("monitor", has("MONITOR")), ("agents", has("AGENT")), ("swarm", swarm), ("member", swarm), ("solo", !swarm)]);
     let out = with_notes_limit(fill_prompt(&text, folder, scratch, day, &crate::api::model_name(model), agent), notes_limit);
     // Loaded MCP servers' instructions, as Claude Code adds them.
-    let mcp = if local { String::new() } else { crate::mcp::prompt_section(kits) };
+    let mcp = if basic { String::new() } else { crate::mcp::prompt_section(kits) };
     if mcp.is_empty() { out } else { format!("{}\n\n{mcp}", out.trim_end()) }
 }
 
@@ -477,6 +478,19 @@ mod tests {
             let (tools, user) = (p.find("Every EXECUTE").unwrap(), p.find("Respect the user").unwrap());
             assert!(p.starts_with("You are Oak, a coding agent") && tools < user && p.contains("Goals: the user"));
         }
+    }
+
+    /// A local model has every tool, so the prompt tells it all another's
+    /// does, and to read sparingly; a plugin's has the basic tools only.
+    #[test]
+    fn local_models_get_the_whole_prompt() {
+        assert!(!crate::local::basic_tools("local/qwen") && crate::local::basic("local/qwen"));
+        assert!(crate::local::basic_tools("plugin:x/y") && crate::local::basic("plugin:x/y"));
+        let p = |model: &str| system_prompt(Path::new("F"), Path::new("S"), model, None, false, "normal-codex");
+        let (local, plugin, claude) = (p("local/qwen"), p("plugin:x/y"), p("claude-opus-5-5"));
+        assert!(local.contains("on demand via LOAD") && local.contains("<agent-message>") && local.contains("Your context is short") && local.contains("Goals: the user"));
+        assert!(!plugin.contains("via LOAD") && plugin.contains("Your context is short"));
+        assert!(claude.contains("on demand via LOAD") && !claude.contains("Your context is short"));
     }
 
     /// A kit's block is in the prompt only once it is loaded; LOAD returns

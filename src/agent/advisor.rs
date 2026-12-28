@@ -30,7 +30,7 @@ pub(crate) fn installed() -> bool {
 }
 
 pub(crate) fn eligible(c: &Conversation) -> bool {
-    c.parent.is_none() && !c.chat && !crate::local::basic(&c.model) && c.tool_policy.allows(SEND_TOOL) && c.tool_policy.kit(KIT)
+    c.parent.is_none() && !c.chat && !crate::local::basic_tools(&c.model) && c.tool_policy.allows(SEND_TOOL) && c.tool_policy.kit(KIT)
 }
 
 fn kit_loaded(c: &Conversation) -> bool {

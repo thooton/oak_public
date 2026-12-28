@@ -475,8 +475,8 @@ pub trait ComposerBox: Send + Sync {
 /// them in its pickers under `name`, and sends every request of a
 /// conversation on one to `stream`, whole: the system prompt, the messages
 /// in Oak's format and the tools. Oak runs the tools the replies call, as
-/// for any provider; its conversations get the basic tools (a local
-/// model's: files, commands, tasks, the web, ASK and DISPLAY).
+/// for any provider; its conversations get the basic tools
+/// (files, commands, tasks, the web, ASK and DISPLAY).
 pub trait ModelProvider: Send + Sync {
     /// Lower case, no spaces or slashes; kept from one version to the next
     /// (conversations name their model by it).

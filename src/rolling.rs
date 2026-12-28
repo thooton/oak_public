@@ -1192,7 +1192,7 @@ pub fn is_summary(text: &str) -> bool {
 pub fn prompt_for(model: &str) -> String {
     let local = crate::local::basic(model);
     let rules = if crate::tools::LEAN { LEAN_RULES } else { RULES };
-    let memory = if local {
+    let memory = if crate::local::basic_tools(model) {
         ""
     } else if crate::tools::LEAN {
         "Any active goal, running heartbeats, and progress meters in the Session memory part of your instructions stay in your context \
@@ -1597,7 +1597,7 @@ mod tests {
     }
 
     /// A local model summarizes near its short window, keeping at most a
-    /// quarter of it, and asks for a short summary without notes.
+    /// quarter of it, and asks for a short summary.
     #[test]
     fn local_models_summarize_early_and_short() {
         assert_eq!(config_for("local/qwen"), Config { trigger: 25_000, keep: 6_250 });

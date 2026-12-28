@@ -1467,8 +1467,8 @@ mod kit_tests {
         assert!(section.starts_with("# MCP Server Instructions"));
         assert!(section.contains("BLENDER action=scene_info") && !section.contains("get_scene_info"), "{section}");
         assert!(load_text(&c, true, &Default::default()).contains("name=BLENDER"));
-        // A local model gets none of it.
-        let local = crate::tools::definitions_with_kits(true, false, true, &kits);
-        assert!(!local.iter().any(|d| d["name"] == "BLENDER"));
+        // A model with the basic tools gets none of it.
+        let basic = crate::tools::definitions_with_kits(true, false, true, &kits);
+        assert!(!basic.iter().any(|d| d["name"] == "BLENDER"));
     }
 }

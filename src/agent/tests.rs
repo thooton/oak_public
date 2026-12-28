@@ -4166,6 +4166,7 @@ fn swarms_talk_on_their_board() {
     let coord = cs.conv.lock().unwrap().id.clone();
     // A chat (or a subagent) can't run one; a conversation can.
     assert!(swarm::refuses(&Conversation { chat: true, ..Default::default() }).is_some());
+    assert!(swarm::refuses(&Conversation { model: "local/q".into(), ..Default::default() }).is_none());
     assert!(swarm::refuses(&Conversation { parent: Some("x".into()), ..Default::default() }).is_some());
     let (block, mark) = apply_command(&mut cs.conv.lock().unwrap(), Command::Swarm("rewrite the parser".into()));
     assert!(block.unwrap().to_string().contains("rewrite the parser") && mark.unwrap().0 == MarkKind::Swarm);

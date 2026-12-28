@@ -252,7 +252,7 @@ impl SessionInfo {
                 chat: c.chat,
                 code: c.code_mode,
                 mini_swe: c.mini_swe,
-                local: crate::local::basic(&c.model),
+                basic: crate::local::basic_tools(&c.model),
                 agy: agent::agy::on(&c).then(|| c.agy.role.clone()),
                 mix: c.mix.is_some(),
             }),
@@ -866,14 +866,14 @@ pub(crate) fn side_boxes(
     info: &SessionInfo,
     tasks: &tasks::Tasks,
 ) {
-    let show_notes = !tools::LEAN && info.provider != api::Provider::Local;
+    let show_notes = !tools::LEAN;
     let notes_open = show_notes && side_open(ui, "notes") && !info.notes.is_empty();
     let summary = tasks.summary();
     let tasks_open = side_open(ui, "tasks") && summary.total > 0;
     let boxes = if show_notes { 2.0 } else { 1.0 };
     let left = bottom - ui.min_rect().bottom() - boxes * (SIDE_HEAD + 8.0 + 16.0);
     let list_h = (left / (notes_open as u8 + tasks_open as u8).max(1) as f32).max(80.0);
-    // A local model has no notes (`tools::LOCAL_TOOLS`), and the lean toolset has no NOTE.
+    // The lean toolset has no NOTE.
     if show_notes {
         notes_box(ui, t, w, info, list_h);
     }
@@ -1108,8 +1108,6 @@ pub(crate) fn about(info: &SessionInfo) -> impl Iterator<Item = &'static str> {
         // prompt: Oak is only the pipe to them.
         info.freebuff_native.then_some("Uses only Freebuff’s prompt and tools; no Oak setup briefing"),
         ((info.provider == api::Provider::Freebuff && !info.freebuff_native) || info.note_separate_system).then_some("Uses its own agent and system prompt"),
-        // A model on the user's own server gets the basics only (`local`).
-        (info.provider == api::Provider::Local && !info.chat && !info.mini_swe).then_some("Limited tools; no notes, heartbeats, progress meters, subagents, or screenshots."),
         info.code_mode.then_some("Code Mode (experimental): the model runs JavaScript in a Node.js REPL, with Oak's tools as functions"),
     ]
     .into_iter()

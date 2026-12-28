@@ -154,7 +154,7 @@ impl App {
         let provider = self.settings.provider.unwrap_or_else(|| api::Provider::of(&self.settings.model));
         let (code, mini_swe) = (self.new_here == Here::Code, self.new_here == Here::MiniSwe);
         let agy = (!code && !mini_swe && agent::agy::harness_model(provider, &self.settings.model)).then_some(crate::antigravity::agy::Role::Main);
-        let mode = crate::agent_options::ToolMode { code, mini_swe, local: crate::local::basic(&self.settings.model), agy, ..Default::default() };
+        let mode = crate::agent_options::ToolMode { code, mini_swe, basic: crate::local::basic_tools(&self.settings.model), agy, ..Default::default() };
         let list_height = (height - 112.0).clamp(64.0, 560.0);
         let tools = crate::agent_options::allowed_tools(ui, "new-tools", &mode, &mut self.settings.tool_policy, crate::agent_options::ToolsLayout::New(list_height));
         if tools.changed {

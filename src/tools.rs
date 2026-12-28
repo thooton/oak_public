@@ -176,7 +176,7 @@ impl Policy {
 }
 
 /// Tools offered by the selected harness, grouped for the Allowed tools panel.
-pub(crate) fn catalog(chat: bool, code: bool, local: bool, agy: Option<&crate::antigravity::agy::Role>) -> std::collections::BTreeMap<String, Vec<(String, String)>> {
+pub(crate) fn catalog(chat: bool, code: bool, basic: bool, agy: Option<&crate::antigravity::agy::Role>) -> std::collections::BTreeMap<String, Vec<(String, String)>> {
     let mut groups = std::collections::BTreeMap::<String, Vec<(String, String)>>::new();
     let mut add = |group: &str, key: &str, label: &str| {
         groups.entry(group.into()).or_default().push((key.into(), label.into()));
@@ -189,7 +189,7 @@ pub(crate) fn catalog(chat: bool, code: bool, local: bool, agy: Option<&crate::a
         }
         return groups;
     }
-    for d in defs::run_definitions(false, false, local, true) {
+    for d in defs::run_definitions(false, false, basic, true) {
         let Some(name) = d["name"].as_str() else { continue };
         // (The Oak agent's own kit isn't one to pick.)
         if (chat && !chat_allows(name)) || defs::kit_of(name, false) == Some(crate::overseer::kit::KIT) { continue; }
@@ -206,7 +206,7 @@ pub(crate) fn catalog(chat: bool, code: bool, local: bool, agy: Option<&crate::a
             add(group, name, name);
         }
     }
-    if !chat && !local {
+    if !chat && !basic {
         for (kit, _) in crate::mcp::kits() {
             add("MCP kits", &kit, &kit);
             if let Some(server) = crate::mcp::server_of_kit(&kit)
@@ -387,14 +387,12 @@ pub fn definitions(agent: bool) -> Value {
     definitions_as(agent, false, false, false)
 }
 
-/// What a model on the user's own llama.cpp server gets (`local`): the
-/// basics for simple jobs, as it is small, slow and has a small context.
-/// No notes, heartbeats, progress meters or subagents (it serves one request
-/// at a time; a subagent on a basic model, a plugin's, keeps AGENT to write
-/// to the main session and its siblings), no SCREENSHOT or SEARCH's images
-/// (it sees no images); GOAL only while a goal is set, so that one can be
-/// finished.
-pub const LOCAL_TOOLS: [&str; 11] = [
+/// What a plugin's model gets (`local::basic_tools`): the basics for simple
+/// jobs, with no kits. No notes, heartbeats, progress meters or subagents (a
+/// subagent on one keeps AGENT to write to the main session and its
+/// siblings), no SCREENSHOT or SEARCH's images; GOAL only while a goal is
+/// set, so that one can be finished.
+pub const BASIC_TOOLS: [&str; 11] = [
     "READ", "WRITE", "EDIT", "EXECUTE", "CD", "TASK_LIST", "TASK_STOP", "SEARCH", "FETCH", "ASK", "DISPLAY",
 ];
 /// All a chat (`store::Conversation::chat`) has: the web and the
@@ -413,13 +411,13 @@ pub fn chat_allows(name: &str) -> bool {
 const GOAL_TOOLS: [&str; 2] = ["GOAL_JUSTIFICATION", "GOAL_FINISH"];
 
 /// The tools the model gets: those OAK runs, with each family's as one
-/// tool. `local`: a model on the user's own llama.cpp server
-/// (`LOCAL_TOOLS`); `goal`: the session has a goal.
+/// tool. `basic`: a model with the basic tools only
+/// (`BASIC_TOOLS`); `goal`: the session has a goal.
 /// `agent`: a subagent; `spawner`: a sub-orchestrator (AGENT_NEW `can_spawn`).
 /// Every kit's tools included.
 #[cfg(test)]
-pub fn definitions_as(agent: bool, spawner: bool, local: bool, goal: bool) -> Value {
-    Value::Array(defs::definitions_as(agent, spawner, local, goal))
+pub fn definitions_as(agent: bool, spawner: bool, basic: bool, goal: bool) -> Value {
+    Value::Array(defs::definitions_as(agent, spawner, basic, goal))
 }
 
 /// The most files one DISPLAY call shows.
@@ -1094,8 +1092,8 @@ mod tests {
 
     /// SEARCH is one tool for pages and images: a search for pages still
     /// checks as before, one image in full needs no queries (its number
-    /// may come as a number), and a local model, which sees no images,
-    /// gets it without them.
+    /// may come as a number), and a model with the
+    /// basic tools gets it without them.
     #[test]
     fn search_takes_images_too() {
         assert!(validate("SEARCH", &json!({"objective": "x", "queries": ["x"], "page": 2})).is_ok());
@@ -1105,13 +1103,13 @@ mod tests {
         assert!(validate("SEARCH", &image).is_ok() && wants_images(&image));
         assert!(validate("SEARCH", &json!({"images": "yes"})).is_err());
         let name = if LEAN { "WEB" } else { "SEARCH" };
-        let search = |local: bool| definitions_as(false, false, local, false).as_array().unwrap().iter().find(|d| d["name"] == name).cloned().unwrap();
-        let (full, local) = (search(false), search(true));
+        let search = |basic: bool| definitions_as(false, false, basic, false).as_array().unwrap().iter().find(|d| d["name"] == name).cloned().unwrap();
+        let (full, basic) = (search(false), search(true));
         assert!(full["input_schema"]["properties"]["image"].is_object() && full["description"].as_str().unwrap().contains("`images`"));
         assert_eq!(full["input_schema"]["required"], if LEAN { json!(["action"]) } else { json!([]) });
-        assert!(local["input_schema"]["properties"]["images"].is_null() && local["input_schema"]["properties"]["image"].is_null());
-        assert_eq!(local["input_schema"]["required"], if LEAN { json!(["action"]) } else { json!(["objective", "queries"]) });
-        assert!(!local["description"].as_str().unwrap().contains("image"));
+        assert!(basic["input_schema"]["properties"]["images"].is_null() && basic["input_schema"]["properties"]["image"].is_null());
+        assert_eq!(basic["input_schema"]["required"], if LEAN { json!(["action"]) } else { json!(["objective", "queries"]) });
+        assert!(!basic["description"].as_str().unwrap().contains("image"));
         assert!(definitions_as(false, false, false, false).as_array().unwrap().iter().all(|d| d["name"] != "IMAGES"));
     }
 
@@ -1269,7 +1267,7 @@ mod tests {
             assert_eq!(offered[0], "WINDOW");
             assert!(!offered.iter().any(|k| k == "AGENT" || k == "BROWSER"));
         }
-        // A local model: no LOAD; GOAL with a goal.
+        // The basic tools: no LOAD; GOAL with a goal.
         assert!(!names(definitions_with_kits(false, false, true, &[])).iter().any(|n| n == "LOAD" || n == "GOAL"));
         assert!(names(definitions_with_kits(false, false, true, &kits(&["GOAL"]))).contains(&"GOAL".into()));
         assert_eq!((kit_of("BROWSER_ACT", false), kit_of("AGENT_NEW", false), kit_of("AGENT_SEND", true), kit_of("READ", false)), (Some("BROWSER"), Some("AGENT"), None, None));

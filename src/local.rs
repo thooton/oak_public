@@ -13,10 +13,11 @@
 //! The user can name the model and cap its context (Home, right-click the
 //! server, Edit server); the cap never goes past what the server has.
 //!
-//! The model is small and slow next to the others, and its context short,
-//! so it gets a short system prompt and the basic tools only
-//! (`tools::LOCAL_TOOLS`), summaries start early (`rolling::config_for`),
-//! and thinking is off at low effort and for summaries and titles.
+//! It has the same tools, kits and MCP servers as any other model. Its
+//! context is short and it is slow to reread, so its prompt also asks it to
+//! read sparingly (`{{#local}}`), summaries start early
+//! (`rolling::config_for`), and thinking is off at low effort and for
+//! summaries and titles.
 
 use crate::api::{self, Sse};
 use crate::oak::{self, Request};
@@ -290,12 +291,17 @@ pub fn serves(model: &str) -> bool {
     model.starts_with(PREFIX)
 }
 
-/// Whether `model` gets the basic tools only, and a short window's ways
-/// (summaries kept short, no MCP servers): a local model's or a plugin's
-/// (`crate::provided`), which both read tools from their prompt or take
-/// them less well than the big APIs' models.
+/// Whether `model` gets a short window's ways (summaries early and short):
+/// a local model's or a plugin's (`crate::provided`). Which tools it gets is
+/// `basic_tools`.
 pub fn basic(model: &str) -> bool {
     serves(model) || crate::provided::serves(model)
+}
+
+/// Whether `model` gets the basic tools only (`tools::BASIC_TOOLS`: no kits,
+/// no MCP servers): a plugin's. The user's own server's model gets them all.
+pub fn basic_tools(model: &str) -> bool {
+    crate::provided::serves(model)
 }
 
 /// "Inkling 2 Mini (local)": the server's model, whichever alias `model`

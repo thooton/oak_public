@@ -9,17 +9,17 @@ use super::*;
 /// (`spawner`) sees AGENT as the main session does (its own agents),
 /// without ASK and progress meters.
 #[cfg(test)]
-pub fn definitions_as(agent: bool, spawner: bool, local: bool, goal: bool) -> Vec<Value> {
-    let mut all = run_definitions(agent, spawner, local, goal);
+pub fn definitions_as(agent: bool, spawner: bool, basic: bool, goal: bool) -> Vec<Value> {
+    let mut all = run_definitions(agent, spawner, basic, goal);
     all.retain(|d| d["name"] != "LOAD" && d["name"] != "UNLOAD");
     families(all, agent && !spawner)
 }
 
 /// The tools OAK runs (one for each family action), which calls are
 /// checked and repaired against.
-pub fn run_definitions(agent: bool, spawner: bool, local: bool, goal: bool) -> Vec<Value> {
+pub fn run_definitions(agent: bool, spawner: bool, basic: bool, goal: bool) -> Vec<Value> {
     let Value::Array(mut all) = definitions_with(agent && !spawner) else { unreachable!() };
-    if !agent && !local && crate::agent::advisor::installed() {
+    if !agent && !basic && crate::agent::advisor::installed() {
         use crate::agent::advisor::{DESCRIPTION, SEND_TOOL};
         all.push(json!({
             "name": SEND_TOOL,
@@ -28,18 +28,18 @@ pub fn run_definitions(agent: bool, spawner: bool, local: bool, goal: bool) -> V
             "eager_input_streaming": true,
         }));
     }
-    if !agent && !local {
+    if !agent && !basic {
         all.extend(crate::overseer::kit::definitions());
     }
     if agent {
         all.retain(|d| allowed(d["name"].as_str().unwrap_or(""), agent, spawner));
     }
-    if local {
+    if basic {
         all.retain(|d| {
             let n = d["name"].as_str().unwrap_or("");
             // A subagent keeps AGENT, to write to the main session and its
             // siblings (a main session on a basic model starts no agents).
-            LOCAL_TOOLS.contains(&n) || (agent && n.starts_with("AGENT_")) || (goal && GOAL_TOOLS.contains(&n))
+            BASIC_TOOLS.contains(&n) || (agent && n.starts_with("AGENT_")) || (goal && GOAL_TOOLS.contains(&n))
         });
         // It sees no images: SEARCH finds pages only.
         if let Some(d) = all.iter_mut().find(|d| d["name"] == "SEARCH") {
@@ -78,18 +78,18 @@ fn search_tool(images: bool) -> Value {
 }
 
 /// The tools a session gets with `kits` loaded: a kit's tools only once it
-/// is (`kit_of`), and LOAD for the others. A local model has no kits but
-/// GOAL, which comes with a goal.
-pub fn definitions_with_kits(agent: bool, spawner: bool, local: bool, kits: &[String]) -> Vec<Value> {
-    definitions_with_policy(agent, spawner, local, kits, &Policy::default())
+/// is (`kit_of`), and LOAD for the others. A model with the basic tools
+/// has no kits but GOAL, which comes with a goal.
+pub fn definitions_with_kits(agent: bool, spawner: bool, basic: bool, kits: &[String]) -> Vec<Value> {
+    definitions_with_policy(agent, spawner, basic, kits, &Policy::default())
 }
 
-pub fn definitions_with_policy(agent: bool, spawner: bool, local: bool, kits: &[String], policy: &Policy) -> Vec<Value> {
+pub fn definitions_with_policy(agent: bool, spawner: bool, basic: bool, kits: &[String], policy: &Policy) -> Vec<Value> {
     let has = |k: &str| kit_loaded(kits, k);
-    let mut all = run_definitions(agent, spawner, local, has("GOAL"));
+    let mut all = run_definitions(agent, spawner, basic, has("GOAL"));
     let loadable = available_kits(agent, policy);
-    // MCP servers are kits too (`crate::mcp`), not for a local model.
-    let servers = if local { vec![] } else { crate::mcp::kits().into_iter().filter(|(n, _)| policy.allows(n)).collect() };
+    // MCP servers are kits too (`crate::mcp`), not for a model with the basic tools.
+    let servers = if basic { vec![] } else { crate::mcp::kits().into_iter().filter(|(n, _)| policy.allows(n)).collect() };
     all.retain(|d| {
         let name = d["name"].as_str().unwrap_or("");
         if !policy.allows(name) { return false; }
@@ -97,7 +97,7 @@ pub fn definitions_with_policy(agent: bool, spawner: bool, local: bool, kits: &[
             "LOAD" | "UNLOAD" => !loadable.is_empty() || !servers.is_empty(),
             // A swarm's member talks on the board only: no AGENT.
             _ if agent && has("SWARM") && name.starts_with("AGENT_") => false,
-            _ => local || kit_of(name, agent).is_none_or(has),
+            _ => basic || kit_of(name, agent).is_none_or(has),
         }
     });
     if let Some(load) = all.iter_mut().find(|d| d["name"] == "LOAD") {
@@ -106,7 +106,7 @@ pub fn definitions_with_policy(agent: bool, spawner: bool, local: bool, kits: &[
     let mut out = families(all, agent && !spawner);
     // A loaded server's tool, after Oak's (also one switched off since:
     // its calls then say so).
-    if !local {
+    if !basic {
         for k in kits {
             if let Some(server) = crate::mcp::server_of_kit(k) {
                 out.extend(crate::mcp::tool_defs(&server, policy));

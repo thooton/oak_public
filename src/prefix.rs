@@ -424,7 +424,13 @@ impl State {
                 (_, None) => false,
             }
         });
-        if self.pin.is_none() || summary || tool_settings_changed {
+        // A local model's pin from an older Oak, which gave it the basic tools
+        // only: without LOAD it could reach no kit until a summary.
+        let gained_load = crate::local::serves(&s.now.model) && {
+            let loads = |tools: &[Value]| tools.iter().any(|t| t["name"] == "LOAD");
+            loads(&s.base.tools) && self.pin.as_ref().is_some_and(|p| !p.tools.is_empty() && !loads(&p.tools))
+        };
+        if self.pin.is_none() || summary || tool_settings_changed || gained_load {
             self.renew(s.n, s.cut, &s.base);
             self.rejoin(&s);
         }
@@ -502,7 +508,7 @@ impl State {
                 (true, Some(_)) => new.push(SysMsg { tools: vec![t.clone()], text: changed, ..msg(kind, key) }),
                 (false, Some(_)) => new.push(SysMsg { text: format!("{changed} It is now:\n{t}"), ..msg(kind, key) }),
                 // A kit's tool is reached through LOAD (its result says so);
-                // another (a model's own server serving fewer tools first)
+                // another (a plugin's model, with fewer tools, came first)
                 // joins the list with the next summary.
                 (false, None) => {}
             }
@@ -776,6 +782,22 @@ mod tests {
         // Renewed only by a summary: everything as built, the messages gone.
         let p = s.prepare(Setup { cut: 10, ..setup(Mode::Claude, 17, now("2026-11-08", "high", t.clone())) });
         assert_eq!((p.day.as_str(), p.tools.clone(), s.sys.len(), s.folded, s.cut), ("2026-11-08", t, 0, 17, Some(10)));
+    }
+
+    /// A local model's pin without LOAD (an older Oak's basic tools) is
+    /// renewed once; another model's stays as sent.
+    #[test]
+    fn a_local_models_old_pin_gains_load() {
+        let full = vec![json!({"name": "READ"}), json!({"name": "LOAD"})];
+        for (model, renewed) in [("local/q", true), ("openrouter/q", false)] {
+            let on = |tools: &[Value]| Pin { model: model.into(), ..now("2026-11-06", "high", tools.to_vec()) };
+            let mut s = State::default();
+            s.prepare(setup(Mode::Generic, 1, on(&full[..1])));
+            let p = s.prepare(setup(Mode::Generic, 3, on(&full)));
+            assert_eq!((p.tools.len(), s.folded), if renewed { (2, 3) } else { (1, 1) }, "{model}");
+            s.prepare(setup(Mode::Generic, 5, on(&full)));
+            assert_eq!(s.folded, if renewed { 3 } else { 1 }, "once");
+        }
     }
 
     /// The system prompt is rendered once per renewal, and kept as it was

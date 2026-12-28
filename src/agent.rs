@@ -3488,11 +3488,11 @@ fn apply_command(
             if cleared && !note.is_empty() {
                 c.held.push(note.clone());
             }
-            // A local model has the goal's tools only while there is one
+            // A plugin's model has the goal's tools only while there is one
             // (it can't reach a tool missing from its list): they come and
             // go at once, so its prefix is renewed. Every other model always
             // has them, so a goal changes nothing before the conversation.
-            if crate::local::basic(&c.model) && c.goal.is_empty() != cleared {
+            if crate::local::basic_tools(&c.model) && c.goal.is_empty() != cleared {
                 c.cache.cold();
             }
             c.goal = goal.clone();
