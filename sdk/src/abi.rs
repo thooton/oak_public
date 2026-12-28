@@ -2162,6 +2162,14 @@ c_api! {
     /// Syncs voice dictation status/utterances with Oak's Skydive overlay and
     /// returns a JSON command object (`{active, conv, hands_free, cmd}`).
     fn skydive_voice_poll(state: OakStr, out: OakSink, user: *mut c_void);
+
+    // Version 25.
+
+    /// Where the files and folders dropped on the window this frame are, as
+    /// a JSON array of paths: for a plugin that opens them itself, where
+    /// `take_files` reads them to attach. False: none were. Call it only
+    /// while showing somewhere they go.
+    fn dropped_paths(out: OakSink, out_user: *mut c_void) -> bool;
 }
 
 /// The C header: everything declared above, in C.

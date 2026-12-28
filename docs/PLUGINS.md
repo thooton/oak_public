@@ -186,7 +186,7 @@ What a plugin works with:
   Oak's session integration on the blackboard as `advisor.config`: `model`, `provider_id`,
   `effort`, and `nudge_minutes`. It clears that entry when stopped.
 - **`&mut dyn App`** is the window, on the UI thread: the theme in use, opening and closing tabs,
-  going Home, to the New screen, to Settings or to a plugin's page, the message box's text and attachments, files pasted or dropped on the window and the system's file picker, the hint over it, this
+  going Home, to the New screen, to Settings or to a plugin's page, the message box's text and attachments, files pasted or dropped on the window (or only where the dropped ones are, `dropped_paths`; version 25) and the system's file picker, the hint over it, this
   machine's conversations, `insert_input` (text put at the message box's cursor, as if typed there, spaced from its neighbours if asked; version 11), starting one, drawing a transcript or a cloud list as Oak draws its own,
   and what Oak is doing now (`activity`, version 7: the page, Home's menu and corner buttons, the
   window maximized or focused, each conversation's phase such as thinking, writing or a tool),

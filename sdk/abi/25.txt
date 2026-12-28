@@ -880,3 +880,4 @@ fn add_claude_usage_cutoff(five_hour: f32, weekly: f32) -> bool
 fn background_browser_open_with_proxy(url: OakStr, proxy: OakStr, out: OakSink, user: *mutc_void) -> bool
 fn agent_models(out: OakSink, user: *mutc_void)
 fn skydive_voice_poll(state: OakStr, out: OakSink, user: *mutc_void)
+fn dropped_paths(out: OakSink, out_user: *mutc_void) -> bool

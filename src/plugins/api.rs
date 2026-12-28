@@ -1836,6 +1836,16 @@ impl HostApi for Oak {
         true
     }
 
+    unsafe extern "C" fn dropped_paths(out: OakSink, out_user: *mut c_void) -> bool {
+        let Some(ctx) = super::context() else { return false };
+        let paths: Vec<String> = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files).iter().filter_map(|f| f.path().to_str().filter(|p| !p.is_empty()).map(str::to_owned)).collect());
+        if paths.is_empty() {
+            return false;
+        }
+        give_text(out, out_user, &json!(paths).to_string());
+        true
+    }
+
     unsafe extern "C" fn pick_files(filter: OakStr, extensions: OakStr, out: OakSink, out_user: *mut c_void) -> bool {
         let exts: Vec<&str> = str_of(extensions).lines().map(str::trim).filter(|e| !e.is_empty()).collect();
         let mut dialog = rfd::FileDialog::new();

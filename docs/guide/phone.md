@@ -27,4 +27,4 @@ A phone conversation runs on the computer like any other. With **Phone conversat
 
 ## Music
 
-With the Music plugin, the page has its Music: laid out for a phone, in the plugin's look, with the same library, which both sides may change. It plays on the phone itself and works with Oak closed. Played songs are kept on the phone up to a limit set in the page's Settings; **Download** keeps a song until it is removed, to play with no connection.
+With the Music plugin, the page has its Music: laid out for a phone, in the plugin's look, with the same library, which both sides may change. It plays on the phone itself and works with Oak closed. Played songs are kept on the phone up to a limit set in the page's Settings; **Download** keeps a song until it is removed, to play with no connection. Audio files imported on the computer are only available there; those songs are left out of the phone's library and playlists.
