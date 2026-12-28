@@ -1,6 +1,6 @@
 //! Winter decorations for the Oak look, from December 1 to January 6.
-//! Clawd takes a flight in an original pixel sleigh, under warm string
-//! lights and a few stars. Everything is drawn from the clock, behind
+//! Two reindeer pull Clawd through the stars in a pixel-art sleigh,
+//! under warm string lights. Everything is drawn from the clock, behind
 //! the page's contents and without taking pointer input.
 
 use chrono::Datelike;
@@ -11,10 +11,16 @@ const CROSSING: f64 = 22.0;
 const REST: f64 = 26.0;
 const PX: f32 = 2.0;
 const WAKE: f32 = 42.0;
+/// Where each reindeer starts, in sprite pixels ahead of the sleigh's back.
+const TEAM: [f32; 2] = [44.0, 77.0];
+const RISE: f32 = 3.0;
 
 /// Facing right. The rider matches the green mascot plugin's
-/// `LookingAroundEyesOnly` pose, with a scarf tucked under his arms.
+/// `LookingAroundEyesOnly` pose, seated low with a scarf knotted at his side.
 const SLEIGH: [&[u8; 39]; 26] = [
+    b".......................................",
+    b".......................................",
+    b".......................................",
     b"............gggggggggggggggg...........",
     b"............gggggggggggggggg...........",
     b"............gggeeggggggggeeg...........",
@@ -23,15 +29,12 @@ const SLEIGH: [&[u8; 39]; 26] = [
     b"........gggggggggggggggggggggggg.......",
     b"........gggggggggggggggggggggggg.......",
     b"........gggggggggggggggggggggggg.......",
-    b".......RRRRRRRRRRRrggggggggg...........",
-    b"..RRRRRrrrrrrrrrRRrggggggggg...........",
-    b"..rrrrrrrrrrrrggRRgggggggggg...........",
-    b"..rrrr......gggggggggggggggg........hhh",
-    b"....dsss....gg..gg....gg..gg.dssssshddd",
-    b"....hhhhs...gg..gg....gg..ggdsddddhddd.",
-    b"....ddddhs..gg..gg....gg..ggshhhhhdddd.",
-    b"....ddsddhhsggssggssssggssghhdsssssdd..",
-    b"....dddssddhhhhhhhhhhhhhhhhdssssbsdd...",
+    b"..RRRRRR....HHHHHHRRRRRRRRHH........hhh",
+    b"..rrrrrrRRrHHHrRRRHHHHHHHHRR.dssssshddd",
+    b"....hhhhrrRRRRrrrrrrrrrrrrrrdsddddhddd.",
+    b"....ddddhhrrrrrggggggggggggghhhhhhdddd.",
+    b"....ddsdddhhhhhhhhhhhhhhhhhhddsssssdd..",
+    b"....dddsssssssssssssssssssssssssbsdd...",
     b"....dddssssssssssssssssssssssssbssdd.b.",
     b".....dddsssssssssssssssssssssbbssdd..bB",
     b"......ddssbbbbbbbbbbbbbbbbbbbssdd...bB.",
@@ -43,6 +46,55 @@ const SLEIGH: [&[u8; 39]; 26] = [
     b"......bbbbbbbbbbbbbbbbbbbbbbbbb........",
 ];
 
+const DEER: [&[u8; 27]; 15] = [
+    b"..............a......a.a...",
+    b"..............a......aaa...",
+    b"...........a..a......a.....",
+    b"............a..a.....a.....",
+    b".............aaaaa.aa......",
+    b"..................aaF......",
+    b"...............fffFFFFFF...",
+    b"mmm..............FffFFeF...",
+    b"...m............FrFFFFFmmmk",
+    b"....mfFFFFFFFFFFRFFFFFFmmmk",
+    b"....fFFFFFFFFFFRrFFFFffffff",
+    b"...fFFFFFFFFFFFBrFFFfff....",
+    b"...fffFFFFFFFFFRrFFf.......",
+    b"...fffffffffffRrmmff.......",
+    b"......ffffmmmmRrfff........",
+];
+
+/// The three phases of the gallop, tucked under the body starting at row 14.
+const LEGS: [[&[u8; 27]; 7]; 3] = [
+    [
+        b"......fk.........kf........",
+        b".....f..k.........kff......",
+        b".....f.kk.........k..ff....",
+        b"...ffkk............kk..fkk.",
+        b"..f.k................k.....",
+        b".kk.kk...............kk....",
+        b"...........................",
+    ],
+    [
+        b"......f.k........f.........",
+        b"......f.k.......k.f........",
+        b"......f..k......k.f........",
+        b".......f..k...kk..f........",
+        b".......f..k..k....f........",
+        b"......f..k....kkkk.........",
+        b".....kk..kk................",
+    ],
+    [
+        b".......ff.........kff......",
+        b".........f..........kff....",
+        b"........k.f.........k.f....",
+        b".....kkk..f.......kkk.kk...",
+        b"........kk.................",
+        b"...........................",
+        b"...........................",
+    ],
+];
+
 const IVORY: Color32 = Color32::from_rgb(236, 221, 183);
 const FROST: Color32 = Color32::from_rgb(202, 223, 212);
 
@@ -50,8 +102,14 @@ fn color(c: u8) -> Option<Color32> {
     let (r, g, b) = match c {
         b'g' => (108, 184, 95), // the mascot plugin's body and eyes
         b'e' => (20, 20, 19),
-        b'R' => (207, 108, 90), // scarf
-        b'r' => (141, 62, 54),
+        b'R' => (185, 72, 63), // scarf and harness
+        b'r' => (137, 53, 48),
+        b'H' => (224, 125, 107),
+        b'F' => (193, 140, 91), // reindeer coat, muzzle, antlers, and hooves
+        b'f' => (156, 105, 66),
+        b'm' => (222, 183, 132),
+        b'a' => (202, 175, 130),
+        b'k' => (82, 59, 47),
         b'h' => (153, 178, 159), // sleigh's rim, body and interior
         b's' => (60, 84, 70),
         b'd' => (31, 46, 37),
@@ -145,6 +203,18 @@ fn sparkle(mesh: &mut Mesh, at: Pos2, size: f32, color: Color32) {
     dot(mesh, at + offset, vec2(arm, 1.0), color);
 }
 
+/// Place a sprite on the snapped grid. `step.x` is negative when facing left.
+fn sprite<const W: usize>(mesh: &mut Mesh, rows: &[&[u8; W]], origin: Pos2, step: Vec2, ink: impl Fn(usize, u8) -> Option<Color32>) {
+    for (y, cells) in rows.iter().enumerate() {
+        for (x, &cell) in cells.iter().enumerate() {
+            if let Some(color) = ink(y, cell) {
+                let at = origin + vec2(x as f32 * step.x, y as f32 * step.y);
+                mesh.add_colored_rect(Rect::from_two_pos(at, at + step), color);
+            }
+        }
+    }
+}
+
 /// Whether the sleigh is crossing. It takes the same route back after a rest.
 fn sleigh(p: &Painter, area: Rect, sky: f32, time: f64) -> bool {
     let cycle = CROSSING + REST;
@@ -156,12 +226,13 @@ fn sleigh(p: &Painter, area: Rect, sky: f32, time: f64) -> bool {
     let scale = p.ctx().pixels_per_point();
     let px = (PX * scale).round().max(1.0) / scale;
     let snap = |x: f32| (x * scale).round() / scale;
-    let width = SLEIGH[0].len() as f32 * px;
+    let width = (TEAM[1] + DEER[0].len() as f32) * px;
     let height = SLEIGH.len() as f32 * px;
     let along = -width - px + (area.width() + width + WAKE + 2.0 * px) * (since / CROSSING) as f32;
     let x = snap(if right { area.left() + along } else { area.right() - along });
     let bob = |t: f64| (t * 1.65).sin() as f32 * 3.5;
-    let sky_y = (area.height() * sky).clamp(24.0, (area.height() - height - 6.0).max(24.0));
+    let high = 24.0 + RISE * px;
+    let sky_y = (area.height() * sky).clamp(high, (area.height() - height - 6.0).max(high));
     let y = area.top() + sky_y;
     let at = |dx: f32, y: f32| pos2(if right { x + dx } else { x - dx }, y);
     let mut mesh = Mesh::default();
@@ -175,17 +246,24 @@ fn sleigh(p: &Painter, area: Rect, sky: f32, time: f64) -> bool {
             dot(&mut mesh, at, vec2(1.5, 1.5), color);
         }
     }
-    let top = snap(y + bob(time));
+    let step = vec2(if right { px } else { -px }, px);
+    let top = snap(y + bob(time - 0.36));
+    let deer_top = [snap(y + bob(time - 0.18)), snap(y - RISE * px + bob(time))];
+    let harness = |i: usize| at((TEAM[i] + 15.0) * px, deer_top[i] + 12.0 * px);
+    let rein = Stroke::new(1.0, Color32::from_rgb(164, 137, 98));
+    p.line_segment([at(37.0 * px, top + 12.0 * px), harness(0)], rein);
+    p.line_segment([harness(0), harness(1)], rein);
+
     let blink = (since + 1.2).rem_euclid(4.1) < 0.14;
-    for (row, cells) in SLEIGH.iter().enumerate() {
-        let y = top + row as f32 * px;
-        for (col, &cell) in cells.iter().enumerate() {
-            let cell = if blink && cell == b'e' && row == 2 { b'g' } else { cell };
-            if let Some(color) = color(cell) {
-                let dx = col as f32 * px;
-                mesh.add_colored_rect(Rect::from_two_pos(at(dx, y), at(dx + px, y + px)), color);
-            }
-        }
+    sprite(&mut mesh, &SLEIGH, at(0.0, top), step, |row, cell| color(if blink && cell == b'e' && row == 5 { b'g' } else { cell }));
+    let stride = (time * 7.0).floor() as usize;
+    for (i, x) in TEAM.into_iter().enumerate() {
+        let dx = x * px;
+        sprite(&mut mesh, &LEGS[(stride + i) % LEGS.len()], at(dx, deer_top[i] + 14.0 * px), step, |_, cell| color(cell));
+        sprite(&mut mesh, &DEER, at(dx, deer_top[i]), step, |_, cell| {
+            // The lead reindeer has a little red nose.
+            color(if i == 1 && cell == b'k' { b'R' } else { cell })
+        });
     }
     p.add(mesh);
     true
