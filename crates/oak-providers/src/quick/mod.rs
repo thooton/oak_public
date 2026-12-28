@@ -39,6 +39,8 @@ use crate::provider;
 use base64::Engine as _;
 use oak_core::login as renewal;
 pub use oak_core::id::new_uuid as hex_uuid;
+pub use oak_core::quick::{envelope, event_bodies, is_snippet, unwrap_frame};
+pub use oak_core::ws::take_message;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -1569,60 +1571,7 @@ pub fn login_for(conv: &str) -> Option<(String, bool)> {
 
 // ---------------------------------------------------------------- the frames
 
-/// One frame, in Quick's envelope: the body is JSON, base64'd inside a
-/// `rawInputEvent`.
-fn envelope(v: &Value) -> String {
-    let body = base64::engine::general_purpose::STANDARD.encode(v.to_string());
-    json!({"eventType": "rawInputEvent", "payload": {"payload": body}}).to_string()
-}
-
-/// The bodies of the AWS event-stream messages in `buf`: each message is a
-/// length-prefixed record whose body is the JSON Quick sent (its own event
-/// wrapper, the same shape the app puts on the wire). A binary WebSocket
-/// frame holds one or more of them.
-pub fn event_bodies(buf: &[u8]) -> Vec<Vec<u8>> {
-    let mut out = vec![];
-    let mut i = 0usize;
-    while i + 12 <= buf.len() {
-        let total = u32::from_be_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]) as usize;
-        let hlen = u32::from_be_bytes([buf[i + 4], buf[i + 5], buf[i + 6], buf[i + 7]]) as usize;
-        if total < 16 || hlen > total || i + total > buf.len() {
-            break;
-        }
-        let body = &buf[i + 12 + hlen..i + total - 4];
-        if !body.is_empty() {
-            out.push(body.to_vec());
-        }
-        i += total;
-    }
-    out
-}
-
-/// A server frame's JSON: Quick's own event wrapper, whose `payload` is the
-/// base64 body ([`crate::quick::event_bodies`]).
-pub fn unwrap_frame(payload: &[u8]) -> Option<Value> {
-    let v: Value = serde_json::from_slice(payload).ok()?;
-    let inner = v.get("payload")?.as_str()?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(inner)
-        .ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
 // ---------------------------------------------------------------- the request
-
-/// The names Quick calls this machine's Python by (a device's own tools may
-/// carry its name before them), which run Oak's tools (`calls`).
-pub fn is_snippet(name: &str) -> bool {
-    [
-        "run_python_outpost_local",
-        "run_python_outpost_local_with_write",
-        "run_python_on_device",
-        "run_python_on_device_with_write",
-    ]
-    .iter()
-    .any(|n| name == *n || name.ends_with(&format!("_{n}")))
-}
 
 /// Marks a snippet's own call block (`is_snippet`), which the transcript
 /// doesn't show: the Oak calls it ran are blocks of their own, and that is

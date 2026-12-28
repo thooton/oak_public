@@ -119,6 +119,8 @@ pub(crate) struct HomeTab {
     order: i32,
     shown: Option<OakAsk>,
     show: Option<OakBody>,
+    /// The id of the plugin that registered it.
+    pub(crate) of: String,
     user: User,
 }
 
@@ -126,7 +128,7 @@ impl HomeTab {
     /// # Safety
     /// `d` is a descriptor a plugin handed over, valid for this call.
     pub(crate) unsafe fn new(d: &OakHomeTab) -> HomeTab {
-        unsafe { HomeTab { id: text(d.id), label: text(d.label), icon: text(d.icon), icon_is_text: d.flags & OAK_ICON_IS_TEXT != 0, link: d.flags & OAK_HOME_TAB_LINK != 0, page: d.flags & OAK_HOME_TAB_LINK != 0 && d.flags & OAK_HOME_TAB_PAGE != 0, tip: text(d.tip), order: d.order, shown: d.shown, show: d.show, user: User(d.user) } }
+        unsafe { HomeTab { id: text(d.id), label: text(d.label), icon: text(d.icon), icon_is_text: d.flags & OAK_ICON_IS_TEXT != 0, link: d.flags & OAK_HOME_TAB_LINK != 0, page: d.flags & OAK_HOME_TAB_LINK != 0 && d.flags & OAK_HOME_TAB_PAGE != 0, tip: text(d.tip), order: d.order, shown: d.shown, show: d.show, of: String::new(), user: User(d.user) } }
     }
 
     pub(crate) fn id(&self) -> String {

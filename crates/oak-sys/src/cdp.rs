@@ -6,6 +6,7 @@
 //! which hands the answers and events in with `deliver`.
 
 use base64::Engine as _;
+pub use oak_core::ws::frame;
 use serde_json::{Value, json};
 use std::io::BufRead;
 use std::collections::HashMap;
@@ -77,31 +78,6 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 /// A masked client-to-server frame.
 fn ws_frame(opcode: u8, data: &[u8]) -> Vec<u8> {
     frame(opcode, data, true)
-}
-
-/// A frame, masked (a client's) or not (a server's).
-pub fn frame(opcode: u8, data: &[u8], masked: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + 14);
-    out.push(0x80 | opcode);
-    let bit = if masked { 0x80 } else { 0 };
-    let n = data.len();
-    if n < 126 {
-        out.push(bit | n as u8);
-    } else if n < 65536 {
-        out.push(bit | 126);
-        out.extend((n as u16).to_be_bytes());
-    } else {
-        out.push(bit | 127);
-        out.extend((n as u64).to_be_bytes());
-    }
-    if masked {
-        let mask: [u8; 4] = rand::random();
-        out.extend(mask);
-        out.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
-    } else {
-        out.extend(data);
-    }
-    out
 }
 
 /// One whole server-to-client message: (opcode, payload). Fragments are
