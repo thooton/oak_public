@@ -975,7 +975,9 @@ pub fn link_target(url: &str, base: Option<&std::path::Path>) -> String {
     let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
     let file = match scheme.as_deref() {
         Some("file") => url[5..].trim_start_matches('/'),
-        // A drive letter is no scheme.
+        // A file's name before a line (`main.rs:12`) is no scheme.
+        Some(s) if s.contains('.') && url[s.len() + 1..].starts_with(|c: char| c.is_ascii_digit()) => url,
+        // Nor is a drive letter.
         Some(s) if s.len() > 1 && s.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)) => return url.to_string(),
         _ => url,
     };
