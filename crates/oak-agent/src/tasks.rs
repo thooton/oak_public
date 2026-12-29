@@ -286,10 +286,11 @@ fn instant_at(ms: i64) -> Instant {
 /// parallel tests that point `OAK_DIR` at a scratch folder and delete it
 /// can't remove `task-output` under a running command.
 fn output_dir() -> PathBuf {
-    #[cfg(test)]
-    let d = crate::temp_dir().join(format!("oak-test-task-output-{}", std::process::id()));
-    #[cfg(not(test))]
-    let d = crate::store::dir().join("task-output");
+    let d = if oak_sys::under_test() {
+        crate::temp_dir().join(format!("oak-test-task-output-{}", std::process::id()))
+    } else {
+        crate::store::dir().join("task-output")
+    };
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -1311,7 +1312,7 @@ fn task_name(conv: &str) -> String {
 pub fn open_all(ids: &[&str]) -> Vec<Arc<Tasks>> {
     // The task records that exist: conversations without one needn't try
     // to open a missing file each.
-    let existing: Option<std::collections::HashSet<String>> = if cfg!(test) {
+    let existing: Option<std::collections::HashSet<String>> = if oak_sys::under_test() {
         None
     } else {
         std::fs::read_dir(tasks_dir())
@@ -1377,7 +1378,7 @@ impl Tasks {
     /// running when it closed and still running are watched again.
     pub fn open(conv: &str) -> Arc<Tasks> {
         let name = task_name(conv);
-        let file = (!cfg!(test) && !name.is_empty()).then(|| tasks_dir().join(format!("{name}.json")));
+        let file = (!oak_sys::under_test() && !name.is_empty()).then(|| tasks_dir().join(format!("{name}.json")));
         sweep_output();
         let mut t = Tasks::load(file);
         t.conv = conv.to_string();
@@ -1390,7 +1391,7 @@ impl Tasks {
     /// it would save new tasks to.
     fn empty(conv: &str) -> Arc<Tasks> {
         let name = task_name(conv);
-        let file = (!cfg!(test) && !name.is_empty()).then(|| tasks_dir().join(format!("{name}.json")));
+        let file = (!oak_sys::under_test() && !name.is_empty()).then(|| tasks_dir().join(format!("{name}.json")));
         let mut t = Tasks { file, ..Default::default() };
         t.conv = conv.to_string();
         let t = Arc::new(t);

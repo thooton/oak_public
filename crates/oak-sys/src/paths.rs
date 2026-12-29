@@ -20,9 +20,12 @@ pub fn dir() -> PathBuf {
     static DEFAULT_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DEFAULT_DIR
         .get_or_init(|| {
-            let d = dirs::config_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("oak");
+            // (A test that is to see the user's own folder names it in OAK_DIR.)
+            let d = if crate::under_test() {
+                crate::temp_dir().join("oak-test-profile")
+            } else {
+                dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("oak")
+            };
             let _ = std::fs::create_dir_all(d.join("conversations"));
             d
         })

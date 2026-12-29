@@ -142,8 +142,8 @@ fn a_conversation_past_the_new_window_is_summarized_in_parts() {
     // Nothing that fits: no plan.
     assert_eq!(rolling::plan_within(&m, 0, 0, total, &[], keep, 10_000, false, 1_000), None);
     // The cap is the model's window's three quarters.
-    let w = api::context_window(CLAUDE).unwrap();
-    assert_eq!(rolling::summary_cap(CLAUDE), w * 3 / 4);
+    api::list_for_test("claude-listed-here", 200_000);
+    assert_eq!(rolling::summary_cap("claude-listed-here"), 150_000);
 }
 
 

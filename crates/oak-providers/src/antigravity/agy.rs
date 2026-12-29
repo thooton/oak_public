@@ -420,7 +420,7 @@ pub fn builtin_skills() -> PathBuf {
     static WRITTEN: std::sync::Once = std::sync::Once::new();
     let d = dir.clone();
     WRITTEN.call_once(move || {
-        if cfg!(test) {
+        if oak_sys::under_test() {
             return;
         }
         for (rel, text) in BUILTIN_FILES {

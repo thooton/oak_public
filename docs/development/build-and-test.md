@@ -125,7 +125,7 @@ cargo test --release -p <crate> <name> -- --ignored --nocapture
 
 Tests live beside the code in each workspace crate (`crates/*`, `src/`, `sdk/`, `core/`). Keep the suite focused on core invariants (plugin ABI, prefix cache pinning, smart-context cuts, atomic storage, destructive-command guards, wire translation, and tool execution) rather than UI layout or one-off bug micro-tests. Dedicated test files include `crates/oak-agent/src/agent/tests.rs`, `crates/oak-agent/src/agent/switch_tests.rs`, `crates/oak-providers/src/antigravity/tests.rs`, `crates/oak-providers/src/api/limits/tests.rs`, `crates/oak-providers/src/wire_anthropic_switch_test.rs`, `crates/oak-providers/src/quick/live_test.rs`, `crates/oak-providers/src/quick/models_test.rs`, `crates/oak-providers/src/quick/outpost_test.rs`, `src/center_move_tests.rs` and `src/app_hover_test.rs`.
 
-Tests use `crate::temp_dir()` (a per-process folder under the system temp folder) and give test conversations, images and task output their own folders, so they do not touch the user's conversations. Live tests use `OAK_DIR` pointed at a scratch folder or a real profile as noted below.
+Tests use `crate::temp_dir()` (a per-process folder under the system temp folder) and give test conversations, images and task output their own folders, so they do not touch the user's conversations. Without `OAK_DIR`, `store::dir()` is in there too, so a live test that needs the real profile has to name it in `OAK_DIR`. Guard anything else that must not run under test with `oak_sys::under_test()`, not `cfg(test)`: `cfg(test)` is only set in the crate whose tests are being built, not in the crates it uses. `under_test` is true in any program that has not called `oak_version::set`, as Oak's binaries do first. Live tests use `OAK_DIR` pointed at a scratch folder or a real profile as noted below.
 
 The plugin interface tests are in `sdk/src/abi.rs` and `src/plugins/api.rs`. `sdk/src/abi.rs` checks that `sdk/include/oak_plugin.h` and the version records in `sdk/abi/` match `sdk/src/abi.rs`, and that no version breaks an earlier one. After changing the interface, regenerate the header and record with `OAK_WRITE_HEADER=1 OAK_WRITE_ABI=1 cargo test -p oak-sdk`. `src/plugins/api.rs` checks the SDK against Oak's table in process. `docs/PLUGINS.md` explains the interface rules.
 
@@ -133,7 +133,7 @@ The plugin interface tests are in `sdk/src/abi.rs` and `src/plugins/api.rs`. `sd
 
 ### Benchmarks (no cost)
 
-Run with `cargo test --release <name> -- --ignored --nocapture`, and **always with `OAK_DIR` set to a scratch folder**: `bench_frames` writes 200 made-up conversations to the conversations folder, and `cfg(test)` in `oak-agent` does not redirect it when the `oak` crate is the one under test.
+Run with `cargo test --release <name> -- --ignored --nocapture`:
 
 - `bench_frames`: frames idle, scrolling and with a reply streaming in, startup time and picture memory. `BENCH_TURNS` sets the long conversation's length.
 - `bench_between_turns`: saving a ~1 MB and ~20 MB conversation, and refreshing and checking 200 tracked files.
@@ -203,7 +203,7 @@ Runtime and test variables in the binary:
 
 | Variable | Effect |
 | --- | --- |
-| `OAK_DIR` | Data folder to use instead of the default. |
+| `OAK_DIR` | Data folder to use instead of the default (which under test is a temporary one). |
 | `OAK_INSTANCE` | Set on the Oak holding the data folder lock; an Oak started with it reports the conflict on stderr and exits 1. |
 | `OAK_VERSION`, `OAK_COMMIT`, `OAK_UPDATE_REPO` | Set by `crates/oak-app/build.rs` for the binaries, not read at runtime. |
 | `OAK_RELEASE` | Build-time: `1` marks a release and makes a missing ripgrep fatal. |

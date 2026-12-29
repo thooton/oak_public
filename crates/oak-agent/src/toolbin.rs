@@ -30,7 +30,7 @@ pub fn dir() -> Option<&'static Path> {
         let rg = install(&dir, RG);
         // Wrappers never stop rg from installing, and rg errors don't stop them.
         // (Not under test: the test binary isn't Oak.)
-        if !cfg!(test) {
+        if !oak_sys::under_test() {
             match oak_exe() {
                 Some(exe) => install_wrappers(&dir, &exe),
                 None => eprintln!("oak: couldn't find this executable's path for the oak-size wrappers"),

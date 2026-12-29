@@ -552,9 +552,9 @@ impl Log {
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
 
 fn path() -> PathBuf {
-    #[cfg(test)]
-    return crate::temp_dir().join(format!("oak-test-usage-{}.jsonl", std::process::id()));
-    #[cfg(not(test))]
+    if oak_sys::under_test() {
+        return crate::temp_dir().join(format!("oak-test-usage-{}.jsonl", std::process::id()));
+    }
     crate::store::dir().join("usage.jsonl")
 }
 

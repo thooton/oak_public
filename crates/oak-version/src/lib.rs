@@ -21,9 +21,16 @@ static STAMP: OnceLock<Stamp> = OnceLock::new();
 /// Tests have no binary to say what they were built from.
 const UNSTAMPED: Stamp = Stamp { version: "0.0.0-dev", commit: "unknown", update_repo: "" };
 
-/// Says what this build was made from: the first thing a binary does.
+/// Says what this build was made from: the first thing a binary does. One
+/// that doesn't is taken for a test and kept off the user's data (`stamped`).
 pub fn set(stamp: Stamp) {
     let _ = STAMP.set(stamp);
+}
+
+/// Whether this is one of Oak's binaries. Tests aren't: only the binaries
+/// call `set`. (`oak_sys::under_test`)
+pub fn stamped() -> bool {
+    STAMP.get().is_some()
 }
 
 fn stamp() -> &'static Stamp {

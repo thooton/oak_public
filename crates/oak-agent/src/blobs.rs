@@ -24,10 +24,11 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 /// Where the pictures are kept. Under test, a folder of the test run's own
 /// (as `store::conversations_dir`).
 pub fn dir() -> PathBuf {
-    #[cfg(test)]
-    let d = crate::temp_dir().join(format!("oak-test-images-{}", std::process::id()));
-    #[cfg(not(test))]
-    let d = crate::store::dir().join("images");
+    let d = if oak_sys::under_test() {
+        crate::temp_dir().join(format!("oak-test-images-{}", std::process::id()))
+    } else {
+        crate::store::dir().join("images")
+    };
     static MADE: std::sync::Once = std::sync::Once::new();
     MADE.call_once(|| {
         let _ = std::fs::create_dir_all(&d);
@@ -270,7 +271,7 @@ const WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 /// run share one folder: `a_deleted_conversations_pictures_go` cleans up its
 /// own.)
 pub fn forget(names: HashSet<String>) {
-    if names.is_empty() || cfg!(test) {
+    if names.is_empty() || oak_sys::under_test() {
         return;
     }
     let mut c = cleanup();

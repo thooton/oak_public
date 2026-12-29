@@ -48,17 +48,16 @@ pub fn make_private() {
 /// show up in the user's list (accounts and settings still come from
 /// `dir()`, for the live tests).
 pub fn conversations_dir() -> PathBuf {
-    #[cfg(test)]
-    {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        if !oak_sys::under_test() {
+            return dir().join("conversations");
+        }
         let d = crate::temp_dir().join(format!("oak-test-conversations-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&d);
         d
-    }
-    #[cfg(not(test))]
-    {
-        static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-        DIR.get_or_init(|| dir().join("conversations")).clone()
-    }
+    })
+    .clone()
 }
 
 /// A conversation shared by its tab and its worker: a mutex that tells

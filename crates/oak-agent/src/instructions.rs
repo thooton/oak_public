@@ -86,7 +86,7 @@ pub fn expand_home(path: &str, home: &Path) -> PathBuf {
 /// Where `~/.claude/CLAUDE.md` is looked for (tests use an empty folder,
 /// so the user's own file stays out of them).
 pub fn home() -> PathBuf {
-    if cfg!(test) { crate::temp_dir().join("oak-test-home") } else { user_home() }
+    if oak_sys::under_test() { crate::temp_dir().join("oak-test-home") } else { user_home() }
 }
 
 fn kind_of(name: &str) -> Kind {

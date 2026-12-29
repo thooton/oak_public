@@ -189,7 +189,7 @@ pub fn source() -> Result<&'static str, &'static str> {
 pub fn start(ctx: &egui::Context) {
     let Some(exe) = exe() else { return };
     remove_leftovers(exe);
-    if cfg!(test) || source().is_err() {
+    if oak_sys::under_test() || source().is_err() {
         return;
     }
     #[cfg(windows)]

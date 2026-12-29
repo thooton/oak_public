@@ -2606,6 +2606,7 @@ dependencies = [
  "dirs",
  "eframe",
  "image",
+ "libc",
  "oak-core",
  "oak-sdk",
  "oak-sys",

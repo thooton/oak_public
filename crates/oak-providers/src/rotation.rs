@@ -58,12 +58,12 @@ fn path() -> std::path::PathBuf {
 
 fn with<T>(f: impl FnOnce(&mut Seats) -> T) -> T {
     let mut s = SEATS.lock().unwrap();
-    let seats = s.get_or_insert_with(|| if cfg!(test) { Seats::default() } else { crate::store::read_json(&path()).unwrap_or_default() });
+    let seats = s.get_or_insert_with(|| if oak_sys::under_test() { Seats::default() } else { crate::store::read_json(&path()).unwrap_or_default() });
     f(seats)
 }
 
 fn save(s: &Seats) {
-    if !cfg!(test) {
+    if !oak_sys::under_test() {
         let _ = crate::store::write_json(&path(), s);
     }
 }

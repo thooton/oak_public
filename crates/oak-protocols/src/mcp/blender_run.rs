@@ -475,7 +475,7 @@ fn launch(owner: &str, port: u16, settings: PathBuf, file: Option<PathBuf>, exe:
     let logs = &c.scratch;
     let _ = std::fs::create_dir_all(logs);
     let log = logs.join(format!("blender-{port}.log"));
-        let oak = if cfg!(test) { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug/oak.exe") } else { std::env::current_exe().map_err(|e| format!("Couldn't find Oak's program: {e}"))? };
+        let oak = if oak_sys::under_test() { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/oak.exe") } else { std::env::current_exe().map_err(|e| format!("Couldn't find Oak's program: {e}"))? };
     let started = crate::window_tool::start(&oak, "Blender", &exe.to_string_lossy(), &args, &env, &folder, &log, (1600, 1000))?;
     let window = started.window;
     let mut started = Some(started);

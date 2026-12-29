@@ -24,6 +24,8 @@ pub mod resets;
 pub use limits::UsageCutoff;
 pub use limits::{effective_limits, five_hour_held_by_week};
 pub use models::{Model, Provider, claude_efforts, claude_models_error, claude_thinking_off, context_window, fable_offer, known_models, latest_models, max_output, model_name};
+#[cfg(any(test, feature = "test-support"))]
+pub use models::list_for_test;
 
 const AUTHORIZE_URL: &str = "https://claude.com/cai/oauth/authorize";
 const REDIRECT_URL: &str = "https://platform.claude.com/oauth/code/callback";

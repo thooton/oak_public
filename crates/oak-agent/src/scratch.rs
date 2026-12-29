@@ -244,7 +244,7 @@ pub fn due(pads: &[Pad], age: u64, now: i64) -> Vec<&Pad> {
 pub fn set_auto(age: u64) {
     AUTO.store(age, Ordering::Relaxed);
     static STARTED: std::sync::Once = std::sync::Once::new();
-    if cfg!(test) || age == 0 {
+    if oak_sys::under_test() || age == 0 {
         return;
     }
     STARTED.call_once(|| {

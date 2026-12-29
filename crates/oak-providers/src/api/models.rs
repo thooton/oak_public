@@ -138,6 +138,12 @@ pub fn context_window(model: &str) -> Option<u64> {
         .or_else(|| KNOWN.lock().unwrap().context.get(model).copied())
 }
 
+/// Has `model` listed with a window of `context` tokens.
+#[cfg(any(test, feature = "test-support"))]
+pub fn list_for_test(model: &str, context: u64) {
+    KNOWN.lock().unwrap().context.insert(model.to_string(), context);
+}
+
 /// The effort levels a Claude model takes, as the Models API last listed
 /// them (empty: it has no effort setting); None until it has.
 pub fn claude_efforts(model: &str) -> Option<Vec<String>> {

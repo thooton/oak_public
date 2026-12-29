@@ -266,7 +266,7 @@ pub fn load_cached() {
 }
 
 fn save_cached(cat: &Catalog) {
-    if !cfg!(test) {
+    if !oak_sys::under_test() {
         let _ = crate::store::write_json(&cache_path(), cat);
     }
 }

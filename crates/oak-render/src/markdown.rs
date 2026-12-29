@@ -1142,7 +1142,7 @@ fn open_link(target: &str) {
     #[cfg(test)]
     OPENED.lock().unwrap().push(target.to_string());
     #[cfg(not(test))]
-    {
+    if !oak_sys::under_test() {
         let target = target.to_string();
         // (Off the UI thread: the shell can take a while.)
         std::thread::spawn(move || {

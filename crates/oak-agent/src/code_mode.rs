@@ -174,10 +174,11 @@ pub fn snapshot_path(conv: &str) -> PathBuf {
 }
 
 fn snapshots_dir() -> PathBuf {
-    #[cfg(test)]
-    let d = crate::temp_dir().join(format!("oak-test-code-mode-{}", std::process::id()));
-    #[cfg(not(test))]
-    let d = crate::store::dir().join("code-mode");
+    let d = if oak_sys::under_test() {
+        crate::temp_dir().join(format!("oak-test-code-mode-{}", std::process::id()))
+    } else {
+        crate::store::dir().join("code-mode")
+    };
     let _ = std::fs::create_dir_all(&d);
     d
 }

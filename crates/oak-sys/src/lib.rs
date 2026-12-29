@@ -77,30 +77,40 @@ pub fn fields<'a, const N: usize>(
     out
 }
 
-/// The temp folder, for everything Oak puts there. Under test, the run's
-/// own folder inside it (`oak-tests/<pid>`), since test runs leave theirs
-/// behind: the first call of a run removes those older than 6 hours.
-pub fn temp_dir() -> std::path::PathBuf {
-    #[cfg(test)]
-    {
-        static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-        DIR.get_or_init(|| {
-            let root = std::env::temp_dir().join("oak-tests");
-            sweep_test_runs(&root);
-            let d = root.join(std::process::id().to_string());
-            let _ = std::fs::create_dir_all(&d);
-            d
-        })
-        .clone()
-    }
-    #[cfg(not(test))]
-    std::env::temp_dir()
+/// Whether this is a test program rather than one of Oak's binaries, so
+/// that no test touches the user's data, accounts or desktop. `cfg(test)`
+/// can't tell: it is only set in the crate whose own tests are being built,
+/// not in the crates that one uses.
+pub fn under_test() -> bool {
+    !oak_version::stamped()
 }
 
-#[cfg(test)]
+/// The temp folder, for everything Oak puts there. Under test, the run's
+/// own folder inside it (`oak-tests/<pid>`), since test runs leave theirs
+/// behind (a run has no end to clean up at): the first call of a run removes
+/// those older than `STALE_TEST_RUN`.
+pub fn temp_dir() -> std::path::PathBuf {
+    if !under_test() {
+        return std::env::temp_dir();
+    }
+    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let root = std::env::temp_dir().join("oak-tests");
+        sweep_test_runs(&root);
+        let d = root.join(std::process::id().to_string());
+        let _ = std::fs::create_dir_all(&d);
+        d
+    })
+    .clone()
+}
+
+/// How old a test run's folder must be before a later run removes it; no
+/// run takes nearly this long.
 const STALE_TEST_RUN: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 
-#[cfg(test)]
+/// Removes the folders under `root` of test runs older than
+/// `STALE_TEST_RUN`, this run's PID's too (it's from an earlier run, as this
+/// one hasn't made it yet). Only folders named by a PID.
 fn sweep_test_runs(root: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(root) else { return };
     for e in entries.flatten() {

@@ -45,6 +45,8 @@ pub(crate) use oak_browser::web;
 pub(crate) use oak_protocols::mcp;
 pub(crate) use oak_sys::bench;
 pub(crate) use oak_sys::cdp;
+#[cfg(unix)]
+pub(crate) use oak_sys::oom;
 pub(crate) use oak_sys::paths as store;
 pub(crate) use oak_sys::temp_dir;
 pub(crate) use oak_sys::time;

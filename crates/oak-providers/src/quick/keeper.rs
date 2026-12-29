@@ -124,7 +124,7 @@ fn current(key: &Key, generation: u64, connected: bool) -> bool {
 fn keep(key: Key, generation: u64) {
     // (Unit tests count holds; they never reach Quick, unless a live probe
     // asks: `outpost_test::quick_outpost_keeper_holds`.)
-    if cfg!(test) && std::env::var_os("OAK_QUICK_KEEPER").is_none() {
+    if oak_sys::under_test() && std::env::var_os("OAK_QUICK_KEEPER").is_none() {
         return;
     }
     login::set_using(Some(key.login.clone()));
