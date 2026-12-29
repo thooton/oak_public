@@ -78,7 +78,7 @@ Freebuff runs its own system prompt and tools. By default Oak adds its prompt an
 
 ### Refuseless
 
-Refuseless serves hosted abliterated models through an OpenAI-compatible API, paid per token from credits on the account (`src/refuseless.rs`). Add a `Refuseless API key` (`abl_…`, `refuseless.com`). Models are GLM 5.3 Flash Abliterated, DeepSeek V4.1 Flash 1017 Abliterated and DeepSeek V4.1 Flash 1017 Fast Abliterated. They read images and take effort levels low, high and max; the DeepSeek models also accept off.
+Refuseless serves hosted abliterated models through an OpenAI-compatible API, paid per token from credits on the account (`src/refuseless.rs`). Add a `Refuseless API key` (`abl_…`, `refuseless.com`). Models are GLM 5.3 Flash Abliterated, DeepSeek V4.1 Flash 1214 Abliterated and DeepSeek V4.1 Flash 1214 Fast Abliterated. They read images and take effort levels low, high and max; the DeepSeek models also accept off.
 
 The account card shows `Credits left` and `Credits spent`. A rejected key says `Key rejected: remove it`.
 

@@ -148,7 +148,7 @@ By default, because the service requires Freebuffâ€™s own prompt and tools, Oakâ
 
 `src/refuseless.rs` serves hosted abliterated open-weight models behind an OpenAI-compatible API at `https://api.refuseless.com/v1` or `REFUSELESS_BASE_URL`. Requests and streams reuse `src/nodeclub.rs`'s translator and add Refuseless's `reasoning_effort` levels (`off`, `low`, `high`, `max`). Keys live in `refuseless.json`, in `REFUSELESS_API_KEY`, or on the vault under `refuseless`; a key is checked against `/v1/credits` when added and credits refresh from that endpoint. Every request carries an `OAK/<version>` user agent because Cloudflare rejects requests without one.
 
-The model table has `glm-5.3-flash-abliterated` (GLM 5.3 Flash Abliterated), `deepseek-v4.1-flash-abliterated` (DeepSeek V4.1 Flash 1017 Abliterated) and `deepseek-v4.1-flash-abliterated-fast` (DeepSeek V4.1 Flash 1017 Fast Abliterated). All have a 1,048,576-token context, 131,072 max output, efforts low, high and max, and vision. Costs come from usage and each model's rates; DeepSeek supports `reasoning_effort: off` while GLM does not. Refuseless is metered as `Credits`.
+The model table has `glm-5.3-flash-abliterated` (GLM 5.3 Flash Abliterated), `deepseek-v4.1-flash-abliterated` (DeepSeek V4.1 Flash 1214 Abliterated) and `deepseek-v4.1-flash-abliterated-fast` (DeepSeek V4.1 Flash 1214 Fast Abliterated). All have a 1,048,576-token context, 131,072 max output, efforts low, high and max, and vision. Costs come from usage and each model's rates; DeepSeek supports `reasoning_effort: off` while GLM does not. Refuseless is metered as `Credits`.
 
 ## AWS Quick
 

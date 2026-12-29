@@ -55,21 +55,22 @@ pub struct Model {
     /// It reads images.
     pub vision: bool,
     /// Dollars per million tokens: new input, input read from the cache,
-    /// output (reasoning included), as `/v1/models` listed them in November
+    /// output (reasoning included), as Refuseless listed them in December
     /// 2026.
     pub price: (f64, f64, f64),
 }
 
-// The 1017 checkpoint of DeepSeek V4.1 Flash (Refuseless's ids name no date).
+// The 1214 checkpoint of DeepSeek V4.1 Flash. Refuseless's ids name no date:
+// they moved from 1017 to it on December 15, 2026.
 const DEEPSEEK: Model = Model {
     id: "deepseek-v4.1-flash-abliterated",
-    name: "DeepSeek V4.1 Flash 1017 Abliterated",
+    name: "DeepSeek V4.1 Flash 1214 Abliterated",
     context: 1_048_576,
     max_output: 131_072,
     efforts: &["low", "high", "max"],
     off: true,
     vision: true,
-    price: (0.12, 0.025, 0.45),
+    price: (0.10, 0.013, 0.38),
 };
 
 pub const MODELS: &[Model] = &[
@@ -86,7 +87,8 @@ pub const MODELS: &[Model] = &[
     DEEPSEEK,
     Model {
         id: "deepseek-v4.1-flash-abliterated-fast",
-        name: "DeepSeek V4.1 Flash 1017 Fast Abliterated",
+        name: "DeepSeek V4.1 Flash 1214 Fast Abliterated",
+        price: (0.12, 0.025, 0.45),
         ..DEEPSEEK
     },
 ];
@@ -496,7 +498,7 @@ mod tests {
         let ds = model("deepseek-v4.1-flash-abliterated").unwrap();
         // 1M prompt tokens, 800k of them cached, and 100k written.
         let usd = cost(ds, (1_000_000, 800_000, 100_000));
-        assert!((usd - (0.2 * 0.12 + 0.8 * 0.025 + 0.1 * 0.45)).abs() < 1e-12, "{usd}");
+        assert!((usd - (0.2 * 0.10 + 0.8 * 0.013 + 0.1 * 0.38)).abs() < 1e-12, "{usd}");
         assert_eq!(cost(ds, (0, 0, 0)), 0.0);
     }
 
