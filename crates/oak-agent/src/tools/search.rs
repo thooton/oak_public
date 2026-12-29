@@ -50,6 +50,26 @@ pub struct Hit {
     pub summary: String,
     /// YYYY-MM-DD when the provider knows it.
     pub published: Option<String>,
+    /// The engines that found it, when more than one was asked.
+    engines: Vec<&'static str>,
+}
+
+/// A result list read back (`parse_results`).
+pub struct Listed {
+    /// The engines that answered: "DuckDuckGo + Parallel".
+    pub via: String,
+    /// Which engines didn't answer and why, as a sentence; empty when all did.
+    pub failed: String,
+    pub hits: Vec<ListedHit>,
+}
+
+pub struct ListedHit {
+    pub title: String,
+    pub url: String,
+    pub summary: String,
+    /// The engines that found it: "DuckDuckGo + Parallel"; empty when only
+    /// one was asked.
+    pub engines: String,
 }
 
 /// One engine's answer for a search: a list of hits for each query.
@@ -239,6 +259,9 @@ fn rank_engines(engines: &[Engine], objective: &str, queries: &[String], per_que
                 if !sites.is_empty() {
                     engine_runs.iter_mut().for_each(|run| run.retain(|h| on_site(&h.url, sites)));
                 }
+                if engines.len() > 1 {
+                    engine_runs.iter_mut().flatten().for_each(|h| h.engines = vec![engine.name()]);
+                }
                 lists.extend(distinct_runs(engine_runs));
             }
             Err(e) => failed.push(format!("{} ({e})", engine.name())),
@@ -284,12 +307,13 @@ fn query_runs<T: Send>(queries: &[String], run: impl Fn(&str) -> Result<T, Strin
 ///
 /// ```text
 /// 1. Title
-///    https://example.com/page
+///    https://example.com/page [DuckDuckGo + Parallel]
 ///    2024-05-01, A sentence or two about the page.
 /// ```
 ///
 /// `skip`: how many results came before these (on earlier pages), so the
-/// numbers carry on; `more`: the page to ask for next, when there may be one.
+/// numbers carry on. The engines after a link are those that found it, when
+/// more than one was asked; `more`: the page to ask for next, when there may be one.
 /// `failed`: the engines that didn't answer, named under the heading.
 fn format_results(objective: &str, via: &str, failed: &[String], hits: &[Hit], skip: usize, more: Option<usize>) -> String {
     let mut out = if skip == 0 {
@@ -301,7 +325,11 @@ fn format_results(objective: &str, via: &str, failed: &[String], hits: &[Hit], s
         out.push_str(&format!("No answer from {}.\n", failed.join("; ")));
     }
     for (i, h) in hits.iter().enumerate() {
-        out.push_str(&format!("\n{}. {}\n   {}\n", skip + i + 1, one_line(&h.title), h.url));
+        out.push_str(&format!("\n{}. {}\n   {}", skip + i + 1, one_line(&h.title), h.url));
+        if !h.engines.is_empty() {
+            out.push_str(&format!(" [{}]", h.engines.join(" + ")));
+        }
+        out.push('\n');
         let line = match (&h.published, h.summary.is_empty()) {
             (Some(d), false) => format!("{d}, {}", h.summary),
             (Some(d), true) => d.clone(),
@@ -319,23 +347,28 @@ fn format_results(objective: &str, via: &str, failed: &[String], hits: &[Hit], s
     out
 }
 
-/// A result list read back (for the transcript): (title, url, summary).
-pub fn parse_results(text: &str) -> Option<Vec<(String, String, String)>> {
+/// A result list read back (for the transcript).
+pub fn parse_results(text: &str) -> Option<Listed> {
     if !text.trim_end().ends_with(FOOTER) {
         return None;
     }
+    let mut blocks = text.split("\n\n");
+    let first = blocks.next()?;
+    let (heading, failed) = first.split_once('\n').unwrap_or((first, ""));
+    let via = heading.rsplit_once("(via ").map_or("", |(_, v)| v.trim_end_matches("):")).to_string();
     let mut hits = vec![];
-    for block in text.split("\n\n").skip(1) {
+    for block in blocks {
         let mut lines = block.lines();
         let Some((n, title)) = lines.next().and_then(|l| l.split_once(". ")) else { continue };
         if n.parse::<usize>().is_err() {
             continue;
         }
-        let Some(url) = lines.next().map(str::trim).filter(|u| u.starts_with("http")) else { continue };
+        let Some(link) = lines.next().map(str::trim).filter(|u| u.starts_with("http")) else { continue };
+        let (url, engines) = link.split_once(" [").map_or((link, ""), |(u, e)| (u, e.trim_end_matches(']')));
         let summary = lines.map(str::trim).collect::<Vec<_>>().join(" ");
-        hits.push((title.to_string(), url.to_string(), summary));
+        hits.push(ListedHit { title: title.to_string(), url: url.to_string(), summary, engines: engines.to_string() });
     }
-    Some(hits)
+    Some(Listed { via, failed: failed.trim().to_string(), hits })
 }
 
 /// Merges ranked lists of hits (each engine's, for each query) by
@@ -366,6 +399,9 @@ fn merge_ranked(lists: Vec<Vec<Hit>>) -> Vec<Hit> {
                 if e.hit.published.is_none() {
                     e.hit.published = h.published.clone();
                 }
+                e.hit.engines.extend(&h.engines);
+                e.hit.engines.sort_unstable();
+                e.hit.engines.dedup();
             } else {
                 at.insert(key, order.len());
                 order.push(Entry { hit: h.clone(), score: weight });
@@ -510,7 +546,7 @@ fn hit(url: &str, title: Option<&str>, text: &str, published: Option<&str>) -> O
         return None;
     }
     let title = title.map(one_line).filter(|t| !t.is_empty() && t != "N/A").unwrap_or_else(|| url.to_string());
-    Some(Hit { url: url.to_string(), summary: summarize(text, &title), title, published: published.and_then(day) })
+    Some(Hit { url: url.to_string(), summary: summarize(text, &title), title, published: published.and_then(day), engines: vec![] })
 }
 
 // ------------------------------------------------------------- engines
@@ -766,7 +802,7 @@ fn mcp(url: &str, tool: &str, args: Value) -> Result<Value, String> {
     let text = resp.text().map_err(|e| e.to_string())?;
     let msg = mcp_message(&text).ok_or("unreadable answer")?;
     if let Some(e) = msg.get("error") {
-        return Err(e["message"].as_str().unwrap_or("unknown error").to_string());
+        return Err(brief(e["message"].as_str().unwrap_or("")));
     }
     let result = msg["result"].clone();
     if result["isError"].as_bool() == Some(true) {
@@ -777,8 +813,12 @@ fn mcp(url: &str, tool: &str, args: Value) -> Result<Value, String> {
 
 /// A provider's error as one short line: its first line only. The rest is
 /// the provider's advice to whoever reads it (sign up here, tell the user
-/// this, stop the task), which is not for the model to act on.
+/// this, stop the task), which is not for the model to act on. A rate limit
+/// is named as just that, as Parallel's comes with such advice in its line.
 fn brief(error: &str) -> String {
+    if error.to_ascii_lowercase().contains("rate limit") {
+        return "rate limited".into();
+    }
     one_line(error.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("unknown error")).head(160)
 }
 
@@ -824,7 +864,7 @@ mod tests {
     use super::*;
 
     fn h(url: &str) -> Hit {
-        Hit { url: url.into(), title: url.into(), summary: String::new(), published: None }
+        Hit { url: url.into(), title: url.into(), summary: String::new(), published: None, engines: vec![] }
     }
 
 

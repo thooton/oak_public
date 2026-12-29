@@ -13,7 +13,7 @@ pub use defs::available_kits;
 mod image_search;
 mod search;
 pub use image_search::{count as image_count, images, wanted as wants_images};
-pub use search::{parse_results as search_results, search};
+pub use search::{Listed as SearchResults, ListedHit as SearchHit, parse_results as search_results, search};
 
 pub const MAX_OUTPUT: usize = 30_000;
 const MAX_READ_OUTPUT: usize = 100_000;

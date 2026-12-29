@@ -609,14 +609,24 @@ fn code_block(ui: &mut Ui, t: &Theme, text: &str, color: Color32) {
     });
 }
 
-/// A SEARCH's results as a search engine page: each title a link, its
-/// site under it, then its summary.
-fn search_view(ui: &mut Ui, t: &Theme, hits: &[(String, String, String)]) {
+/// A SEARCH's results as a search engine page: the engines asked, then each
+/// title a link, its site and the engines that found it under it, then its
+/// summary.
+fn search_view(ui: &mut Ui, t: &Theme, found: &crate::tools::SearchResults) {
     crate::widgets::inset(ui, t, t.bg, 10, |ui| {
-        if hits.is_empty() {
+        if !found.via.is_empty() {
+            caption(ui, &format!("via {}", found.via), t.ink3);
+        }
+        if !found.failed.is_empty() {
+            caption(ui, &found.failed, t.ink2);
+        }
+        if !found.via.is_empty() || !found.failed.is_empty() {
+            ui.add_space(6.0);
+        }
+        if found.hits.is_empty() {
             ui.label(RichText::new("No results").color(t.ink3));
         }
-        for (i, (title, url, summary)) in hits.iter().enumerate() {
+        for (i, crate::tools::SearchHit { title, url, summary, engines }) in found.hits.iter().enumerate() {
             if i > 0 {
                 ui.add_space(8.0);
             }
@@ -626,7 +636,11 @@ fn search_view(ui: &mut Ui, t: &Theme, hits: &[(String, String, String)]) {
                 .split_once("://")
                 .map_or(url.as_str(), |(_, r)| r)
                 .trim_end_matches('/');
-            caption(ui, site, t.ink3);
+            if engines.is_empty() {
+                caption(ui, site, t.ink3);
+            } else {
+                caption(ui, &format!("{site}  ·  {engines}"), t.ink3);
+            }
             if !summary.is_empty() {
                 ui.label(RichText::new(summary).color(t.ink2));
             }
@@ -2812,8 +2826,10 @@ pub(crate) fn line_span(name: &str, input: &Value, result: Option<&ToolOut>) -> 
             if let Some(n) = crate::tools::image_count(text) {
                 return Some(format!("{n} image{}", crate::plural(n)));
             }
-            let n = crate::tools::search_results(text)?.len();
-            Some(format!("{n} result{}", crate::plural(n)))
+            let found = crate::tools::search_results(text)?;
+            let n = found.hits.len();
+            let via = if found.via.is_empty() { String::new() } else { format!(" via {}", found.via) };
+            Some(format!("{n} result{}{via}", crate::plural(n)))
         }
         _ => None,
     }
