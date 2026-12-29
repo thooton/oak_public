@@ -482,7 +482,7 @@ pub fn main(args: &[String]) -> i32 {
             return 0;
         }
         Err(e) if e == "version" => {
-            println!("oak {}", oak_version::VERSION);
+            println!("oak {}", oak_version::version());
             return 0;
         }
         Err(e) => {

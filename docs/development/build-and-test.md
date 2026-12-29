@@ -1,10 +1,10 @@
 # Build and test
 
-How to build, run and test Oak, including the workspace crates, build scripts, command-line modes, test layout and environment variables. Source files: `Cargo.toml`, `build.rs`, `crates/oak-version/build.rs`, `crates/oak-sys/build.rs`, `clippy.toml`, `crates/oak-sys/src/cli.rs`, `src/lib.rs`, `src/bench.rs`, `crates/oak-agent/src/startup.rs`, `src/window.rs`, `crates/oak-agent/src/measure.rs`, `crates/oak-agent/src/gateway.rs`, `crates/oak-sys/src/winctl.rs`, `src/tray.rs`, `crates/oak-agent/src/agent/prompt.rs`, and the test modules under `crates/`, `src/` and `sdk/`.
+How to build, run and test Oak, including the workspace crates, build scripts, command-line modes, test layout and environment variables. Source files: `Cargo.toml`, `.cargo/config.toml`, `crates/oak-app/build.rs`, `crates/oak-sys/build.rs`, `clippy.toml`, `crates/oak-sys/src/cli.rs`, `src/lib.rs`, `src/bench.rs`, `crates/oak-agent/src/startup.rs`, `src/window.rs`, `crates/oak-agent/src/measure.rs`, `crates/oak-agent/src/gateway.rs`, `crates/oak-sys/src/winctl.rs`, `src/tray.rs`, `crates/oak-agent/src/agent/prompt.rs`, and the test modules under `crates/`, `src/` and `sdk/`.
 
 ## Requirements
 
-- Rust stable with edition 2024 support. `Cargo.toml` sets `edition = "2024"` and the workspace includes `crates/*` (`oak-version`, `oak-sys`, `oak-visuals`, `oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`), `sdk`, `core`, `core/ffi` and `plugins/hello`.
+- Rust stable with edition 2024 support. `Cargo.toml` sets `edition = "2024"` and the workspace includes `crates/*` (`oak-app`, `oak-version`, `oak-sys`, `oak-visuals`, `oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`), `sdk`, `core`, `core/ffi` and `plugins/hello`.
 - Windows 10 or 11 with [Git for Windows](https://gitforwindows.org/). Agent commands run in the MSYS bash installed by Git, with Oak's `bin` folder first on `PATH`.
 - Linux with X11 or Wayland and `bash`. The release workflow installs `build-essential`, `pkg-config`, `libudev-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libegl1-mesa-dev`, `libgl1-mesa-dev`, `libx11-dev`, `libxi-dev`, `libxcursor-dev`, `libxrandr-dev` and `libxinerama-dev`.
 - Optional, for agent tools: Chrome, Chromium, Brave or Edge for FETCH render, SCREENSHOT and the BROWSER kit; `curl` on `PATH` for SEARCH and for the build script's ripgrep download; Blender for the BLENDER kit.
@@ -20,7 +20,7 @@ cargo run --release
 cargo build --release --locked
 ```
 
-`src/main.rs` only calls `oak::main` in `src/lib.rs`. The app is split across workspace crates under `crates/` plus `sdk/`, `core/` and root `src/`, so focused edits can type-check a single crate quickly (`cargo check -p oak-providers`, `cargo check -p oak-agent`, etc.). `plugins/hello` is the Rust example plugin; `plugins/hello-c/hello.c` is the C example, compiled by its test.
+`crates/oak-app/` holds the binaries: `src/main.rs` stamps the version and calls `oak::main` in the root `src/lib.rs`. It is one of the workspace's `default-members`, so plain `cargo build` and `cargo run` in the root include it. The app is split across workspace crates under `crates/` plus `sdk/`, `core/` and root `src/`, so focused edits can type-check a single crate quickly (`cargo check -p oak-providers`, `cargo check -p oak-agent`, etc.). `plugins/hello` is the Rust example plugin; `plugins/hello-c/hello.c` is the C example, compiled by its test.
 
 `cargo check` (or `cargo check -p <crate>`) is the quick compile check: it type-checks without linking or writing an executable. Fix every compiler warning introduced by a change. Run `cargo build` (debug) only when `target/debug/oak` itself is needed. Build and install once at the end with `../oak/scripts/install-app.sh`, after committing so the version and commit match the commit; see [`install-app.sh`](#install-appsh) below.
 
@@ -34,7 +34,7 @@ The release workflow runs `cargo build --release --locked` on Windows and Linux 
 
 With the default destination the built exe is the installed one. An existing exe there (usually the running Oak, which Cargo cannot overwrite on Windows) is renamed aside to `oak-prev-<date-time>` before `cargo build --release`; older `oak-prev-*` files are removed first, but ones still running stay. If the build fails the old exe is moved back. After the build the script checks `--version`, and another destination gets a copy. The same build also produces the `oak-worker` console binary (`oak-worker.exe` on Windows) in `target/release/`. The new exe takes over when Oak restarts.
 
-Commit before running it: `build.rs` stamps the version from `git rev-list --count HEAD` and the commit hash of `HEAD`, so a build of uncommitted changes reports the previous commit, and the release later published by CI for the new commit is then offered as an update to identical code.
+Commit before running it: `crates/oak-app/build.rs` stamps the version from `git rev-list --count HEAD` and the commit hash of `HEAD`, so a build of uncommitted changes reports the previous commit, and the release later published by CI for the new commit is then offered as an update to identical code.
 
 ### Profiles and dependencies
 
@@ -42,13 +42,17 @@ Commit before running it: `build.rs` stamps the version from `git rev-list --cou
 
 - One shared target tree serves every build: `target/debug` for tests, clippy and debug runs, `target/release` for release builds and `install-app.sh`. Because the install script builds in the shared target folder, release dependencies and their incremental cache are built once rather than per target folder.
 - `[profile.dev]` keeps line tables only (`debug = "line-tables-only"`), and `[profile.dev.package."*"]` sets `debug = false` for dependencies. On Windows a full PDB reached 510 MB and was rewritten at every link.
-- `[profile.release]` sets `incremental = true`, so in a warm `target/release` a change rebuilds in roughly 10 to 20 seconds instead of about 80 seconds, with frames as fast. CI sets `CARGO_INCREMENTAL=0` and builds published binaries as full builds.
+- `[profile.release]` sets `incremental = true` and `lto = "off"`. Cargo's default, `lto = false`, still runs ThinLTO across a crate's own codegen units, which optimized most of the crate again after any edit (14 of the 17 seconds for a line in the UI). In a warm `target/release` a UI or provider change now rebuilds in roughly 5 to 20 seconds, one in `oak-agent` in 15 to 25, and a new commit alone in about 6.
+- `[profile.release.package]` sets `codegen-units = 1` for all dependencies, `oak-visuals` and `oak-render`. Without LTO nothing is inlined across codegen units, which made frames 19% slower; with these as one unit each, `bench_frames` is within a few percent of a ThinLTO build. Keep Oak's large crates split up, and rerun `bench_frames` when changing this.
+- CI sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_RELEASE_LTO=false`, so published binaries are full builds with Cargo's default ThinLTO.
+- `.cargo/config.toml` links with the `rust-lld` that comes with Rust on Windows (MSVC), which rebuilt `oak`'s test binary two to three times faster than MSVC's `link.exe`.
+- Builds in one profile wait for each other ("Blocking waiting for file lock"), and a second session building in the same checkout is the usual reason a quick check seems to take a minute.
 - `[profile.dev.package.image]` sets `opt-level = 3` for image decoding and scaling, keeping debug builds and tests quick without optimizing the rest of the crate.
 - `reqwest` is built with `rustls-no-provider`, and `rustls` uses the `ring` provider. `api::tls_provider` installs it; every HTTP client must be made through `api::client_builder`. `clippy.toml` sets `disallowed-methods` for `reqwest::Client::builder`, `reqwest::Client::new`, `reqwest::blocking::Client::builder` and `reqwest::blocking::Client::new` so the plain constructors are rejected.
 
 ## Build scripts
 
-Build-time work is split into three small build scripts so a new git commit does not re-download ripgrep or re-render the icon, and prompt edits do not rerun any build script:
+Build-time work is split into two small build scripts so a new git commit does not re-download ripgrep or re-render the icon, and prompt edits do not rerun any build script:
 
 ### Roles
 
@@ -56,7 +60,7 @@ Build-time work is split into three small build scripts so a new git commit does
 
 ### Icon
 
-`assets/oak-icon.png` is the single source for the Oak logo: `workbench::paint_logo` draws it in the title bar, and Linux installs it as its desktop icon. On Windows (MSVC), root `build.rs` renders that PNG at the native icon sizes with nearest-neighbor sampling, writes a compiled resource file to `OUT_DIR/oak-icon.res` without a resource compiler, and links it into `oak.exe` as icon 1. This supplies Explorer, shortcuts and the taskbar, even when Windows uses the executable's icon instead of the window's.
+`assets/oak-icon.png` is the single source for the Oak logo: `workbench::paint_logo` draws it in the title bar, and Linux installs it as its desktop icon. On Windows (MSVC), `crates/oak-app/build.rs` renders that PNG at the native icon sizes with nearest-neighbor sampling, writes a compiled resource file to `OUT_DIR/oak-icon.res` without a resource compiler, and links it into `oak.exe` as icon 1. This supplies Explorer, shortcuts and the taskbar, even when Windows uses the executable's icon instead of the window's.
 
 ### Ripgrep
 
@@ -72,7 +76,7 @@ Build-time work is split into three small build scripts so a new git commit does
 
 ### Version and update repository
 
-`crates/oak-version/build.rs` sets the compile-time values exposed as statics by `oak-version` and used by `crates/oak-agent/src/update.rs`:
+`crates/oak-app/build.rs` sets these compile-time values. The binaries pass them to `oak_version::set` as they start, and the rest of Oak reads them with `oak_version::version()`, `commit()` and `update_repo()`. Cargo rebuilds everything that depends on a changed crate, so no library crate may contain them: a commit then rebuilds only the binaries. Tests have no stamp and see `0.0.0-dev` and `unknown`.
 
 - `OAK_VERSION`: `MAJOR.MINOR` from `Cargo.toml` and the patch equal to `git rev-list --count HEAD`, with a `-dev` suffix unless `OAK_RELEASE=1`. `OAK_BUILD_VERSION` overrides the whole string when non-empty.
 - `OAK_COMMIT`: the short (10 character) commit hash, or `unknown` when git fails.
@@ -109,7 +113,7 @@ Window modes and the `--plugins` report do not take the data folder lock (`oak.l
 
 `--transcript` accepts `--all`, `--sent`, `--tools`, `--json`, `--from <n>`, `--to <n>`, `--full` and `-h`/`--help`. Its output shows the stored transcript separately from `--sent`, because the request omits cleared tool output, other providers' reasoning, transcript lines and the summarized prefix. On Windows, output appears when piped or redirected, since the app has no console of its own.
 
-The separate `oak-worker` console binary (`src/bin/oak-worker.rs`) never opens a window or takes `oak.lock`. It locates the app using the canonical path of the profile selected by `OAK_DIR`; the app binds an ephemeral loopback port and publishes a per-launch authentication credential in the default user config folder. The connection itself owns the turn. See [the External worker CLI](../guide/conversations.md#external-workers) and [agent runtime](agent-runtime.md#external-worker-turns).
+The separate `oak-worker` console binary (`crates/oak-app/src/bin/oak-worker.rs`) never opens a window or takes `oak.lock`. It locates the app using the canonical path of the profile selected by `OAK_DIR`; the app binds an ephemeral loopback port and publishes a per-launch authentication credential in the default user config folder. The connection itself owns the turn. See [the External worker CLI](../guide/conversations.md#external-workers) and [agent runtime](agent-runtime.md#external-worker-turns).
 
 ## Tests
 
@@ -129,7 +133,7 @@ The plugin interface tests are in `sdk/src/abi.rs` and `src/plugins/api.rs`. `sd
 
 ### Benchmarks (no cost)
 
-Run with `cargo test --release <name> -- --ignored --nocapture`:
+Run with `cargo test --release <name> -- --ignored --nocapture`, and **always with `OAK_DIR` set to a scratch folder**: `bench_frames` writes 200 made-up conversations to the conversations folder, and `cfg(test)` in `oak-agent` does not redirect it when the `oak` crate is the one under test.
 
 - `bench_frames`: frames idle, scrolling and with a reply streaming in, startup time and picture memory. `BENCH_TURNS` sets the long conversation's length.
 - `bench_between_turns`: saving a ~1 MB and ~20 MB conversation, and refreshing and checking 200 tracked files.
@@ -201,7 +205,7 @@ Runtime and test variables in the binary:
 | --- | --- |
 | `OAK_DIR` | Data folder to use instead of the default. |
 | `OAK_INSTANCE` | Set on the Oak holding the data folder lock; an Oak started with it reports the conflict on stderr and exits 1. |
-| `OAK_VERSION`, `OAK_COMMIT`, `OAK_UPDATE_REPO` | Set by `build.rs` for `src/update.rs`, not read at runtime. |
+| `OAK_VERSION`, `OAK_COMMIT`, `OAK_UPDATE_REPO` | Set by `crates/oak-app/build.rs` for the binaries, not read at runtime. |
 | `OAK_RELEASE` | Build-time: `1` marks a release and makes a missing ripgrep fatal. |
 | `OAK_BUILD_VERSION` | Build-time: overrides the version string. |
 | `OAK_UPDATE_REPO` | Build-time: overrides the update repository (`none` disables updates). |

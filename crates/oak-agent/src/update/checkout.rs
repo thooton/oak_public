@@ -2,7 +2,7 @@
 //! Fetching never touches the worktree. Only choosing a specific version
 //! fast-forwards the branch and builds it, leaving restart to the user.
 
-use super::{CHECK_EVERY, COMMIT, Phase, RETRY_AFTER, STATUS, VERSION, newer, quiet};
+use super::{CHECK_EVERY, Phase, RETRY_AFTER, STATUS, newer, quiet};
 use eframe::egui;
 use std::fs;
 use std::os::windows::process::CommandExt;
@@ -117,7 +117,7 @@ fn look(root: &Path) -> Result<Option<Candidate>, String> {
     }
     let upstream = git(root, &["rev-parse", "--symbolic-full-name", "@{upstream}"])?;
     let commit = git(root, &["rev-parse", "--verify", "@{upstream}^{commit}"])?;
-    if commit.starts_with(COMMIT)
+    if commit.starts_with(super::commit())
         || git(root, &["merge-base", "--is-ancestor", "HEAD", &commit]).is_err()
     {
         return Ok(None);
@@ -128,7 +128,7 @@ fn look(root: &Path) -> Result<Option<Candidate>, String> {
     };
     let count = git(root, &["rev-list", "--count", &commit])?;
     let version = format!("{line}.{count}");
-    Ok(newer(&version, VERSION).then(|| Candidate {
+    Ok(newer(&version, super::version()).then(|| Candidate {
         root: root.into(),
         branch,
         upstream,
@@ -230,7 +230,7 @@ fn require_clean(root: &Path) -> Result<(), String> {
 fn cargo(root: &Path) -> Command {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root)
-        .env("OAK_UPDATE_REPO", super::REPO)
+        .env("OAK_UPDATE_REPO", super::repo())
         .env_remove("OAK_BUILD_VERSION")
         .env_remove("OAK_RELEASE");
     cmd
@@ -389,9 +389,9 @@ fn watch_executable(ctx: &egui::Context, exe: &Path) {
         let mut s = STATUS.lock().unwrap();
         if stamp() == Some(now) && s.checkout.building.is_none() && s.phase == phase {
             seen = Some(now);
-            if !commit.starts_with(COMMIT)
-                && !COMMIT.starts_with(&commit)
-                && newer(&version, VERSION)
+            if !commit.starts_with(super::commit())
+                && !super::commit().starts_with(&commit)
+                && newer(&version, super::version())
             {
                 s.phase = Phase::Ready(version);
                 ctx.request_repaint();

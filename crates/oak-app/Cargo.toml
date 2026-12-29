@@ -1,0 +1,23 @@
+[package]
+name = "oak-app"
+version = "0.2.0"
+edition = "2024"
+publish = false
+default-run = "oak"
+description = "Oak's binaries (oak and oak-worker): the version stamp and the icon around the oak library."
+
+[[bin]]
+name = "oak"
+path = "src/main.rs"
+
+[[bin]]
+name = "oak-worker"
+path = "src/bin/oak-worker.rs"
+
+[dependencies]
+oak = { path = "../.." }
+oak-version = { path = "../oak-version" }
+
+# build.rs: render the Windows icon sizes.
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

@@ -1,5 +1,5 @@
 //! Oak's app: its state (`App`), its screens and the frame loop, the crash
-//! log, and `main` (the binary, `main.rs`, only calls it). Each part of the
+//! log, and `main` (the binary, `crates/oak-app`, only calls it). Each part of the
 //! window has a file of its own.
 
 pub(crate) use oak_agent::agent;
@@ -1283,7 +1283,7 @@ pub(crate) fn init_crate_hooks() {
 pub fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 && args[1] == "--version" {
-        println!("oak {} ({})", update::VERSION, update::COMMIT);
+        println!("oak {} ({})", update::version(), update::commit());
         return Ok(());
     }
     init_crate_hooks();

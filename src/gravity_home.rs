@@ -788,7 +788,7 @@ fn overview(p: &egui::Painter, t: &Theme, body: Rect, rows: &[ChatRow], tabs: us
     p.text(
         egui::pos2(body.left(), body.bottom()),
         Align2::LEFT_BOTTOM,
-        format!("Oak {}", crate::update::VERSION),
+        format!("Oak {}", crate::update::version()),
         FontId::proportional(11.0),
         t.ink4,
     );

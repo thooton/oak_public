@@ -810,7 +810,7 @@ pub(crate) fn on_disk() -> OnDisk {
 /// `oak --plugins`: says where plugins are looked for, which were found
 /// and which of them run. 1 when one doesn't.
 pub fn report() -> i32 {
-    println!("Oak {} (plugin interface {OAK_API_VERSION}) looks for plugins in:", crate::update::VERSION);
+    println!("Oak {} (plugin interface {OAK_API_VERSION}) looks for plugins in:", crate::update::version());
     for d in dirs() {
         println!("  {}{}", d.display(), if d.is_dir() { "" } else { "  (not there)" });
     }

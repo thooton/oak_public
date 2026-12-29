@@ -279,7 +279,7 @@ fn status() -> Value {
     let freebuff: Vec<Value> = crate::freebuff::accounts().iter().map(|a| json!({"id": a.id, "email": a.email, "error": a.error})).collect();
     json!({
         "ok": true,
-        "version": crate::update::VERSION,
+        "version": crate::update::version(),
         "claude": claude,
         "codex": codex,
         "antigravity": antigravity,

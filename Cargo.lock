@@ -2589,6 +2589,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oak-app"
+version = "0.2.0"
+dependencies = [
+ "image",
+ "oak",
+ "oak-version",
+]
+
+[[package]]
 name = "oak-browser"
 version = "0.2.0"
 dependencies = [

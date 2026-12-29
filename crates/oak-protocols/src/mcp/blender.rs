@@ -92,7 +92,7 @@ pub fn handle(method: &str, params: &Value) -> Result<Value, (i64, String)> {
         "initialize" => Ok(json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or(super::PROTOCOL),
             "capabilities": {"tools": {"listChanged": false}},
-            "serverInfo": {"name": "oak-blender", "title": "Blender (Oak)", "version": crate::update::VERSION},
+            "serverInfo": {"name": "oak-blender", "title": "Blender (Oak)", "version": crate::update::version()},
             "instructions": INSTRUCTIONS,
         })),
         "ping" => Ok(json!({})),

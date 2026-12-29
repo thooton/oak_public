@@ -13,7 +13,7 @@
 //! starts the new build (`restart`, `relaunch_if_asked`).
 //!
 //! Oak asks GitHub's API directly, for Oak's public repository,
-//! thooton/oak_public, wherever the build was made (build.rs; a build with
+//! thooton/oak_public, wherever the build was made (`crates/oak-app/build.rs`; a build with
 //! `OAK_UPDATE_REPO` set names another, or "none"). It asks anonymously,
 //! which is all a public repository needs. Only when GitHub turns that
 //! down (404, as it answers for a private repository, or a rate limit) does
@@ -50,12 +50,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// This build's version: "0.1.276" for a release, "0.1.276-dev" for any
-/// other build of commit 276 (see build.rs).
-///
-/// These three are statics, not consts: a const's value is copied into
-/// every function that uses it, so a new commit (a new version) would
-/// make an incremental release build redo most of the crate's codegen.
-pub use oak_version::{COMMIT, UPDATE_REPO as REPO, VERSION};
+/// other build of commit 276; the commit; and the repository of its releases
+/// (`crates/oak-app/build.rs`).
+pub use oak_version::{commit, update_repo as repo, version};
 /// GitHub's API.
 const GITHUB_API: &str = "https://api.github.com";
 
@@ -162,7 +159,7 @@ pub fn status() -> Status {
 
 /// This build is a release (not a local or `-dev` build).
 pub fn is_release() -> bool {
-    !VERSION.contains('-')
+    !version().contains('-')
 }
 
 /// Oak's executable, as it was when Oak started (on Windows the running
@@ -177,12 +174,12 @@ pub fn exe() -> Option<&'static PathBuf> {
 pub fn source() -> Result<&'static str, &'static str> {
     if std::env::var_os("OAK_NO_UPDATE").is_some() {
         Err("Updates are off (OAK_NO_UPDATE).")
-    } else if REPO.is_empty() {
+    } else if repo().is_empty() {
         Err("This build looks for no updates (built with OAK_UPDATE_REPO=none).")
     } else if ASSET.is_none() {
         Err("Releases have no build for this platform.")
     } else {
-        Ok(REPO)
+        Ok(repo())
     }
 }
 
@@ -261,16 +258,16 @@ fn next_phase(phase: &Phase, found: Option<Release>) -> Phase {
 /// The latest release, when it is newer than this build and has a build
 /// for this machine.
 fn latest() -> Result<Option<Release>, String> {
-    let resp = github(&format!("/repos/{REPO}/releases/latest"), "application/vnd.github+json", Duration::from_secs(30));
+    let resp = github(&format!("/repos/{}/releases/latest", repo()), "application/vnd.github+json", Duration::from_secs(30));
     let v: serde_json::Value = match resp {
         Ok(r) => r.json().map_err(|e| format!("GitHub's answer couldn't be read: {}", api::error_chain(&e)))?,
         // Signed in: no release yet. Not signed in: GitHub says the same
         // of a private repository.
         Err(e) if e.contains("HTTP 404") && TOKEN.lock().unwrap().is_some() => return Ok(None),
-        Err(e) if e.contains("HTTP 404") => return Err(format!("GitHub shows no release in {REPO}. {NO_LOGIN}")),
+        Err(e) if e.contains("HTTP 404") => return Err(format!("GitHub shows no release in {}. {NO_LOGIN}", repo())),
         Err(e) => return Err(e),
     };
-    Ok(release_from(&v, VERSION))
+    Ok(release_from(&v, version()))
 }
 
 const NO_LOGIN: &str = "If it is private, Oak needs this machine's GitHub login: sign in with `gh auth login` (or let git save its login for github.com, as a push does), or set GITHUB_TOKEN.";
@@ -371,7 +368,7 @@ fn release_from(v: &serde_json::Value, current: &str) -> Option<Release> {
 /// GitHub gives the full SHA for releases made here, sometimes a branch name.
 fn same_commit(v: &serde_json::Value) -> bool {
     let target = v["target_commitish"].as_str().unwrap_or_default().trim().to_ascii_lowercase();
-    let commit = COMMIT.to_ascii_lowercase();
+    let commit = commit().to_ascii_lowercase();
     if target.len() < 7 || commit == "unknown" || !target.bytes().all(|b| b.is_ascii_hexdigit()) {
         return false;
     }
@@ -408,7 +405,7 @@ fn github(path: &str, accept: &str, timeout: Duration) -> Result<reqwest::blocki
             .get(format!("{base}{path}"))
             .timeout(timeout)
             .header("Accept", accept)
-            .header("User-Agent", format!("oak/{VERSION}"))
+            .header("User-Agent", format!("oak/{}", version()))
             .header("X-GitHub-Api-Version", "2022-11-28");
         if let Some(t) = token {
             req = req.bearer_auth(t);
@@ -496,7 +493,7 @@ fn download_and_replace(r: &Release, exe: &Path, progress: &dyn Fn(f32)) -> Resu
 
 /// Release asset `id`'s bytes, telling `progress` how far it is.
 fn download(id: u64, progress: &dyn Fn(f32)) -> Result<Vec<u8>, String> {
-    let mut resp = github(&format!("/repos/{REPO}/releases/assets/{id}"), "application/octet-stream", Duration::from_secs(15 * 60))?;
+    let mut resp = github(&format!("/repos/{}/releases/assets/{id}", repo()), "application/octet-stream", Duration::from_secs(15 * 60))?;
     let total = resp.content_length().unwrap_or(0);
     let mut bytes = Vec::with_capacity(total as usize);
     let mut buf = vec![0u8; 256 << 10];

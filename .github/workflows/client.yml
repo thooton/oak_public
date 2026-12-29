@@ -4,7 +4,7 @@
 # an update on its Home page (src/update.rs).
 #
 # The version is MAJOR.MINOR from Cargo.toml and the number of commits up to
-# the one built (build.rs), so each commit on master has its own and they only
+# the one built (crates/oak-app/build.rs), so each commit on master has its own and they only
 # go up. Bump MAJOR or MINOR in Cargo.toml for a bigger step.
 #
 # Release assets (src/update.rs looks for these names):
@@ -26,9 +26,9 @@ on:
       - "assets/**"
       - "prompts/**"
       - "linux/**"
-      - "build.rs"
       - "Cargo.toml"
       - "Cargo.lock"
+      - ".cargo/**"
       - ".github/workflows/client.yml"
   pull_request:
     paths:
@@ -40,9 +40,9 @@ on:
       - "assets/**"
       - "prompts/**"
       - "linux/**"
-      - "build.rs"
       - "Cargo.toml"
       - "Cargo.lock"
+      - ".cargo/**"
       - ".github/workflows/client.yml"
   workflow_dispatch:
     inputs:
@@ -63,8 +63,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # Published builds are full ones (Cargo.toml makes local release builds
-  # incremental, for speed).
+  # incremental and without LTO, for speed): "false" is Cargo's default, ThinLTO
+  # within each crate.
   CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_LTO: "false"
   # Release builds are marked as such (no "-dev" in their version).
   OAK_RELEASE: "1"
   # Tests never look for updates.

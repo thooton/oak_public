@@ -14,9 +14,9 @@ cargo check
 cargo check -p <crate>   # fast check when editing one workspace crate
 ```
 
-The app is split into workspace crates under `crates/` (`oak-version`, `oak-sys`, `oak-visuals`,
+The app is split into workspace crates under `crates/` (`oak-app`, `oak-version`, `oak-sys`, `oak-visuals`,
 `oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`) plus `sdk/`, `core/`,
-and the UI/app crate in `src/` (`oak`). Use `cargo check -p <crate>` while iterating on a single
+and the UI/app library in `src/` (`oak`); `oak-app` holds only the binaries and the version stamp. Use `cargo check -p <crate>` while iterating on a single
 crate and `cargo check` once before committing. **Fix every compiler warning** your change
 introduces — leave zero warnings. Don't run `cargo clippy` or `cargo build` (debug) as part of
 routine work, and don't run repeated builds: build and install ONCE at the end with
@@ -38,7 +38,7 @@ deleted. Keep `target/` warm; it is disposable, but rebuilding all dependencies 
 ## When you're finished
 
 1. **If you changed Oak** (this repository): **commit first**, then build and install once with
-   `../oak/scripts/install-app.sh`. `crates/oak-version/build.rs` stamps the version from
+   `../oak/scripts/install-app.sh`. `crates/oak-app/build.rs` stamps the version from
    `git rev-list --count HEAD` and the commit hash of `HEAD` at build time: a build made before
    committing reports the previous commit, and CI's release of the new commit is then offered as
    an update to identical code. The script builds a release in `target/release` and installs it as

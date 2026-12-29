@@ -34,7 +34,7 @@ pub(crate) mod tasks {
 }
 
 pub(crate) mod update {
-    pub use oak_version::VERSION;
+    pub use oak_version::version;
 }
 
 pub(crate) mod theme {

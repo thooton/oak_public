@@ -1,12 +1,12 @@
 # Releases and updates
 
-How Oak is built, versioned, released, packaged on Linux and updated on the user's machine. Source files: `.github/workflows/client.yml`, `.github/startup_profile.py`, `linux/package.sh`, `linux/install.sh`, `linux/oak.desktop`, `build.rs`, `src/update.rs`, `src/cli.rs`, `src/lib.rs`, `src/instance.rs`, `Cargo.toml`.
+How Oak is built, versioned, released, packaged on Linux and updated on the user's machine. Source files: `.github/workflows/client.yml`, `.github/startup_profile.py`, `linux/package.sh`, `linux/install.sh`, `linux/oak.desktop`, `crates/oak-app/build.rs`, `src/update.rs`, `src/cli.rs`, `src/lib.rs`, `src/instance.rs`, `Cargo.toml`.
 
 ## Release workflow
 
 `.github/workflows/client.yml` is named `Oak app`. It runs on:
 
-- pushes to any branch that touch `src/**`, `sdk/**`, `plugins/**`, `assets/**`, `prompts/**`, `linux/**`, `build.rs`, `Cargo.toml`, `Cargo.lock` or `.github/workflows/client.yml`;
+- pushes to any branch that touch `src/**`, `crates/**`, `sdk/**`, `core/**`, `plugins/**`, `assets/**`, `prompts/**`, `linux/**`, `Cargo.toml`, `Cargo.lock`, `.cargo/**` or `.github/workflows/client.yml`;
 - pull requests that touch the same paths;
 - manual `workflow_dispatch`, with an input `release` (boolean, default `true`).
 
@@ -62,7 +62,7 @@ Only Windows x86_64 and Linux x86_64 have assets. `src/update.rs` defines no ass
 
 ## Versioning
 
-`build.rs` computes the version at compile time:
+`crates/oak-app/build.rs` computes the version at compile time:
 
 - `MAJOR.MINOR` comes from `Cargo.toml` (`CARGO_PKG_VERSION_MAJOR` and `CARGO_PKG_VERSION_MINOR`; the current package version is `0.2.0`), so bumping `MAJOR` or `MINOR` changes the release line.
 - The patch is the number of commits reachable from `HEAD` (`git rev-list --count HEAD`). Every commit is therefore its own version.
@@ -70,7 +70,7 @@ Only Windows x86_64 and Linux x86_64 have assets. `src/update.rs` defines no ass
 - `OAK_BUILD_VERSION` overrides the whole version (trimmed; an empty value is ignored), which lets a build try the updater against an older version.
 - `OAK_COMMIT` is the short 10-character hash, or `unknown` if git cannot be run.
 
-`oak --version` prints `oak <VERSION> (<COMMIT>)`. `update::VERSION`, `update::COMMIT` and `update::REPO` are statics initialized from the environment variables `build.rs` sets.
+`oak --version` prints `oak <VERSION> (<COMMIT>)`. `update::version()`, `update::commit()` and `update::repo()` return what the binary set at start from the environment variables `build.rs` sets.
 
 The version and commit are `HEAD`'s at build time, so a build made with uncommitted changes reports the previous commit's version and hash. Committing and pushing that code makes CI release the next version from the same code; commit first, or rebuild after committing, so the installed Oak reports the pushed commit rather than the one before it.
 
@@ -152,7 +152,7 @@ The script installs the bundle for the current user without copying the executab
 | --- | --- |
 | `.github/workflows/client.yml` | Build, startup timing, packaging, checksums, artifact upload and release publishing. |
 | `.github/startup_profile.py` | Generates a profile with the given number of conversations for the startup timing step. |
-| `build.rs` | Version, built-in roles, bundled ripgrep and the Windows executable's icon; emits `OAK_VERSION`, `OAK_COMMIT`, `OAK_UPDATE_REPO`. |
+| `crates/oak-app/build.rs` | Version and the Windows executable's icon; emits `OAK_VERSION`, `OAK_COMMIT`, `OAK_UPDATE_REPO`. |
 | `src/update.rs` | Release check, update download, SHA-256 verification, executable replacement and restart. |
 | `src/update/checkout.rs` | Windows installed-build watch, upstream polling and checkout rebuilds. |
 | `src/cli.rs` | `oak --version`, `oak --help`, `oak git`/`oak gh` and refusal of unknown first words. |

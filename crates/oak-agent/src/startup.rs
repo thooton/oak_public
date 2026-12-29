@@ -70,8 +70,8 @@ fn render(t: &Trace) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     let mut out = format!(
         "Oak {} ({}) on {}, started {}\n\n",
-        crate::update::VERSION,
-        crate::update::COMMIT,
+        crate::update::version(),
+        crate::update::commit(),
         std::env::consts::OS,
         crate::time::full_time(now - ms(t.begun.elapsed() + base) as i64, crate::time::local_offset_ms())
     );

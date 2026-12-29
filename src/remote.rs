@@ -738,7 +738,7 @@ impl App {
                 }
                 Ok(json!({
                     "list": self.remote_list.n, "set": self.remote_list.rows.values().collect::<Vec<_>>(), "look": self.remote_list.look,
-                    "computer": computer_name(), "version": crate::update::VERSION, "places": places,
+                    "computer": computer_name(), "version": crate::update::version(), "places": places,
                     "music": plugins::parts().hooks.iter().any(|h| h.of.0 == "music"),
                 }))
             }

@@ -150,8 +150,8 @@ pub fn append_crash(path: &Path, thread: &str, text: &str) {
     let entry = format!(
         "==== {} (unix ms {ms}), Oak {} ({}) (pid {}), thread {thread:?}\n{text}\n\n",
         crate::time::full_time(ms, crate::time::local_offset_ms()),
-        oak_version::VERSION,
-        oak_version::COMMIT,
+        oak_version::version(),
+        oak_version::commit(),
         std::process::id(),
     );
     let big = std::fs::metadata(path).is_ok_and(|m| m.len() > MAX);

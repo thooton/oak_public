@@ -554,7 +554,7 @@ impl HostApi for Oak {
     // ---- services
 
     unsafe extern "C" fn version(out: OakSink, out_user: *mut c_void) {
-        give_text(out, out_user, crate::update::VERSION);
+        give_text(out, out_user, crate::update::version());
     }
 
     unsafe extern "C" fn dir(out: OakSink, out_user: *mut c_void) {
@@ -2832,7 +2832,7 @@ mod tests {
         assert_eq!(host.shared("api-test"), Some(json!({"url": "http://x", "n": 3})));
         host.share("api-test", None);
         assert_eq!(host.shared("api-test"), None);
-        assert_eq!(host.version(), crate::update::VERSION);
+        assert_eq!(host.version(), crate::update::version());
         assert_eq!(host.dir(), crate::store::dir());
     }
 

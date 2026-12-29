@@ -1,0 +1,4 @@
+# Links with the LLD that comes with Rust: a few times faster than MSVC's
+# link.exe, for every build, test and plugin of this workspace.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"

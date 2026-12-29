@@ -2602,7 +2602,7 @@ const RESTART_ICON: &str = "\u{f01e}";
 pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect, reserve: f32) -> f32 {
     use crate::update::{self, Phase};
     let s = update::status();
-    let current = update::VERSION;
+    let current = update::version();
     #[cfg(windows)]
     let checkout = s.checkout_offer();
     #[cfg(windows)]
@@ -2860,7 +2860,7 @@ const REFRESH_ICON: &str = "\u{f021}";
 fn version_label(ui: &mut Ui, t: &Theme, head: Rect) {
     use crate::update;
     let font = FontId::proportional(11.5);
-    let text = format!("v{}", update::VERSION);
+    let text = format!("v{}", update::version());
     let w = crate::widgets::text_width(ui, &text, &font);
     let mut room = head.width()
         - 16.0
@@ -2914,8 +2914,8 @@ fn version_label(ui: &mut Ui, t: &Theme, head: Rect) {
     let resp = ui
         .interact(button, Id::unique("home-version-refresh"), Sense::click())
         .on_hover_text(match update::source() {
-            Ok(repo) => format!("Oak {} ({build}, commit {})\nUpdates from github.com/{repo}\n{state}\nCheck for updates", update::VERSION, update::COMMIT),
-            Err(_) => format!("Oak {} ({build}, commit {})\n{state}", update::VERSION, update::COMMIT),
+            Ok(repo) => format!("Oak {} ({build}, commit {})\nUpdates from github.com/{repo}\n{state}\nCheck for updates", update::version(), update::commit()),
+            Err(_) => format!("Oak {} ({build}, commit {})\n{state}", update::version(), update::commit()),
         });
     if resp.hovered() {
         p.rect_filled(button, 3.0, t.tool_hover);

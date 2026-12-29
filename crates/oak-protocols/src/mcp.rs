@@ -809,7 +809,7 @@ fn open(c: &Config) -> Result<Arc<dyn Conn>, String> {
     };
     let init = conn.request(
         "initialize",
-        json!({"protocolVersion": PROTOCOL, "capabilities": {"roots": {"listChanged": false}}, "clientInfo": {"name": "oak", "title": "Oak", "version": crate::update::VERSION}}),
+        json!({"protocolVersion": PROTOCOL, "capabilities": {"roots": {"listChanged": false}}, "clientInfo": {"name": "oak", "title": "Oak", "version": crate::update::version()}}),
         START_TIMEOUT,
     )?;
     conn.notify("notifications/initialized", json!({}));

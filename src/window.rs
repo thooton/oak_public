@@ -4,7 +4,7 @@
 use super::*;
 
 /// The canonical Oak logo, shared by the title bar and desktop icons.
-/// On Windows `build.rs` generates an executable resource from this PNG.
+/// On Windows `crates/oak-app/build.rs` generates an executable resource from this PNG.
 pub(crate) const ICON_PNG: &[u8] = include_bytes!("../assets/oak-icon.png");
 
 /// On Linux, a desktop shows a window's icon from the .desktop file named
@@ -176,7 +176,7 @@ mod client_area {
         unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), 0) };
     }
 
-    /// The window's icons, from the executable's (build.rs), each drawn for
+    /// The window's icons, from the executable's (crates/oak-app/build.rs), each drawn for
     /// its size. (eframe's own way scales one picture down, blurring it,
     /// and waits until the window is active.)
     fn set_icons(h: HWND) {

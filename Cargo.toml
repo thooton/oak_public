@@ -2,10 +2,11 @@
 name = "oak"
 version = "0.2.0"
 edition = "2024"
-default-run = "oak"
 
 [workspace]
-members = ["sdk", "core", "core/ffi", "plugins/hello", "crates/oak-version", "crates/oak-sys", "crates/oak-visuals", "crates/oak-render", "crates/oak-browser", "crates/oak-protocols", "crates/oak-providers", "crates/oak-agent"]
+# (`cargo build` here builds the binaries too: `crates/oak-app`.)
+default-members = [".", "crates/oak-app"]
+members = ["sdk", "core", "core/ffi", "plugins/hello", "crates/oak-app", "crates/oak-version", "crates/oak-sys", "crates/oak-visuals", "crates/oak-render", "crates/oak-browser", "crates/oak-protocols", "crates/oak-providers", "crates/oak-agent"]
 
 [dependencies]
 anyhow = "1"
@@ -47,10 +48,6 @@ sha2 = "0.11.1"
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
 
-# build.rs: render the Windows icon sizes.
-[build-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
-
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
@@ -85,11 +82,29 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# Release builds are incremental too: a change then rebuilds in 10-20 s
-# instead of 80 s (codegen of the whole crate), for frames as fast
-# (`bench_frames`). CI sets CARGO_INCREMENTAL=0, so releases are full builds.
+# Release builds are for rebuilding quickly without slower frames
+# (`bench_frames`):
+# - Incremental: a change redoes the modules it touches, not its crate.
+# - No LTO. Cargo's default (`lto = false`) still runs ThinLTO over a crate's
+#   own codegen units, which optimized most of the crate again after any edit:
+#   14 of 17 s for a line in the UI. CI turns it back on, and incremental off,
+#   for the builds it publishes.
+# - Without it, functions aren't inlined across codegen units, which made
+#   frames 19% slower. So whatever is seldom rebuilt or quick to compile is one
+#   unit per crate: the dependencies, and the small crates that draw. Oak's
+#   large crates stay split up.
 [profile.release]
 incremental = true
+lto = "off"
+
+[profile.release.package."*"]
+codegen-units = 1
+
+[profile.release.package.oak-visuals]
+codegen-units = 1
+
+[profile.release.package.oak-render]
+codegen-units = 1
 
 # Image decoding and scaling are very slow unoptimized; this keeps debug
 # builds and tests quick without slowing down compiling OAK itself.
