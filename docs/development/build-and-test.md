@@ -34,6 +34,8 @@ The release workflow runs `cargo build --release --locked` on Windows and Linux 
 
 With the default destination the built exe is the installed one. An existing exe there (usually the running Oak, which Cargo cannot overwrite on Windows) is renamed aside to `oak-prev-<date-time>` before `cargo build --release`; older `oak-prev-*` files are removed first, but ones still running stay. If the build fails the old exe is moved back. After the build the script checks `--version`, and another destination gets a copy. The same build also produces the `oak-worker` console binary (`oak-worker.exe` on Windows) in `target/release/`. The new exe takes over when Oak restarts.
 
+Last, the script prunes `target/debug/incremental` and `target/release/incremental`, keeping the 6 most recently used caches of each crate. Cargo keeps one for every mix of build kind, features, profile and dependencies a crate was ever built with and never removes any, so they came to tens of GB in days. One that a running build has open is left alone on Windows. Old files in `target/*/deps` stay; `cargo clean` is what removes those.
+
 Commit before running it: `crates/oak-app/build.rs` stamps the version from `git rev-list --count HEAD` and the commit hash of `HEAD`, so a build of uncommitted changes reports the previous commit, and the release later published by CI for the new commit is then offered as an update to identical code.
 
 ### Profiles and dependencies
