@@ -547,6 +547,12 @@ pub fn enter_pressed(ui: &Ui, id: Id) -> bool {
         && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter))
 }
 
+/// Ctrl+Enter pressed in message box `id`, which has the keyboard: what is
+/// written goes to the next turn.
+pub fn later_pressed(ui: &Ui, id: Id) -> bool {
+    ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter))
+}
+
 /// A dialog over the dimmed window.
 pub fn dialog(id: &str, t: &Theme) -> egui::Modal {
     egui::Modal::new(egui::Id::unique(id))

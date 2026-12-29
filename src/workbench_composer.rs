@@ -93,7 +93,8 @@ impl App {
         };
         self.dictation_keys(ui, id);
         let send_words = self.take_dictation(ui.ctx(), id);
-        let enter = enter_pressed(ui, id) || send_words;
+        let later = crate::widgets::later_pressed(ui, id);
+        let enter = enter_pressed(ui, id) || send_words || later;
         self.recall(ui, id);
         if if pane { self.side_active && !self.bench.panes.drawing } else { !self.side_chat_focused() } {
             take_drops(ui.ctx(), &mut self.attachments, &mut self.hint);
@@ -136,7 +137,7 @@ impl App {
             resp.request_focus();
         }
         if (enter || send) && ready {
-            self.send_composed(ui.ctx());
+            self.send_composed(ui.ctx(), later);
         }
         drop_overlay(ui, t, Rect::from_x_y_ranges(area.x_range(), area.top()..=ui.min_rect().bottom()), "Drop files to attach them");
         rect
@@ -188,7 +189,7 @@ impl App {
             p.rect_filled(r, wb::R, if resp.hovered() { t.accent.gamma_multiply(0.85) } else { t.accent });
         }
         wb::icon(p, r.center(), wb::glyph::ARROW_UPWARD, 14.0, if ready { t.bg } else { t.ink4 });
-        resp.on_hover_text("Send (Enter)").clicked()
+        resp.on_hover_text("Send (Enter). While Oak works, Ctrl+Enter keeps it for the next turn").clicked()
     }
 
     /// Under the message box: the model and effort (a click on one picks

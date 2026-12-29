@@ -462,7 +462,7 @@ impl Worker {
         let next = self.live.lock().unwrap().queued.iter().find(|q| !q.held && !q.steered).cloned();
         if let Some(q) = next {
             let mid = message_id(q.id);
-            let took = ask("send", json!({"id": mid, "text": q.text, "files": with_data(q.images)}))?;
+            let took = ask("send", json!({"id": mid, "text": q.text, "files": with_data(q.images), "later": q.later}))?;
             self.set(|l| {
                 match took {
                     // Handed over: shown as waiting while it does there.
@@ -1056,7 +1056,7 @@ pub fn asked(from: &Computer, m: &str, p: Value) -> Result<Value, String> {
             let files = p["files"].as_array().cloned().unwrap_or_default();
             // (Held, so a look between the two doesn't miss that it waits.)
             let mut sent = h.sent.lock().unwrap();
-            let q = s.send_queued(text(&p, "text"), files);
+            let q = s.send_queued(text(&p, "text"), files, p["later"] == true);
             sent.queue.push((text(&p, "id"), q));
             return Ok(json!({"queued": true}));
         }

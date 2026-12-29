@@ -47,6 +47,8 @@ serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11.1"
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
+str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
+if-addrs = "0.16.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

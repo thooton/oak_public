@@ -13,6 +13,11 @@
 //! Who may reach this computer is the command center's to check: each
 //! phone's token is made here (Settings) and is for this computer only
 //! (`Settings::remote_id`).
+//!
+//! A phone on the same network is talked to directly once the command center
+//! has introduced it (`direct`).
+
+mod direct;
 
 use super::*;
 use crate::peers::computer_name;
@@ -21,7 +26,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, mpsc};
+use std::sync::{LazyLock, OnceLock, mpsc};
 
 /// The connection the command-center plugin shares.
 pub(crate) const SHARED: &str = "command-center";
@@ -235,18 +240,50 @@ fn take(line: &str) {
             let (id, name) = (s("id"), s("m"));
             let with = v["p"].take();
             std::thread::spawn(move || {
-                let said = std::panic::catch_unwind(|| call(&client, &name, with)).unwrap_or_else(|_| Err("Oak couldn't do that.".into()));
-                tell(match said {
-                    Ok(v) => json!({"answer": id, "ok": v}),
-                    Err(e) => json!({"answer": id, "error": e}),
-                });
+                let mut said = answered(&client, &name, with);
+                said["answer"] = json!(id);
+                tell(said);
             });
         }
         _ => {}
     }
 }
 
+/// Tells one phone something, by the shortest way there is.
+fn tell_phone(client: &str, event: Value) {
+    if !direct::say(client, &json!({"event": event})) {
+        tell(json!({"to": client, "event": event}));
+    }
+}
+
 // ------------------------------------------------------------------- calls
+
+type Said = Result<Value, String>;
+
+/// What a call comes to: {"ok"} or {"error"}. One with a key ("_k") that
+/// comes again, as the phone does when it lost the direct way before the
+/// answer, isn't done again: it gets the same answer.
+fn answered(client: &str, name: &str, with: Value) -> Value {
+    const KEEP: Duration = Duration::from_secs(60);
+    static DONE: LazyLock<Mutex<HashMap<String, (Instant, Arc<OnceLock<Said>>)>>> = LazyLock::new(Mutex::default);
+    let key = with["_k"].as_str().map(|k| format!("{client} {k}"));
+    let work = || std::panic::catch_unwind(|| call(client, name, with)).unwrap_or_else(|_| Err("Oak couldn't do that.".into()));
+    let said = match key {
+        Some(key) => {
+            let once = {
+                let mut done = DONE.lock().unwrap();
+                done.retain(|_, (at, _)| at.elapsed() < KEEP);
+                done.entry(key).or_insert_with(|| (Instant::now(), Arc::default())).1.clone()
+            };
+            once.get_or_init(work).clone()
+        }
+        None => work(),
+    };
+    match said {
+        Ok(v) => json!({"ok": v}),
+        Err(e) => json!({"error": e}),
+    }
+}
 
 fn text(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").to_string()
@@ -282,10 +319,10 @@ fn attachments(with: &Value) -> Result<Vec<Value>, String> {
 }
 
 /// Sends what was written, or does it when it is a command (/goal, /swarm).
-fn send(s: &Session, words: String, files: Vec<Value>) -> Result<(), String> {
+fn send(s: &Session, words: String, files: Vec<Value>, later: bool) -> Result<(), String> {
     use crate::composer::{Slash, slash};
     let Some((cmd, rest)) = slash(&words) else {
-        s.send(words, files);
+        if later { s.send_later(words, files) } else { s.send(words, files) }
         return Ok(());
     };
     if rest.is_empty() {
@@ -325,6 +362,11 @@ fn data(kind: &str, bytes: &[u8]) -> Value {
 fn call(client: &str, name: &str, with: Value) -> Result<Value, String> {
     let done = Ok(json!(true));
     match name {
+        "direct" if with["off"] == true => {
+            direct::close(client);
+            done
+        }
+        "direct" => direct::answer(client, &text(&with, "sdp")).map(Value::String),
         "chat.open" => {
             let s = session(&with)?;
             let mut o = Open { conv: text(&with, "id"), view: text(&with, "view"), from: usize::MAX, n: 0, sent: BTreeMap::new(), state: Value::Null, rev: 0 };
@@ -386,7 +428,7 @@ fn call(client: &str, name: &str, with: Value) -> Result<Value, String> {
         }
         "chat.send" => {
             let s = session(&with)?;
-            send(&s, text(&with, "text").trim().to_string(), attachments(&with)?)?;
+            send(&s, text(&with, "text").trim().to_string(), attachments(&with)?, with["later"] == true)?;
             done
         }
         "chat.pause" => {
@@ -532,11 +574,11 @@ fn watch() {
             match agent::find_session(&o.conv) {
                 Some(s) => {
                     if let Some(news) = look(&s, o, false) {
-                        tell(json!({"to": client, "event": news}));
+                        tell_phone(client, news);
                     }
                 }
                 None => {
-                    tell(json!({"to": client, "event": {"chat": o.conv, "view": o.view, "gone": true}}));
+                    tell_phone(client, json!({"chat": o.conv, "view": o.view, "gone": true}));
                     *open = None;
                 }
             }
@@ -635,7 +677,7 @@ fn state_of(c: &Conversation, l: &agent::Live) -> Value {
         "busy": l.busy, "paused": paused, "pausing": l.pause_queued && !paused, "status": status,
         "tokens": l.tokens.0 + l.tokens.1,
         "error": l.error,
-        "queued": l.queued.iter().map(|q| json!({"q": q.id, "x": q.text, "files": q.images.len(), "steered": q.steered})).collect::<Vec<_>>(),
+        "queued": l.queued.iter().map(|q| json!({"q": q.id, "x": q.text, "files": q.images.len(), "steered": q.steered, "later": q.later})).collect::<Vec<_>>(),
         "ask": l.ask.as_ref().filter(|a| !a.sent && !a.skipped).map(|a| json!({
             "background": a.background,
             "questions": a.questions.iter().map(|q| json!({"x": q.text, "options": q.options, "about": q.descriptions, "multiple": q.multiple})).collect::<Vec<_>>(),
@@ -768,7 +810,7 @@ impl App {
                 Ok(json!({
                     "list": self.remote_list.n, "set": self.remote_list.rows.values().collect::<Vec<_>>(), "look": self.remote_list.look,
                     "computer": computer_name(), "version": crate::update::version(), "places": places,
-                    "dictation": self.phone_writer(),
+                    "dictation": self.phone_writer(), "direct": true, "later": true,
                     "music": plugins::parts().hooks.iter().any(|h| h.of.0 == "music"),
                 }))
             }
@@ -812,7 +854,7 @@ impl App {
                     c.phone = true;
                     c.save();
                 }
-                if command && let Err(e) = send(s, words, files) {
+                if command && let Err(e) = send(s, words, files, false) {
                     self.delete_conversation(&id);
                     return Err(e);
                 }

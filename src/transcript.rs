@@ -5055,6 +5055,8 @@ pub(crate) fn queue_view(
                 // Handed to Quick's running turn: its agent reads it at its next step.
                 let state = if q.steered {
                     "sent to Quick, read at its next step"
+                } else if q.later {
+                    "queued for the next turn"
                 } else {
                     "queued"
                 };

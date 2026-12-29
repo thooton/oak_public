@@ -532,18 +532,24 @@ impl Live {
         (paused || self.pause_queued) && !self.pause_settled(paused)
     }
 
-    /// Takes the queued messages that are ready to send, leaving held ones.
-    fn take_queued(&mut self) -> Vec<Queued> {
+    /// Takes the queued messages that are ready to send, leaving held ones,
+    /// and, in the middle of a turn, those for the next one.
+    fn take_queued(&mut self, mid_turn: bool) -> Vec<Queued> {
         let (ready, held): (Vec<Queued>, Vec<Queued>) = std::mem::take(&mut self.queued)
             .into_iter()
-            .partition(|q| !q.held);
+            .partition(|q| if mid_turn { q.ready() } else { !q.held });
         self.queued = held;
         ready
     }
 
-    /// Queued messages that will be sent when the agent is free.
+    /// Queued messages that go with the next request.
     pub fn ready_count(&self) -> usize {
-        self.queued.iter().filter(|q| !q.held).count()
+        self.queued.iter().filter(|q| q.ready()).count()
+    }
+
+    /// Queued messages that wait for the turn to end.
+    pub fn later_count(&self) -> usize {
+        self.queued.iter().filter(|q| !q.held && !q.ready()).count()
     }
 
     /// The id for a new queued message.
@@ -760,9 +766,22 @@ pub struct Queued {
     /// it joins the transcript where Quick read it, marked so that no request
     /// sends it again (`quick::STEERED_KEY`).
     pub steered: bool,
+    /// For the next turn (Ctrl+Enter): it waits for the model to end this
+    /// one, and then says that it was written before that (`LATER`).
+    pub later: bool,
+    /// Such a one, the model having ended its turn since.
+    pub(crate) due: bool,
 }
 
+/// What goes with a message written for the next turn.
+const LATER: &str = "[This message was queued while you were working, so it may or may not be a response to your end-of-turn message.]";
+
 impl Queued {
+    /// Whether it goes with the next request.
+    pub fn ready(&self) -> bool {
+        !self.held && (!self.later || self.due)
+    }
+
     /// The message's content blocks: images first, as the API suggests.
     fn content(self) -> Vec<Value> {
         // (Each image with the note of where its copy is.)
@@ -778,6 +797,10 @@ impl Queued {
                 b[crate::quick::STEERED_KEY] = json!(true);
             }
             c.push(b);
+        }
+        // (After it, so that reverting to the message takes this along.)
+        if self.later {
+            c.push(context_block(LATER));
         }
         c
     }
@@ -1064,19 +1087,28 @@ impl Session {
     }
 
     pub fn send(&self, text: String, images: Vec<Value>) {
-        self.send_queued(text, images);
+        self.send_queued(text, images, false);
+    }
+
+    /// `send`, for the next turn: what is being done now doesn't get to see
+    /// it. The same as `send` when nothing is.
+    pub fn send_later(&self, text: String, images: Vec<Value>) {
+        self.send_queued(text, images, true);
     }
 
     /// `send`, giving the message's id in the queue.
-    fn send_queued(&self, text: String, images: Vec<Value>) -> u64 {
+    fn send_queued(&self, text: String, images: Vec<Value>, later: bool) -> u64 {
         let mut l = self.live.lock().unwrap();
         let id = l.next_queued_id();
+        let later = later && l.busy;
         l.queued.push(Queued {
             id,
             text,
             images,
             held: false,
             steered: false,
+            later,
+            due: false,
         });
         l.error = None;
         drop(l);
@@ -1566,7 +1598,7 @@ impl Worker {
                 if l.external.is_some() {
                     continue;
                 }
-                let users = l.take_queued();
+                let users = l.take_queued(false);
                 if !users.is_empty() {
                     l.busy = true;
                 }
@@ -1904,7 +1936,7 @@ impl Worker {
             if l.revert.is_some() || l.external.as_ref().is_some_and(|r| r.cancelled()) {
                 return false;
             }
-            l.take_queued()
+            l.take_queued(true)
         };
         if users.is_empty() {
             return false;
@@ -2215,6 +2247,8 @@ impl Worker {
     /// to carry on and returns true; with the goal finished, ends the goal
     /// (control goes back to the user). An interrupt ends the turn as usual.
     fn goal_step(&self) -> bool {
+        // What was written for the next turn goes with what comes now.
+        self.set(|l| l.queued.iter_mut().for_each(|q| q.due = true));
         let mut c = self.conv.lock().unwrap();
         // (Paused, it carries on once resumed.)
         let step = after_turn(&mut c, self.interrupted(), api::now_ms());

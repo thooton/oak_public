@@ -173,6 +173,8 @@ impl Worker {
                 images: vec![],
                 held: false,
                 steered: false,
+                later: false,
+                due: false,
             };
             self.push("user", queued.content());
             self.turn();

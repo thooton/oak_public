@@ -137,7 +137,7 @@ Each conversation keeps its own draft and attachments while Oak runs. Closing th
 
 ### Queueing and steering
 
-Messages sent while Oak works are queued for the next request. A notice above the message box reads `<N> messages queued, next request` (or `awaiting answers`) and has an `Interrupt` button. Queued messages appear as cards in the transcript: `queued`, or `sent to Quick, read at its next step` when a running Quick turn has taken the message. Hover a card to edit it with the pencil button (`Save` or `Cancel`) or remove it with the X.
+Messages sent while Oak works are queued for the next request. A notice above the message box reads `<N> messages queued, next request` (or `awaiting answers`) and has an `Interrupt` button. **Ctrl+Enter** instead of Enter keeps a message for the next turn: what Oak is doing now goes on without it, and it is sent once Oak ends its turn (with a goal, before the goal is carried on), with a note to the model that it was written before that end and may not answer it. Oak idle, Ctrl+Enter sends like Enter. Commands (`/goal`, `/swarm`) and cloud sessions take no notice of it. Queued messages appear as cards in the transcript: `queued`, `queued for the next turn`, or `sent to Quick, read at its next step` when a running Quick turn has taken the message. Hover a card to edit it with the pencil button (`Save` or `Cancel`) or remove it with the X.
 
 `Interrupt` stops the current work and sends the queued messages next. After an interrupt, queued user messages are taken in order as the next user turn. A safety refusal or a usage limit has its own retry behavior; see [providers-and-accounts.md](providers-and-accounts.md).
 

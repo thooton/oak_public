@@ -291,7 +291,8 @@ impl App {
             let top = rect.top() + composer::GAP;
             let input_id = Id::unique(("side-composer", id));
             self.recall(ui, input_id);
-            let enter = widgets::enter_pressed(ui, input_id);
+            let later = widgets::later_pressed(ui, input_id);
+            let enter = widgets::enter_pressed(ui, input_id) || later;
             let (response, box_rect) = self.message_box(
                 ui,
                 t,
@@ -319,7 +320,7 @@ impl App {
             }
             ui.expand_to_include_rect(box_rect.expand(composer::GAP));
             if enter && (!self.input.trim().is_empty() || !self.attachments.is_empty()) {
-                self.send_composed(ui.ctx());
+                self.send_composed(ui.ctx(), later);
             }
         });
         let action = egui::CentralPanel::default()

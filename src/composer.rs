@@ -80,7 +80,8 @@ impl App {
         }
 
         let id = Id::unique("composer");
-        let enter = enter_pressed(ui, id);
+        let later = crate::widgets::later_pressed(ui, id);
+        let enter = enter_pressed(ui, id) || later;
         self.recall(ui, id);
         if !self.side_chat_focused() {
             take_drops(ui.ctx(), &mut self.attachments, &mut self.hint);
@@ -142,7 +143,7 @@ impl App {
             resp.request_focus();
         }
         if enter && (!self.input.trim().is_empty() || !self.attachments.is_empty()) {
-            self.send_composed(ui.ctx());
+            self.send_composed(ui.ctx(), later);
         }
         drop_overlay(ui, t, Rect::from_x_y_ranges(area.x_range(), area.top()..=ui.min_rect().bottom()), "Drop files to attach them");
     }
@@ -343,7 +344,8 @@ impl App {
     /// conversation or cloud session (or what a plugin starts instead), a
     /// plugin's tab, a cloud session or this conversation. `/export` opens a
     /// save dialog; `/goal` and `/swarm` go to an Oak agent session.
-    pub(crate) fn send_composed(&mut self, ctx: &egui::Context) {
+    /// `later`: while this conversation works, it is for the next turn.
+    pub(crate) fn send_composed(&mut self, ctx: &egui::Context, later: bool) {
         if let Some(name) = slash_arg(&self.input, "/export") {
             return self.export_transcript(name.to_string());
         }
@@ -394,6 +396,7 @@ impl App {
                     None if app.sessions[&id].killed_member() => {
                         app.hint = Some("This swarm member was removed: it takes no more messages.".into());
                     }
+                    None if later => app.sessions[&id].send_later(text, images),
                     None => app.sessions[&id].send(text, images),
                 },
             }
@@ -770,20 +773,21 @@ pub(crate) fn composer_notices(ui: &mut Ui, t: &Theme, session: Option<&Session>
             });
             ui.add_space(6.0);
         }
-        let (busy, leased, n, asking, error) = {
+        let (busy, leased, n, later, asking, error) = {
             let l = s.live.lock().unwrap();
-            (l.busy, l.external.is_some(), l.ready_count(), l.waits_for_answers(), l.error.clone())
+            (l.busy, l.external.is_some(), l.ready_count(), l.later_count(), l.waits_for_answers(), l.error.clone())
         };
-        if busy && (leased || n > 0) {
+        if busy && (leased || n + later > 0) {
             egui::Frame::new().fill(t.panel2).stroke(Stroke::new(1.0, t.accent)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let next = if asking { "awaiting answers" } else { "next request" };
-                    if leased && n == 0 {
-                        ui.label("External worker running");
-                    } else {
-                        ui.label(format!("{n} message{} queued, {next}", crate::plural(n)));
-                    }
+                    ui.label(match (n, later) {
+                        (0, 0) => "External worker running".into(),
+                        (0, _) => format!("{later} message{} queued, next turn", crate::plural(later)),
+                        (_, 0) => format!("{n} message{} queued, {next}", crate::plural(n)),
+                        _ => format!("{n} message{} queued, {next}; {later} for the next turn", crate::plural(n)),
+                    });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(Button::new(RichText::new("Interrupt").color(t.accent))).clicked() {
                             s.interrupt();
