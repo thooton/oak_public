@@ -86,7 +86,9 @@ fn comet(p: &Painter, rect: Rect) {
     let min = rect.center() - vec2(side, side) / 2.0;
     for (i, (x, y)) in DOTS.iter().enumerate() {
         let behind = (head - i as f32).rem_euclid(6.0);
-        let (a, b, f) = (TRAIL[behind as usize], TRAIL[behind as usize + 1], behind.fract());
+        // (Of a hair below 0, `rem_euclid` makes 6.0 itself.)
+        let at = (behind as usize).min(5);
+        let (a, b, f) = (TRAIL[at], TRAIL[at + 1], behind - at as f32);
         let strength = a.0 + (b.0 - a.0) * f;
         p.circle_filled(min + vec2(x * side, y * side), side * (0.085 + 0.03 * strength), mix(hex(a.1), hex(b.1), f).gamma_multiply(strength));
     }
