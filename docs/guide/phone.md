@@ -18,6 +18,7 @@ Turning Remote control off, or closing Oak, makes the page show "Oak is closed";
 
 - **Home, Conversations, folders and pins** are Oak's own, kept current while the page is open.
 - **A conversation** shows the same steps as on the computer, streamed as they arrive. A step opens on its output or its diff. You can send messages with photos and files, queue them while it works, pause, stop, revert, change the model and effort, answer questions and approve requests.
+- **Files** a reply links to, and those `DISPLAY` shows, open over the conversation: HTML pages with their scripts running, Markdown, text and code, pictures, video and audio. Others, and any of these, can be saved to the phone. Up to 25 MB. An HTML page brings the stylesheets, scripts, pictures and fonts it names from its own folder or the conversation's; files its scripts load by themselves (`fetch`, module imports) are not found. It runs apart from the app, without access to it or to your token.
 - **New conversation** has the folder, model and effort. **Phone only** (on at first) makes it a phone conversation.
 - **Settings** has the choices of Oak's that make sense away from it, and the phone's own.
 

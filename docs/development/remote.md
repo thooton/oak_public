@@ -14,6 +14,8 @@ A call is `{client, m, p}`: which open page asks, the method, its parameters. `c
 
 The rows are Oak's own: `src/transcript/phone.rs` turns `transcript::items_at` into JSON, so steps, their wording and their order match the window. A row's key is `(message, n)`; the reply being streamed uses message `LIVE` (2^40), so it sorts last. A row carries only what its closed form shows; `chat.step` and `chat.image` fetch the rest when it is opened, with pictures shrunk to 1600 pixels.
 
+`chat.file` reads a file for the page's viewer (`phone::file`): `path` as the reply wrote it, resolved by `markdown::link_target` like the window's links, against the conversation's folder or that of the file it was found in (`by`). A phone's token may read any file, as it may run any command, but an HTML file opened there is not trusted with that: its scripts run and can reach the network. So the page shows it in a frame with an origin of its own (`view.html`, by its `sandbox` policy), and what the app puts into it (`part`) is only stylesheets, scripts, pictures, fonts and media, from that file's folder or the conversation's, with links followed.
+
 `watch` looks at each open conversation every 70 ms and sends rows that changed, those gone, and text added to a row as an addition rather than the whole row. The list is looked at about once a second and sent as changed rows. The theme's colors go with it (`look`), so the page follows the theme.
 
 ## Phone conversations

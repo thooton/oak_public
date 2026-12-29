@@ -5,6 +5,7 @@
 
 use super::*;
 use serde_json::json;
+use std::path::{Path, PathBuf};
 
 /// Where an item goes: its message (`LIVE` for the reply streaming in) and
 /// its place among that message's.
@@ -102,6 +103,7 @@ fn item(x: &Item, results: &Results) -> Value {
                 let path = f["path"].as_str().unwrap_or("");
                 json!({
                     "n": f["name"].as_str().unwrap_or(path),
+                    "path": path,
                     "p": f.get("image").map(picture),
                     "x": f["text"], "lines": f["lines"],
                     "size": f["bytes"].as_u64().map(size_text),
@@ -198,6 +200,81 @@ pub(crate) fn image(conv: &Conversation, live: &Live, name: &str, edge: u32) -> 
         _ => std::fs::read(crate::blobs::path(name)?).ok()?,
     };
     shrink(bytes, edge)
+}
+
+/// The largest file sent to a phone (whole, in one answer).
+const FILE_MAX: u64 = 25 << 20;
+
+/// What a file is, by its name, for a browser to show: only what one does.
+fn web_type(path: &Path) -> Option<&'static str> {
+    Some(match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "md" | "markdown" => "text/markdown",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "svg" => "image/svg+xml",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "pdf" => "application/pdf",
+        _ => return None,
+    })
+}
+
+/// A file to open on the phone: where it is, its type and its bytes.
+/// `link` is as a reply or a page writes it, against `folder` or, when a
+/// file opened there leads to it, that file's own (`by`).
+///
+/// `part`: a stylesheet, script, picture or font the page `by` is made of,
+/// which goes into the page. The page may be anyone's and can reach the
+/// network, so it gets nothing but those, and only from its own folder or
+/// the conversation's (never `<script src="…/.ssh/id_rsa">`).
+pub(crate) fn file(folder: &Path, by: &str, link: &str, part: bool) -> Result<(PathBuf, &'static str, Vec<u8>), String> {
+    let beside = Path::new(by).parent().filter(|_| !by.is_empty());
+    let path = PathBuf::from(markdown::link_target(link, Some(beside.unwrap_or(folder))));
+    let name = path.file_name().map_or_else(|| link.to_string(), |n| n.to_string_lossy().into_owned());
+    if !path.is_absolute() {
+        return Err(format!("{link} isn't a file on your computer."));
+    }
+    let gone = |_| format!("{name} isn't there any more, or can't be read.");
+    let kind = web_type(&path);
+    if part {
+        // (With links and `..` followed, so neither leads out.)
+        let real = path.canonicalize().map_err(gone)?;
+        let within = [beside, Some(folder)].into_iter().flatten().filter_map(|f| f.canonicalize().ok()).any(|f| real.starts_with(f));
+        let shows = web_type(&real).is_some_and(|k| ["text/css", "text/javascript"].contains(&k) || ["image/", "font/", "audio/", "video/"].iter().any(|p| k.starts_with(p)));
+        if !within || !shows {
+            return Err(format!("{name} can't be used by this page."));
+        }
+    }
+    let meta = std::fs::metadata(&path).map_err(gone)?;
+    if !meta.is_file() {
+        return Err(format!("{name} isn't a file."));
+    }
+    if meta.len() > FILE_MAX {
+        return Err(format!("{name} is too big to open here ({}).", size_text(meta.len())));
+    }
+    let bytes = std::fs::read(&path).map_err(gone)?;
+    let kind = kind.unwrap_or_else(|| {
+        let text = !bytes[..bytes.len().min(8192)].contains(&0) && std::str::from_utf8(&bytes).is_ok();
+        if text { "text/plain" } else { "application/octet-stream" }
+    });
+    Ok((path, kind, bytes))
 }
 
 /// `bytes` (a picture) as they are when small, else smaller, as a JPEG.

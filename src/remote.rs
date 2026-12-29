@@ -375,6 +375,15 @@ fn call(client: &str, name: &str, with: Value) -> Result<Value, String> {
             let (kind, bytes) = found.ok_or("The picture isn't there any more.")?;
             Ok(data(&kind, &bytes))
         }
+        // A file a reply links to or shows, or one that file needs.
+        "chat.file" => {
+            let folder = session(&with)?.conv.lock().unwrap().folder.clone();
+            let (path, kind, bytes) = phone::file(&folder, &text(&with, "by"), &text(&with, "path"), with["part"] == true)?;
+            let mut out = data(kind, &bytes);
+            out["path"] = json!(path.display().to_string());
+            out["name"] = json!(path.file_name().map(|n| n.to_string_lossy().into_owned()));
+            Ok(out)
+        }
         "chat.send" => {
             let s = session(&with)?;
             send(&s, text(&with, "text").trim().to_string(), attachments(&with)?)?;
