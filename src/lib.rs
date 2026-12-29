@@ -1131,6 +1131,9 @@ impl App {
         {
             self.open(conv);
         }
+        if let Some(conv) = ctx.data_mut(|d| d.remove_temp::<String>(Id::unique(transcript::TASKS_REQUEST))) {
+            self.show_tasks(ctx, &conv);
+        }
     }
 
     /// What the chats page shows: the new screen or the open conversation,

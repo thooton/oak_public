@@ -3792,6 +3792,7 @@ pub(crate) fn tail_sig(conv: &Conversation, live: &Live, editing: &Option<Editin
         live.pause_queued,
         live.pause_settled(conv.paused),
         live.busy,
+        conv.stopped,
         &live.status,
         live.ask.as_ref().map(|a| a.background),
         live.queued.len(),
@@ -4639,7 +4640,8 @@ pub(crate) fn take_shown_end() -> Option<(f32, f32)> {
 /// Under the transcript's end: paused, or what OAK is doing. "Paused" shows
 /// once the pause has taken hold, and `agents_pausing` (its subagents still
 /// pausing) holds it back too; until then the pause button spins and this
-/// says what OAK is still doing. Then, for a swarm's coordinator, its
+/// says what OAK is still doing. With the turn over, how many of its `tasks`
+/// still run (`tasks_line`). Then, for a swarm's coordinator, its
 /// `members`, a row each (`member_row`). `room`: the empty room above it,
 /// under what the transcript shows last. Returns where the status line
 /// ended, when there is one.
@@ -4650,9 +4652,10 @@ pub(crate) fn transcript_status(
     live: &Live,
     agents_pausing: bool,
     members: &[MemberRow],
+    tasks: usize,
     room: f32,
 ) -> Option<StatusEnd> {
-    let end = status_line(ui, t, conv, live, agents_pausing, room);
+    let end = status_line(ui, t, conv, live, agents_pausing, room).or_else(|| (tasks > 0).then(|| tasks_line(ui, t, conv, tasks, room)));
     if !members.is_empty() {
         ui.add_space(4.0);
         ui.scope(|ui| {
@@ -4663,6 +4666,41 @@ pub(crate) fn transcript_status(
         });
     }
     end
+}
+
+/// "2 tasks running".
+pub(crate) fn tasks_running(n: usize) -> String {
+    format!("{n} task{} running", if n == 1 { "" } else { "s" })
+}
+
+/// A click on `tasks_line` leaves its conversation's id here;
+/// `App::chat_actions` shows its tasks (`App::show_tasks`).
+pub(crate) const TASKS_REQUEST: &str = "oak-show-tasks-request";
+
+/// Under a turn that ended with background tasks running: a prompt and how
+/// many (`tasks`), which a click shows in the session box. (A side chat has
+/// no session box: its line is only text.) With the room `status_line` has.
+fn tasks_line(ui: &mut Ui, t: &Theme, conv: &Conversation, tasks: usize, room: f32) -> StatusEnd {
+    const H: f32 = 20.0;
+    const WORDS_X: f32 = 16.0;
+    let gap = room.max(STATUS_ROOM);
+    ui.add_space(gap - room);
+    let pad = (gap - 2.0 * ui.spacing().item_spacing.y).max(0.0);
+    let opens = conv.side_chat_of.is_none();
+    let font = FontId::proportional(13.5);
+    let words = tasks_running(tasks);
+    let w = WORDS_X + crate::widgets::text_width(ui, &words, &font);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), H), Sense::hover());
+    let hit = Rect::from_min_size(r.min, vec2(w.min(r.width()), H));
+    let resp = ui.interact(hit, Id::unique(("tasks-running", &conv.id)), if opens { Sense::click() } else { Sense::hover() });
+    let color = if opens && resp.hovered() { t.ink } else { t.ink3 };
+    let p = ui.painter();
+    crate::widgets::paint_prompt(p, egui::pos2(r.left() + 5.0, r.center().y), color);
+    p.text(egui::pos2(r.left() + WORDS_X, r.center().y), egui::Align2::LEFT_CENTER, words, font, color);
+    if opens && resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show them in the session box").clicked() {
+        ui.data_mut(|d| d.insert_temp(Id::unique(TASKS_REQUEST), conv.id.clone()));
+    }
+    StatusEnd { bottom: r.bottom(), pad }
 }
 
 /// A click on a member's row in the list under a coordinator's transcript
@@ -4709,6 +4747,7 @@ fn member_row(ui: &mut Ui, t: &Theme, m: &MemberRow, busy: bool) {
         MemberState::Waiting if m.done => ("Done", t.accent),
         MemberState::Waiting => ("Waiting", t.ink3),
         MemberState::Paused => ("Paused", t.ink3),
+        MemberState::Stopped => ("Stopped", t.ink3),
         MemberState::Failed(_) | MemberState::Gone => ("Stopped", t.error),
         MemberState::Killed => ("Killed", t.ink4),
     };
@@ -4724,6 +4763,7 @@ fn member_row(ui: &mut Ui, t: &Theme, m: &MemberRow, busy: bool) {
             p.text(sign.center(), egui::Align2::CENTER_CENTER, CHECK_ICON, crate::look::icon_font(13.0), color);
         }
         MemberState::Paused => paint_pause(&p, sign, color),
+        MemberState::Stopped => {}
         MemberState::Failed(_) | MemberState::Gone => {
             p.circle_filled(sign.center(), 3.0, color);
         }
@@ -4769,14 +4809,13 @@ fn status_line(ui: &mut Ui, t: &Theme, conv: &Conversation, live: &Live, agents_
     let pad = (gap - 2.0 * ui.spacing().item_spacing.y).max(0.0);
     let row = if paused {
         ui.horizontal(|ui| {
+            if live.ultra || conv.stopped {
+                ui.label(RichText::new("Stopped").color(t.ink3));
+                return;
+            }
             let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
             paint_pause(ui.painter(), r, t.accent);
-            let what = if live.ultra {
-                "Stopped"
-            } else {
-                "Paused"
-            };
-            ui.label(RichText::new(what).color(t.ink2));
+            ui.label(RichText::new("Paused").color(t.ink2));
         })
     } else {
         let status = if live.pause_settled(conv.paused) {

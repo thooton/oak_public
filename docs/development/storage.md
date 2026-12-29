@@ -153,7 +153,7 @@ Top-level fields include:
 - Transcript and prefix: `messages`, `format`, `prefix`, `rolling`, `cache`, `memory`, `earlier`.
 - Goals, notes and progress: `goal`, `goal_justification`, `goal_finished`, `goal_endless`, `goal_paused`, `pending_ask`, `notes`, `next_note_id`, `heartbeats`, `next_heartbeat_id`, `meters`, `next_meter_id`, `progress_at`, `progress`, `marks`.
 - Relations and orchestration: `parent`, `agent_id`, `side_chat_of`, `spawner`, `swarm`, `agents`, `next_agent_id`, `advisor`, `is_advisor`, `inbox`, `held`, `task_waits`.
-- Usage, wait and legacy state: `limit_wait`, `spent`, `tokens`, `agent_tokens`, `served_by`, `paused`, `pause_queued`, `next_task_id`, `quick_session`, `agy`; `ask_request` and `ask_granted` are read once to retire old `REQUEST_ASK` states and never saved; `deleted` is skipped and only stops a winding-down worker from writing a deleted conversation.
+- Usage, wait and legacy state: `limit_wait`, `spent`, `tokens`, `agent_tokens`, `served_by`, `paused`, `pause_queued`, `stopped` (the pause is Stop's), `next_task_id`, `quick_session`, `agy`; `ask_request` and `ask_granted` are read once to retire old `REQUEST_ASK` states and never saved; `deleted` is skipped and only stops a winding-down worker from writing a deleted conversation.
 
 Optional fields use `skip_serializing_if` and `#[serde(default)]` so files stay small and old files load. A missing `format` means format 0 (Anthropic Messages format); `Conversation::upgrade` converts it to the current Oak format (`oak::FORMAT` is 2) and sets `provider` from the model when missing. Before the first upgrade, a copy of the old file is saved under `conversations-backup-anthropic/` (once; an existing backup is never overwritten).
 

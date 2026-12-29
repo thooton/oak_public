@@ -808,6 +808,17 @@ fn retire_request_ask(conv: &mut Conversation) -> bool {
     !about.is_empty() || granted
 }
 
+/// What a session is doing, as lists and tabs show it (`Session::glance`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Glance {
+    /// In a turn; a stopped one only until the stop has taken hold.
+    pub busy: bool,
+    /// Paused by the pause button, not by Stop.
+    pub paused: bool,
+    /// How many background tasks run.
+    pub tasks: usize,
+}
+
 impl Session {
     pub fn start(conv: Conversation, ctx: eframe::egui::Context) -> Session {
         let tasks = Tasks::open(&conv.id);
@@ -1133,16 +1144,18 @@ impl Session {
     /// messages, notifications and heartbeats wait. Either way a queued
     /// pause (`request_pause`) is done with.
     pub fn set_paused(&self, on: bool) {
-        {
+        let ultra = {
             let mut l = self.live.lock().unwrap();
             l.pause_queued = false;
             if !on {
                 l.ultra = false;
                 l.closing = false;
             }
-        }
+            l.ultra
+        };
         self.paused.store(on, Ordering::SeqCst);
         let mut c = self.conv.lock().unwrap();
+        c.stopped = on && (ultra || (c.paused && c.stopped));
         c.paused = on;
         c.pause_queued = false;
         c.save();
@@ -1218,6 +1231,20 @@ impl Session {
     pub fn pausing(&self) -> bool {
         let paused = self.paused.load(Ordering::SeqCst);
         self.live.lock().unwrap().pausing(paused)
+    }
+
+    /// What lists and tabs show of the session, whose conversation (`c`)
+    /// the caller has locked.
+    pub fn glance(&self, c: &Conversation) -> Glance {
+        let stopped = c.paused && c.stopped;
+        let tasks = self.tasks.running();
+        let l = self.live.lock().unwrap();
+        Glance {
+            // (Stopped, the worker holds its turn, which is no work.)
+            busy: if stopped { l.pausing(true) } else { l.busy },
+            paused: c.paused && !stopped,
+            tasks,
+        }
     }
 
     /// Doing something the user would lose by closing OAK: working (or

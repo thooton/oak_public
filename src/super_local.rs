@@ -30,7 +30,7 @@ pub(crate) fn is_super_agent(c: &Conversation) -> bool {
 /// as its transcript's status line has them; empty when idle.
 fn activity(conv: &Conversation, live: &Live) -> (bool, String) {
     if live.pause_settled(conv.paused) {
-        return (false, if live.ultra { "Stopped".into() } else { "Paused".into() });
+        return (false, if live.ultra || conv.stopped { "Stopped".into() } else { "Paused".into() });
     }
     if !(live.busy || conv.paused || live.pause_queued) {
         return (false, String::new());
@@ -148,9 +148,11 @@ thread_local! {
 /// A local subagent's state in words, as the command center's agents'.
 fn state_word(s: AgentState) -> &'static str {
     match s {
-        AgentState::Working => "working",
+        AgentState::Working { .. } => "working",
+        AgentState::Tasks => "tasks running",
         AgentState::Idle => "idle",
         AgentState::Paused => "paused",
+        AgentState::Stopped => "stopped",
         AgentState::Pausing => "pausing",
     }
 }
@@ -246,7 +248,7 @@ impl App {
                 let report = self.sessions.get(&conv).map(|s| last_reply(&s.conv.lock().unwrap())).unwrap_or_default();
                 // How long it has been at it, its last progress and what holds it up.
                 let detail = self.sessions.get(&conv).map(Pulse::of).map(|p| [p.detail(now), p.blocked(now)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
-                (AgentRow { n, title, state: state_word(state).into(), live: true, working: state == AgentState::Working, report, detail }, conv)
+                (AgentRow { n, title, state: state_word(state).into(), live: true, working: matches!(state, AgentState::Working { .. }), report, detail }, conv)
             })
             .collect();
         rows.sort_by_key(|(r, _)| (!r.working, std::cmp::Reverse(r.n)));

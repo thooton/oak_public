@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::home::ChatRow;
-use crate::widgets::state_dot;
+use crate::widgets::lead_mark;
 use crate::workbench::{self as wb, Place};
 
 const PAD: f32 = 8.0;
@@ -372,10 +372,7 @@ impl App {
         let mut x = row.left() + if tall { 12.0 } else { 28.0 };
         let y = if tall { row.top() + 15.0 } else { row.center().y };
         let time = wb::text_right(ui, egui::pos2(row.right() - 8.0, y), &wb::short_ago(chat.at), 12.0, t.ink3);
-        if chat.busy || chat.paused {
-            state_dot(ui.painter(), t, egui::pos2(x + 3.0, y), chat.paused);
-            x += 12.0;
-        }
+        x += lead_mark(ui.painter(), t, x, y, chat.mark());
         let (ink, w) = (if on || resp.hovered() { t.ink } else { t.ink2 }, time.left() - 8.0 - x);
         if on {
             wb::bold(ui, egui::pos2(x, y), &chat.title, 14.0, w, ink);

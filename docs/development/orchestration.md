@@ -76,14 +76,14 @@ A post's recipients are non-killed members other than its author that are addres
 
 ### Member lifecycle and limits
 
-`state_of(member)` reports `Working` when its session is busy, has inbox messages or has ready queued messages; `Waiting` when idle; `Paused` when the user paused it; `Failed(error)` when its last turn ended with an error (text clipped to 160 characters); `Killed`; or `Gone` when no session runs. `word()` maps them to `working`, `waiting`, `stopped` (paused, failed or gone) or `killed`. `SWARM add` caps one call at 16 members, and `SWARM wait` sleeps without holding tokens. A member gets no `AGENT` tools: it works through SWARM actions only and uses the worker text of `prompts/tools.md` instead of the subagent paragraph. The coordinator's model and effort are independent of its members'.
+`state_of(member)` reports `Working` when its session is busy, has inbox messages or has ready queued messages; `Waiting` when idle; `Paused` when the user paused it; `Stopped` when the user stopped it; `Failed(error)` when its last turn ended with an error (text clipped to 160 characters); `Killed`; or `Gone` when no session runs. `word()` maps them to `working`, `waiting`, `stopped` (paused, stopped, failed or gone) or `killed`. `SWARM add` caps one call at 16 members, and `SWARM wait` sleeps without holding tokens. A member gets no `AGENT` tools: it works through SWARM actions only and uses the worker text of `prompts/tools.md` instead of the subagent paragraph. The coordinator's model and effort are independent of its members'.
 
 ### Stall monitor
 
 `agent::swarm::after_turn` starts a thread that sleeps `STALL_DELAY` (5 seconds) after any member's or coordinator's turn ends, then calls `check_stall`. A mutex ensures one check runs at a time. A stall notice is posted as `@monitor` only when all of these hold:
 
 - The board has a last post newer than the last stall post (`roster.stall_at`), and the job is not done. The job is done when the coordinator's latest post starts with `[done]` (case-insensitive, leading whitespace ignored).
-- At least two live (non-killed) members exist, and no live member is `Working` or `Paused`.
+- At least two live (non-killed) members exist, and no live member is `Working`, `Paused` or `Stopped`.
 
 The notice names waiting non-coordinator members and any failed or gone members, gives the last post number and author, and asks the coordinator to hand out the next step by name, switch a failed member's model, or post `[done] <summary>`. It sets `stall_at` to its sequence number and costs no model tokens.
 

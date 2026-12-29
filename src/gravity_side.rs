@@ -8,7 +8,7 @@
 use super::*;
 use crate::tabs::TabClose;
 use crate::theme::mix;
-use crate::widgets::{clip_width, draw_x, state_dot};
+use crate::widgets::{clip_width, draw_x, lead_mark};
 use egui::Painter;
 
 /// A row's height: the nav's and the tabs'.
@@ -191,7 +191,7 @@ impl App {
                     if !ui.is_rect_visible(row) {
                         return;
                     }
-                    let (title, paused, busy, icon) = self.tab_look(&id);
+                    let (title, mark, icon) = self.tab_look(&id);
                     let resp = ui.interact(row, Id::unique(("side-tab", &id)), Sense::click_and_drag());
                     let p = ui.painter();
                     let xr = Rect::from_center_size(egui::pos2(row.right() - 16.0, row.center().y), vec2(20.0, 20.0));
@@ -209,10 +209,7 @@ impl App {
                         p.rect_filled(row, 8.0, mix(crate::gravity::shell(), t.ink, 0.05));
                     }
                     let mut tx = row.left() + 12.0;
-                    if busy || paused {
-                        state_dot(p, t, egui::pos2(tx + 3.0, row.center().y), paused);
-                        tx += 13.0;
-                    }
+                    tx += lead_mark(p, t, tx, row.center().y, mark);
                     if let Some((icon, font)) = icon {
                         p.text(egui::pos2(tx, row.center().y), Align2::LEFT_CENTER, icon, font, if on { t.accent } else { t.ink3 });
                         tx += 19.0;

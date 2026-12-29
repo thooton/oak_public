@@ -105,7 +105,7 @@ The full session box holds:
 - `Fallbacks`, described below.
 - `Allowed tools`, collapsed. Changes here are saved to this conversation, while changes on the New screen change saved defaults. Disabled tools and actions are left out of new definitions and blocked at dispatch, including calls from an older request, though old messages and a provider's own tool descriptions can still mention them.
 - `goal` and the notes and tasks boxes, described under `Goals` and `Notes`.
-- Agent rows for the subagents this conversation started, with a dot while one works, a spinner while it pauses and a paused mark once paused; a click opens its conversation. The Advisor row is purple and shows its state; an `Advisor Nudges` switch appears in the session box once the Advisor kit is loaded.
+- Agent rows for the subagents this conversation started, with a dot while one works, a terminal prompt while its background tasks run, a spinner while it pauses and a paused mark once paused (none once stopped); a click opens its conversation. The Advisor row is purple and shows its state; an `Advisor Nudges` switch appears in the session box once the Advisor kit is loaded.
 - Progress meter rows, described below.
 - Heartbeat rows, each reading `beat every <interval>, <message>`; right-click to stop one.
 - Provider notes, such as `Uses its own agent and system prompt`, `Limited tools; no notes, heartbeats, progress meters, subagents, or screenshots.`, or `Code Mode (experimental): ...`.
@@ -145,7 +145,7 @@ Messages sent while Oak works are queued for the next request. A notice above th
 
 The pause button waits for the current request and its running commands to finish, keeping the reply; clicking it again, now showing Resume, continues. Pausing a conversation also pauses its subagents, and a spinner shows while the pause is taking hold. A pause survives a restart, including one requested while a request was still running.
 
-The Stop button stops everything at once: it discards the reply streaming in, kills running commands and the session's background tasks, and pauses the session. Resume asks for the dropped reply again. Stop is unavailable while the session is paused.
+The Stop button stops everything at once: it discards the reply streaming in, kills running commands and the session's background tasks, and pauses the session. Resume asks for the dropped reply again. A stopped conversation says `Stopped` at the end of its transcript and has no sign in the lists or on its tab. Stop is unavailable while the session is paused.
 
 ### Dictation
 

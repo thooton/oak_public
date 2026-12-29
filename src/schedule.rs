@@ -366,6 +366,8 @@ pub(crate) enum Stand {
     Working,
     Asking,
     Paused,
+    /// Stopped by the user.
+    Stopped,
     /// Waiting for its account's usage limit.
     Limit,
     Done,
@@ -560,6 +562,7 @@ impl App {
         let c = s.conv.lock().unwrap();
         match () {
             _ if asks || !c.pending_ask.is_null() => Stand::Asking,
+            _ if c.paused && c.stopped => Stand::Stopped,
             _ if c.paused => Stand::Paused,
             _ if c.limit_wait.is_some() => Stand::Limit,
             _ if busy || !c.inbox.is_empty() => Stand::Working,

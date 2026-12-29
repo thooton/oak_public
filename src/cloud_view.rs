@@ -47,6 +47,7 @@ pub(crate) fn cloud_list_view(ui: &mut Ui, t: &Theme, provider: cloud::Provider)
             at: x.updated,
             busy: x.status == "running",
             paused: false,
+            tasks: 0,
             renamable: false,
             icon: None,
             scratch: None,

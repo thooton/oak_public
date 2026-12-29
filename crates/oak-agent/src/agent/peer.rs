@@ -785,6 +785,10 @@ impl Session {
         if self.paused.load(Ordering::SeqCst) == l.peer.paused {
             self.paused.store(paused, Ordering::SeqCst);
             c.paused = paused;
+            // (An older Oak doesn't say.)
+            if let Some(stopped) = v["stopped"].as_bool() {
+                c.stopped = stopped;
+            }
             l.peer.paused = paused;
         }
         match Ask::new(&v["ask"]) {
@@ -927,6 +931,7 @@ fn live_of(s: &Session, sent: &mut Sent) -> String {
         "error": l.error,
         "compacting": l.compacting,
         "paused": paused,
+        "stopped": paused && l.ultra,
         "ask": ask,
         "queue": sent.queue.iter().map(|(id, _)| id).collect::<Vec<_>>(),
         "early": l.early,

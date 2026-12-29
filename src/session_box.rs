@@ -9,7 +9,7 @@ use crate::theme::mix;
 use crate::tools::one_line;
 use crate::widgets::{
     chevron_v, clip_width, enter_pressed, inset, is_open, left_with, paint_pause, sending_edit,
-    set_open, state_dot,
+    paint_prompt, set_open, state_dot,
 };
 
 /// What the session box shows: the open conversation, or before one
@@ -127,11 +127,16 @@ fn swarm_row(seat: &store::Seat) -> (String, String, Option<String>) {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum AgentState {
     Idle,
-    Working,
+    /// In a turn (a dot, or a prompt when its `tasks` run too).
+    Working { tasks: bool },
+    /// Its turn is over and background tasks run (a prompt).
+    Tasks,
     /// A pause is under way (a spinner).
     Pausing,
     /// Paused (an empty circle).
     Paused,
+    /// Stopped by Stop (no sign).
+    Stopped,
 }
 
 impl AgentState {
@@ -139,11 +144,14 @@ impl AgentState {
         if s.pausing() {
             AgentState::Pausing
         } else if s.pause_on() {
-            AgentState::Paused
-        } else if s.live.lock().unwrap().busy {
-            AgentState::Working
+            if s.conv.lock().unwrap().stopped { AgentState::Stopped } else { AgentState::Paused }
         } else {
-            AgentState::Idle
+            let tasks = s.tasks.running() > 0;
+            match s.live.lock().unwrap().busy {
+                true => AgentState::Working { tasks },
+                false if tasks => AgentState::Tasks,
+                false => AgentState::Idle,
+            }
         }
     }
 }
@@ -1388,8 +1396,9 @@ pub(crate) fn agent_links(ui: &mut Ui, t: &Theme, info: &SessionInfo, font: &Fon
             act.open = Some(conv.clone());
         }
     }
-    // The subagents it started: a dot while one works, a spinner while it
-    // pauses, an empty circle once paused; a click opens it.
+    // The subagents it started: a dot while one works, a prompt while its
+    // tasks run, a spinner while it pauses, an empty circle once paused; a
+    // click opens it.
     for (n, name, conv, state) in &info.agents {
         let advisor = Some(*n) == info.advisor_child;
         if agent_row(ui, t, font, (!advisor).then_some(*n), name, *state) {
@@ -1558,10 +1567,13 @@ fn agent_row(ui: &mut Ui, t: &Theme, font: &FontId, n: Option<u64>, name: &str, 
         accent,
     );
     let mut x = g.right() + 8.0;
-    let dot = egui::pos2(x + 3.0, r.center().y);
+    let prompt = matches!(state, AgentState::Tasks | AgentState::Working { tasks: true });
+    let dot = egui::pos2(x + if prompt { 4.5 } else { 3.0 }, r.center().y);
     match state {
-        AgentState::Idle => {}
-        AgentState::Working => { p.circle_filled(dot, 3.0, accent); },
+        AgentState::Idle | AgentState::Stopped => {}
+        AgentState::Working { tasks: false } => { p.circle_filled(dot, 3.0, accent); },
+        AgentState::Working { tasks: true } => paint_prompt(p, dot, accent),
+        AgentState::Tasks => paint_prompt(p, dot, t.ink2),
         AgentState::Pausing => {
             egui::Spinner::new()
                 .size(9.0)
@@ -1570,8 +1582,8 @@ fn agent_row(ui: &mut Ui, t: &Theme, font: &FontId, n: Option<u64>, name: &str, 
         }
         AgentState::Paused => state_dot(p, t, dot, true),
     }
-    if state != AgentState::Idle {
-        x += 12.0;
+    if !matches!(state, AgentState::Idle | AgentState::Stopped) {
+        x += if prompt { 16.0 } else { 12.0 };
     }
     let title = n.map_or_else(String::new, |n| format!("{n}, {name}"));
     let label = clip_width(ui, &title, font, r.right() - x);
@@ -1584,9 +1596,11 @@ fn agent_row(ui: &mut Ui, t: &Theme, font: &FontId, n: Option<u64>, name: &str, 
     );
     let state = match state {
         AgentState::Idle => "idle",
-        AgentState::Working => "working",
+        AgentState::Working { .. } => "working",
+        AgentState::Tasks => "tasks running",
         AgentState::Pausing => "pausing",
         AgentState::Paused => "paused",
+        AgentState::Stopped => "stopped",
     };
     let tip = n.map_or_else(|| format!("Advisor ({state})"), |n| format!("Agent {n}: {name} ({state})"));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1689,6 +1703,11 @@ pub(crate) fn meter_rows(ui: &mut Ui, t: &Theme, meters: &[store::Meter], act: &
 const SIDE_HEAD: f32 = 20.0;
 /// The most output lines a task shows when opened in the tasks box.
 const TASK_TAIL: usize = 400;
+
+/// Opens the Tasks box under the session box.
+pub(crate) fn open_tasks(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique(("side-open", "tasks")), true));
+}
 
 /// Whether the drop-down box `name` ("notes", "tasks") is open.
 fn side_open(ui: &Ui, name: &str) -> bool {

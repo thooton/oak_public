@@ -75,7 +75,7 @@ fn state_color(t: &Theme, s: &MemberState) -> Color32 {
     match s {
         MemberState::Working => t.accent,
         MemberState::Waiting => t.ink3,
-        MemberState::Paused | MemberState::Failed(_) | MemberState::Gone => t.error,
+        MemberState::Paused | MemberState::Stopped | MemberState::Failed(_) | MemberState::Gone => t.error,
         MemberState::Killed => t.line,
     }
 }
@@ -698,7 +698,7 @@ fn graph(ui: &mut Ui, t: &Theme, s: &Swarm) -> Option<Action> {
         if i == 0 {
             p.circle_stroke(c, size * 0.68, Stroke::new(1.0, mix(t.bg, hue, 0.35)));
         }
-        if matches!(r.state, MemberState::Paused | MemberState::Failed(_) | MemberState::Gone) && !r.m.killed {
+        if matches!(r.state, MemberState::Paused | MemberState::Stopped | MemberState::Failed(_) | MemberState::Gone) && !r.m.killed {
             p.circle_stroke(c, size * 0.64, Stroke::new(1.6, t.error));
         }
         let body = if hovered == Some(i) {

@@ -231,6 +231,7 @@ pub(crate) fn chat_view(ui: &mut Ui, t: &Theme, id: &str, s: &Session, list: &mu
     let frame = Frame::new(ui.max_rect());
     let jump = ui.data_mut(|d| d.remove_temp::<usize>(Id::unique(JUMP_REQUEST)));
     read_back(&s.conv, list, jump);
+    let tasks = s.tasks.running();
     let conv = s.conv.lock().unwrap();
     let mut live = s.live.lock().unwrap();
     live.drawn = ui.ctx().cumulative_pass_nr();
@@ -259,7 +260,7 @@ pub(crate) fn chat_view(ui: &mut Ui, t: &Theme, id: &str, s: &Session, list: &mu
         };
         let folds = transcript::folds(ui.ctx(), id, items, conv.messages.len(), live.busy);
         transcript::fold_units(&folds, items, results, &mut units, &mut sigs);
-        let mut tail = tail_sig(&conv, &live, editing) ^ agents_pausing as u64 ^ transcript::MemberRow::sig(&running);
+        let mut tail = tail_sig(&conv, &live, editing) ^ agents_pausing as u64 ^ transcript::MemberRow::sig(&running) ^ crate::hash_of(&("tasks", tasks));
         if let Some(a) = &ask {
             // (Another ASK can replace them, as many questions or not.)
             tail ^= a.questions.iter().fold(a.background as u64 + 1, |h, q| h.wrapping_mul(31).wrapping_add(q.text.len() as u64 + q.options.len() as u64));
@@ -291,7 +292,7 @@ pub(crate) fn chat_view(ui: &mut Ui, t: &Theme, id: &str, s: &Session, list: &mu
         shown_from = units.get(list.first_shown()).map_or(usize::MAX, |u| msgs[u.start]);
         // The end: what OAK is doing, then its questions and the queue.
         let tail = |ui: &mut Ui, room: f32| {
-            let status = transcript_status(ui, t, &conv, &live, agents_pausing, &running, room);
+            let status = transcript_status(ui, t, &conv, &live, agents_pausing, &running, tasks, room);
             if let Some(a) = ask.as_mut()
                 && ask_view(ui, t, a)
             {

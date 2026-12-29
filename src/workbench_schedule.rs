@@ -257,6 +257,7 @@ impl App {
                 Stand::Working => (wb::glyph::PROGRESS_ACTIVITY, t.accent, "Working".into()),
                 Stand::Limit => (wb::glyph::HOURGLASS_EMPTY, t.ink3, "Waiting for its usage limit".into()),
                 Stand::Paused => (wb::glyph::PAUSE, t.ink3, "Paused".into()),
+                Stand::Stopped => ("", t.ink3, "Stopped".into()),
                 Stand::Done => (wb::glyph::CHECK, t.ink3, "Finished".into()),
                 Stand::Failed => (wb::glyph::WARNING, t.error, format!("Failed: {}", k.error)),
             };

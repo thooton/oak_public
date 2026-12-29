@@ -1400,6 +1400,10 @@ pub struct Conversation {
     /// Paused by the user: nothing is sent until resumed.
     #[serde(default)]
     pub paused: bool,
+    /// The pause is Stop's (`Session::ultrapause`): lists show nothing for
+    /// it, where a pause has its ring. Means nothing while not `paused`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
     /// A pause waiting for the request under way to end
     /// (`Session::request_pause`): if OAK closes first, the conversation
     /// starts paused, as it would have been.

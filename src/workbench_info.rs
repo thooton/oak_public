@@ -234,8 +234,12 @@ pub(crate) struct Panel {
 
 impl Panel {
     pub(crate) fn open_max(&mut self) {
-        self.tab = 0;
+        self.show_overview();
         self.max_expanded = true;
+    }
+
+    pub(crate) fn show_overview(&mut self) {
+        self.tab = 0;
     }
 }
 

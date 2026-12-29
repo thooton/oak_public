@@ -274,10 +274,10 @@ impl App {
         false
     }
 
-    /// The conversations at work or paused; when there are none, the arch,
+    /// The conversations at work, with tasks running or paused; when there are none, the arch,
     /// faint, and a note.
     fn agents(&mut self, ui: &mut Ui, t: &Theme, body: Rect, rows: &[ChatRow]) {
-        let working: Vec<&ChatRow> = rows.iter().filter(|r| r.busy || r.paused).collect();
+        let working: Vec<&ChatRow> = rows.iter().filter(|r| r.mark().shows()).collect();
         if working.is_empty() {
             let logo = Rect::from_center_size(body.center() - vec2(0.0, 14.0), vec2(56.0, 56.0));
             gravity::paint_logo(ui.painter(), logo, Some(t.ink.gamma_multiply(0.10)));
@@ -297,7 +297,11 @@ impl App {
                 egui::pos2(body.left() - 8.0, body.top() + i as f32 * row_h),
                 vec2(body.width() + 16.0, row_h - 2.0),
             );
-            let what = if r.paused { "Paused" } else { "Working" };
+            let what = match r.mark() {
+                crate::widgets::Mark::Paused => "Paused".to_string(),
+                crate::widgets::Mark::Tasks { working: false } => crate::transcript::tasks_running(r.tasks),
+                _ => "Working".into(),
+            };
             if Self::chat_tile_row(
                 ui,
                 t,
@@ -334,10 +338,7 @@ impl App {
             p.rect_filled(rect, 10.0, Color32::from_white_alpha(10));
         }
         let mut x = rect.left() + 10.0;
-        if r.busy || r.paused {
-            crate::widgets::state_dot(p, t, egui::pos2(x + 3.0, rect.top() + 14.0), r.paused);
-            x += 14.0;
-        }
+        x += crate::widgets::lead_mark(p, t, x, rect.top() + 14.0, r.mark());
         let w = rect.right() - 10.0 - x;
         let title = FontId::proportional(13.5);
         let small = FontId::proportional(11.5);

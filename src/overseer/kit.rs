@@ -239,6 +239,7 @@ impl App {
             Stand::Working => "working",
             Stand::Asking => "asking the user something",
             Stand::Paused => "paused",
+            Stand::Stopped => "stopped",
             Stand::Limit => "waiting for a usage limit",
             Stand::Done | Stand::Failed => "",
         }
@@ -268,7 +269,7 @@ impl App {
             s += &format!("Side by side: {}\n", v.ids().map(|id| format!("\"{}\"", self.called(id))).collect::<Vec<_>>().join(" | "));
         }
         s += &format!("Tabs: {}\n", if self.settings.tabs.is_empty() { "none".into() } else { self.settings.tabs.iter().map(tab).collect::<Vec<_>>().join("; ") });
-        let elsewhere: Vec<String> = self.chat_rows().iter().filter(|r| (r.busy || r.paused) && !self.settings.tabs.contains(&r.id)).map(|r| tab(&r.id)).take(8).collect();
+        let elsewhere: Vec<String> = self.chat_rows().iter().filter(|r| r.mark().shows() && !self.settings.tabs.contains(&r.id)).map(|r| tab(&r.id)).take(8).collect();
         if !elsewhere.is_empty() {
             s += &format!("At work without a tab: {}\n", elsewhere.join("; "));
         }

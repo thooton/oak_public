@@ -102,7 +102,7 @@ A member is in one of these states:
 
 - **working**: in a turn, or about to start one on input that arrived.
 - **waiting**: asleep on the board. Ending a turn leaves a member waiting at no cost.
-- **stopped**: paused by the user, or its last turn failed (the reason is shown), or its session is not running.
+- **stopped**: paused or stopped by the user, or its last turn failed (the reason is shown), or its session is not running.
 - **killed**: removed for good.
 
 `SWARM status` and the Swarm view use the words `working`, `waiting`, `stopped` and `killed`; a stopped member's reason appears on hover and in the status text. A failed member starts again when a post names it, when `SWARM model` switches its model (that also resumes the failed turn), or when the user messages it. Pausing a member through its own conversation pauses it; pausing the coordinator's group takes its subagents along as for other conversations.

@@ -99,6 +99,65 @@ pub fn state_dot(p: &egui::Painter, t: &Theme, at: egui::Pos2, paused: bool) {
     }
 }
 
+/// What a conversation's sign in a list or on a tab says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mark {
+    /// Idle, or stopped: no sign.
+    #[default]
+    None,
+    Working,
+    Paused,
+    /// Background tasks run, and maybe a turn too.
+    Tasks { working: bool },
+}
+
+impl Mark {
+    /// A pause shows over running tasks: nothing goes on until resumed.
+    pub fn of(busy: bool, paused: bool, tasks: usize) -> Mark {
+        match () {
+            _ if paused => Mark::Paused,
+            _ if tasks > 0 => Mark::Tasks { working: busy },
+            _ if busy => Mark::Working,
+            _ => Mark::None,
+        }
+    }
+
+    pub fn shows(self) -> bool {
+        self != Mark::None
+    }
+}
+
+/// A conversation's sign centered at `at`: `state_dot`'s, or a terminal's
+/// prompt while tasks run (in the accent when it works as well).
+pub fn state_mark(p: &egui::Painter, t: &Theme, at: egui::Pos2, mark: Mark) {
+    match mark {
+        Mark::None => {}
+        Mark::Working => state_dot(p, t, at, false),
+        Mark::Paused => state_dot(p, t, at, true),
+        Mark::Tasks { working } => paint_prompt(p, at, if working { t.accent } else { t.ink2 }),
+    }
+}
+
+/// `mark` before a title, from `left` at the height `y`. Gives the room it
+/// takes there, up to the title (0 without a sign).
+pub fn lead_mark(p: &egui::Painter, t: &Theme, left: f32, y: f32, mark: Mark) -> f32 {
+    let (center, room) = match mark {
+        Mark::None => return 0.0,
+        Mark::Working | Mark::Paused => (3.0, 12.0),
+        Mark::Tasks { .. } => (4.5, 16.0),
+    };
+    state_mark(p, t, egui::pos2(left + center, y), mark);
+    room
+}
+
+/// A terminal's prompt, `>_`, 9 points wide and 6 tall, centered at `at`.
+pub fn paint_prompt(p: &egui::Painter, at: egui::Pos2, color: Color32) {
+    let stroke = Stroke::new(1.4, color);
+    let tip = at + vec2(-1.0, 0.0);
+    p.add(egui::Shape::line(vec![at + vec2(-4.0, -3.0), tip, at + vec2(-4.0, 3.0)], stroke));
+    p.line_segment([at + vec2(0.8, 3.0), at + vec2(4.6, 3.0)], stroke);
+}
+
 /// The pause sign: two bars in `r`.
 pub fn paint_pause(p: &egui::Painter, r: Rect, color: Color32) {
     let (w, h) = (r.width() * 0.22, r.height() * 0.7);

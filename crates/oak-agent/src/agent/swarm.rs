@@ -133,6 +133,8 @@ pub enum MemberState {
     Waiting,
     /// Paused by the user.
     Paused,
+    /// Stopped by the user (Stop): paused, with what it did dropped.
+    Stopped,
     /// Its last turn failed (why): a post naming it, a model switch or a
     /// message from the user starts it again.
     Failed(String),
@@ -147,7 +149,7 @@ impl MemberState {
         match self {
             MemberState::Working => "working",
             MemberState::Waiting => "waiting",
-            MemberState::Paused | MemberState::Failed(_) | MemberState::Gone => "stopped",
+            MemberState::Paused | MemberState::Stopped | MemberState::Failed(_) | MemberState::Gone => "stopped",
             MemberState::Killed => "killed",
         }
     }
@@ -156,6 +158,7 @@ impl MemberState {
     pub fn describe(&self) -> String {
         match self {
             MemberState::Paused => "stopped (paused by the user)".into(),
+            MemberState::Stopped => "stopped (by the user)".into(),
             MemberState::Failed(e) => format!("stopped (its last turn failed: {e})"),
             MemberState::Gone => "stopped (not running)".into(),
             s => s.word().into(),
@@ -168,15 +171,15 @@ pub fn state_of(m: &Member) -> (MemberState, String) {
     let Some(s) = find_session(&m.conv) else {
         return (if m.killed { MemberState::Killed } else { MemberState::Gone }, String::new());
     };
-    let (model, inbox) = {
+    let (model, inbox, stopped) = {
         let c = s.conv.lock().unwrap();
-        (c.model.clone(), !c.inbox.is_empty())
+        (c.model.clone(), !c.inbox.is_empty(), c.stopped)
     };
     if m.killed {
         return (MemberState::Killed, model);
     }
     if s.pause_on() {
-        return (MemberState::Paused, model);
+        return (if stopped { MemberState::Stopped } else { MemberState::Paused }, model);
     }
     let l = s.live.lock().unwrap();
     let state = if l.busy || inbox || l.ready_count() > 0 {
@@ -277,7 +280,7 @@ pub fn check_stall(id: &str) -> Option<u64> {
     let (mut waiting, mut failed) = (vec![], vec![]);
     for m in &live {
         match state_of(m).0 {
-            MemberState::Working | MemberState::Paused => return None,
+            MemberState::Working | MemberState::Paused | MemberState::Stopped => return None,
             MemberState::Waiting if m.name != COORDINATOR => waiting.push(format!("@{}", m.name)),
             MemberState::Failed(e) => failed.push(format!("@{} (its last turn failed: {e})", m.name)),
             MemberState::Gone => failed.push(format!("@{} (not running)", m.name)),

@@ -7,7 +7,7 @@
 use super::*;
 use crate::home::ChatRow;
 use crate::providers_view::{self, Shown};
-use crate::widgets::state_dot;
+use crate::widgets::{Mark, state_mark};
 use crate::workbench::{self as wb, Place, Seen};
 
 pub(crate) use oak_render::workbench_theme::PINS;
@@ -195,8 +195,8 @@ impl App {
         wb::paint_sprite(ui.painter(), pic, row);
         let x = pic.right() + 12.0;
         let mut right = r.right() - 12.0;
-        if row.busy || row.paused {
-            state_dot(ui.painter(), t, egui::pos2(right - 4.0, r.center().y - 10.0), row.paused);
+        if row.mark().shows() {
+            state_mark(ui.painter(), t, egui::pos2(right - 4.0, r.center().y - 10.0), row.mark());
             right -= 16.0;
         }
         wb::bold(ui, egui::pos2(x, r.center().y - 10.0), &row.title, 14.5, right - x, t.ink);
@@ -252,12 +252,18 @@ impl App {
         wb::paint_sprite(ui.painter(), pic, row);
         let y = r.center().y;
         let time = wb::text_right(ui, egui::pos2(r.right() - 14.0, y - 9.0), &wb::short_ago(row.at), 12.5, t.ink3);
-        let state = match () {
-            _ if row.paused => Some(("Paused", t.ink3)),
-            _ if row.busy => Some(("Working", t.accent)),
-            _ => None,
+        let mark = row.mark();
+        let state = match mark {
+            Mark::Paused => Some(("Paused".to_string(), t.ink3)),
+            Mark::Working | Mark::Tasks { working: true } => Some(("Working".into(), t.accent)),
+            Mark::Tasks { working: false } => Some((crate::transcript::tasks_running(row.tasks), t.ink3)),
+            Mark::None => None,
         };
-        let state_left = state.map_or(r.right() - 14.0, |(s, c)| wb::text_right(ui, egui::pos2(r.right() - 14.0, y + 10.0), s, 12.0, c).left());
+        let mut state_left = state.map_or(r.right() - 14.0, |(s, c)| wb::text_right(ui, egui::pos2(r.right() - 14.0, y + 10.0), &s, 12.0, c).left());
+        if matches!(mark, Mark::Tasks { .. }) {
+            state_mark(ui.painter(), t, egui::pos2(state_left - 10.0, y + 10.0), mark);
+            state_left -= 16.0;
+        }
         let x = pic.right() + 14.0;
         wb::text(ui, egui::pos2(x, y - 9.0), &row.title, 14.5, time.left() - 14.0 - x, t.ink);
         // The folder, and the model after it where they both fit.

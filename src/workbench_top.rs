@@ -46,6 +46,15 @@ const MAX_PAD: f32 = 14.0;
 /// The most its open tasks take.
 const TASKS_H: f32 = 240.0;
 
+/// The conversation whose tasks were asked for (`App::show_tasks`), until
+/// its Tasks row draws them.
+const TASKS_SHOWN: &str = "bench-tasks-shown";
+
+/// Whether the Tasks row of conversation `key` is open.
+fn tasks_id(key: &str) -> Id {
+    Id::unique(("bench-box-tasks", key))
+}
+
 pub(crate) enum TaskRows {
     Overview,
     Compact,
@@ -345,6 +354,25 @@ impl App {
         }
     }
 
+    /// Shows the background tasks of conversation `key`, open in the session
+    /// box. With session info out, or no box to show them in (the sidebar's
+    /// layout, a narrow window), they open in session info's Overview.
+    pub(crate) fn show_tasks(&mut self, ctx: &egui::Context, key: &str) {
+        ctx.request_repaint();
+        if !wb::on() {
+            return crate::session_box::open_tasks(ctx);
+        }
+        ctx.data_mut(|d| {
+            d.insert_temp(tasks_id(key), true);
+            d.insert_temp(Id::unique(TASKS_SHOWN), key.to_string());
+        });
+        self.bench.info.show_overview();
+        if self.settings.navigation() != store::Navigation::TopBarMax && self.session_boxes.is_empty() && !self.settings.session_info {
+            self.settings.session_info = true;
+            store::save_settings(&self.settings);
+        }
+    }
+
     /// Its background tasks, when it has any, in a row that opens.
     pub(crate) fn box_tasks(&mut self, ui: &mut Ui, t: &Theme, key: &str, rows: TaskRows) {
         let Some(tasks) = self.sessions.get(key).map(|s| s.tasks.clone()) else { return };
@@ -361,13 +389,20 @@ impl App {
             TaskRows::Compact | TaskRows::Overview => ui.add_space(12.0),
         }
         let count = if sum.running > 0 { format!("{} running of {}", sum.running, sum.total) } else { sum.total.to_string() };
-        if crate::workbench_info::opens(ui, t, Id::unique(("bench-box-tasks", key)), None, "Tasks", &count) {
+        let top = ui.cursor().min;
+        if crate::workbench_info::opens(ui, t, tasks_id(key), None, "Tasks", &count) {
             if sum.running > 0 {
                 // Running times and output keep moving.
                 ui.ctx().request_repaint_after(Duration::from_millis(500));
             }
             ui.add_space(4.0);
             crate::session_box::tasks_list(ui, t, key, &tasks, &tasks.infos(), TASKS_H);
+            // Asked for (`show_tasks`): into view, in a box that scrolls.
+            let asked = Id::unique(TASKS_SHOWN);
+            if ui.data(|d| d.get_temp::<String>(asked)).is_some_and(|k| k == key) {
+                ui.data_mut(|d| d.remove_temp::<String>(asked));
+                ui.scroll_to_rect(Rect::from_min_max(top, egui::pos2(ui.max_rect().right(), ui.cursor().top())), None);
+            }
         }
     }
 }

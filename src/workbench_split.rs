@@ -255,15 +255,12 @@ impl App {
         let p = ui.painter().clone();
         p.rect_filled(r, 0.0, if on { t.bg } else { wb::band() });
         p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, t.line));
-        let (title, paused, busy, _) = self.tab_look(id);
+        let (title, mark, _) = self.tab_look(id);
         let x = Rect::from_center_size(egui::pos2(r.right() - 18.0, r.center().y), vec2(24.0, 24.0));
         let name = Rect::from_min_max(r.min, egui::pos2(x.left() - 4.0, r.bottom()));
         let resp = ui.interact(name, Id::unique(("split-head", id)), Sense::click_and_drag());
         let mut left = r.left() + 14.0;
-        if busy || paused {
-            crate::widgets::state_dot(&p, t, egui::pos2(left + 3.0, r.center().y), paused);
-            left += 12.0;
-        }
+        left += crate::widgets::lead_mark(&p, t, left, r.center().y, mark);
         wb::text(ui, egui::pos2(left, r.center().y), &title, 13.0, name.right() - left, if on || resp.hovered() { t.ink } else { t.ink3 });
         self.carry_from(&resp, id, &title);
         resp.on_hover_text("Drag to move it to another side");

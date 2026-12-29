@@ -613,7 +613,7 @@ fn state_of(c: &Conversation, l: &agent::Live) -> Value {
     let status = if !l.busy && !c.paused && !l.pause_queued {
         Value::Null
     } else if paused {
-        json!(if l.ultra { "Stopped" } else { "Paused" })
+        json!(if l.ultra || c.stopped { "Stopped" } else { "Paused" })
     } else if l.status.is_empty() || l.status == "Paused" {
         json!("Pausing")
     } else {

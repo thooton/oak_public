@@ -3,7 +3,7 @@
 //! rename it or close tabs), + for a new one, scrolling when they don't fit, and the
 //! keyboard shortcuts browsers have for tabs.
 use super::*;
-use crate::widgets::{clip_width, draw_x, fade, state_dot};
+use crate::widgets::{Mark, clip_width, draw_x, fade, lead_mark};
 use egui::Painter;
 
 /// The tab strip's height.
@@ -241,19 +241,19 @@ impl App {
     }
 
     /// Whether `id`'s tab is inactive: not the one shown, and its work
-    /// neither running nor paused. "Close inactive tabs" closes these.
+    /// neither running (a turn or tasks) nor paused. "Close inactive tabs"
+    /// closes these.
     pub(crate) fn tab_inactive(&self, id: &str) -> bool {
-        let (_, paused, busy, _) = self.tab_look(id);
-        !paused && !busy && self.current_tab() != Some(id)
+        !self.tab_look(id).1.shows() && self.current_tab() != Some(id)
     }
 
-    /// What `id`'s tab shows: its title, whether it is paused and whether
-    /// at work, and the icon before its title (with its font): a cloud
+    /// What `id`'s tab shows: its title, the sign for what it is doing, and
+    /// the icon before its title (with its font): a cloud
     /// session's provider, a plugin tab's, or its role's.
-    pub(crate) fn tab_look(&self, id: &str) -> (String, bool, bool, Option<(String, FontId)>) {
+    pub(crate) fn tab_look(&self, id: &str) -> (String, Mark, Option<(String, FontId)>) {
         if crate::workbench_new::is_new(id) {
             let icon = crate::workbench::glyph::CHAT_DASHED;
-            return ("New tab".into(), false, self.bench.worktree_jobs.contains_key(id), self.is_temporary(id).then(|| (icon.to_string(), crate::workbench::icon_font(icon, 12.0))));
+            return ("New tab".into(), Mark::of(self.bench.worktree_jobs.contains_key(id), false, 0), self.is_temporary(id).then(|| (icon.to_string(), crate::workbench::icon_font(icon, 12.0))));
         }
         if let Some(s) = self.sessions.get(id) {
             let c = s.conv.lock().unwrap();
@@ -268,15 +268,16 @@ impl App {
                 _ => icon,
             };
             let icon = Some(icon).filter(|i| !i.is_empty()).map(|i| (i.to_string(), crate::workbench::icon_font(i, 12.0 + !crate::workbench::on() as u8 as f32)));
-            return (title, c.paused, s.live.lock().unwrap().busy, icon);
+            let g = s.glance(&c);
+            return (title, Mark::of(g.busy, g.paused, g.tasks), icon);
         }
         if let Some(kind) = crate::plugins::tab_kind(id) {
             let look = kind.look(id);
             let font = if look.icon_is_text { FontId::proportional(14.0) } else { markdown::icon_font(13.0) };
-            return (look.title, false, look.busy, Some((look.icon, font)).filter(|(i, _)| !i.is_empty()));
+            return (look.title, Mark::of(look.busy, false, 0), Some((look.icon, font)).filter(|(i, _)| !i.is_empty()));
         }
         let (title, busy) = cloud::tab_info(id);
-        (title, false, busy, cloud::is_key(id).then(|| provider_icon(cloud::provider(id), 12.0)))
+        (title, Mark::of(busy, false, 0), cloud::is_key(id).then(|| provider_icon(cloud::provider(id), 12.0)))
     }
 
     /// The tab strip: a tab per open conversation (click to show, drag to
@@ -483,7 +484,7 @@ impl App {
             // (A tab's menu may have opened or closed others.)
             let Some(id) = self.settings.tabs.get(i).cloned() else { continue };
             let lifted = dragged.is_some_and(|d| d.0 == i);
-            let (title, paused, busy, icon) = self.tab_look(&id);
+            let (title, mark, icon) = self.tab_look(&id);
             let on = current.as_deref() == Some(id.as_str());
             // (In view too, in another pane.)
             let beside = !on && current.is_some() && self.shown_view().is_some_and(|v| v.has(&id));
@@ -525,10 +526,7 @@ impl App {
             }
             p.vline(tab.right(), tab.y_range(), Stroke::new(1.0, t.line));
             let mut tx = tab.left() + 12.0;
-            if busy || paused {
-                state_dot(p, t, egui::pos2(tx + 3.0, tab.center().y), paused);
-                tx += 12.0;
-            }
+            tx += lead_mark(p, t, tx, tab.center().y, mark);
             if let Some((icon, font)) = icon {
                 p.text(egui::pos2(tx, tab.center().y), Align2::LEFT_CENTER, icon, font, if on { t.accent } else { t.ink3 });
                 tx += if bench { 21.0 } else { 18.0 };

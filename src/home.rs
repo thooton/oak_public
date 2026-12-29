@@ -8,7 +8,7 @@
 use super::*;
 use crate::api::Provider;
 pub(crate) use crate::look::{BAR_ROOM, HOME_HEAD, list_rows, row_title_color};
-use crate::widgets::{LINK_COPIED, add_field, clip_width, sign_in_heading, state_dot};
+use crate::widgets::{LINK_COPIED, add_field, clip_width, lead_mark, sign_in_heading, state_mark, Mark};
 
 use crate::composer::{
     BOX_W, musecode_panel, nodeclub_panel, openrouter_panel, refuseless_panel, side_box,
@@ -572,6 +572,7 @@ impl App {
                         .map(|f| f.to_string_lossy().into_owned())
                         .unwrap_or_default()
                 };
+                let glance = s.glance(&c);
                 let model = c.model.clone();
                 let model_name = match names.get(&model) {
                     Some(name) => name.clone(),
@@ -617,8 +618,9 @@ impl App {
                         _ => folder,
                     }),
                     at: c.last_message_at,
-                    busy: s.live.lock().unwrap().busy,
-                    paused: c.paused,
+                    busy: glance.busy,
+                    paused: glance.paused,
+                    tasks: glance.tasks,
                     // (One another computer's agent started has no parent here.)
                     renamable: c.parent.is_none() || c.from.is_some(),
                     icon: self.settings.chat_icons.get(id).cloned(),
@@ -1844,6 +1846,8 @@ pub(crate) struct ChatRow {
     pub(crate) at: i64,
     pub(crate) busy: bool,
     pub(crate) paused: bool,
+    /// How many of its background tasks run.
+    pub(crate) tasks: usize,
     /// It can be renamed (not a subagent).
     pub(crate) renamable: bool,
     /// The chosen Workbench picture, if it overrides the title.
@@ -1853,6 +1857,13 @@ pub(crate) struct ChatRow {
     pub(crate) scratch: Option<u64>,
     /// Started on a phone (`crate::remote`).
     pub(crate) phone: bool,
+}
+
+impl ChatRow {
+    /// The sign it has in a list.
+    pub(crate) fn mark(&self) -> Mark {
+        Mark::of(self.busy, self.paused, self.tasks)
+    }
 }
 
 /// How Home lists this machine's conversations (`Settings::chat_sort`).
@@ -2050,7 +2061,7 @@ fn drop_button(ui: &mut Ui, t: &Theme, rect: Rect, id: &str, label: &str, tip: &
 /// under it, and on the right when it last changed with the date
 /// (mm/dd/yy) under that; a faint line between rows, and a soft highlight
 /// under the pointer. A dot before the title shows OAK working (hollow:
-/// paused). The rows stop short of the scroll bar. Gives the conversation
+/// paused), a prompt its tasks running. The rows stop short of the scroll bar. Gives the conversation
 /// clicked, to open; a right-click opens `menu`, if any.
 pub(crate) fn chat_list(ui: &mut Ui, t: &Theme, rows: &[ChatRow], mut menu: Option<RowMenu>) -> Option<String> {
     let mut open = None;
@@ -2070,12 +2081,9 @@ pub(crate) fn chat_list(ui: &mut Ui, t: &Theme, rows: &[ChatRow], mut menu: Opti
                 let pic = Rect::from_center_size(egui::pos2(x + 10.0, y), vec2(18.0, 18.0));
                 crate::workbench::paint_sprite(p, pic, row);
                 x = pic.right() + 12.0;
-                if row.busy || row.paused {
-                    state_dot(p, t, egui::pos2(pic.right() + 1.0, pic.top()), row.paused);
-                }
-            } else if row.busy || row.paused {
-                state_dot(p, t, egui::pos2(x + 3.0, y - 9.0), row.paused);
-                x += 12.0;
+                state_mark(p, t, egui::pos2(pic.right() + 1.0, pic.top()), row.mark());
+            } else {
+                x += lead_mark(p, t, x, y - 9.0, row.mark());
             }
             let big = FontId::proportional(14.5);
             let title = clip_width(ui, &row.title, &big, right - 90.0 - x);
