@@ -184,19 +184,24 @@ fn split(tokens: TokenStream) -> Vec<Vec<TokenTree>> {
     out
 }
 
-/// The body with `self` and `Self` as the function has them.
+/// The body with `self` and `Self` as the function has them. The `self` of a
+/// path (`use a::{self, b}`, `self::c`) is a module and stays.
 fn renamed(tokens: TokenStream, ty: &Ident) -> TokenStream {
-    tokens
-        .into_iter()
-        .map(|t| match t {
+    let mut tokens = tokens.into_iter().peekable();
+    let (mut out, mut importing) = (vec![], false);
+    while let Some(t) = tokens.next() {
+        importing = (importing || is(&t, "use")) && !is(&t, ";");
+        out.push(match t {
+            t if importing => t,
             TokenTree::Group(g) => {
                 let mut to = Group::new(g.delimiter(), renamed(g.stream(), ty));
                 to.set_span(g.span());
                 to.into()
             }
-            TokenTree::Ident(i) if i.to_string() == "self" => Ident::new("__self", i.span()).into(),
+            TokenTree::Ident(i) if i.to_string() == "self" && !tokens.peek().is_some_and(|n| is(n, ":")) => Ident::new("__self", i.span()).into(),
             TokenTree::Ident(i) if i.to_string() == "Self" => Ident::new(&ty.to_string(), i.span()).into(),
             t => t,
-        })
-        .collect()
+        });
+    }
+    out.into_iter().collect()
 }
