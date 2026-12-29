@@ -4346,6 +4346,22 @@ fn revert_target(key: (usize, usize), messages: &[Value]) -> Option<agent::Rever
 
 /// The height of a message's bar (`message_bar`).
 const BAR_H: f32 = 22.0;
+/// The gap between a message and its bar.
+const BAR_GAP: f32 = 2.0;
+
+thread_local! {
+    /// The room at the left of the next message's bar that something else
+    /// takes (`tasks_lead`).
+    static BAR_LEAD: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// Runs `f`, which draws the last message, with `lead` kept free at the
+/// left of its bar.
+pub(crate) fn with_bar_lead(lead: f32, f: impl FnOnce()) {
+    BAR_LEAD.set(lead);
+    f();
+    BAR_LEAD.set(0.0);
+}
 
 /// Under the message that ends a turn (`msg`, its rect): buttons (copy,
 /// for now; `copy_text` gives what it copies) and when it was sent, shown while the
@@ -4363,10 +4379,10 @@ pub(crate) fn message_bar(
     tps: Option<f64>,
 ) {
     // Tucked right under the message, not a full item gap below it.
-    ui.add_space(2.0 - ui.spacing().item_spacing.y);
+    ui.add_space(BAR_GAP - ui.spacing().item_spacing.y);
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_H), Sense::hover());
     shown_end(msg.bottom(), bar.bottom());
-    let left = bar.left();
+    let left = bar.left() + BAR_LEAD.get();
     let now = ui.input(|i| i.time);
     // A copy shows its check mark for a moment, pointer or not.
     let copied = ui
@@ -4677,30 +4693,40 @@ pub(crate) fn tasks_running(n: usize) -> String {
 /// `App::chat_actions` shows its tasks (`App::show_tasks`).
 pub(crate) const TASKS_REQUEST: &str = "oak-show-tasks-request";
 
-/// Under a turn that ended with background tasks running: a prompt and how
-/// many (`tasks`), which a click shows in the session box. (A side chat has
-/// no session box: its line is only text.) With the room `status_line` has.
+const TASKS_FONT: FontId = FontId::proportional(13.0);
+
+/// The room `tasks_line` takes at the left of the last message's bar
+/// (`message_bar`), whose buttons go after it: 0 when it doesn't show.
+pub(crate) fn tasks_lead(ui: &Ui, conv: &Conversation, live: &Live, tasks: usize) -> f32 {
+    if tasks == 0 || has_status(conv, live) {
+        return 0.0;
+    }
+    crate::widgets::text_width(ui, &tasks_running(tasks), &TASKS_FONT) + 10.0
+}
+
+/// Under a turn that ended with background tasks running: how many
+/// (`tasks`), quiet, with a light passing over it, which a click shows in
+/// the session box. (A side chat has no session box: its line is only
+/// text.) It is right under the message, in the row of its bar; `room` is
+/// the empty room down from the message to here.
 fn tasks_line(ui: &mut Ui, t: &Theme, conv: &Conversation, tasks: usize, room: f32) -> StatusEnd {
-    const H: f32 = 20.0;
-    const WORDS_X: f32 = 16.0;
-    let gap = room.max(STATUS_ROOM);
-    ui.add_space(gap - room);
-    let pad = (gap - 2.0 * ui.spacing().item_spacing.y).max(0.0);
+    ui.add_space(BAR_GAP - room);
     let opens = conv.side_chat_of.is_none();
-    let font = FontId::proportional(13.5);
     let words = tasks_running(tasks);
-    let w = WORDS_X + crate::widgets::text_width(ui, &words, &font);
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), H), Sense::hover());
-    let hit = Rect::from_min_size(r.min, vec2(w.min(r.width()), H));
+    let w = crate::widgets::text_width(ui, &words, &TASKS_FONT);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR_H), Sense::hover());
+    let hit = Rect::from_min_size(r.min, vec2(w.min(r.width()), BAR_H));
     let resp = ui.interact(hit, Id::unique(("tasks-running", &conv.id)), if opens { Sense::click() } else { Sense::hover() });
-    let color = if opens && resp.hovered() { t.ink } else { t.ink3 };
-    let p = ui.painter();
-    crate::widgets::paint_prompt(p, egui::pos2(r.left() + 5.0, r.center().y), color);
-    p.text(egui::pos2(r.left() + WORDS_X, r.center().y), egui::Align2::LEFT_CENTER, words, font, color);
+    let at = egui::pos2(r.left(), r.center().y);
+    if opens && resp.hovered() {
+        ui.painter().text(at, Align2::LEFT_CENTER, words, TASKS_FONT, t.ink2);
+    } else {
+        crate::widgets::shimmer(ui.painter(), at, words, TASKS_FONT, mix(t.ink4, t.ink3, 0.35), mix(t.ink, t.accent, 0.35));
+    }
     if opens && resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show them in the session box").clicked() {
         ui.data_mut(|d| d.insert_temp(Id::unique(TASKS_REQUEST), conv.id.clone()));
     }
-    StatusEnd { bottom: r.bottom(), pad }
+    StatusEnd { bottom: r.bottom(), pad: STATUS_ROOM }
 }
 
 /// A click on a member's row in the list under a coordinator's transcript
@@ -4794,12 +4820,17 @@ fn member_row(ui: &mut Ui, t: &Theme, m: &MemberRow, busy: bool) {
     });
 }
 
+/// Whether `status_line` shows: at work, pausing, paused or stopped.
+fn has_status(conv: &Conversation, live: &Live) -> bool {
+    live.busy || conv.paused || live.pause_queued
+}
+
 /// `transcript_status`'s first line: paused, or what OAK is doing, with
 /// as much room above it as below it (`STATUS_ROOM`; `room` is above it
 /// already).
 fn status_line(ui: &mut Ui, t: &Theme, conv: &Conversation, live: &Live, agents_pausing: bool, room: f32) -> Option<StatusEnd> {
     let paused = live.pause_settled(conv.paused) && !agents_pausing;
-    if !paused && !(live.busy || conv.paused || live.pause_queued) {
+    if !has_status(conv, live) {
         return None;
     }
     let gap = room.max(STATUS_ROOM);

@@ -2088,13 +2088,30 @@ fn task_row(ui: &mut Ui, t: &Theme, conv: &str, tasks: &tasks::Tasks, i: &tasks:
     let id = Id::unique(("side-task", conv, i.id));
     let mut open = is_open(ui, id, false);
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
-    let lit = resp.hovered();
-    if resp.clicked() {
+    let done = i.ended.is_some();
+    let failed = i.exit.is_some_and(|c| c != 0) && !i.removed && !i.stopped_by_user();
+    // Its stop button, at the right end while it runs.
+    let stop = (!done && !i.stopping).then(|| {
+        let r = Rect::from_min_max(egui::pos2(r.right() - 20.0, r.top()), r.max);
+        ui.interact(r, id.with("stop"), Sense::click())
+    });
+    let stopped = stop.as_ref().is_some_and(|s| s.clicked());
+    if stopped {
+        tasks.user_stop(i.id);
+    }
+    let status = if i.stopping {
+        "stopping"
+    } else if i.stopped_by_user() {
+        "stopped by you"
+    } else {
+        &i.status
+    };
+    let removed = i.removed && !i.stopped_by_user();
+    let lit = resp.hovered() || stop.as_ref().is_some_and(|s| s.hovered());
+    if resp.clicked() && !stopped {
         open = !open;
         set_open(ui, id, open);
     }
-    let done = i.ended.is_some();
-    let failed = i.exit.is_some_and(|c| c != 0) && !i.removed;
     let p = ui.painter();
     if lit {
         p.rect_filled(r, 0.0, t.panel2);
@@ -2104,7 +2121,7 @@ fn task_row(ui: &mut Ui, t: &Theme, conv: &str, tasks: &tasks::Tasks, i: &tasks:
     let dot = egui::pos2(r.left() + 6.0, y);
     match (done, failed) {
         (false, _) => {
-            p.circle_filled(dot, 3.0, t.accent);
+            p.circle_filled(dot, 3.0, if i.stopping { t.ink4 } else { t.accent });
         }
         (true, true) => {
             let c = mix(t.panel, t.error, 0.8);
@@ -2122,11 +2139,18 @@ fn task_row(ui: &mut Ui, t: &Theme, conv: &str, tasks: &tasks::Tasks, i: &tasks:
         }
     };
     let small = egui::TextStyle::Small.resolve(ui.style());
+    let mut right = r.right() - 4.0;
+    if let Some(s) = stop {
+        let square = Rect::from_center_size(egui::pos2(r.right() - 9.0, y), vec2(8.0, 8.0));
+        p.rect_filled(square, 1.0, if s.hovered() { t.ink } else if lit { t.ink3 } else { t.ink4 });
+        s.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Stop this task");
+        right = r.right() - 20.0;
+    }
     let time = crate::widgets::ink_centered(
         p,
-        egui::pos2(r.right() - 4.0, y),
+        egui::pos2(right, y),
         egui::Align::Max,
-        tasks::fmt_duration(i.elapsed),
+        if i.stopping { "Stopping".into() } else { tasks::fmt_duration(i.elapsed) },
         small.clone(),
         if done { t.ink4 } else { t.ink3 },
     );
@@ -2160,11 +2184,7 @@ fn task_row(ui: &mut Ui, t: &Theme, conv: &str, tasks: &tasks::Tasks, i: &tasks:
             t.ink2
         },
     );
-    let state = if i.removed {
-        format!("{}; removed", i.status)
-    } else {
-        i.status.clone()
-    };
+    let state = if removed { format!("{status}; removed") } else { status.to_string() };
     resp.on_hover_text(format!("Task {}: {state}\n{label}", i.id));
     if !open {
         return;
@@ -2175,11 +2195,7 @@ fn task_row(ui: &mut Ui, t: &Theme, conv: &str, tasks: &tasks::Tasks, i: &tasks:
             ui.spacing_mut().item_spacing.y = 4.0;
             let code = markdown::code_font(11.5);
             let ink = if done { t.ink3 } else { t.ink2 };
-            let state = if i.removed {
-                format!("{}, removed by the model", i.status)
-            } else {
-                i.status.clone()
-            };
+            let state = if removed { format!("{status}, removed by the model") } else { status.to_string() };
             ui.label(
                 RichText::new(state)
                     .small()

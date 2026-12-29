@@ -1444,6 +1444,10 @@ pub struct Conversation {
     /// one: that the goal was cleared.
     #[serde(default)]
     pub held: Vec<String>,
+    /// The ends of tasks the user stopped, with the tasks' ids: they too
+    /// wait for the next request without causing one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quiet: Vec<(u64, String)>,
     /// The TASK waits under way, by call: a wait Oak closed on carries on
     /// at the next start, for what was left of its timeout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

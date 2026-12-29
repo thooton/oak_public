@@ -150,6 +150,40 @@ pub fn lead_mark(p: &egui::Painter, t: &Theme, left: f32, y: f32, mark: Mark) ->
     room
 }
 
+/// `text` in `color`, its middle left at `at`, with a soft light in `glow`
+/// passing over it every few seconds (in fewer frames while the window is
+/// in the background).
+pub fn shimmer(p: &egui::Painter, at: egui::Pos2, text: String, font: egui::FontId, color: Color32, glow: Color32) {
+    const EVERY: f64 = 3.2;
+    const PASS: f64 = 1.9;
+    /// How far the light reaches to either side of its middle.
+    const REACH: f32 = 46.0;
+    let galley = p.layout_no_wrap(text, font, color);
+    let pos = egui::pos2(at.x, at.y - galley.size().y / 2.0);
+    let (time, focused) = p.ctx().input(|i| (i.time, i.viewport().focused != Some(false)));
+    let shown = p.clip_rect().intersects(egui::Rect::from_min_size(pos, galley.size()));
+    let since = time.rem_euclid(EVERY);
+    if shown {
+        let next = if since >= PASS { EVERY - since } else if focused { 0.033 } else { 0.08 };
+        p.ctx().request_repaint_after(std::time::Duration::from_secs_f64(next));
+    }
+    if !shown || since >= PASS {
+        p.galley(pos, galley, color);
+        return;
+    }
+    let light = egui::lerp(-REACH..=galley.size().x + REACH, (since / PASS) as f32);
+    let mut lit = (*galley).clone();
+    for placed in &mut lit.rows {
+        let left = placed.pos.x;
+        let visuals = &mut std::sync::Arc::make_mut(&mut placed.row).visuals;
+        for v in &mut visuals.mesh.vertices[visuals.glyph_vertex_range.clone()] {
+            let near = (1.0 - (left + v.pos.x - light).abs() / REACH).max(0.0);
+            v.color = color.lerp_to_gamma(glow, near * near * (3.0 - 2.0 * near));
+        }
+    }
+    p.galley(pos, std::sync::Arc::new(lit), color);
+}
+
 /// A terminal's prompt, `>_`, 9 points wide and 6 tall, centered at `at`.
 pub fn paint_prompt(p: &egui::Painter, at: egui::Pos2, color: Color32) {
     let stroke = Stroke::new(1.4, color);

@@ -200,6 +200,8 @@ pub struct Proc {
     /// Left running when Oak closed (or about to be): Oak no longer kills
     /// it on the way out.
     detached: AtomicBool,
+    /// The user stopped it from the task list (`Tasks::user_stop`).
+    by_user: AtomicBool,
     /// The job's handle in bash's own handle table, given it as Oak closes
     /// with the task left running (`give_job`), 0 when it has none.
     #[cfg(windows)]
@@ -401,6 +403,7 @@ pub fn spawn_with(command: &str, cwd: &Path, opts: Opts) -> Result<Arc<Proc>, St
         files,
         keep: AtomicBool::new(false),
         detached: AtomicBool::new(false),
+        by_user: AtomicBool::new(false),
         #[cfg(windows)]
         held: AtomicUsize::new(0),
         #[cfg(unix)]
@@ -596,7 +599,7 @@ impl Proc {
             s.exit = Some(code);
             s.ended = Some(Instant::now());
             s.ended_ms = Some(now_ms());
-            s.note = note;
+            s.note = if self.stopped_by_user() { Some(STOPPED_BY_USER.into()) } else { note };
             self.exit_cv.notify_all();
             std::mem::take(&mut s.notify)
         };
@@ -803,6 +806,11 @@ impl Proc {
         "killed (did not stop within 2s of SIGINT)"
     }
 
+    /// Whether the user stopped it, or is stopping it.
+    pub fn stopped_by_user(&self) -> bool {
+        self.by_user.load(Ordering::SeqCst)
+    }
+
     pub fn status(&self) -> String {
         let s = self.state.lock().unwrap();
         match (s.exit, &s.note) {
@@ -894,6 +902,14 @@ pub struct TaskInfo {
     pub exit: Option<i32>,
     /// The model removed it (TASK_DELETE).
     pub removed: bool,
+    /// The user stopped it, and it is still on its way out.
+    pub stopping: bool,
+}
+
+impl TaskInfo {
+    pub fn stopped_by_user(&self) -> bool {
+        self.status == STOPPED_BY_USER
+    }
 }
 
 /// The most output lines the UI keeps of a removed task.
@@ -919,6 +935,7 @@ fn info(id: u64, p: &Proc) -> TaskInfo {
         elapsed: p.elapsed(),
         exit: p.exit(),
         removed: false,
+        stopping: p.stopped_by_user() && p.exit().is_none(),
     }
 }
 
@@ -964,6 +981,9 @@ const KEEP_ENDED_MS: i64 = 7 * 86_400_000;
 
 /// Said of a task that was running when Oak closed and was stopped.
 pub const STOPPED_ON_CLOSE: &str = "was stopped when Oak closed";
+
+/// Said instead of the exit code of a task the user stopped.
+pub const STOPPED_BY_USER: &str = "was stopped by the user";
 
 /// A task's output lines from its file; `whole` keeps a last line without
 /// its newline (the command is done writing). Also the bytes read.
@@ -1086,6 +1106,7 @@ fn revive(r: &Record, closed_ms: i64) -> Arc<Proc> {
         files: r.files.clone(),
         keep: AtomicBool::new(true),
         detached: AtomicBool::new(false),
+        by_user: AtomicBool::new(false),
         #[cfg(windows)]
         held: AtomicUsize::new(0),
         #[cfg(unix)]
@@ -1426,6 +1447,7 @@ impl Tasks {
                     elapsed: Duration::from_millis((ended_ms - r.started_ms).max(0) as u64),
                     exit: r.exit,
                     removed: true,
+                    stopping: false,
                 };
                 let total = lines.len();
                 t.retired.lock().unwrap().insert(r.id, Retired { info, lines: last(&lines, RETIRED_LINES), total, record: r });
@@ -1578,6 +1600,20 @@ impl Tasks {
     /// How many tasks are still running.
     pub fn running(&self) -> usize {
         self.map.lock().unwrap().values().filter(|p| p.exit().is_none()).count()
+    }
+
+    /// The user stops task `id`, as `Proc::stop` does, on a thread of its
+    /// own. It stays listed, and the model hears of it with its next
+    /// request, without being woken for it (`Worker::tell_exit`).
+    pub fn user_stop(&self, id: u64) {
+        let Some(p) = self.get(id).filter(|p| p.exit().is_none()) else { return };
+        if !p.by_user.swap(true, Ordering::SeqCst) {
+            std::thread::spawn(move || {
+                p.stop();
+                // What it left running goes too.
+                p.kill();
+            });
+        }
     }
 
     /// Kills every task still running (ultrapause). They stay listed, as

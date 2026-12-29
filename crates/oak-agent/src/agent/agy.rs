@@ -371,7 +371,16 @@ impl Worker {
                 return; // cancelled: told already
             }
             let result = command_result(p.exit().unwrap_or(-1), &pty(&p.raw_output()));
-            notify(&id2, false, &format!("Task id \"{id2}\" finished with result:\n{result}\nLog: {uri2}"));
+            match conv2.upgrade() {
+                // The user stopped it: said with the next request.
+                Some(conv) if p.stopped_by_user() => {
+                    let text = format!("Task id \"{id2}\" was canceled by the user with result:\n{result}\nLog: {uri2}");
+                    let mut c = conv.lock().unwrap();
+                    c.quiet.push((oak_id, agy::message(api::now_ms(), &id2, false, &text)));
+                    c.save();
+                }
+                _ => notify(&id2, false, &format!("Task id \"{id2}\" finished with result:\n{result}\nLog: {uri2}")),
+            }
             if let Some(t) = tasks.upgrade() {
                 t.retire(oak_id, &p);
                 t.remove(oak_id);

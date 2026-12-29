@@ -567,6 +567,7 @@ fn send(s: &Session, picked: &BTreeSet<PathBuf>, work: &Work) -> Result<Conversa
     c.peer = Some(Peer::moved(&center, v["v"].as_str().unwrap_or("").into()));
     (c.paused, c.pause_queued) = (false, false);
     c.inbox.clear();
+    c.quiet.clear();
     if let Some(p) = made["provider"].as_str().and_then(providers::Kind::from_id) {
         c.provider = Some(p);
     }

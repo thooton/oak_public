@@ -25,7 +25,7 @@ impl Worker {
     /// Registers a running command under pre-allocated task `id`.
     fn adopt_with_id(&self, id: u64, p: &Arc<Proc>, summary: &str) -> u64 {
         self.tasks.add(id, p.clone(), summary);
-        self.tell_exit(id, p);
+        self.tell_exit(id, p, false);
         *self.newest_task.lock().unwrap() = Some(id);
         id
     }
@@ -53,7 +53,7 @@ impl Worker {
         let revived = self.tasks.take_revived();
         let any = !revived.is_empty();
         for (id, p) in revived {
-            self.tell_exit(id, &p);
+            self.tell_exit(id, &p, false);
         }
         any
     }
@@ -72,17 +72,25 @@ impl Worker {
         self.resume.store(true, Ordering::SeqCst);
     }
 
-    /// When task `id` exits, the model is told (unless it already knows).
-    fn tell_exit(&self, id: u64, p: &Arc<Proc>) {
+    /// When task `id` exits, the model is told (unless it already knows): at
+    /// once, waking it, or with its next request when the user stopped the
+    /// task (`Conversation::quiet`). `watched`: a monitor tells of any other
+    /// end.
+    fn tell_exit(&self, id: u64, p: &Arc<Proc>, watched: bool) {
         let (tasks, proc): (Weak<Tasks>, Weak<Proc>) =
             (Arc::downgrade(&self.tasks), Arc::downgrade(p));
         let (live, wake, ctx) = (self.live.clone(), self.wake.clone(), self.ctx.clone());
+        let conv = Arc::downgrade(&self.conv);
         let external = self.conv.lock().unwrap().external.is_some();
         let lease = live.lock().unwrap().external.as_ref().map(Arc::downgrade);
         p.on_exit(Box::new(move || {
             let (Some(tasks), Some(p)) = (tasks.upgrade(), proc.upgrade()) else { return };
             if tasks.get(id).is_none() {
                 return; // deleted: the model already knows
+            }
+            let by_user = p.stopped_by_user();
+            if watched && !by_user {
+                return;
             }
             let cmd: String = p.command.head(60);
             let note = if tools::LEAN {
@@ -115,6 +123,8 @@ impl Worker {
                     p.unread()
                 )
             };
+            let Some(conv) = conv.upgrade() else { return };
+            let mut c = conv.lock().unwrap();
             let mut l = live.lock().unwrap();
             let current = !external || lease.as_ref().and_then(Weak::upgrade).is_some_and(|lease| {
                 l.external.as_ref().is_some_and(|r| Arc::ptr_eq(r, &lease)) && !lease.cancelled()
@@ -122,8 +132,17 @@ impl Worker {
             if !current || l.reported.contains(&id) {
                 return; // the model already saw it exit
             }
+            if by_user {
+                c.quiet.push((id, note));
+                drop(l);
+                c.save();
+                drop(c);
+                ctx.request_repaint();
+                return;
+            }
             l.notes.push((id, note));
             drop(l);
+            drop(c);
             let _ = wake.send(());
             ctx.request_repaint();
         }));
@@ -168,6 +187,7 @@ impl Worker {
                         let id = self.alloc_task_id();
                         // Not `adopt`: the watch tells of its exit.
                         self.tasks.add(id, p.clone(), summary);
+                        self.tell_exit(id, &p, true);
                         (id, p, true)
                     }
                 };
@@ -193,6 +213,8 @@ impl Worker {
         let mut l = self.live.lock().unwrap();
         l.reported.insert(id);
         l.notes.retain(|(n, _)| *n != id);
+        drop(l);
+        self.conv.lock().unwrap().quiet.retain(|(n, _)| *n != id);
     }
 
     /// Task `id` as `TASK_GET_NEW_OUTPUT` and `TASK_WAIT` see it, or why

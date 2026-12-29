@@ -17,6 +17,9 @@ pub(crate) struct Frame {
     /// The minimap, when there is room for it.
     pub map: Option<Rect>,
     left: bool,
+    /// The room kept free at the left of the last message's bar
+    /// (`transcript::tasks_lead`).
+    lead: f32,
 }
 
 /// What a plugin drawing over a transcript (`chat_scene`) is told of it
@@ -80,7 +83,7 @@ impl Frame {
             let x = track.right() + 6.0;
             let map = (view.width() >= 640.0 && x + vlist::MINIMAP_W + 4.0 <= col.min)
                 .then(|| Rect::from_x_y_ranges(x..=x + vlist::MINIMAP_W, view.y_range()));
-            return Frame { view, track, col, map, left };
+            return Frame { view, track, col, map, left, lead: 0.0 };
         }
         let map_on = view.width() >= 640.0;
         let limit = track.left() - if map_on && !crate::workbench::on() { vlist::MINIMAP_W + 16.0 } else { 4.0 };
@@ -88,7 +91,7 @@ impl Frame {
             col = Rangef::new(col.min.min((limit - 100.0).max(view.left())), limit);
         }
         let map = map_on.then(|| Rect::from_min_max(egui::pos2(track.left() - 6.0 - vlist::MINIMAP_W, view.top()), egui::pos2(track.left() - 6.0, view.bottom())));
-        Frame { view, track, col, map, left }
+        Frame { view, track, col, map, left, lead: 0.0 }
     }
 
     /// Shows the list (already `sync`ed): its `units` of `items`, then `tail`
@@ -111,7 +114,7 @@ impl Frame {
         cut: impl FnOnce(&Ui) -> Option<usize>,
         cleared: Option<usize>,
     ) {
-        let Frame { view, track, col, map, left } = *self;
+        let Frame { view, track, col, map, left, lead } = *self;
         list.input(ui, t, view);
         list.bar_input(ui, track);
         if let Some(map) = map {
@@ -141,7 +144,7 @@ impl Frame {
                     if is_last {
                         transcript::take_shown_end();
                     }
-                    transcript_unit(ui, t, items, u.clone(), results, revert);
+                    transcript::with_bar_lead(if is_last { lead } else { 0.0 }, || transcript_unit(ui, t, items, u.clone(), results, revert));
                     if is_last {
                         let end = ui.min_rect().bottom();
                         let shown = match transcript::take_shown_end() {
@@ -234,6 +237,7 @@ pub(crate) fn chat_view(ui: &mut Ui, t: &Theme, id: &str, s: &Session, list: &mu
     let tasks = s.tasks.running();
     let conv = s.conv.lock().unwrap();
     let mut live = s.live.lock().unwrap();
+    let frame = Frame { lead: transcript::tasks_lead(ui, &conv, &live, tasks), ..frame };
     live.drawn = ui.ctx().cumulative_pass_nr();
     live.drawn_viewport = Some(ui.ctx().viewport_id());
     // (Out while the items borrow the rest; back before the lock goes.)

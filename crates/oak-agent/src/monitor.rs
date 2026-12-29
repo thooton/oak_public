@@ -163,6 +163,10 @@ fn run(id: u64, spec: &Spec, mut at: usize, deadline: Option<Instant>, stop: &At
         let wait = deadline.map_or(TICK, |d| (d - now).min(TICK));
         let (mut lines, next) = p.lines_since(at, wait);
         at = next;
+        // (The model hears of that with its next request: `tell_exit`.)
+        if p.stopped_by_user() {
+            return End::Stopped;
+        }
         if !lines.is_empty() {
             // The lines that follow soon after go with them.
             let until = Instant::now() + BATCH;
@@ -174,6 +178,9 @@ fn run(id: u64, spec: &Spec, mut at: usize, deadline: Option<Instant>, stop: &At
                 let (more, next) = p.lines_since(at, left);
                 at = next;
                 lines.extend(more);
+            }
+            if p.stopped_by_user() {
+                return End::Stopped;
             }
             let (more, next) = p.lines_since(at, Duration::ZERO);
             at = next;
@@ -229,7 +236,7 @@ fn notice(id: u64, spec: &Spec, lines: &[String]) -> String {
 }
 
 /// The one notice a watch's end gets, if any: none when the model stopped
-/// it or its session is gone, nor when the task it followed exited (the
+/// it, or the user its command, or its session is gone, nor when the task it followed exited (the
 /// task's own notification says so).
 fn end_notice(id: u64, spec: &Spec, end: End, started: Instant) -> Option<String> {
     let ran = tasks::fmt_took(started.elapsed());

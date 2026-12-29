@@ -1620,7 +1620,8 @@ impl Worker {
                 self.first_title(first);
             }
             self.name_session(users.first().map(|u| u.text.as_str()));
-            let texts = notes.into_iter().map(|(_, t)| t).chain(beats).chain(inbox);
+            let quiet = std::mem::take(&mut self.conv.lock().unwrap().quiet);
+            let texts = quiet.into_iter().chain(notes).map(|(_, t)| t).chain(beats).chain(inbox);
             let mut content: Vec<Value> = texts.map(|t| oak::text(&t)).collect();
             content.extend(self.take_held());
             content.extend(goal);
@@ -1975,7 +1976,10 @@ impl Worker {
         if self.reverting() {
             return;
         }
-        let inbox = std::mem::take(&mut self.conv.lock().unwrap().inbox);
+        let (inbox, quiet) = {
+            let mut c = self.conv.lock().unwrap();
+            (std::mem::take(&mut c.inbox), std::mem::take(&mut c.quiet))
+        };
         let (notes, taken) = {
             let mut l = self.live.lock().unwrap();
             let (taken, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut l.steered_answers)
@@ -1985,7 +1989,7 @@ impl Worker {
             let taken: Vec<String> = taken.into_iter().map(|(_, t, _)| t).collect();
             (std::mem::take(&mut l.notes), taken)
         };
-        let mut content: Vec<Value> = notes.iter().map(|(_, t)| oak::text(t)).collect();
+        let mut content: Vec<Value> = quiet.iter().chain(&notes).map(|(_, t)| oak::text(t)).collect();
         content.extend(inbox.iter().map(|t| oak::text(t)));
         // Answers Quick's turn took in mid-turn: where it read them.
         content.extend(taken.iter().map(|t| {
