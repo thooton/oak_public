@@ -10,6 +10,8 @@
 
 A call is `{client, m, p}`: which open page asks, the method, its parameters. `chat.*` calls run off the window's thread against the `Session`; the others (`hello`, `new`, `models`, `settings`, `set`, `rename`, `pin`, …) are run by `App::run_remote` on it, within 25 seconds. `settings` offers what the Oak agent's `oak_set` can change, less what only matters at the screen. Files sent from a phone are kept in `phone-files/`.
 
+Dictation is `dictate.start` (on the window's thread, for the settings), then `dictate.hear` with each piece of sound, answered with the words so far, and `dictate.drop` (`src/dictation/phone.rs`). The sound is 16 kHz mu-law, a byte a sample. A piece names its place (`at`), so one sent again after a lost answer is taken once. The `last` one waits up to 20 seconds for the end and is asked again until then. A phone silent for 30 seconds ends it. `hello` says who writes it down until the phone picks (`dictation`); a page that isn't told uses the phone's own model.
+
 ## What a page is shown
 
 The rows are Oak's own: `src/transcript/phone.rs` turns `transcript::items_at` into JSON, so steps, their wording and their order match the window. A row's key is `(message, n)`; the reply being streamed uses message `LIVE` (2^40), so it sorts last. A row carries only what its closed form shows; `chat.step` and `chat.image` fetch the rest when it is opened, with pictures shrunk to 1600 pixels.

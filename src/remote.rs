@@ -441,6 +441,17 @@ fn call(client: &str, name: &str, with: Value) -> Result<Value, String> {
             }
             done
         }
+        // What a phone hears, answered with the words so far.
+        "dictate.hear" => {
+            use base64::Engine;
+            let sound = base64::engine::general_purpose::STANDARD.decode(text(&with, "data")).map_err(|_| "The sound came broken.")?;
+            let (live, ended) = crate::dictation::phone::hear(&text(&with, "d"), with["at"].as_u64().unwrap_or(0) as usize, &sound, with["last"] == true)?;
+            Ok(json!({"words": live.words(), "note": live.note, "end": ended, "error": live.end.and_then(Result::err)}))
+        }
+        "dictate.drop" => {
+            crate::dictation::phone::drop_it(&text(&with, "d"));
+            done
+        }
         "wallpaper" => {
             let file = text(&with, "file");
             let w = crate::wallpaper::list().into_iter().find(|w| w.file == file).ok_or("No such wallpaper.")?;
@@ -728,6 +739,15 @@ impl App {
         })
     }
 
+    /// Who writes down what a phone hears until its user picks: what is
+    /// picked here, else Claude, else Hex; None when neither can.
+    fn phone_writer(&self) -> Option<&'static str> {
+        let hex = crate::dictation::hex::exe().is_some();
+        let picked = &self.settings.dictation_model;
+        let local = !picked.is_empty() && picked != crate::dictation::claude::ID;
+        if api::has_voice_login() && !(local && hex) { Some("claude") } else { hex.then_some("hex") }
+    }
+
     fn remote_call(&mut self, ctx: &egui::Context, name: &str, with: &Value) -> Result<Value, String> {
         let done = Ok(json!(true));
         let id = text(with, "id");
@@ -748,6 +768,7 @@ impl App {
                 Ok(json!({
                     "list": self.remote_list.n, "set": self.remote_list.rows.values().collect::<Vec<_>>(), "look": self.remote_list.look,
                     "computer": computer_name(), "version": crate::update::version(), "places": places,
+                    "dictation": self.phone_writer(),
                     "music": plugins::parts().hooks.iter().any(|h| h.of.0 == "music"),
                 }))
             }
@@ -797,6 +818,18 @@ impl App {
                 }
                 self.remote_news();
                 Ok(json!(id))
+            }
+            "dictate.start" => {
+                let s = &self.settings;
+                let by = with["by"].as_str().or(self.phone_writer()).ok_or("Sign in to Claude in Oak, or install Hex there, to dictate through it.")?;
+                let claude = crate::dictation::claude::ID;
+                let model = match by {
+                    "claude" => claude.to_string(),
+                    _ => Some(s.dictation_model.clone()).filter(|m| m != claude).unwrap_or_default(),
+                };
+                let how = crate::dictation::How { model, language: s.dictation_language.clone(), no_fillers: s.dictation_no_fillers };
+                crate::dictation::phone::start(&text(with, "d"), how, ctx);
+                done
             }
             "rename" => {
                 known(self)?;

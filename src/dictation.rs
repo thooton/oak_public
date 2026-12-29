@@ -3,13 +3,15 @@
 //! that hears (`mic`), cuts what it hears at pauses (`listen`) and has each
 //! piece written; whoever started it reads `Heard` every frame. The message
 //! box's part is `workbench_voice.rs`. Anthropic can write it down in
-//! Hex's place, when the user picks that (`claude`).
+//! Hex's place, when the user picks that (`claude`). A phone sends what it
+//! hears itself (`phone`).
 
 pub(crate) mod claude;
 pub(crate) mod hex;
 mod listen;
 #[cfg_attr(not(windows), path = "dictation/mic_command.rs")]
 mod mic;
+pub(crate) mod phone;
 pub(crate) mod scope;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -92,13 +94,28 @@ pub(crate) struct How {
 /// service alone.
 static LAST: AtomicU64 = AtomicU64::new(0);
 
-/// Starts listening.
+/// Starts listening to the microphone here.
 pub(crate) fn start(how: How, ctx: &eframe::egui::Context) -> Arc<Heard> {
     let heard = Arc::new(Heard::default());
-    let (h, ctx) = (heard.clone(), ctx.clone());
+    begin(heard.clone(), how, ctx, |h| {
+        let mut mic = mic::Mic::open(h)?;
+        Ok(move |last| {
+            if last {
+                mic.close();
+            }
+            mic.take()
+        })
+    });
+    heard
+}
+
+/// Dictates what `open`'s ear hears: each call gives what it heard since,
+/// and once told it is the last, it stops listening.
+fn begin<E: FnMut(bool) -> Vec<f32>>(h: Arc<Heard>, how: How, ctx: &eframe::egui::Context, open: impl FnOnce(Arc<Heard>) -> Result<E, String> + Send + 'static) {
+    let ctx = ctx.clone();
     let n = LAST.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
-        let end = run(&h, how, &ctx);
+        let end = open(h.clone()).and_then(|hear| run(&h, how, &ctx, hear));
         h.level.store(0, Ordering::Relaxed);
         h.change(&ctx, |l| l.end = Some(end));
         std::thread::sleep(KEEP);
@@ -106,7 +123,6 @@ pub(crate) fn start(how: How, ctx: &eframe::egui::Context) -> Arc<Heard> {
             hex::rest();
         }
     });
-    heard
 }
 
 /// The model, made ready while the user already speaks.
@@ -127,15 +143,8 @@ fn get_ready(how: &How, h: &Heard, ctx: &eframe::egui::Context) -> Result<Ready,
     Ok(Ready { at, model, language })
 }
 
-fn run(h: &Arc<Heard>, how: How, ctx: &eframe::egui::Context) -> Result<(), String> {
-    let mut mic = mic::Mic::open(h.clone())?;
+fn run(h: &Arc<Heard>, how: How, ctx: &eframe::egui::Context, mut hear: impl FnMut(bool) -> Vec<f32>) -> Result<(), String> {
     if how.model == claude::ID {
-        let hear = |last: bool| {
-            if last {
-                mic.close();
-            }
-            mic.take()
-        };
         let language = how.language.clone();
         return claude::run(h, &how, ctx, hear, move || claude::open(&language));
     }
@@ -155,10 +164,7 @@ fn run(h: &Arc<Heard>, how: How, ctx: &eframe::egui::Context) -> Result<(), Stri
             return Ok(());
         }
         let last = h.stop.load(Ordering::Acquire);
-        if last {
-            mic.close();
-        }
-        now.push(&mic.take());
+        now.push(&hear(last));
         if ready.is_none() {
             match rx.recv_timeout(Duration::from_millis(if last { 100 } else { 30 })) {
                 Ok(r) => ready = Some(r?),
