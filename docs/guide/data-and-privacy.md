@@ -125,8 +125,8 @@ Pictures in messages are sent to the provider making the request and written to 
 
 ### Web and browser tools
 
-- **SEARCH:** with `SERPER_API_KEY`, a default web search sends its queries to Serper for Google results; it also sends them to Bing, DuckDuckGo, Parallel and Brave if it needs to fill the page. Without a key, the default uses only those four keyless engines. An explicit `google` request never falls back, and an explicit `meta-search` request never uses Serper. DuckDuckGo and Brave are read with `curl`. Results are summaries, not full pages.
-- **SEARCH images:** images come from Google Images through Serper when `SERPER_API_KEY` is set, and otherwise from Brave's image search page read with `curl` (`src/tools/image_search.rs`). Image files and index data are saved in the scratchpad.
+- **SEARCH:** a web search sends its queries to DuckDuckGo and Parallel, and Parallel also gets the search's objective. `provider` limits it to one of them. DuckDuckGo is read with `curl`. Results are summaries, not full pages.
+- **SEARCH images:** image searches go to Brave's image search page, read with `curl` (`src/tools/image_search.rs`). Image files and index data are saved in the scratchpad.
 - **FETCH and SCREENSHOT:** direct HTTP requests go to the URL the tool names (`src/web.rs`). `render` and SCREENSHOT start headless Chrome with a fresh temporary profile, so the user's browser profile is never touched. Requests carry a Chrome user agent.
 - **BROWSER kit:** the agent's browser is a Chromium process on the conversation's own profile or a named shared profile, driven over the DevTools protocol (`src/browser.rs`, `src/cdp.rs`). Browser traffic goes to the sites visited. In Fast browsing plans, the pages are read and the model receives their contents.
 - **WINDOW kit:** actions act on the user's own hidden desktop or attached windows on the local machine; no network traffic goes out for input. On Linux they act on the user's own desktop, and the model receives a screenshot of the shared monitor after every plan. Blender and the browser extension run locally, except for sites they visit or downloads they make.

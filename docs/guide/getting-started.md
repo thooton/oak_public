@@ -7,7 +7,7 @@ Oak is a coding agent app for Windows and Linux. One Rust executable opens a win
 - **Windows:** Windows 10 or 11 with Git for Windows. Oak's commands run in Git Bash.
 - **Linux:** a desktop with X11 or Wayland. Oak's commands run in `bash`.
 - **To build from source:** a recent stable Rust toolchain (edition 2024). Full build details are in [development/build-and-test.md](../development/build-and-test.md).
-- **Optional for the agent's tools:** Chrome, Chromium, Brave or Edge for `FETCH` `render`, `SCREENSHOT` and the `BROWSER` kit; `curl` on the `PATH` for image search without a key; on Linux, `Xvfb`, `xdotool` and ImageMagick for off-screen GUI testing, `parec`, `pw-record` or `arecord` for dictation, and `pactl` or `wpctl` for the volume.
+- **Optional for the agent's tools:** Chrome, Chromium, Brave or Edge for `FETCH` `render`, `SCREENSHOT` and the `BROWSER` kit; `curl` on the `PATH` for `SEARCH`; on Linux, `Xvfb`, `xdotool` and ImageMagick for off-screen GUI testing, `parec`, `pw-record` or `arecord` for dictation, and `pactl` or `wpctl` for the volume.
 
 Oak keeps settings, conversations and accounts in a local data folder: `%APPDATA%\oak` on Windows, `~/.config/oak` (or `$XDG_CONFIG_HOME/oak`) on Linux, or the folder named by `OAK_DIR`. See [data-and-privacy.md](data-and-privacy.md) for what it stores. Only one Oak window runs per data folder: starting Oak again raises the running window instead.
 

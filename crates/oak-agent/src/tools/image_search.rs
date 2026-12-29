@@ -15,11 +15,12 @@
 //! never share one) and are kept with their links in `index.json` in the
 //! scratchpad's `images` folder, so they outlast a restart.
 //!
-//! The sources answer plain HTTP requests, no browser: Google Images
-//! (through Serper, only with SERPER_API_KEY), then Brave's image search,
-//! whose results are read from its page (fetched with curl, see `brave`).
+//! The source is Brave's image search, which needs no key or browser: its
+//! results are read from its page (fetched with curl, see `brave`). (Bing's
+//! images answer anything but a browser with unrelated pictures, and
+//! DuckDuckGo's with a challenge.)
 
-use super::search::{client, http_error, serper_call, serper_key};
+use super::search::{client, http_error};
 use super::{Head, one_line};
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use image::{DynamicImage, Rgba, RgbaImage, imageops::FilterType};
@@ -126,7 +127,7 @@ fn search(input: &Value, dir: &Path) -> Result<Vec<Value>, String> {
     let page = input["page"].as_u64().map_or(1, |n| (n as usize).clamp(1, MAX_PAGE));
     let skip = (page - 1) * limit;
 
-    let (found, via) = find_all(&queries, skip + limit + SPARE)?;
+    let found = find_all(&queries)?;
     let rest: Vec<Found> = found.into_iter().skip(skip).take(limit + SPARE).collect();
     if rest.is_empty() {
         return Ok(vec![json!({"type": "text", "text": if page > 1 { format!("No more images: page {page} is past the last. Try another query.") } else { "No images found. Try another query.".to_string() }})]);
@@ -135,7 +136,7 @@ fn search(input: &Value, dir: &Path) -> Result<Vec<Value>, String> {
     let more = (rest.len() > limit && page < MAX_PAGE).then_some(page + 1);
     let shown: Vec<(Found, DynamicImage)> = thumbnails(rest).into_iter().take(limit).collect();
     if shown.is_empty() {
-        return Err(format!("{via} found images, but none of their thumbnails could be loaded. Try again."));
+        return Err("Brave found images, but none of their thumbnails could be loaded. Try again.".into());
     }
     let first = remember(dir, &query, shown.iter().map(|(f, _)| f))?;
     let tiles: Vec<Tile> = shown
@@ -145,7 +146,7 @@ fn search(input: &Value, dir: &Path) -> Result<Vec<Value>, String> {
         .collect();
     let sheet = crate::images::encode_jpeg(&DynamicImage::ImageRgba8(sheet(&tiles)?))?;
 
-    let mut text = format!("{} image{} for \"{query}\" (via {via}), each with its number under it on the sheet:\n\n", shown.len(), crate::plural(shown.len()));
+    let mut text = format!("{} image{} for \"{query}\" (via Brave), each with its number under it on the sheet:\n\n", shown.len(), crate::plural(shown.len()));
     for (i, (f, _)) in shown.iter().enumerate() {
         text.push_str(&listing(first + i as u64, f));
         text.push('\n');
@@ -166,18 +167,16 @@ fn listing(id: u64, f: &Found) -> String {
 }
 
 /// The images for each of `queries`, which are searched at once: they
-/// take turns, each image once (as SEARCH merges its pages), with the
-/// source's name.
-fn find_all(queries: &[String], want: usize) -> Result<(Vec<Found>, &'static str), String> {
-    let runs: Vec<Result<(Vec<Found>, &'static str), String>> = std::thread::scope(|s| {
-        let jobs: Vec<_> = queries.iter().map(|q| s.spawn(move || find(q, want))).collect();
-        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("Image search failed".into()))).collect()
+/// take turns, each image once (as SEARCH merges its pages).
+fn find_all(queries: &[String]) -> Result<Vec<Found>, String> {
+    let runs: Vec<Result<Vec<Found>, String>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = queries.iter().map(|q| s.spawn(move || brave(q))).collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("search thread panicked".into()))).collect()
     });
-    let via = match runs.iter().find_map(|r| r.as_ref().ok()) {
-        Some((_, via)) => *via,
-        None => return Err(runs.into_iter().find_map(Result::err).unwrap_or_default()),
-    };
-    Ok((merge(runs.into_iter().filter_map(Result::ok).map(|(found, _)| found).collect()), via))
+    if runs.iter().all(Result::is_err) {
+        return Err(format!("Image search failed (Brave: {})", runs.into_iter().find_map(Result::err).unwrap_or_default()));
+    }
+    Ok(merge(runs.into_iter().filter_map(Result::ok).collect()))
 }
 
 /// The lists' images in turn (each list's first, then each one's second,
@@ -192,45 +191,6 @@ fn merge(lists: Vec<Vec<Found>>) -> Vec<Found> {
         }
     }
     out
-}
-
-/// Up to `want` images for `query` from the first source that has any,
-/// and that source's name.
-fn find(query: &str, want: usize) -> Result<(Vec<Found>, &'static str), String> {
-    let mut failures = vec![];
-    if let Some(key) = serper_key() {
-        match serper_call("images", json!({"q": query, "num": want.min(100)}), &key, Duration::from_secs(20)).map(|v| parse_serper(&v)) {
-            Ok(found) if !found.is_empty() => return Ok((found, "Google")),
-            Ok(_) => failures.push("Google: no results".to_string()),
-            Err(e) => failures.push(format!("Google: {e}")),
-        }
-    }
-    match brave(query) {
-        Ok(found) if !found.is_empty() => return Ok((found, "Brave")),
-        Ok(_) => failures.push("Brave: no results".to_string()),
-        Err(e) => failures.push(format!("Brave: {e}")),
-    }
-    if failures.iter().all(|f| f.ends_with(": no results")) {
-        return Ok((vec![], "Brave"));
-    }
-    Err(format!("Image search failed ({})", failures.join("; ")))
-}
-
-fn parse_serper(v: &Value) -> Vec<Found> {
-    let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("").to_string();
-    let n = |r: &Value, k: &str| r[k].as_u64().unwrap_or(0) as u32;
-    v["images"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|r| r["imageUrl"].as_str().is_some_and(|u| u.starts_with("http")))
-        .map(|r| {
-            let image = s(r, "imageUrl");
-            let thumb = Some(s(r, "thumbnailUrl")).filter(|t| t.starts_with("http")).unwrap_or_else(|| image.clone());
-            let source = Some(s(r, "domain")).filter(|d| !d.is_empty()).unwrap_or_else(|| site(&s(r, "link")));
-            Found { title: one_line(&s(r, "title")), image, thumb, page: s(r, "link"), source, width: n(r, "imageWidth"), height: n(r, "imageHeight") }
-        })
-        .collect()
 }
 
 /// Brave's image search page, which carries its results (some 150 of

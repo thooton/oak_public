@@ -2,19 +2,24 @@
 //! pages, each with its title, link and a summary, and no page text: the
 //! model FETCHes the pages worth reading, as a person clicks results.
 //!
-//! By default, try Google via Serper when SERPER_API_KEY is set. Use
-//! `meta-search` when Google is unconfigured or can't fill the requested
-//! page. Meta-search asks four keyless engines (Bing, DuckDuckGo, Parallel
-//! and Brave) at once and merges their rankings. A provider name asks just
-//! that provider. `recency` narrows results to the past day, week, month or
-//! year. `page` reads on: each engine is asked for everything up to the
-//! page's end (as far as it goes) and the earlier pages are left out.
+//! Two engines answer, neither needing a key or a browser: DuckDuckGo and
+//! Parallel. By default both are asked at once and their rankings merged; a
+//! provider name asks just that one. `recency` narrows results to the past
+//! day, week, month or year. `page` reads on: each engine is asked for
+//! everything up to the page's end (as far as it goes) and the earlier pages
+//! are left out.
+//!
+//! Left out on purpose, as measured in December 2026: Bing gives a client
+//! that isn't a browser results for the query's first word or so, as an
+//! ordinary HTTP 200 (and DuckDuckGo's results are nearly all Bing's); Google
+//! wants JavaScript, hides its results' links behind `/goto` tokens it won't
+//! resolve in bulk, and soon stops answering; Brave rate limits a few
+//! queries at once.
 
 use crate::tools::Head;
-use base64::Engine as _;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use super::one_line;
 
 /// Results returned when the call doesn't say.
@@ -29,11 +34,9 @@ const SUMMARY_CHARS: usize = 1000;
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// The line closing a result list, which also tells the model what next.
 pub const FOOTER: &str = "Summaries only, not the pages: call FETCH on any link you want to read in full before relying on details from it.";
-/// The most results asked of one engine for one query: one Brave page or
-/// two DuckDuckGo pages' worth.
+/// The most results asked of one engine for one query: two DuckDuckGo
+/// pages' worth.
 const PER_ENGINE: usize = 20;
-/// A browser-like user agent for the engines' HTML pages.
-const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 /// A text browser's user agent, for DuckDuckGo: it answers curl claiming
 /// to be Chrome with its anomaly page (HTTP 202) every time, as curl's
 /// handshake is not Chrome's, and a text browser with its results.
@@ -55,73 +58,44 @@ type EngineRuns = Result<Vec<Vec<Hit>>, String>;
 /// The `provider` a SEARCH call picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
-    /// Google first when configured, otherwise the four keyless engines.
+    /// Every engine at once, merged.
     Auto,
-    Google,
-    /// All four keyless engines at once, merged.
-    MetaSearch,
-    Bing,
     Ddg,
     Parallel,
-    Brave,
 }
 
 impl Provider {
     /// The provider named by `s`; none when it isn't one.
     pub fn parse(s: &str) -> Option<Provider> {
         match s.trim().to_ascii_lowercase().replace(['_', ' '], "-").as_str() {
-            "" | "auto" => Some(Provider::Auto),
-            "google" => Some(Provider::Google),
-            "meta" | "meta-search" | "metasearch" | "all" => Some(Provider::MetaSearch),
-            "bing" => Some(Provider::Bing),
+            "" | "auto" | "meta" | "meta-search" | "metasearch" | "all" => Some(Provider::Auto),
             "ddg" | "duckduckgo" | "duck-duck-go" => Some(Provider::Ddg),
             "parallel" => Some(Provider::Parallel),
-            "brave" => Some(Provider::Brave),
             _ => None,
-        }
-    }
-
-    /// Its name at the head of the result list.
-    fn label(self) -> &'static str {
-        match self {
-            Provider::Auto => "auto",
-            Provider::Google => "Google",
-            Provider::MetaSearch => "meta-search",
-            Provider::Bing => "Bing",
-            Provider::Ddg => "DuckDuckGo",
-            Provider::Parallel => "Parallel",
-            Provider::Brave => "Brave",
         }
     }
 
     /// The engines this provider asks.
     fn engines(self) -> &'static [Engine] {
         match self {
-            Provider::Auto | Provider::MetaSearch => &[Engine::Bing, Engine::Ddg, Engine::Parallel, Engine::Brave],
-            Provider::Google => &[],
-            Provider::Bing => &[Engine::Bing],
+            Provider::Auto => &[Engine::Ddg, Engine::Parallel],
             Provider::Ddg => &[Engine::Ddg],
             Provider::Parallel => &[Engine::Parallel],
-            Provider::Brave => &[Engine::Brave],
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Engine {
-    Bing,
     Ddg,
     Parallel,
-    Brave,
 }
 
 impl Engine {
     fn name(self) -> &'static str {
         match self {
-            Engine::Bing => "Bing",
             Engine::Ddg => "DuckDuckGo",
             Engine::Parallel => "Parallel",
-            Engine::Brave => "Brave",
         }
     }
 }
@@ -155,35 +129,12 @@ impl Recency {
         }
     }
 
-    /// Bing's freshness filter: `ez1`/`ez2`/`ez3` for a day/week/month,
-    /// and a day range `ez5_<from>_<to>` (days since 1970-01-01) for a year.
-    fn bing(self) -> String {
-        match self {
-            Recency::Day => "ez1".into(),
-            Recency::Week => "ez2".into(),
-            Recency::Month => "ez3".into(),
-            Recency::Year => {
-                let today = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
-                format!("ez5_{}_{today}", today.saturating_sub(365))
-            }
-        }
-    }
-
     fn ddg(self) -> &'static str {
         match self {
             Recency::Day => "d",
             Recency::Week => "w",
             Recency::Month => "m",
             Recency::Year => "y",
-        }
-    }
-
-    fn brave(self) -> &'static str {
-        match self {
-            Recency::Day => "pd",
-            Recency::Week => "pw",
-            Recency::Month => "pm",
-            Recency::Year => "py",
         }
     }
 }
@@ -228,7 +179,7 @@ pub fn search(input: &Value) -> Result<String, String> {
     }
     let objective = if objective.is_empty() { queries.join(", ") } else { objective };
     let provider = match input["provider"].as_str() {
-        Some(s) => Provider::parse(s).ok_or_else(|| format!("Unknown provider \"{s}\": use auto (the default), google, meta-search, bing, ddg, parallel or brave."))?,
+        Some(s) => Provider::parse(s).ok_or_else(|| format!("Unknown provider \"{s}\": use auto (the default), ddg or parallel."))?,
         None => Provider::Auto,
     };
     let recency = match input["recency"].as_str().or_else(|| input["filter"].as_str()).map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("any")) {
@@ -241,65 +192,34 @@ pub fn search(input: &Value) -> Result<String, String> {
     let (skip, want) = ((page - 1) * limit, page * limit);
     let sites = sites(&queries);
     let per_query = want.min(PER_ENGINE);
-    let key = if matches!(provider, Provider::Auto | Provider::Google) { serper_key() } else { None };
-    let (ranked, via, maybe_more) = search_ranked(
-        provider, want, key.as_deref(),
-        |key| google_search(key, &queries, per_query, recency, &sites),
-        || rank_engines(provider.engines(), &objective, &queries, per_query, recency, &sites, page == 1),
-    )?;
+    let Ranked { hits: ranked, via, failed } = rank_engines(provider.engines(), &objective, &queries, per_query, recency, &sites)?;
     let total = ranked.len();
     let hits: Vec<Hit> = ranked.into_iter().skip(skip).take(limit).collect();
     if !hits.is_empty() {
-        let more = (page < MAX_PAGE && (skip + hits.len() < total || maybe_more)).then_some(page + 1);
-        return Ok(format_results(&objective, via, &hits, skip, more));
+        let more = (page < MAX_PAGE && skip + hits.len() < total).then_some(page + 1);
+        return Ok(format_results(&objective, &via, &failed, &hits, skip, more));
     }
-    if page > 1 {
-        return Ok(format!("No more results: page {page} is past the last. Try different queries."));
+    let mut none = if page > 1 { format!("No more results: page {page} is past the last. Try different queries.") } else { "No search results found. Try different queries.".to_string() };
+    if !failed.is_empty() {
+        none.push_str(&format!(" (No answer from {}.)", failed.join("; ")));
     }
-    Ok("No search results found. Try different queries.".into())
+    Ok(none)
 }
 
-/// Auto only goes out to the other providers when Google cannot fill the
-/// requested page. Keep the Google prefix intact, then add distinct pages.
-fn search_ranked(
-    provider: Provider,
-    want: usize,
-    key: Option<&str>,
-    google: impl FnOnce(&str) -> Result<(Vec<Hit>, bool), String>,
-    other: impl FnOnce() -> Result<Vec<Hit>, String>,
-) -> Result<(Vec<Hit>, &'static str, bool), String> {
-    if !matches!(provider, Provider::Auto | Provider::Google) {
-        return other().map(|hits| (hits, provider.label(), false));
-    }
-    let Some(key) = key else {
-        return if provider == Provider::Google {
-            Err("Google search requires SERPER_API_KEY. Omit provider or use meta-search for keyless search.".into())
-        } else {
-            other().map(|hits| (hits, Provider::MetaSearch.label(), false))
-        };
-    };
-    let (mut first, more, google_error) = match google(key) {
-        Ok((hits, more)) if provider == Provider::Google || hits.len() >= want => return Ok((hits, Provider::Google.label(), more)),
-        Ok((hits, more)) => (hits, more, None),
-        Err(e) if provider == Provider::Google => return Err(format!("Google search failed: {e}")),
-        Err(e) => (vec![], false, Some(e)),
-    };
-    match other() {
-        Ok(hits) if first.is_empty() => Ok((hits, Provider::MetaSearch.label(), false)),
-        Ok(hits) => {
-            let mut seen: HashSet<_> = first.iter().map(|h| page_key(&h.url)).collect();
-            let original = first.len();
-            first.extend(hits.into_iter().filter(|h| seen.insert(page_key(&h.url))));
-            Ok((first, if seen.len() > original { "Google + meta-search" } else { Provider::Google.label() }, more))
-        }
-        Err(_) if !first.is_empty() => Ok((first, Provider::Google.label(), more)),
-        Err(e) => Err(match google_error { Some(g) => format!("Google search failed: {g}; {e}"), None => e }),
-    }
+/// What the engines found together.
+struct Ranked {
+    hits: Vec<Hit>,
+    /// The engines that answered: "DuckDuckGo + Parallel".
+    via: String,
+    /// Those that didn't, each with why: "DuckDuckGo (rate limited)".
+    failed: Vec<String>,
 }
 
-fn rank_engines(engines: &[Engine], objective: &str, queries: &[String], per_query: usize, recency: Option<Recency>, sites: &[String], first_page: bool) -> Result<Vec<Hit>, String> {
+/// Asks `engines` at once and merges their rankings. One answering is
+/// enough, and the others are named in `failed`; only when none does is it
+/// an error.
+fn rank_engines(engines: &[Engine], objective: &str, queries: &[String], per_query: usize, recency: Option<Recency>, sites: &[String]) -> Result<Ranked, String> {
     let runs: Vec<(Engine, EngineRuns)> = std::thread::scope(|s| {
-        let (objective, queries) = (&objective, &queries);
         let handles: Vec<_> = engines
             .iter()
             .map(|&e| (e, s.spawn(move || engine_search(e, objective, queries, per_query, recency))))
@@ -311,34 +231,28 @@ fn rank_engines(engines: &[Engine], objective: &str, queries: &[String], per_que
     });
 
     let mut lists: Vec<Vec<Hit>> = vec![];
-    let mut failures = vec![];
-    let mut any_ok = false;
+    let (mut answered, mut failed) = (vec![], vec![]);
     for (engine, res) in runs {
         match res {
             Ok(mut engine_runs) => {
-                any_ok = true;
+                answered.push(engine.name());
                 if !sites.is_empty() {
                     engine_runs.iter_mut().for_each(|run| run.retain(|h| on_site(&h.url, sites)));
                 }
                 lists.extend(distinct_runs(engine_runs));
             }
-            Err(e) => failures.push(format!("{}: {e}", engine.name())),
+            Err(e) => failed.push(format!("{} ({e})", engine.name())),
         }
     }
-    if !any_ok {
-        return Err(format!("Search failed ({})", failures.join("; ")));
+    if answered.is_empty() {
+        return Err(format!("Search failed: no answer from {}", failed.join("; ")));
     }
-    let merged = merge_ranked(lists);
-    if first_page && merged.is_empty() && !failures.is_empty() {
-        return Err(format!("Search failed ({})", failures.join("; ")));
-    }
-    Ok(merged)
+    Ok(Ranked { hits: merge_ranked(lists), via: answered.join(" + "), failed })
 }
 
-/// An engine's lists for the queries, each list once: an engine that
-/// answers several queries with the same list (Bing does, when it reads
-/// only their common first word) would otherwise count it once per query
-/// and lift it above the other engines' answers.
+/// An engine's lists for the queries, each list once: queries close enough
+/// to get the same list would otherwise count it once each and lift it
+/// above the other engine's answers.
 fn distinct_runs(runs: Vec<Vec<Hit>>) -> Vec<Vec<Hit>> {
     let mut seen = HashSet::new();
     runs.into_iter().filter(|run| run.is_empty() || seen.insert(run.iter().map(|h| page_key(&h.url)).collect::<Vec<_>>())).collect()
@@ -348,15 +262,10 @@ fn distinct_runs(runs: Vec<Vec<Hit>>) -> Vec<Vec<Hit>> {
 /// at once, so it answers with one). Some queries answering is enough;
 /// only when every query fails is it an error.
 fn engine_search(engine: Engine, objective: &str, queries: &[String], want: usize, recency: Option<Recency>) -> EngineRuns {
-    if engine == Engine::Parallel {
-        return parallel(objective, queries, recency).map(|hits| vec![hits]);
+    match engine {
+        Engine::Ddg => query_runs(queries, |q| ddg(q, want, recency)),
+        Engine::Parallel => parallel(objective, queries, recency).map(|hits| vec![hits]),
     }
-    query_runs(queries, |q| match engine {
-        Engine::Bing => bing(q, want, recency),
-        Engine::Ddg => ddg(q, want, recency),
-        Engine::Brave => brave(q, want, recency),
-        Engine::Parallel => unreachable!(),
-    })
 }
 
 fn query_runs<T: Send>(queries: &[String], run: impl Fn(&str) -> Result<T, String> + Sync) -> Result<Vec<T>, String> {
@@ -381,12 +290,16 @@ fn query_runs<T: Send>(queries: &[String], run: impl Fn(&str) -> Result<T, Strin
 ///
 /// `skip`: how many results came before these (on earlier pages), so the
 /// numbers carry on; `more`: the page to ask for next, when there may be one.
-pub fn format_results(objective: &str, provider: &str, hits: &[Hit], skip: usize, more: Option<usize>) -> String {
+/// `failed`: the engines that didn't answer, named under the heading.
+fn format_results(objective: &str, via: &str, failed: &[String], hits: &[Hit], skip: usize, more: Option<usize>) -> String {
     let mut out = if skip == 0 {
-        format!("{} result{} for \"{}\" (via {provider}):\n", hits.len(), crate::plural(hits.len()), one_line(objective))
+        format!("{} result{} for \"{}\" (via {via}):\n", hits.len(), crate::plural(hits.len()), one_line(objective))
     } else {
-        format!("Results {}-{} for \"{}\" (via {provider}):\n", skip + 1, skip + hits.len(), one_line(objective))
+        format!("Results {}-{} for \"{}\" (via {via}):\n", skip + 1, skip + hits.len(), one_line(objective))
     };
+    if !failed.is_empty() {
+        out.push_str(&format!("No answer from {}.\n", failed.join("; ")));
+    }
     for (i, h) in hits.iter().enumerate() {
         out.push_str(&format!("\n{}. {}\n   {}\n", skip + i + 1, one_line(&h.title), h.url));
         let line = match (&h.published, h.summary.is_empty()) {
@@ -602,82 +515,12 @@ fn hit(url: &str, title: Option<&str>, text: &str, published: Option<&str>) -> O
 
 // ------------------------------------------------------------- engines
 
-pub(super) fn serper_key() -> Option<String> {
-    std::env::var("SERPER_API_KEY").ok().filter(|k| !k.trim().is_empty())
-}
-
-/// Shared by Google's web and image searches. Don't follow redirects with
-/// the account's API key in a custom header.
-pub(super) fn serper_call(kind: &str, body: Value, key: &str, timeout: Duration) -> Result<Value, String> {
-    static CLIENT: std::sync::LazyLock<Result<reqwest::blocking::Client, reqwest::Error>> =
-        std::sync::LazyLock::new(|| crate::api::client_builder().redirect(reqwest::redirect::Policy::none()).user_agent("oak/0.1").build());
-    let resp = CLIENT.as_ref().map_err(|_| "couldn't start HTTP client")?
-        .post(format!("https://google.serper.dev/{kind}"))
-        .header("X-API-KEY", key.trim())
-        .timeout(timeout)
-        .json(&body)
-        .send()
-        .map_err(|e| if e.is_timeout() { "timed out".into() } else { e.to_string() })?;
-    if !resp.status().is_success() {
-        return Err(http_error(resp.status()));
-    }
-    resp.json().map_err(|e| if e.is_timeout() { "timed out".into() } else { "invalid JSON response".into() })
-}
-
-fn google_search(key: &str, queries: &[String], want: usize, recency: Option<Recency>, sites: &[String]) -> Result<(Vec<Hit>, bool), String> {
-    // One request per query for the usual first page. Bound the wait
-    // before falling back, even when a second Google page is requested.
-    let start = Instant::now();
-    let budget = Duration::from_secs(5);
-    let runs = query_runs(queries, |query| {
-        let request = |page| {
-            let left = budget.checked_sub(start.elapsed()).filter(|d| !d.is_zero()).ok_or("timed out")?;
-            let mut body = json!({"q": query, "page": page});
-            if let Some(r) = recency {
-                body["tbs"] = json!(format!("qdr:{}", r.ddg()));
-            }
-            serper_call("search", body, key, left).and_then(|v| parse_google(&v))
-        };
-        let mut hits = request(1)?;
-        let more = hits.len() >= 10 && want <= 10;
-        if want > 10 && !hits.is_empty() {
-            hits.extend(request(2).unwrap_or_default());
-        }
-        let mut seen = HashSet::new();
-        hits.retain(|h| (sites.is_empty() || on_site(&h.url, sites)) && seen.insert(page_key(&h.url)));
-        hits.truncate(PER_ENGINE);
-        Ok((hits, more))
-    })?;
-    let more = runs.iter().any(|(hits, more)| *more && !hits.is_empty());
-    Ok((merge_ranked(runs.into_iter().map(|(hits, _)| hits).collect()), more))
-}
-
-fn parse_google(v: &Value) -> Result<Vec<Hit>, String> {
-    let Some(rows) = v["organic"].as_array() else {
-        return if v["searchParameters"].is_object() && v["organic"].is_null() { Ok(vec![]) } else { Err("unexpected search response".into()) };
-    };
-    Ok(rows.iter().filter_map(|r| {
-        let url = r["link"].as_str()?.trim();
-        if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(char::is_whitespace) {
-            return None;
-        }
-        hit(url, r["title"].as_str(), r["snippet"].as_str().unwrap_or(""), r["date"].as_str())
-    }).collect())
-}
-
 /// One client for every request Oak makes from search and images: a
 /// clone shares its connection pool, so a search soon after another to
 /// the same host skips the new connection and TLS handshake.
 pub(super) fn client() -> reqwest::blocking::Client {
     static CLIENT: std::sync::LazyLock<reqwest::blocking::Client> =
         std::sync::LazyLock::new(|| crate::api::client_builder().timeout(TIMEOUT).user_agent("oak/0.1").build().unwrap_or_default());
-    CLIENT.clone()
-}
-
-/// The browser-like client for the engines' HTML pages.
-fn browser_client() -> reqwest::blocking::Client {
-    static CLIENT: std::sync::LazyLock<reqwest::blocking::Client> =
-        std::sync::LazyLock::new(|| crate::api::client_builder().timeout(TIMEOUT).user_agent(AGENT).build().unwrap_or_default());
     CLIENT.clone()
 }
 
@@ -690,8 +533,7 @@ pub(super) fn http_error(status: reqwest::StatusCode) -> String {
 }
 
 /// Runs the `curl` program as `agent`: the HTTP status and body of `url`,
-/// posting `form` when given. Curl, not Oak's client, for engines that
-/// turn a non-browser TLS handshake away (Brave does).
+/// posting `form` when given.
 fn curl(url: &str, agent: &str, form: &[(&str, &str)]) -> Result<(u16, String), String> {
     let mut cmd = std::process::Command::new("curl");
     cmd.args(["-sS", "-L", "--compressed", "--max-time", "20", "-A", agent, "-H", "Accept-Language: en-US,en;q=0.9", "-w", "\n%{http_code}"]);
@@ -714,10 +556,6 @@ fn curl(url: &str, agent: &str, form: &[(&str, &str)]) -> Result<(u16, String), 
     let status = std::str::from_utf8(&out.stdout[cut + 1..]).ok().and_then(|s| s.trim().parse().ok()).ok_or("curl returned no status")?;
     let body = String::from_utf8_lossy(&out.stdout[..cut]).into_owned();
     Ok((status, body))
-}
-
-fn curl_get(url: &str) -> Result<(u16, String), String> {
-    curl(url, AGENT, &[])
 }
 
 /// An attribute's value in a tag (between its `<` and `>`), HTML-decoded.
@@ -774,171 +612,32 @@ fn strip_tags(s: &str) -> String {
     one_line(&crate::web::decode(&out))
 }
 
-/// Reads one balanced `{...}` or `[...]` (JavaScript, with quoted strings
-/// whose brackets and quotes do not count) and returns it with what
-/// follows.
-fn take_balanced(s: &str) -> Option<(&str, &str)> {
-    let bytes = s.as_bytes();
-    let mut depth = 0usize;
-    let mut quote = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if quote {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == b'"' {
-                quote = false;
-            }
-        } else {
-            match b {
-                b'"' => quote = true,
-                b'{' | b'[' | b'(' => depth += 1,
-                b'}' | b']' | b')' => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return Some((&s[..i + 1], &s[i + 1..]));
-                    }
-                }
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// A JavaScript string's value, from just after its opening quote, and
-/// what follows its closing quote.
-fn js_string(s: &str) -> Option<(String, &str)> {
-    let mut out = String::new();
-    let mut chars = s.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '"' => return Some((out, &s[i + 1..])),
-            '\\' => match chars.next()?.1 {
-                'n' | 'r' | 't' => out.push(' '),
-                'u' => {
-                    let hex: String = chars.by_ref().take(4).map(|(_, c)| c).collect();
-                    out.push(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}'));
-                }
-                'x' => {
-                    let hex: String = chars.by_ref().take(2).map(|(_, c)| c).collect();
-                    out.push(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32).unwrap_or('\u{fffd}'));
-                }
-                other => out.push(other),
-            },
-            c => out.push(c),
-        }
-    }
-    None
-}
-
-/// Skips one JavaScript value at the start of `s`; returns what follows.
-fn skip_js_value(s: &str) -> &str {
-    let t = s.trim_start();
-    if let Some(rest) = t.strip_prefix('"') {
-        return js_string(rest).map_or("", |(_, tail)| tail);
-    }
-    if t.starts_with('{') || t.starts_with('[') {
-        return take_balanced(t).map_or("", |(_, tail)| tail);
-    }
-    match t.find(',') {
-        Some(i) => &t[i..],
-        None => "",
-    }
-}
-
-/// Bing: its results page, ten to a query. The links there are Bing's own
-/// click redirects, whose `u=a1<base64>` parameter is the real URL.
-fn bing(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<Hit>, String> {
-    if want == 0 {
-        return Ok(vec![]);
-    }
-    let mut url = format!("https://www.bing.com/search?q={}", crate::web::percent(query));
-    if let Some(r) = recency {
-        url.push_str(&format!("&filters=ex1%3A%22{}%22", r.bing()));
-    }
-    let resp = browser_client()
-        .get(&url)
-        .header("Accept-Language", "en-US,en;q=0.9")
-        .send()
-        .map_err(|e| if e.is_timeout() { "timed out".to_string() } else { e.to_string() })?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(http_error(status));
-    }
-    let html = resp.text().map_err(|e| e.to_string())?;
-    let mut hits = parse_bing(&html);
-    hits.truncate(want);
-    Ok(hits)
-}
-
-fn parse_bing(html: &str) -> Vec<Hit> {
-    let mut out = vec![];
-    for block in html.split("<li class=\"b_algo").skip(1) {
-        let Some(h2_start) = block.find("<h2") else { continue };
-        let rest = &block[h2_start..];
-        let Some(h2_end) = rest.find("</h2>") else { continue };
-        let h2 = &rest[..h2_end];
-        let Some(a_start) = h2.find("<a") else { continue };
-        let a_tag = &h2[a_start..];
-        let Some(gt) = tag_gt(a_tag) else { continue };
-        let Some(href) = attr(&a_tag[..=gt], "href") else { continue };
-        let Some(url) = bing_url(&href) else { continue };
-        let title = strip_tags(&a_tag[gt + 1..]);
-        let snippet = bing_snippet(block);
-        if let Some(h) = hit(&url, Some(&title), &snippet, None) {
-            out.push(h);
-        }
-    }
-    out
-}
-
-/// Bing's snippet for a result: the paragraph with the line-clamp class.
-fn bing_snippet(block: &str) -> String {
-    for marker in ["class=\"b_lineclamp", "class=\"b_caption", "class=\"b_snippet"] {
-        if let Some(at) = block.find(marker) {
-            let rest = &block[at..];
-            if let Some(gt) = rest.find('>') {
-                let text = &rest[gt + 1..];
-                let end = text.find("</p>").or_else(|| text.find("</div>")).unwrap_or(text.len().min(2000));
-                // The line-clamp paragraph can end with Bing's "…Read more" link text.
-                let mut s = strip_tags(&text[..end]);
-                if let Some(t) = s.strip_suffix("Read more") {
-                    s = t.trim_end_matches([' ', '…', '.', '·']).to_string();
-                }
-                if !s.is_empty() {
-                    return s;
-                }
-            }
-        }
-    }
-    String::new()
-}
-
-/// The real URL of a Bing result link: the `u=a1<base64url>` parameter of
-/// its click redirect, or the link itself when it goes straight there.
-fn bing_url(href: &str) -> Option<String> {
-    if !href.contains("bing.com/ck/a") {
-        return href.starts_with("http").then_some(href.to_string());
-    }
-    let query = href.split_once('?')?.1;
-    let value = query.split('&').find_map(|p| p.strip_prefix("u="))?;
-    let b64 = value.strip_prefix("a1").unwrap_or(value).trim_end_matches('=');
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b64.as_bytes()).ok()?;
-    let url = String::from_utf8_lossy(&bytes).into_owned();
-    url.starts_with("http").then_some(url)
-}
-
 /// DuckDuckGo: its HTML endpoint, which wants a POST (a GET gets a
 /// challenge), from a text browser (see TEXT_AGENT). Ten results a page;
 /// the second is what the first page's Next form posts (its `s=10` alone
 /// gets the first page again, or a 403), and asking for a third gets a
-/// challenge, so two are its most.
+/// challenge, so two are its most. It refuses (HTTP 403) many queries with
+/// a quoted phrase and some with `site:`, but not their plain words: those
+/// are asked instead, and the results kept to the site here.
 fn ddg(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<Hit>, String> {
+    let refused = match ddg_pages(query, want, recency) {
+        Err(e) if e == DDG_REFUSED => e,
+        answer => return answer,
+    };
+    let plain = one_line(&query.replace('"', " ").replace("site:", " "));
+    if plain.is_empty() || plain == one_line(query) {
+        return Err(refused);
+    }
+    let sites = sites(&[query.to_string()]);
+    let mut hits = ddg_pages(&plain, want, recency)?;
+    hits.retain(|h| sites.is_empty() || on_site(&h.url, &sites));
+    Ok(hits)
+}
+
+/// How `ddg_pages` says DuckDuckGo refused the query.
+const DDG_REFUSED: &str = "HTTP 403";
+
+fn ddg_pages(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<Hit>, String> {
     if want == 0 {
         return Ok(vec![]);
     }
@@ -1051,133 +750,6 @@ fn parse_ddg(html: &str) -> Vec<Hit> {
     out
 }
 
-struct RawBrave {
-    title: String,
-    url: String,
-    description: String,
-    age: Option<String>,
-}
-
-/// Brave: its results page carries the results as a JavaScript object
-/// (`web:{type:"search",results:[...]}`); each link there is a `/go/v1/`
-/// redirect whose page states the destination. Brave answers curl, not
-/// Oak's own client, so the page and the redirects are fetched with curl.
-fn brave(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<Hit>, String> {
-    if want == 0 {
-        return Ok(vec![]);
-    }
-    let mut url = format!("https://search.brave.com/search?q={}", crate::web::percent(query));
-    if let Some(r) = recency {
-        url.push_str(&format!("&tf={}", r.brave()));
-    }
-    let (status, html) = curl_get(&url)?;
-    if status == 429 {
-        return Err("rate limited".into());
-    }
-    if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status}"));
-    }
-    if html.contains("<title>Captcha") {
-        return Err("captcha".into());
-    }
-    let raw = parse_brave(&html);
-    if raw.is_empty() {
-        return Ok(vec![]);
-    }
-    let take = want.min(raw.len());
-    let urls: Vec<Option<String>> = std::thread::scope(|s| {
-        let jobs: Vec<_> = raw[..take].iter().map(|r| s.spawn(move || brave_target(&r.url))).collect();
-        jobs.into_iter().map(|j| j.join().unwrap_or(None)).collect()
-    });
-    let mut out = vec![];
-    for (r, url) in raw.into_iter().zip(urls) {
-        let Some(url) = url else { continue };
-        if let Some(h) = hit(&url, Some(&r.title), &r.description, r.age.as_deref()) {
-            out.push(h);
-        }
-    }
-    Ok(out)
-}
-
-/// The page a Brave result link goes to: a direct URL, or the destination
-/// named on Brave's `/go/v1/` redirect page.
-fn brave_target(url: &str) -> Option<String> {
-    if url.starts_with("http://") || url.starts_with("https://") {
-        return Some(url.to_string());
-    }
-    if !url.starts_with("/go/") {
-        return None;
-    }
-    let (status, html) = curl_get(&format!("https://search.brave.com{url}")).ok()?;
-    if !(200..300).contains(&status) {
-        return None;
-    }
-    let at = html.find("class=\"destination")?;
-    let tag_start = html[..at].rfind("<a")?;
-    let gt = tag_start + html[tag_start..].find('>')?;
-    let href = attr(&html[tag_start..=gt], "href")?;
-    href.starts_with("http").then_some(href)
-}
-
-/// The web results in Brave's page.
-fn parse_brave(html: &str) -> Vec<RawBrave> {
-    let mut out = vec![];
-    let Some(web) = html.find("web:{type:\"search\"") else { return out };
-    let rest = &html[web..];
-    let Some(at) = rest.find("results:[") else { return out };
-    let mut s = &rest[at + "results:[".len()..];
-    loop {
-        s = s.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
-        if !s.starts_with('{') {
-            break;
-        }
-        let Some((obj, tail)) = take_balanced(s) else { break };
-        if let Some(r) = parse_brave_result(obj) {
-            out.push(r);
-        }
-        s = tail;
-    }
-    out
-}
-
-/// One object of Brave's `web.results` array: its top-level string fields,
-/// skipping the nested objects (`profile`, `deep_results`, …).
-fn parse_brave_result(obj: &str) -> Option<RawBrave> {
-    let inner = obj.strip_prefix('{')?.strip_suffix('}')?;
-    let (mut title, mut url, mut description, mut age) = (None, None, String::new(), None);
-    let mut s = inner;
-    loop {
-        s = s.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
-        if s.is_empty() {
-            break;
-        }
-        let Some(colon) = s.find(':') else { break };
-        let key = &s[..colon];
-        let value = s[colon + 1..].trim_start();
-        let (text, tail): (Option<String>, &str) = if let Some(rest) = value.strip_prefix('"') {
-            match js_string(rest) {
-                Some((v, after)) => (Some(v), after),
-                None => break,
-            }
-        } else {
-            (None, skip_js_value(value))
-        };
-        match key.trim() {
-            "title" => title = text,
-            "url" => url = text,
-            "description" => description = text.map(|t| strip_tags(&t)).unwrap_or_default(),
-            "page_age" => age = text,
-            _ => {}
-        }
-        s = tail;
-        if !s.trim_start().starts_with(',') {
-            break;
-        }
-    }
-    let (title, url) = (title?, url?);
-    Some(RawBrave { title: strip_tags(&title), url, description, age })
-}
-
 /// One stateless MCP tools/call: the call's result.
 fn mcp(url: &str, tool: &str, args: Value) -> Result<Value, String> {
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
@@ -1273,27 +845,11 @@ mod tests {
 
     #[test]
     fn engines_parse() {
-        let bing = r#"<ol id="b_results"><li class="b_algo" data-id iid=SERP.1><div class="b_tpcn"><a class="tilk" href="https://www.bing.com/ck/a?!&&p=x&amp;u=a1aHR0cHM6Ly9ydXN0LWxhbmcub3JnLw&amp;ntb=1"></a></div><h2><a target="_blank" href="https://www.bing.com/ck/a?!&&p=x&amp;u=a1aHR0cHM6Ly9ydXN0LWxhbmcub3JnLw&amp;ntb=1"><strong>Rust Programming Language</strong></a></h2><div class="b_caption"><p class="b_lineclamp2" data-rslinkclamp-iid="">A language empowering everyone to build reliable software.</p></div></li></ol>"#;
-        let got = parse_bing(bing);
-        assert_eq!(got.len(), 1);
-        assert_eq!(got[0].url, "https://rust-lang.org/");
-        assert_eq!(got[0].title, "Rust Programming Language");
-        assert_eq!(got[0].summary, "A language empowering everyone to build reliable software.");
-        assert_eq!(bing_url("https://www.bing.com/ck/a?!&&p=x&u=a1aHR0cHM6Ly9ydXN0LWxhbmcub3JnLw&ntb=1").as_deref(), Some("https://rust-lang.org/"));
-        assert_eq!(bing_url("https://x.example/page").as_deref(), Some("https://x.example/page"));
-
         let ddg = r#"<div class="result"><h2 class="result__title"><a rel="nofollow" class="result__a" href="https://docs.rs/x">X - <b>Rust</b></a></h2><a class="result__snippet" href="https://docs.rs/x">Sets a <b>timeout</b> for the whole request.</a></div><div class="result"><h2 class="result__title"><a rel="nofollow" class="result__a" href="//two.example/a">Two</a></h2><a class="result__snippet" href="//two.example/a">Second result here.</a></div>"#;
         let got = parse_ddg(ddg);
         assert_eq!(got.len(), 2);
         assert_eq!((got[0].url.as_str(), got[0].title.as_str(), got[0].summary.as_str()), ("https://docs.rs/x", "X - Rust", "Sets a timeout for the whole request."));
         assert_eq!(got[1].url, "https://two.example/a");
-
-        let brave = r#"<script>window.__data={mixed:{type:"mixed"},web:{type:"search",choice:void 0,results:[{title:"Page One",url:"/go/v1/abc",full_title:void 0,description:"<strong>First</strong> page &#x27;quoted&#x27;",page_age:"2024-03-05T10:00:00.000Z",profile:{name:"X",long_name:"x.example"},deep_results:{buttons:[{type:"button_result",title:"History",url:"https://x.example/h"}]}},{title:"Second",url:"https://two.example/",description:"Short.",page_age:void 0}]},ads:void 0}</script>"#;
-        let got = parse_brave(brave);
-        assert_eq!(got.len(), 2);
-        assert_eq!((got[0].title.as_str(), got[0].url.as_str(), got[0].description.as_str()), ("Page One", "/go/v1/abc", "First page 'quoted'"));
-        assert_eq!(got[0].age.as_deref(), Some("2024-03-05T10:00:00.000Z"));
-        assert_eq!((got[1].title.as_str(), got[1].url.as_str(), got[1].age.is_none()), ("Second", "https://two.example/", true));
 
         let par = json!({"structuredContent": {"results": [{"url": "https://p.example", "title": "P", "publish_date": null, "excerpts": ["## P\nA page about the thing, with enough words to read as a sentence."]}]}});
         assert_eq!(parse_parallel(&par)[0].summary, "A page about the thing, with enough words to read as a sentence.");

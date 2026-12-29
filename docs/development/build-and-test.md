@@ -7,7 +7,7 @@ How to build, run and test Oak, including the workspace crates, build scripts, c
 - Rust stable with edition 2024 support. `Cargo.toml` sets `edition = "2024"` and the workspace includes `crates/*` (`oak-version`, `oak-sys`, `oak-visuals`, `oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`), `sdk`, `core`, `core/ffi` and `plugins/hello`.
 - Windows 10 or 11 with [Git for Windows](https://gitforwindows.org/). Agent commands run in the MSYS bash installed by Git, with Oak's `bin` folder first on `PATH`.
 - Linux with X11 or Wayland and `bash`. The release workflow installs `build-essential`, `pkg-config`, `libudev-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libegl1-mesa-dev`, `libgl1-mesa-dev`, `libx11-dev`, `libxi-dev`, `libxcursor-dev`, `libxrandr-dev` and `libxinerama-dev`.
-- Optional, for agent tools: Chrome, Chromium, Brave or Edge for FETCH render, SCREENSHOT and the BROWSER kit; `curl` on `PATH` for image search without a key and for the build script's ripgrep download; Blender for the BLENDER kit.
+- Optional, for agent tools: Chrome, Chromium, Brave or Edge for FETCH render, SCREENSHOT and the BROWSER kit; `curl` on `PATH` for SEARCH and for the build script's ripgrep download; Blender for the BLENDER kit.
 - Optional, for tests: Xvfb, xdotool and ImageMagick on Linux for GUI runs and screenshots; Python with Tk on Windows for `closes_tk_apps_and_cmd_wrappers`; Node.js 18 or later for Code Mode (`OAK_NODE` overrides the executable); `git` and `gh` for `oak git`, `oak gh` and the updater's login fallback.
 
 ## Build commands
@@ -145,9 +145,7 @@ These use real services or the desktop and are ignored by default:
 - `live_rolling`, `live_images`, `live_agents`, `live_rewrite` and `live_cloud_list` (read only) run against signed-in Claude, OpenRouter and cloud accounts.
 - `live_openrouter` needs `OAK_DIR` pointing at a scratch folder with a copy of `openrouter.json`; `OAK_TEST_MODELS` selects models, `OAK_TEST_RUNS` sets runs per model (default 3), and `OAK_TEST_DUMP` writes request dumps.
 - `live_freebuff` uses `OAK_TEST_PROMPT` and `OAK_TEST_FOLDER`.
-- `live_search` exercises Bing, DuckDuckGo, Parallel, Brave and meta-search for real.
 - `live_page_text` fetches GitHub and docs.rs pages for real and prints their cleaned text.
-- `live_images_search` uses `OAK_TEST_QUERY`.
 - `live_hidden_desktop` (Windows, after `cargo build`) opens Oak on a hidden desktop.
 - `live_videos_are_read` generates clips with FFmpeg (on `PATH`), exercises both video decoders, and checks playback and seeking.
 - `closes_tk_apps_and_cmd_wrappers` (Windows, after `cargo build`, Python with Tk required) checks literal argument passing, quoted `cmd.exe /c` assignments, normal close and the five-second forced-close fallback. `OAK_TEST_PYTHON` overrides the Python path; `OAK_WINDOW_TEST_DIR` sets fixture and log folders.
@@ -214,7 +212,6 @@ Runtime and test variables in the binary:
 | `OAK_PLUGIN_WAIT_MS`, `OAK_PLUGIN_SHOW`, `OAK_PLUGIN_TABS`, `OAK_PLUGIN_SEED` | Test knobs for the plugin drawing tests. |
 | `OAK_TEST_CC`, `CC` | C compiler used by the C example plugin test. |
 | `OAK_BROWSER` | Browser executable used by the BROWSER kit and browser helpers. |
-| `SERPER_API_KEY` | Enables Google-first web and image `SEARCH` through Serper. Without it those searches are keyless. |
 | `OAK_BLENDER` | Blender executable used by the BLENDER kit. |
 | `OAK_NODE` | Node.js executable used by Code Mode. |
 | `OAK_API_BASE` | Base URL for Claude API requests; used by benchmarks, capture tests and fakes. |

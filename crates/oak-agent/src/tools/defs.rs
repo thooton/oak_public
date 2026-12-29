@@ -52,11 +52,11 @@ pub fn run_definitions(agent: bool, spawner: bool, basic: bool, goal: bool) -> V
 /// them, and one of them in full), which a call can then ask for without
 /// an objective or queries.
 fn search_tool(images: bool) -> Value {
-    let mut description = "Search the web, like a search engine: returns a ranked list of pages, each with its title, link and a summary (not the page text). Call FETCH on every link you want to read in full. Give the objective in plain words and one or more keyword queries; the queries run in parallel and their results are merged. Omit `provider` for `auto`: tries Google when configured, then fills short or failed searches with `meta-search`. `meta-search` asks Bing, DuckDuckGo, Parallel and Brave and merges their rankings. `google`, `bing`, `ddg`, `parallel` and `brave` ask only that provider; Google needs SERPER_API_KEY. `recency` keeps results to the past day, week, month or year. A query may keep to one site with site:example.com.".to_string();
+    let mut description = "Search the web, like a search engine: returns a ranked list of pages, each with its title, link and a summary (not the page text). Call FETCH on every link you want to read in full. Give the objective in plain words and one or more keyword queries; the queries run in parallel and their results are merged. By default DuckDuckGo and Parallel are both asked and their rankings merged; `provider` asks only one. `recency` keeps results to the past day, week, month or year. A query may keep to one site with site:example.com.".to_string();
     let mut properties = json!({
         "objective": {"type": "string", "description": "What you are trying to find out"},
         "queries": {"type": "array", "items": {"type": "string"}, "description": "1-5 keyword queries"},
-        "provider": {"type": "string", "enum": ["auto", "google", "meta-search", "bing", "ddg", "parallel", "brave"], "description": "auto (default) prefers Google with SERPER_API_KEY and falls back to meta-search; google requires a key and does not fall back; meta-search uses only the keyless engines"},
+        "provider": {"type": "string", "enum": ["auto", "ddg", "parallel"], "description": "auto (default) asks both"},
         "recency": {"type": "string", "enum": ["day", "week", "month", "year"], "description": "Only results from the past day, week, month or year (optional; Parallel treats it as a preference)"},
         "max_results": {"type": "integer", "description": "How many results, 1-20 (default 10)"},
         "page": {"type": "integer", "description": format!("2 to {}: the results after those of the page before, for the same queries and max_results", search::MAX_PAGE)},
