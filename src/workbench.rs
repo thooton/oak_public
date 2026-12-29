@@ -410,6 +410,7 @@ impl State {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The conversations as last looked at (`Seen`).
     pub(crate) fn seen(&mut self, ctx: &egui::Context) -> Rc<Seen> {

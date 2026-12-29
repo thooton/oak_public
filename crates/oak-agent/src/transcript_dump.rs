@@ -12,6 +12,9 @@
 //! are, an older format is upgraded in memory only), so it is safe on the
 //! conversations of an Oak that is running.
 
+mod saved;
+use saved::{Head};
+
 use crate::store::{self, Conversation};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -122,16 +125,6 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         }
     }
     Ok(o)
-}
-
-/// What a listing reads of a file: not its messages.
-#[derive(serde::Deserialize, Default)]
-#[serde(default)]
-struct Head {
-    id: String,
-    title: String,
-    model: String,
-    parent: Option<String>,
 }
 
 fn files() -> Vec<(PathBuf, std::time::SystemTime)> {

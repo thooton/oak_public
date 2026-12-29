@@ -124,6 +124,7 @@ fn texture(ctx: &egui::Context) -> Option<(TextureHandle, [usize; 2])> {
     Some((h, size))
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The conversation shown, if it has Blender's kit loaded.
     fn blender_conv(&self) -> Option<String> {

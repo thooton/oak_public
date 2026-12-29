@@ -346,6 +346,7 @@ fn finish_call(b: &mut Value) {
     }
 }
 
+#[oak_macros::by_module]
 impl Worker {
     /// When the idle conversation's cache is next to be kept warm (half a
     /// minute before its five-minute entry would expire), if it is: the

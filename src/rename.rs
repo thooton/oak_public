@@ -17,6 +17,7 @@ pub(crate) struct Renaming {
 
 pub(crate) use oak_agent::rename::{MAX_NAME, apply_rename};
 
+#[oak_macros::by_module]
 impl App {
     /// Conversation `id` can be renamed: one on this machine that isn't a
     /// subagent.

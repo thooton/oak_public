@@ -382,6 +382,7 @@ pub(crate) struct State {
     checking: std::collections::HashSet<u64>,
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Sends what is due and sees what became of the runs: every frame's
     /// `logic`, which comes with the window minimized too.

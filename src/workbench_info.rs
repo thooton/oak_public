@@ -340,6 +340,7 @@ fn max_card_room(room: Rect, multiple_panes: bool) -> (Rect, bool) {
     (Rect::from_min_size(egui::pos2(room.right() - width, room.top()), vec2(width, height)), beside)
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Session info, at the right of a conversation. Returns whether it also
     /// drew the side chat, stacked below the info when three columns don't fit.

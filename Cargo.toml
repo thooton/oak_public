@@ -6,7 +6,7 @@ edition = "2024"
 [workspace]
 # (`cargo build` here builds the binaries too: `crates/oak-app`.)
 default-members = [".", "crates/oak-app"]
-members = ["sdk", "core", "core/ffi", "plugins/hello", "crates/oak-app", "crates/oak-version", "crates/oak-sys", "crates/oak-visuals", "crates/oak-render", "crates/oak-browser", "crates/oak-protocols", "crates/oak-providers", "crates/oak-agent"]
+members = ["sdk", "core", "core/ffi", "plugins/hello", "crates/oak-app", "crates/oak-macros", "crates/oak-version", "crates/oak-sys", "crates/oak-visuals", "crates/oak-render", "crates/oak-browser", "crates/oak-protocols", "crates/oak-providers", "crates/oak-agent"]
 
 [dependencies]
 anyhow = "1"
@@ -20,6 +20,7 @@ libloading = "0.8"
 oak-agent = { path = "crates/oak-agent" }
 oak-browser = { path = "crates/oak-browser" }
 oak-core = { path = "core", features = ["net"] }
+oak-macros = { path = "crates/oak-macros" }
 oak-protocols = { path = "crates/oak-protocols" }
 oak-providers = { path = "crates/oak-providers" }
 oak-render = { path = "crates/oak-render" }

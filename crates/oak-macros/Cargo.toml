@@ -1,0 +1,9 @@
+[package]
+name = "oak-macros"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "The by_module attribute, which has methods compiled with the file they are written in."
+
+[lib]
+proc-macro = true

@@ -29,6 +29,9 @@
 //! The server is a plain HTTP/1.1 one, a thread per connection, one request
 //! per connection: no new dependency for a handful of local calls a minute.
 
+mod saved;
+use saved::{Config};
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -43,16 +46,6 @@ const DEFAULT_PORT: u16 = 47801;
 const MAX_BODY: usize = 64 << 20;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
-struct Config {
-    #[serde(default)]
-    port: u16,
-    #[serde(default)]
-    token: String,
-    #[serde(default)]
-    in_app: bool,
-}
 
 fn config_path() -> std::path::PathBuf {
     crate::store::dir().join("gateway.json")

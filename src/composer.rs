@@ -64,6 +64,7 @@ pub(crate) fn dock(ui: &mut Ui, id: impl egui::AsIdSalt, t: &Theme, contents: im
     rect
 }
 
+#[oak_macros::by_module]
 impl App {
     pub(crate) fn composer(&mut self, ui: &mut Ui, t: &Theme, hooks: &[Arc<plugins::Hooks>]) {
         let area = ui.max_rect();

@@ -147,6 +147,7 @@ fn other(c: char) -> Option<Vec<u16>> {
     Some(columns)
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The logo's conversation, if there is one.
     fn overseer(&self) -> Option<String> {

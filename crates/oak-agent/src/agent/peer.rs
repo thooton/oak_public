@@ -19,6 +19,10 @@
 //! An agent's messages to its parent (its final replies too) wait in
 //! `From::out` until the parent's computer says it has them.
 
+mod saved;
+pub use saved::{From, Peer};
+use saved::{Shown};
+
 use super::*;
 use crate::peers::{self, About, Computer, Fail, PeerModel};
 use serde::{Deserialize, Serialize};
@@ -40,32 +44,6 @@ const SEEN: usize = 100;
 const ELSEWHERE: &str = "peer:";
 const DELETED_THERE: &str = "That conversation was deleted there.";
 
-/// A mirror's side (`Conversation::peer`): where the conversation runs.
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Peer {
-    pub computer: String,
-    /// The computer's name, as it was last.
-    pub name: String,
-    /// What to start there, until it was.
-    #[serde(skip_serializing_if = "Value::is_null")]
-    pub start: Value,
-    /// Why there is nothing there any more: it was deleted, or the computers
-    /// were disconnected.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub gone: String,
-    /// What it has of the messages and of the rest, as the other end named it.
-    have: String,
-    parts: BTreeMap<String, String>,
-    /// When it was moved to the command center (`center_move`; 0: started
-    /// there), in ms since 1970.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub moved: i64,
-    /// The last message to its parent it took, and how many it sent.
-    got: u64,
-    sent: u64,
-}
-
 fn is_zero(n: &i64) -> bool {
     *n == 0
 }
@@ -80,20 +58,6 @@ impl Peer {
     pub fn have(&self) -> &str {
         &self.have
     }
-}
-
-/// The running side (`Conversation::from`): who started it.
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct From {
-    pub computer: String,
-    pub name: String,
-    /// The mirror's id there.
-    key: String,
-    seen: Vec<String>,
-    /// Messages for its parent, numbered, until its computer has them.
-    out: Vec<(u64, String)>,
-    last: u64,
 }
 
 impl From {
@@ -172,6 +136,7 @@ pub fn no_copy(c: &Conversation) -> Option<String> {
     c.peer.as_ref().map(|p| format!("It runs on {}: fork it there.", p.name))
 }
 
+#[oak_macros::by_module]
 impl Session {
     pub(super) fn start_mirror(conv: Conversation, ctx: eframe::egui::Context, tasks: Arc<Tasks>) -> Session {
         let id = conv.id.clone();
@@ -298,6 +263,7 @@ fn with_data(files: Vec<Value>) -> Value {
     m[0]["content"].take()
 }
 
+#[oak_macros::by_module]
 impl Worker {
     /// A mirror's worker: sends what is done here, until it is deleted.
     pub(super) fn run_peer(&self) {
@@ -682,6 +648,7 @@ fn diff(was: &str, now: &str) -> Value {
     json!({"at": at, "end": end, "put": &now[at..now.len() - end]})
 }
 
+#[oak_macros::by_module]
 impl Session {
     /// Takes in what changed there.
     fn take_change(&self, mut e: Value) {
@@ -802,32 +769,6 @@ impl Session {
 
 fn startup_note(part: &str) {
     crate::startup::note(format!("Another computer's Oak sent a conversation's {part} in a form this one doesn't know."));
-}
-
-/// The parts of a conversation a mirror shows, its messages aside.
-#[derive(Serialize, Deserialize)]
-struct Shown {
-    title: String,
-    titled: bool,
-    folder: PathBuf,
-    provider: String,
-    model: String,
-    effort: String,
-    chat: bool,
-    goal: String,
-    goal_endless: bool,
-    goal_paused: bool,
-    goal_finished: bool,
-    goal_justification: String,
-    pending_ask: Value,
-    limit_wait: Option<i64>,
-    spent: f64,
-    tokens: crate::store::Tokens,
-    agent_tokens: crate::store::Tokens,
-    served_by: String,
-    progress: String,
-    progress_at: i64,
-    last_message_at: i64,
 }
 
 impl Shown {

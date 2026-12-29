@@ -24,6 +24,7 @@ fn where_it_runs(c: &Conversation, folder: String) -> String {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Home: the wallpaper (Settings picks it), what plugins draw on it,
     /// and in the bottom right corner the buttons for Settings and the

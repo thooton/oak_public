@@ -4,7 +4,7 @@ How to build, run and test Oak, including the workspace crates, build scripts, c
 
 ## Requirements
 
-- Rust stable with edition 2024 support. `Cargo.toml` sets `edition = "2024"` and the workspace includes `crates/*` (`oak-app`, `oak-version`, `oak-sys`, `oak-visuals`, `oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`), `sdk`, `core`, `core/ffi` and `plugins/hello`.
+- Rust stable with edition 2024 support. `Cargo.toml` sets `edition = "2024"` and the workspace includes `crates/*` (`oak-app`, `oak-macros`, `oak-version`, `oak-sys`, `oak-visuals`, `oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`), `sdk`, `core`, `core/ffi` and `plugins/hello`.
 - Windows 10 or 11 with [Git for Windows](https://gitforwindows.org/). Agent commands run in the MSYS bash installed by Git, with Oak's `bin` folder first on `PATH`.
 - Linux with X11 or Wayland and `bash`. The release workflow installs `build-essential`, `pkg-config`, `libudev-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libegl1-mesa-dev`, `libgl1-mesa-dev`, `libx11-dev`, `libxi-dev`, `libxcursor-dev`, `libxrandr-dev` and `libxinerama-dev`.
 - Optional, for agent tools: Chrome, Chromium, Brave or Edge for FETCH render, SCREENSHOT and the BROWSER kit; `curl` on `PATH` for SEARCH and for the build script's ripgrep download; Blender for the BLENDER kit.
@@ -44,13 +44,22 @@ Commit before running it: `crates/oak-app/build.rs` stamps the version from `git
 
 - One shared target tree serves every build: `target/debug` for tests, clippy and debug runs, `target/release` for release builds and `install-app.sh`. Because the install script builds in the shared target folder, release dependencies and their incremental cache are built once rather than per target folder.
 - `[profile.dev]` keeps line tables only (`debug = "line-tables-only"`), and `[profile.dev.package."*"]` sets `debug = false` for dependencies. On Windows a full PDB reached 510 MB and was rewritten at every link.
-- `[profile.release]` sets `incremental = true` and `lto = "off"`. Cargo's default, `lto = false`, still runs ThinLTO across a crate's own codegen units, which optimized most of the crate again after any edit (14 of the 17 seconds for a line in the UI). In a warm `target/release` a UI or provider change now rebuilds in roughly 5 to 20 seconds, one in `oak-agent` in 15 to 25, and a new commit alone in about 6.
+- `[profile.release]` sets `incremental = true` and `lto = "off"`. Cargo's default, `lto = false`, still runs ThinLTO across a crate's own codegen units, which optimized most of the crate again after any edit (14 of the 17 seconds for a line in the UI). In a warm `target/release` a change rebuilds in roughly 12 to 16 seconds when it adds or removes lines (21 for `store.rs`), often under 10 when it doesn't, and a new commit alone takes 2 to 6.
 - `[profile.release.package]` sets `codegen-units = 1` for all dependencies, `oak-visuals` and `oak-render`. Without LTO nothing is inlined across codegen units, which made frames 19% slower; with these as one unit each, `bench_frames` is within a few percent of a ThinLTO build. Keep Oak's large crates split up, and rerun `bench_frames` when changing this.
 - CI sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_RELEASE_LTO=false`, so published binaries are full builds with Cargo's default ThinLTO.
 - `.cargo/config.toml` links with the `rust-lld` that comes with Rust on Windows (MSVC), which rebuilt `oak`'s test binary two to three times faster than MSVC's `link.exe`.
 - Builds in one profile wait for each other ("Blocking waiting for file lock"), and a second session building in the same checkout is the usual reason a quick check seems to take a minute.
 - `[profile.dev.package.image]` sets `opt-level = 3` for image decoding and scaling, keeping debug builds and tests quick without optimizing the rest of the crate.
 - `reqwest` is built with `rustls-no-provider`, and `rustls` uses the `ring` provider. `api::tls_provider` installs it; every HTTP client must be made through `api::client_builder`. `clippy.toml` sets `disallowed-methods` for `reqwest::Client::builder`, `reqwest::Client::new`, `reqwest::blocking::Client::builder` and `reqwest::blocking::Client::new` so the plain constructors are rejected.
+
+### Types and rebuild times
+
+rustc optimizes a crate in units, about one per module, and an incremental build redoes the units whose code changed. Two things decide how much that is after an edit:
+
+- **A method counts to the module of its type, not of its file.** All of `App`'s screens were one unit that way, and so was most of `Worker`, so a line in any of them took 13 seconds to optimize. `#[oak_macros::by_module]` on an `impl` block moves the methods' bodies into functions of the file they are written in (`crates/oak-macros`). Put it on every `impl App`, `impl Worker` or `impl Session` outside the file of the type. It showed no cost in `bench_frames`.
+- **Adding or removing a line changes every closure and derive below it in the file**, since code records its line numbers. Generic code is compiled in units shared by the whole crate, so those are redone wherever it is used. The largest one is serde's: a file with a single `#[derive(Deserialize)]` type low in it took 25 to 30 seconds to rebuild after an edit above the type. So saved types are in files of their own (`saved.rs` beside `store.rs`, `tasks.rs`, `rolling.rs` and others in `oak-agent`), as are the types of `agent.rs` that the UI clones (`agent/types.rs`). Add new ones there.
+
+A lower `opt-level` for Oak's own crates did not make rebuilds faster.
 
 ## Build scripts
 

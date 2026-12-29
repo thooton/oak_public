@@ -78,6 +78,7 @@ fn file_and_shell(name: &str) -> bool {
     )
 }
 
+#[oak_macros::by_module]
 impl Session {
     pub fn start_external_turn(
         &self,
@@ -144,6 +145,7 @@ impl Session {
     }
 }
 
+#[oak_macros::by_module]
 impl Worker {
     pub(super) fn external_cancelled(&self) -> bool {
         self.live

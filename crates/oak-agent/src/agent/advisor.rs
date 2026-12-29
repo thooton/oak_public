@@ -146,6 +146,7 @@ fn child_of(c: &Conversation, id: u64, model: String, effort: String, provider: 
     }
 }
 
+#[oak_macros::by_module]
 impl Worker {
     pub(super) fn advisor_send(&self, text: &str) -> Result<String, String> {
         let text = text.trim();

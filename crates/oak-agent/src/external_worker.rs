@@ -1,6 +1,10 @@
 //! Authenticated local control of External conversations in the running app.
 //! A run owns its connection: EOF cancels it even if the CLI was force-killed.
 
+mod saved;
+pub use saved::{External, Outcome, Status};
+use saved::{Endpoint, Frame, Info, Request, Start};
+
 use crate::agent::Session;
 use crate::store::{self, Conversation};
 use crate::api;
@@ -24,18 +28,6 @@ const MAX_FRAME: usize = 32 << 20;
 const PRESET: &str = "GOOD PROMPT SWARMNOTE";
 const APP_UNAVAILABLE: &str = "Could not reach the running Oak External bridge. Start or restart the updated Oak app, and use the same OAK_DIR.";
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Status {
-    #[default]
-    Idle,
-    Running,
-    Ok,
-    Error,
-    Timeout,
-    Cancelled,
-}
-
 impl Status {
     fn name(self) -> &'static str {
         match self {
@@ -55,60 +47,6 @@ impl Status {
             _ => self.name(),
         }
     }
-}
-
-/// Only metadata, not the report (the transcript already has that).
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct External {
-    pub turns: u64,
-    pub last: Status,
-    pub elapsed: u64,
-    pub last_tool: String,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-struct Info {
-    id: String,
-    name: String,
-    turns: u64,
-    status: Status,
-    elapsed: u64,
-    last_tool: String,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Start {
-    name: String,
-    prompt: String,
-    cwd: PathBuf,
-    session: Option<String>,
-    timeout: Option<u64>,
-    model: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-enum Request {
-    Run(Start),
-    Status(String),
-    Stop(String),
-    List,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-pub struct Outcome {
-    status: Status,
-    elapsed: u64,
-    pub text: String,
-    error: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-enum Frame {
-    Error(String),
-    Started(Info),
-    Finished(Outcome),
-    Info(Info),
-    List(Vec<Info>),
 }
 
 /// Shared between the CLI connection and the conversation worker. The first
@@ -200,12 +138,6 @@ impl Run {
             error,
         });
     }
-}
-
-#[derive(Deserialize, Serialize)]
-struct Endpoint {
-    port: u16,
-    secret: [u8; 32],
 }
 
 /// Keep the credential in the user's config directory even when OAK_DIR

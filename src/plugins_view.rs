@@ -41,6 +41,7 @@ pub(crate) struct Asked {
     icon: Option<(String, String)>,
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Does what was asked for in the manager.
     pub(crate) fn plugins_asked(&mut self, asked: Asked) {

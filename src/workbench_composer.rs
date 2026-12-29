@@ -64,6 +64,7 @@ impl Meter {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     pub(crate) fn bench_composer(&mut self, ui: &mut Ui, t: &Theme) -> Rect {
         let area = ui.max_rect();

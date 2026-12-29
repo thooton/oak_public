@@ -76,6 +76,7 @@ fn put(text: &str, at: usize, words: &str) -> (String, usize) {
     (format!("{head}{gap}{after}"), end)
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The message box being drawn is dictated into.
     pub(crate) fn dictating_here(&self) -> bool {

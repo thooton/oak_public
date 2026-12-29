@@ -14,7 +14,7 @@ cargo check
 cargo check -p <crate>   # fast check when editing one workspace crate
 ```
 
-The app is split into workspace crates under `crates/` (`oak-app`, `oak-version`, `oak-sys`, `oak-visuals`,
+The app is split into workspace crates under `crates/` (`oak-app`, `oak-macros`, `oak-version`, `oak-sys`, `oak-visuals`,
 `oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`) plus `sdk/`, `core/`,
 and the UI/app library in `src/` (`oak`); `oak-app` holds only the binaries and the version stamp. Use `cargo check -p <crate>` while iterating on a single
 crate and `cargo check` once before committing. **Fix every compiler warning** your change

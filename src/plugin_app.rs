@@ -7,6 +7,7 @@ use crate::App;
 use oak_sdk::chat::Chat;
 use oak_sdk::host::NewConversation;
 
+#[oak_macros::by_module]
 impl App {
     /// Closes the tabs `gone` says to, and forgets them as tabs to reopen.
     pub(crate) fn plugin_close_tabs(&mut self, gone: &dyn Fn(&str) -> bool) {

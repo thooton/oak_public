@@ -3011,6 +3011,7 @@ dependencies = [
  "oak-agent",
  "oak-browser",
  "oak-core",
+ "oak-macros",
  "oak-protocols",
  "oak-providers",
  "oak-render",
@@ -3055,6 +3056,7 @@ dependencies = [
  "memchr",
  "oak-browser",
  "oak-core",
+ "oak-macros",
  "oak-protocols",
  "oak-providers",
  "oak-render",
@@ -3132,6 +3134,10 @@ dependencies = [
  "oak-sdk",
  "serde",
 ]
+
+[[package]]
+name = "oak-macros"
+version = "0.2.0"
 
 [[package]]
 name = "oak-protocols"

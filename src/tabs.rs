@@ -93,6 +93,7 @@ pub(crate) fn cycle(at: usize, n: usize, forward: bool) -> usize {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Whether `id` can have a tab: its conversation or cloud session is
     /// still there, or the plugin whose tab it is says so.

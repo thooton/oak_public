@@ -177,6 +177,7 @@ fn send(ctx: &egui::Context, w: usize, l: Live) {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// After the transcript (in `view`) and the previews above it
     /// (`above`): the live view of the shown conversation's window on the

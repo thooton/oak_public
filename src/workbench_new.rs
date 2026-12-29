@@ -58,6 +58,7 @@ enum Kind {
     Peer(String),
 }
 
+#[oak_macros::by_module]
 impl App {
     fn choice(&self) -> Choice {
         let s = &self.settings;

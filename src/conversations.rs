@@ -18,6 +18,7 @@ pub(crate) enum QueueAction {
     Cancel,
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Deletes conversation `id` ("Delete conversation" on Home): it stops,
     /// its background tasks are killed, and its transcript file is removed.
@@ -168,6 +169,7 @@ impl App {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     pub(crate) fn apply_queue_action(&mut self, conv: &str, action: QueueAction) {
         let s = &self.sessions[conv];

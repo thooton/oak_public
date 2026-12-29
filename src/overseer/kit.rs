@@ -212,6 +212,7 @@ fn model(said: &str) -> Result<api::Model, String> {
     one.cloned().ok_or_else(|| format!("No model {said}. There are: {}.", known.iter().map(|m| m.id.as_str()).take(60).collect::<Vec<_>>().join(", ")))
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Every frame, shown or not: the calls the agent made since the last.
     pub(crate) fn run_asked(&mut self, ctx: &egui::Context) {

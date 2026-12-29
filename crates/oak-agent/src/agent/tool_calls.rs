@@ -7,6 +7,7 @@
 use super::*;
 use crate::tools::Head;
 
+#[oak_macros::by_module]
 impl Worker {
     pub(super) fn alloc_task_id(&self) -> u64 {
         let mut c = self.conv.lock().unwrap();

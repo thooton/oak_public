@@ -146,6 +146,7 @@ enum Next {
     Beat(usize),
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Opens the form for a new task; `conv`, one that writes to it.
     pub(crate) fn new_task(&mut self, conv: Option<&str>) {

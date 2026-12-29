@@ -74,6 +74,7 @@ impl Script {
     }
 }
 
+#[oak_macros::by_module]
 impl Worker {
     /// A REPL call (from the model; the stop reason as for `run_call`).
     pub(super) fn repl_call(&self, call: &Value, stop: &str) -> (Value, bool) {

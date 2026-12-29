@@ -65,6 +65,7 @@ fn side_at(r: Rect, at: egui::Pos2) -> Option<(Side, Rect)> {
     })
 }
 
+#[oak_macros::by_module]
 impl App {
     // ------------------------------------------------------------ dragging
 

@@ -78,6 +78,7 @@ fn disconnect_menu(resp: &egui::Response, c: &Computer) -> bool {
     off
 }
 
+#[oak_macros::by_module]
 impl App {
     fn peer_act(&mut self, c: &Computer, act: Act) {
         match act {

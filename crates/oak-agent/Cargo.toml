@@ -18,6 +18,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 memchr = "2.8"
 oak-browser = { path = "../oak-browser" }
 oak-core = { path = "../../core", features = ["net"] }
+oak-macros = { path = "../oak-macros" }
 oak-protocols = { path = "../oak-protocols" }
 oak-providers = { path = "../oak-providers" }
 oak-render = { path = "../oak-render" }

@@ -43,6 +43,7 @@ fn first_sentence(text: &str) -> String {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The subagents of `s`, and theirs, that run in this app.
     fn agents_of(&self, s: &Session) -> Vec<&Session> {

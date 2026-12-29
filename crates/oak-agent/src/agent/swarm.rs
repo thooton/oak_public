@@ -216,6 +216,7 @@ pub fn kill(swarm: &str, names: &[String]) {
     }
 }
 
+#[oak_macros::by_module]
 impl Session {
     /// This swarm member was killed: what it is doing stops without a
     /// report, its background tasks are killed, and it does nothing more
@@ -305,6 +306,7 @@ pub fn check_stall(id: &str) -> Option<u64> {
     Some(p.seq)
 }
 
+#[oak_macros::by_module]
 impl Worker {
     /// This session's seat in its swarm, unless it has none or was killed.
     fn seat(&self) -> Result<Seat, String> {

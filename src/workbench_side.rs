@@ -66,6 +66,7 @@ fn nav_row(ui: &mut Ui, t: &Theme, row: Rect, icon: &str, label: &str, on: bool)
     resp
 }
 
+#[oak_macros::by_module]
 impl App {
     pub(crate) fn bench_side_width(&self, width: f32) -> f32 {
         self.settings.side_width.clamp(190.0, (width * 0.4).max(190.0))

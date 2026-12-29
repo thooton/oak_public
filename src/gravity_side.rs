@@ -28,6 +28,7 @@ enum Nav {
     Usage,
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The sidebar, in the left panel `ui` is.
     pub(crate) fn side_bar(&mut self, ui: &mut Ui, t: &Theme) {

@@ -151,6 +151,7 @@ fn box_title_actions(ui: &mut Ui, rect: Rect, info: &SessionInfo, act: &mut BoxA
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The title bar's icons, after the logo and the name.
     pub(crate) fn top_nav(&mut self, ui: &mut Ui, t: &Theme) {

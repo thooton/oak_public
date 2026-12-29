@@ -157,6 +157,7 @@ fn state_word(s: AgentState) -> &'static str {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// A super agent's tab on this computer: its chat (`super_view::chat`),
     /// then its questions for the user, if it asked any.

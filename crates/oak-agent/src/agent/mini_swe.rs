@@ -139,6 +139,7 @@ pub(super) fn error_result(call: &Value, reason: &str) -> Value {
     )
 }
 
+#[oak_macros::by_module]
 impl Worker {
     pub(super) fn mini_bash(&self, call: &Value, stop: &str) -> (Value, bool) {
         let err = |reason: &str| (error_result(call, reason), false);

@@ -126,6 +126,7 @@ fn layout(area: Rect) -> Vec<(Tile, Rect)> {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The desktop's tiles, in `rect` (the pane, above the dock).
     pub(crate) fn desktop(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) {

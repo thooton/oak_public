@@ -13,6 +13,7 @@ use crate::workbench::{self as wb, Place};
 const TILE_W: f32 = 230.0;
 const TILE_H: f32 = 66.0;
 
+#[oak_macros::by_module]
 impl App {
     pub(crate) fn bench_conversations(&mut self, ui: &mut Ui, t: &Theme) {
         let area = ui.max_rect();

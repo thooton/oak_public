@@ -112,6 +112,7 @@ fn truncate(text: &str, file: &Path) -> String {
     format!("{prefix}{}{}{}", &text[..a], marker(total - a - (total - b)), &text[b..])
 }
 
+#[oak_macros::by_module]
 impl Worker {
     /// `c`'s agy id, folder and the brain folder.
     fn agy_ids(&self) -> (String, PathBuf, PathBuf) {
@@ -910,6 +911,7 @@ pub(super) fn ids(c: &Conversation) -> oak::AgyIds {
 
 // ------------------------------------------------------------ agents
 
+#[oak_macros::by_module]
 impl Worker {
     fn agy_send(&self, to: &str, msg: &str) -> Out {
         let to = to.trim();
@@ -1132,6 +1134,7 @@ pub(super) fn report_idle(c: &mut Conversation) -> Option<(String, String)> {
 
 // ------------------------------------------------------------ workflows and swarms
 
+#[oak_macros::by_module]
 impl Worker {
     fn agy_workflow(&self, args: &Value, step: usize) -> (Out, bool) {
         let (id, folder, brain) = self.agy_ids();
@@ -1686,6 +1689,7 @@ fn swarm_status(swarm: &str) -> String {
     json!({"title": s.roster.title, "board": "local", "head": s.head(), "tail_from_seq": s.posts.first().map_or(0, |p| p.seq), "members": members}).to_string()
 }
 
+#[oak_macros::by_module]
 impl Worker {
     /// `request_body` for a conversation on agy's harness: agy's system
     /// prompt and tools for its role, its messages as agy sends them. None

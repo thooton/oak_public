@@ -688,6 +688,7 @@ fn is_there(c: &Conversation) -> bool {
     c.peer.as_ref().is_some_and(|p| p.computer == CENTER && p.gone.is_empty() && p.start.is_null())
 }
 
+#[oak_macros::by_module]
 impl App {
     /// In a conversation's menu: moving it to the command center, or back.
     pub(crate) fn move_button(&mut self, ui: &mut Ui, id: &str) -> bool {

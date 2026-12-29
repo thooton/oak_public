@@ -16,6 +16,7 @@ pub struct Pending {
     composed: String,
 }
 
+#[oak_macros::by_module]
 impl App {
     pub fn preparing_worktree(&self) -> bool {
         matches!(self.screen, Screen::New) && self.bench.worktree_jobs.contains_key(&self.bench.new_tab)

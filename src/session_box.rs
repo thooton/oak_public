@@ -432,6 +432,7 @@ impl BoxActions {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The session box, in the chat's top right corner: title, folder,
     /// model, the effort (a click opens the levels), the goal (a click
@@ -634,6 +635,7 @@ impl App {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Conversation `conv`, whose dialog is open, isn't `key` but is in view
     /// with it: a pane of split view, or a side chat and its source.
@@ -690,6 +692,7 @@ impl App {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The fallbacks of conversation `key`, opened from its session box:
     /// the list in order of priority (each moved up or down, or removed)

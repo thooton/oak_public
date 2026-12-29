@@ -21,6 +21,10 @@ fn limit_over(left: i64, freed_then: u64, freed_now: u64) -> bool {
     left <= 0 || freed_now != freed_then
 }
 
+mod types;
+pub use types::{Command, Glance, Live, Queued, RevertTo, Session};
+use types::{QuickMove, Usage};
+
 use crate::api;
 use crate::changes;
 use crate::instructions;
@@ -54,6 +58,8 @@ pub use subagents::on_model;
 pub mod swarm;
 pub mod title;
 mod external;
+mod lost_calls;
+use lost_calls::lost_calls_in;
 pub use external::external_policy;
 mod tool_calls;
 use memory::memory_tool;
@@ -314,125 +320,7 @@ pub fn is_hidden_block(b: &Value) -> bool {
 /// What goal notes began with before they were marked `_oak_goal`.
 pub const OLD_GOAL_TAG: &str = "<oak-goal>";
 
-/// A change the user made in the session box (or with /goal and /swarm in
-/// the message box). It reaches the model with the next request, without
-/// interrupting what it is doing.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Command {
-    /// The session goal (empty clears it), and whether it is endless: the
-    /// model can't justify or finish it.
-    Goal(String, bool),
-    Effort(String),
-    /// The provider and model the conversation goes on with (its id).
-    Model(api::Provider, String),
-    /// /swarm: the conversation coordinates a swarm on this task
-    /// (`agent::swarm`).
-    Swarm(String),
-}
-
 pub use oak_providers::efforts::{EFFORTS, STANDARD_EFFORTS, effort_for, efforts};
-
-/// Where a revert goes back to: everything from there on is removed.
-#[derive(Clone, Debug, PartialEq)]
-pub enum RevertTo {
-    /// Before block `block` of message `msg`, which must still be that
-    /// block (as the user saw it). A user message keeps its earlier blocks
-    /// (tool results); a reply keeps its earlier blocks, and the results of
-    /// the calls among them.
-    Block(usize, usize, Value),
-    /// Back to the first `n` messages: before the reply streaming in.
-    End(usize),
-}
-
-#[derive(Default)]
-pub struct Live {
-    pub busy: bool,
-    pub external: Option<Arc<crate::external_worker::Run>>,
-    /// For a conversation on another computer (`peer`): how it is there.
-    peer: peer::Mirrored,
-    external_prompt: Option<String>,
-    /// The pass (`cumulative_pass_nr`) the transcript was last drawn in: a
-    /// delta streaming in while it isn't shown asks for no frame.
-    pub drawn: u64,
-    /// The viewport that drew it (a side chat has its own pass counter).
-    pub drawn_viewport: Option<eframe::egui::ViewportId>,
-    /// When the transcript was last drawn, and the first message its view
-    /// showed then: what `forget_messages` keeps of it while it is shown.
-    pub shown: Option<(Instant, usize)>,
-    pub status: String,
-    /// The tokens the model wrote this turn: in its replies before, and in
-    /// the one streaming in (`Worker::count_tokens`).
-    pub tokens: (u64, u64),
-    /// The assistant reply streaming in right now.
-    pub blocks: Vec<Value>,
-    /// The results of its tool calls that started while it streamed in and
-    /// are done (`tool_calls::Batch`): held back from the transcript till
-    /// the reply is in it (None when not holding).
-    pub early: Option<Vec<Value>>,
-    /// User messages waiting for the agent to finish what it is doing.
-    pub queued: Vec<Queued>,
-    next_queued: u64,
-    /// Task notifications waiting to be sent, with the task they are about.
-    pub notes: Vec<(u64, String)>,
-    /// Tasks whose exit the model has already seen (via TASK_GET_NEW_OUTPUT
-    /// or TASK_DELETE), so a notification about it would only be stale.
-    pub reported: BTreeSet<u64>,
-    pub error: Option<String>,
-    /// A smart-context summary is being written in the background.
-    pub compacting: bool,
-    /// When and at what context size the last summary failed, and how long
-    /// to wait before trying again (unless the context grows a tenth meanwhile).
-    rolling_failed: Option<(Instant, u64, Duration)>,
-    /// Quick compacted the conversation's thread (`quick::compact`): the
-    /// next count of it says whether that brought it under the trigger.
-    pub quick_compacted: bool,
-    /// /goal and /effort commands waiting for the next request.
-    pub commands: Vec<Command>,
-    /// Questions from ASK, waiting for the user's answers.
-    pub ask: Option<Ask>,
-    /// A revert the user asked for (see `RevertTo`). The worker applies it
-    /// once it has stopped.
-    pub revert: Option<RevertTo>,
-    /// How many reverts were applied: a summary begun before one is dropped.
-    pub reverts: u64,
-    /// The goal was resumed while idle: the worker sends the "carry on"
-    /// the pause held back, if the model's turn ended with the goal open.
-    goal_resume: bool,
-    /// The main session stopped this subagent (AGENT_STOP): the turn's end
-    /// isn't reported back to it.
-    quiet_stop: bool,
-    /// A swarm member asked to sleep on the board (SWARM wait): the turn
-    /// ends once the calls' results are in (`agent::swarm`).
-    park: bool,
-    /// A request to the model is under way (sent, its reply not all in).
-    pub requesting: bool,
-    /// The user paused during a request: the pause starts when the request
-    /// ends, so the reply paid for isn't thrown away (`request_pause`).
-    pub pause_queued: bool,
-    /// Ultrapause: everything stops at once. Running commands are killed,
-    /// waits end, and the session is paused until resumed.
-    pub ultra: bool,
-    /// The ultrapause is Oak closing with the background tasks left
-    /// running (`ultrapause_keeping_tasks`): a TASK wait doesn't end, so it
-    /// carries on at the next start.
-    closing: bool,
-    /// Paused, the worker is holding its next request (`hold_while_paused`,
-    /// or a usage-limit wait while paused): nothing runs.
-    held: bool,
-    /// Tool calls running, and how many of them only wait (ASK, TASK_WAIT,
-    /// AGENT_WAIT): a paused session sitting in nothing but waits counts as
-    /// paused, as it does no work until resumed.
-    tools: usize,
-    waiting: usize,
-    /// Its phase (`pulse`) and since when (ms since 1970).
-    phase_at: (&'static str, i64),
-    /// Answers to questions asked during a goal (`ANSWERS_TAG` messages in
-    /// `Conversation::inbox`) handed to the Quick turn running meanwhile, as
-    /// a typed message is (`Worker::steer_quick`): its steer id, the text,
-    /// and whether Quick took it in (then it joins the transcript where
-    /// Quick read it, `absorb_notices`, and no request sends it again).
-    steered_answers: Vec<(u64, String, bool)>,
-}
 
 /// Counts a tool call in `Live::tools` while it runs (a wait also in
 /// `Live::waiting`, around its waiting).
@@ -725,53 +613,9 @@ impl Ask {
     }
 }
 
-#[derive(Clone)]
-pub struct Session {
-    pub conv: Arc<store::Shared>,
-    pub live: Arc<Mutex<Live>>,
-    interrupt: Arc<AtomicBool>,
-    /// Mirrors `Conversation::paused`, for the worker to check cheaply.
-    paused: Arc<AtomicBool>,
-    /// Deleted (AGENT_DELETE): everything the worker does stops, and it ends.
-    deleted: Arc<AtomicBool>,
-    /// The last turn is to be answered: the worker takes up a transcript
-    /// that ends in the user's message (a conversation just opened, or one
-    /// a plugin asks to resume).
-    resume: Arc<AtomicBool>,
-    wake: Sender<()>,
-    /// The session's background tasks, shared with its worker (the UI
-    /// lists them).
-    pub tasks: Arc<Tasks>,
-    /// Starts the worker thread the first time the session has something
-    /// to do (`ensure_worker`). None once it was started (or when a test
-    /// runs the `Worker` itself).
-    start: Arc<Mutex<Option<Starter>>>,
-}
-
 /// How a session's worker thread starts: `Worker::run` captured in a
 /// closure until the session first wakes.
 type Starter = Box<dyn FnOnce() + Send>;
-
-/// A queued user message. A held one is being edited in the UI, so it
-/// stays in the queue (in its place) and is not sent until released.
-#[derive(Clone)]
-pub struct Queued {
-    pub id: u64,
-    pub text: String,
-    /// Attached images, as content blocks.
-    pub images: Vec<Value>,
-    pub held: bool,
-    /// Handed to the Quick turn running meanwhile (`mid_turn`), which takes
-    /// it in at its next step; still queued until Quick says it did, then
-    /// it joins the transcript where Quick read it, marked so that no request
-    /// sends it again (`quick::STEERED_KEY`).
-    pub steered: bool,
-    /// For the next turn (Ctrl+Enter): it waits for the model to end this
-    /// one, and then says that it was written before that (`LATER`).
-    pub later: bool,
-    /// Such a one, the model having ended its turn since.
-    pub(crate) due: bool,
-}
 
 /// What goes with a message written for the next turn.
 const LATER: &str = "[This message was queued while you were working, so it may or may not be a response to your end-of-turn message.]";
@@ -829,17 +673,6 @@ fn retire_request_ask(conv: &mut Conversation) -> bool {
         conv.inbox.push(request_ask_retired(&about));
     }
     !about.is_empty() || granted
-}
-
-/// What a session is doing, as lists and tabs show it (`Session::glance`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Glance {
-    /// In a turn; a stopped one only until the stop has taken hold.
-    pub busy: bool,
-    /// Paused by the pause button, not by Stop.
-    pub paused: bool,
-    /// How many background tasks run.
-    pub tasks: usize,
 }
 
 impl Session {
@@ -1440,17 +1273,6 @@ enum Reply {
     /// The usage limit was reached; it resets then (ms since 1970).
     Limited(i64),
     Failed(String),
-}
-
-/// Token counts the API reported for one request.
-#[derive(Clone, Copy, Default)]
-struct Usage {
-    /// The whole prompt: fresh, cache-written and cache-read input.
-    prompt: u64,
-    output: u64,
-    input: u64,
-    cache_read: u64,
-    write: u64,
 }
 
 impl Usage {
@@ -3156,65 +2978,6 @@ const STOPPED_RESULT: &str = "No result: the user stopped this call before it fi
 /// the transcript (OAK closed or crashed while it ran).
 const LOST_RESULT: &str = "No result: Oak closed while this call was running, so it may not have finished. Check its effects before relying on them, and run it again if needed.";
 
-/// The first message (index) with a call that has no result, in messages
-/// as JSON, as `answer_lost_calls` would find; `Some(None)` when there is
-/// none, None when they don't read as it expects.
-fn lost_calls_in(messages: &[&[u8]]) -> Option<Option<usize>> {
-    #[derive(serde::Deserialize)]
-    struct Message<'a> {
-        #[serde(default)]
-        role: Value,
-        #[serde(default, borrow)]
-        content: Option<&'a serde_json::value::RawValue>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Block {
-        #[serde(default, rename = "type")]
-        kind: Value,
-        #[serde(default)]
-        id: Value,
-        #[serde(default)]
-        call_id: Value,
-    }
-    // Each message's role and its blocks' kinds and ids, nothing else.
-    let read = |m: &[u8]| -> Option<(Value, Vec<Block>)> {
-        let m: Message = serde_json::from_slice(m).ok()?;
-        let blocks = match m.content {
-            Some(c) if c.get().trim_start().starts_with('[') => {
-                serde_json::from_str(c.get()).ok()?
-            }
-            _ => vec![],
-        };
-        Some((m.role, blocks))
-    };
-    // From the end, with the message after each.
-    let mut next: Option<(Value, Vec<Block>)> = None;
-    let mut first = None;
-    for (i, m) in messages.iter().enumerate().rev() {
-        let (role, blocks) = read(m)?;
-        let mut calls = blocks.iter().filter(|b| b.kind == "tool_call").peekable();
-        if role == "assistant" && calls.peek().is_some() {
-            let answered: Option<Vec<&Value>> = match &next {
-                Some((role, next)) if *role == "user" => Some(
-                    next.iter()
-                        .filter(|b| b.kind == "tool_result")
-                        .map(|b| &b.call_id)
-                        .collect(),
-                ),
-                Some(_) => None, // two replies in a row: not something it mends
-                None => Some(vec![]),
-            };
-            if let Some(answered) = answered
-                && calls.any(|call| !answered.contains(&&call.id))
-            {
-                first = Some(i);
-            }
-        }
-        next = Some((role, blocks));
-    }
-    Some(first)
-}
-
 /// Looks for calls without a result in a conversation as it is read from
 /// its file (`raw`, its messages' JSON), as `answer_lost_calls` will: it
 /// then reads only from the first.
@@ -3644,16 +3407,6 @@ const QUICK_LIMIT_MARK: &str = "Continued in a fresh AWS Quick thread on another
 const QUICK_RATE_MARK: &str = "Continued in a fresh AWS Quick thread on another account (rate limit), with the whole conversation";
 const QUICK_FILTER_MARK: &str = "Continued in a fresh AWS Quick thread on another account (its content filter stopped the replies), with the whole conversation";
 
-/// Why a Quick conversation goes on on another account (`Worker::handoff_quick`).
-#[derive(Clone, Copy, PartialEq)]
-enum QuickMove {
-    /// The account reached its usage limit.
-    Limit,
-    /// It was rate-limited.
-    Rate,
-    /// Its content filter stopped the reply (`recovery::content_filtered`).
-    Filter,
-}
 const QUICK_DEVICE_MARK: &str = "Continued in a fresh AWS Quick thread (the last one couldn't reach this device), with the whole conversation";
 
 /// Whether message `m` opens a fresh Quick thread (`recovery::FRESH_KEY`).

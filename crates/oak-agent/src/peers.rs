@@ -11,6 +11,10 @@
 //! (`Conversation::from`); `agent::peer` has both ends. This file has the
 //! stream, the calls, and what is known of each computer.
 
+mod saved;
+pub use saved::{About, Computer, Link, PeerModel};
+use saved::{Kept};
+
 use crate::api;
 use crate::store::{self, Settings};
 use serde::{Deserialize, Serialize};
@@ -39,33 +43,6 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
 static OUT: LazyLock<Mutex<Option<mpsc::Sender<String>>>> = LazyLock::new(Mutex::default);
 static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(|| Mutex::new(store::read_json(&file()).unwrap_or_default()));
 
-/// How things stand between this computer and another.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Link {
-    #[default]
-    #[serde(rename = "")]
-    None,
-    /// This one asked; the other hasn't answered.
-    Asked,
-    /// The other one asks.
-    Asks,
-    Linked,
-}
-
-/// Another computer on the command center.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-pub struct Computer {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub os: String,
-    #[serde(default)]
-    pub online: bool,
-    #[serde(default)]
-    pub link: Link,
-}
-
 #[derive(Default)]
 struct State {
     on: bool,
@@ -74,42 +51,6 @@ struct State {
     computers: Vec<Computer>,
     /// The computers asked something of now (connect, accept, disconnect).
     busy: Vec<String>,
-}
-
-/// A model another computer can run.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct PeerModel {
-    pub id: String,
-    pub name: String,
-    /// `providers::Kind::id`.
-    pub provider: String,
-    #[serde(default)]
-    pub efforts: Vec<String>,
-}
-
-/// What a connected computer says of itself: where it works and on what.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct About {
-    pub name: String,
-    pub os: String,
-    /// The folder, model and effort its own New screen has.
-    pub folder: String,
-    pub provider: String,
-    pub model: String,
-    pub effort: String,
-    /// The folders its conversations used lately.
-    pub folders: Vec<String>,
-    pub models: Vec<PeerModel>,
-}
-
-/// `peers.json`: this computer's key, and what the connected ones said last
-/// (so agents' tools don't change each time one goes off).
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Kept {
-    key: String,
-    known: BTreeMap<String, About>,
 }
 
 /// Why a call failed.

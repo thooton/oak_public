@@ -10,6 +10,7 @@ use crate::widgets::{add_field, clip_width, page_card, sign_in_heading};
 use crate::composer::{GEAR_ICON, side_box};
 use crate::theme::hex;
 
+#[oak_macros::by_module]
 impl App {
     /// Settings, opened from the gear in a conversation's bottom left
     /// corner or in Home's bottom right one: one box in the conversation's own colors, under a heading
@@ -1521,6 +1522,7 @@ pub(crate) fn saved_zoom(z: f32) -> f32 {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Keeps the interface's zoom in settings.json: egui changes it itself
     /// (Ctrl+Plus, Ctrl+=, Ctrl+Minus, Ctrl+0, at the end of a frame) and the

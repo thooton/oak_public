@@ -13,6 +13,7 @@ const PANE_DEFAULT_W: f32 = 640.0;
 
 use oak_agent::fork_conv::{copy_side_chat as copy, finish_side_chat as finish};
 
+#[oak_macros::by_module]
 impl App {
     fn side_chat_for(&self, source: &str) -> Option<String> {
         self.sessions.iter().find_map(|(id, s)| {

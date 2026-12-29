@@ -420,6 +420,7 @@ impl Drop for PrivatePage {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Windowed protocols also belong to subagents: select the actual
     /// shown conversation, not the parent/browser-only conversation.

@@ -711,6 +711,7 @@ fn css(c: Color32) -> String {
     format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
 }
 
+#[oak_macros::by_module]
 impl App {
     /// What phones asked that needs the app, and what changed of the list.
     /// Runs every frame, shown or not.
@@ -1002,6 +1003,7 @@ fn tokens_job(ctx: &egui::Context, job: impl FnOnce(&str) -> Result<Option<Strin
     });
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Settings' Remote control rows.
     pub(crate) fn remote_settings(&mut self, ui: &mut Ui, t: &Theme) {

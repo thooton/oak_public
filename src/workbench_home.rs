@@ -54,6 +54,7 @@ fn usage_line(shown: &Shown) -> (String, Option<f32>) {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     pub(crate) fn bench_home(&mut self, ui: &mut Ui, t: &Theme) {
         let page = ui.max_rect();

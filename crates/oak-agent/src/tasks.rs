@@ -6,6 +6,10 @@
 // consoles through a helper (`oak.exe --ctrl-c <pid>`); the whole process
 // tree lives in a job object, which is how it is killed.
 
+mod saved;
+pub use saved::{Kept};
+use saved::{Files, Record, Saved};
+
 use crate::tools::{Head, one_line};
 use crate::api::now_ms;
 use std::collections::BTreeMap;
@@ -145,16 +149,6 @@ struct State {
     notify: Vec<Box<dyn FnOnce() + Send>>,
     /// Said instead of the exit code: "was stopped when Oak closed".
     note: Option<String>,
-}
-
-/// The files of a command: its output (stdout and stderr, as they came),
-/// the exit code its bash writes on the way out (read when Oak wasn't
-/// there to see it exit), and the script bash runs.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-struct Files {
-    log: PathBuf,
-    exit: PathBuf,
-    script: PathBuf,
 }
 
 impl Files {
@@ -939,43 +933,6 @@ fn info(id: u64, p: &Proc) -> TaskInfo {
     }
 }
 
-/// A task as kept across restarts (with its output in `files.log`).
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-struct Record {
-    id: u64,
-    command: String,
-    summary: String,
-    started_ms: i64,
-    ended_ms: Option<i64>,
-    exit: Option<i32>,
-    note: Option<String>,
-    /// How many of its output lines the model has read.
-    cursor: usize,
-    pid: u32,
-    /// Its job object's name (Windows).
-    job: String,
-    /// The job's handle in its bash's handle table, which keeps the name
-    /// while Oak is closed (Windows, `give_job`); 0 for none.
-    held: u64,
-    files: Files,
-    removed: bool,
-    /// Left running when Oak closed.
-    detached: bool,
-    /// Original EXECUTE inactivity timeout in seconds (0: default).
-    timeout_secs: u64,
-}
-
-/// A conversation's task records.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-struct Saved {
-    /// When they were saved (ms since 1970): for a task found gone after a
-    /// restart, about when it stopped.
-    saved_ms: i64,
-    tasks: Vec<Record>,
-}
-
 /// How long the records of a task that ended stay (and its output).
 const KEEP_ENDED_MS: i64 = 7 * 86_400_000;
 
@@ -1164,22 +1121,6 @@ pub fn keep_on_close(on: bool) {
 
 pub fn keeping_on_close() -> bool {
     KEEP_ON_CLOSE.load(Ordering::SeqCst)
-}
-
-/// A task left running as Oak closed, as the taskbar widget (`tray.rs`)
-/// watches it: its bash by PID and start, its output and exit-code files.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct Kept {
-    /// Its conversation's id.
-    pub conv: String,
-    pub id: u64,
-    pub command: String,
-    pub summary: String,
-    pub pid: u32,
-    pub started_ms: i64,
-    pub log: PathBuf,
-    pub exit: PathBuf,
 }
 
 impl Kept {

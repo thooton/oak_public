@@ -106,6 +106,7 @@ pub(crate) fn making_side_chat(source: &str) -> bool {
     !MAKING.lock().unwrap_or_else(|e| e.into_inner()).insert(source.to_string())
 }
 
+#[oak_macros::by_module]
 impl App {
     /// Forks conversation `source` and shows the fork, once it is made (off
     /// the window thread, `make`): from just before `at`, or at its end. What

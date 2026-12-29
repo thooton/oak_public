@@ -41,6 +41,7 @@ pub(crate) enum Here {
     Skydive,
 }
 
+#[oak_macros::by_module]
 impl App {
     /// What a plugin adds that the New screen is set to start, if it is
     /// (and the plugin is loaded).

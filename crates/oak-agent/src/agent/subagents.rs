@@ -4,6 +4,7 @@
 use crate::tools::{Head, one_line};
 use super::*;
 
+#[oak_macros::by_module]
 impl Worker {
     /// The label and session of one of this session's own subagents.
     fn own_agent(&self, id: u64) -> Result<(String, Session), String> {

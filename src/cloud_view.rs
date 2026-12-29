@@ -103,6 +103,7 @@ fn cloud_tail(ui: &mut Ui, t: &Theme, c: &cloud::Chat) {
     }
 }
 
+#[oak_macros::by_module]
 impl App {
     /// The tab shown is a cloud session, or the New screen starts one.
     pub(crate) fn cloud_screen(&self) -> bool {
