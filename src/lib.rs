@@ -354,6 +354,8 @@ struct App {
     model_switch: Option<(String, api::Provider, String)>,
     /// The conversation whose fallbacks dialog is open (`fallback_dialog`).
     fallback_edit: Option<String>,
+    /// The open dialog of a conversation's checks (`checks_dialog`).
+    checks: Option<checker_view::Checks>,
     /// A conversation on Home waiting for the user to confirm deleting it.
     deleting_chat: Option<String>,
     /// The move to or from the command center the user is asked about, or

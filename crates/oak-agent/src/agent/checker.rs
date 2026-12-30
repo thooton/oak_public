@@ -13,9 +13,13 @@
 //! One thread keeps every conversation's time (`watch`). A check is skipped
 //! while the agent has written nothing since the last one, or hasn't
 //! answered the last corrective message yet: it would read the same again.
+//!
+//! Each check is kept, whatever came of it: a `Record` for the lists, and
+//! what was sent and answered (`Exchange`) in a file of its own.
 
 use super::*;
 use crate::store::{Checker, Violation};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -116,9 +120,20 @@ fn tick() {
         let ctx = d.ctx.clone();
         drop(book);
         std::thread::spawn(move || {
-            let _done = Running(id);
-            let (verdict, usd) = check.ask();
-            check.settle(&s, verdict, usd);
+            let _done = Running(id.clone());
+            let (verdict, usd, said) = check.ask();
+            let (outcome, error) = match &verdict {
+                Ok(Verdict::Clean) => (Outcome::Clean, String::new()),
+                Ok(Verdict::Found { .. }) => (Outcome::Found, String::new()),
+                Err(e) => (Outcome::Failed, e.clone()),
+            };
+            let used = check.settle(&s, verdict, usd);
+            let outcome = if used { outcome } else { Outcome::Unused };
+            keep(&id, Record { at: api::now_ms(), model: check.model, usd, outcome, error }, &said);
+            // (Deleted meanwhile: what was just written would stay behind.)
+            if s.conv.lock().unwrap().deleted {
+                forget(&id);
+            }
             ctx.request_repaint();
         });
     }
@@ -151,6 +166,103 @@ impl Session {
         drop(c);
         watch(self, ctx);
     }
+}
+
+// ------------------------------------------------------------- checks made
+
+/// The most checks kept of a conversation; over that, the oldest go.
+const KEPT: usize = 500;
+
+/// What came of a check.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    #[default]
+    Clean,
+    Found,
+    /// It gave no verdict (`Record::error`).
+    Failed,
+    /// Its verdict came after a revert, or after the checker was turned off.
+    Unused,
+}
+
+/// A check that was made, as lists show it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Record {
+    /// When it ended (ms); unlike any other's of its conversation.
+    pub at: i64,
+    pub model: String,
+    /// What it cost, in dollars.
+    pub usd: f64,
+    pub outcome: Outcome,
+    pub error: String,
+}
+
+/// A check's transcript: what the checker was sent, and what it wrote.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Exchange {
+    pub sent: String,
+    pub thinking: String,
+    pub reply: String,
+}
+
+/// The checks of the conversations asked about so far, oldest first.
+static RECORDS: LazyLock<Mutex<HashMap<String, Arc<Vec<Record>>>>> = LazyLock::new(Default::default);
+
+/// Where conversation `id`'s checks are kept: `list.json`, and an
+/// `Exchange` each.
+fn folder(id: &str) -> PathBuf {
+    let root = if oak_sys::under_test() { crate::temp_dir().join(format!("oak-test-checks-{}", std::process::id())) } else { store::dir().join("checks") };
+    root.join(id)
+}
+
+fn exchange_file(id: &str, at: i64) -> PathBuf {
+    folder(id).join(format!("{at}.json.gz"))
+}
+
+/// The checks made of conversation `id`, oldest first.
+pub fn records(id: &str) -> Arc<Vec<Record>> {
+    let mut all = RECORDS.lock().unwrap();
+    if let Some(list) = all.get(id) {
+        return list.clone();
+    }
+    let list: Arc<Vec<Record>> = Arc::new(store::read_json(&folder(id).join("list.json")).unwrap_or_default());
+    all.insert(id.to_string(), list.clone());
+    list
+}
+
+/// The transcript of conversation `id`'s check that ended `at`.
+pub fn exchange(id: &str, at: i64) -> Option<Exchange> {
+    let file = std::fs::File::open(exchange_file(id, at)).ok()?;
+    serde_json::from_reader(std::io::BufReader::new(flate2::read::GzDecoder::new(file))).ok()
+}
+
+/// Keeps a check of conversation `id`.
+fn keep(id: &str, mut record: Record, said: &Exchange) {
+    let mut list = records(id).to_vec();
+    record.at = record.at.max(list.last().map_or(0, |r| r.at + 1));
+    let _ = std::fs::create_dir_all(folder(id));
+    let mut gz = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+    if serde_json::to_writer(&mut gz, said).is_ok()
+        && let Ok(data) = gz.finish()
+    {
+        let _ = store::write_atomic_unsynced(&exchange_file(id, record.at), data);
+    }
+    list.push(record);
+    let old: Vec<Record> = list.drain(..list.len().saturating_sub(KEPT)).collect();
+    let _ = store::write_json(&folder(id).join("list.json"), &list);
+    RECORDS.lock().unwrap().insert(id.to_string(), Arc::new(list));
+    for r in old {
+        let _ = std::fs::remove_file(exchange_file(id, r.at));
+    }
+}
+
+/// Conversation `id` is deleted: its checks go.
+pub fn forget(id: &str) {
+    RECORDS.lock().unwrap().remove(id);
+    let _ = std::fs::remove_dir_all(folder(id));
 }
 
 // ------------------------------------------------------------------ a check
@@ -214,31 +326,36 @@ impl Check {
         }
     }
 
-    /// The checker's verdict, and what it cost (dollars).
-    fn ask(&self) -> (Result<Verdict, String>, f64) {
-        match rolling::events(&self.request()) {
+    /// The checker's verdict, what it cost (dollars), and the transcript.
+    fn ask(&self) -> (Result<Verdict, String>, f64, Exchange) {
+        let request = self.request();
+        let sent = request.messages[0]["content"][0]["text"].as_str().unwrap_or("").to_string();
+        match rolling::events(&request) {
             Ok(events) => {
                 let reply = oak::collect(&events);
-                (verdict(&reply.text), reply.usd)
+                (verdict(&reply.text), reply.usd, Exchange { sent, thinking: thinking(&events), reply: reply.text })
             }
-            Err(e) => (Err(e), 0.0),
+            Err(e) => (Err(e), 0.0, Exchange { sent, ..Default::default() }),
         }
     }
 
     /// Takes the verdict on `s`: flags it and sends the agent the corrective
     /// message, or takes the flag off. A check that failed changes neither,
-    /// and the next one reads the same again.
-    fn settle(&self, s: &Session, verdict: Result<Verdict, String>, usd: f64) {
+    /// and the next one reads the same again. False when it no longer counts:
+    /// after a revert, or with the checker turned off.
+    fn settle(&self, s: &Session, verdict: Result<Verdict, String>, usd: f64) -> bool {
         let reverted = s.live.lock().unwrap().reverts != self.reverts;
         let mut c = s.conv.lock().unwrap();
         c.spent += usd;
         if reverted || !c.checker.on || c.deleted {
-            return c.save();
+            c.save();
+            return false;
         }
         let found = match verdict {
             Err(e) => {
                 c.checked.error = e;
-                return c.save();
+                c.save();
+                return true;
             }
             Ok(v) => v,
         };
@@ -246,13 +363,35 @@ impl Check {
         c.checked.seen = self.messages.len();
         let Verdict::Found { reason, message } = found else {
             c.checked.violation = None;
-            return c.save();
+            c.save();
+            return true;
         };
         let text = format!("{CHECK_TAG}{message}</checker>");
         c.checked.violation = Some(Violation { at: api::now_ms(), model: self.model.clone(), reason, message });
         drop(c);
         s.deliver(text);
+        true
     }
+}
+
+/// What a reply's thinking says, where its provider shows it.
+fn thinking(events: &[oak::Event]) -> String {
+    let mut out = String::new();
+    for e in events {
+        match e {
+            oak::Event::Block { block, .. } if block["type"] == "reasoning" => {
+                if !out.is_empty() {
+                    out += "\n\n";
+                }
+                out += block["text"].as_str().unwrap_or("");
+            }
+            oak::Event::Reasoning { text, .. } => out += text,
+            // (The reply starts over.)
+            oak::Event::Retry { .. } | oak::Event::ThreadRestart(_) => out.clear(),
+            _ => {}
+        }
+    }
+    out.trim().to_string()
 }
 
 /// Whether the agent wrote anything after the first `seen` messages, and

@@ -50,6 +50,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `protocols.json` | Protocol switches: `{"off": ["name", ...]}`. All protocols are on unless listed. |
 | `protocol-cache.json` | Each external MCP server's last tool listing, instructions, name and time, keyed by server and checked against its configuration key. |
 | `protocol-logs/` | Stderr logs of stdio MCP servers, one `<name>.log` per server, from its newest run. |
+| `checks/<conversation id>/` | The checker's checks (`agent::checker`): `list.json`, an array of `Record` (when, model, cost, outcome, error), and an `Exchange` (what was sent, thinking, reply) each in `<ms>.json.gz`. The newest 500 are kept. |
 | `code-mode/` | One `<conversation id>.json` per Code Mode conversation with its saved JavaScript REPL context. |
 | `swarms/` | One folder per swarm, named after the coordinator's conversation id, with `board.jsonl` and `roster.json`. |
 | `quick-handoff/` | Copies of long Quick messages uploaded to Quick in files, kept three days. |
@@ -198,7 +199,7 @@ Changing a message loads it and the messages after it (`Messages::changed`) and 
 - Other in-memory copies of the conversation (side chats or forks) lose their disk ranges when one copy writes the file (`Disk::lost`); they reload before copying from disk.
 - `store::flush()` waits until every queued save is on disk; shutdown and conversation removal call it first.
 
-`store::remove_conversation(id)` flushes, deletes the conversation file, releases a Freebuff session if the conversation used a Freebuff model, removes its Code Mode snapshot, deletes its swarm folder and has its [pictures](#content-addressed-blobs) no other conversation uses deleted. Deleting from the UI also stops the conversation, closes tabs and drafts, kills its tasks (`Tasks::forget`), removes its browser profile and ends its hidden-desktop apps and private Blender instance (`src/conversations.rs`). Deleting a conversation also deletes its subagents and side chats.
+`store::remove_conversation(id)` flushes, deletes the conversation file, releases a Freebuff session if the conversation used a Freebuff model, removes its Code Mode snapshot, deletes its checks and its swarm folder and has its [pictures](#content-addressed-blobs) no other conversation uses deleted. Deleting from the UI also stops the conversation, closes tabs and drafts, kills its tasks (`Tasks::forget`), removes its browser profile and ends its hidden-desktop apps and private Blender instance (`src/conversations.rs`). Deleting a conversation also deletes its subagents and side chats.
 
 ## Images
 

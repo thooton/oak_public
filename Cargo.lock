@@ -3051,6 +3051,7 @@ dependencies = [
  "chrono",
  "dirs",
  "eframe",
+ "flate2",
  "image",
  "libc",
  "memchr",

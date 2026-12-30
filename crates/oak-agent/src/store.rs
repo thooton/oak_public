@@ -1801,6 +1801,8 @@ pub fn remove_conversation(id: &str) -> std::collections::HashSet<String> {
     let _ = std::fs::remove_file(conversations.join(format!("{id}.json")));
     // Its REPL context, if it was in Code Mode.
     crate::code_mode::forget(id);
+    // What its checker was sent and said.
+    crate::agent::checker::forget(id);
     // Its swarm's board and roster, if it coordinated one.
     crate::swarm::remove(id);
     crate::blobs::forget(pictures.clone());

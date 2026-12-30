@@ -35,6 +35,8 @@ pub(crate) struct SessionInfo {
     /// (`crate::checker_view`).
     pub(crate) checker: store::Checker,
     pub(crate) checker_model: String,
+    /// The checks it made, oldest first.
+    pub(crate) checks: Arc<Vec<agent::checker::Record>>,
     pub(crate) checked: store::Checked,
     /// As the model takes it (`agent::effort_for`), and its levels.
     pub(crate) effort: String,
@@ -184,6 +186,7 @@ impl SessionInfo {
             fallbacks: vec![],
             checker: Default::default(),
             checker_model: String::new(),
+            checks: Default::default(),
             checked: Default::default(),
             effort: agent::effort_for(&model, effort),
             efforts: agent::efforts(&model),
@@ -308,6 +311,7 @@ impl SessionInfo {
                 .collect(),
             checker: c.checker.clone(),
             checker_model: model_name(&c.checker.model),
+            checks: agent::checker::records(&c.id),
             checked: c.checked.clone(),
             ..with(title, folder, provider, model, &effort)
         };
@@ -434,6 +438,8 @@ pub(crate) struct BoxActions {
     pub(crate) fallbacks: bool,
     /// The checker, as changed.
     pub(crate) checker: Option<store::Checker>,
+    /// Open the checks dialog (`checks_dialog`).
+    pub(crate) checks: Option<crate::checker_view::See>,
     pub(crate) tool_policy: Option<tools::Policy>,
     advisor_nudges: Option<bool>,
 }
@@ -595,6 +601,9 @@ impl App {
         if let (Some(k), Some(s)) = (act.checker, self.sessions.get(key)) {
             s.set_checker(k, ctx);
         }
+        if let Some(see) = act.checks {
+            self.checks = Some(crate::checker_view::Checks::new(key, see));
+        }
         if act.fallbacks && self.sessions.contains_key(key) {
             self.fallback_edit = Some(key.to_string());
         }
@@ -610,7 +619,10 @@ impl App {
             if !self.fallback_edit.as_ref().is_some_and(|conv| self.asked_beside(conv, key)) {
                 self.fallback_dialog(ctx, t, key, info);
             }
-        } else if self.model_switch.is_some() || self.fallback_edit.is_some() {
+            if !self.checks.as_ref().is_some_and(|c| self.asked_beside(c.conv(), key)) {
+                self.checks_dialog(ctx, t, key);
+            }
+        } else if self.model_switch.is_some() || self.fallback_edit.is_some() || self.checks.is_some() {
             ctx.request_repaint();
         }
         if let Some(e) = act.effort.filter(|e| *e != info.effort) {
