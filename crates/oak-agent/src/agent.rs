@@ -1440,8 +1440,13 @@ impl Worker {
                     std::mem::take(&mut l.goal_resume),
                 )
             };
-            // (Saved: the push below saves them in the transcript instead.)
-            let inbox = std::mem::take(&mut self.conv.lock().unwrap().inbox);
+            // A turn cut off by closing OAK while paused, now resumed.
+            let (inbox, resume) = {
+                let mut c = self.conv.lock().unwrap();
+                let resume = self.resume.swap(false, Ordering::SeqCst) && last_is(&c, "user");
+                // (Saved: the push below saves them in the transcript instead.)
+                (checker::take_inbox(&mut c, resume), resume)
+            };
             // A swarm member that was killed does nothing more: what comes
             // for it is dropped.
             if self.killed() {
@@ -1458,9 +1463,6 @@ impl Worker {
             let carry_on = (goal_resume && users.is_empty() && goal.is_empty())
                 .then(|| self.goal_carry_on())
                 .flatten();
-            // A turn cut off by closing OAK while paused, now resumed.
-            let resume = self.resume.swap(false, Ordering::SeqCst)
-                && last_is(&self.conv.lock().unwrap(), "user");
             if users.is_empty()
                 && notes.is_empty()
                 && inbox.is_empty()
@@ -1653,7 +1655,15 @@ impl Worker {
                 *f = (*f).min(n);
             }
         }
-        // The checker reads what comes after the revert as new.
+        // The checker reads what comes after the revert as new. An unsent
+        // correction is for the old transcript and must not reach the agent.
+        if done {
+            let queued = c.inbox.len();
+            c.inbox.retain(|t| !t.starts_with(CHECK_TAG));
+            if c.inbox.len() != queued {
+                c.checked.violation = None;
+            }
+        }
         let n = c.messages.len();
         c.checked.seen = c.checked.seen.min(n);
         // Questions asked during a goal go too (with `Live::ask`).
@@ -1845,7 +1855,7 @@ impl Worker {
         }
         let (inbox, quiet) = {
             let mut c = self.conv.lock().unwrap();
-            (std::mem::take(&mut c.inbox), std::mem::take(&mut c.quiet))
+            (checker::take_inbox(&mut c, true), std::mem::take(&mut c.quiet))
         };
         let (notes, taken) = {
             let mut l = self.live.lock().unwrap();

@@ -327,7 +327,7 @@ impl Worker {
     /// something did, the turn goes on, as a new one would (`turn_starts`).
     pub(super) fn parked(&self) -> bool {
         let park = std::mem::take(&mut self.live.lock().unwrap().park);
-        let parked = park && self.conv.lock().unwrap().inbox.is_empty() && self.live.lock().unwrap().ready_count() == 0;
+        let parked = park && !checker::has_mid_turn_notice(&self.conv.lock().unwrap()) && self.live.lock().unwrap().ready_count() == 0;
         if park && !parked {
             self.turn_starts();
         }
@@ -572,7 +572,7 @@ impl Worker {
     /// are done: `parked`).
     fn swarm_wait(&self, seat: &Seat, input: &Value) -> Result<String, String> {
         let mentions_only = input["mentions_only"].as_bool().unwrap_or(true);
-        if !self.conv.lock().unwrap().inbox.is_empty() || self.live.lock().unwrap().ready_count() > 0 {
+        if checker::has_mid_turn_notice(&self.conv.lock().unwrap()) || self.live.lock().unwrap().ready_count() > 0 {
             return Ok("Not waiting: something came in meanwhile, and it follows this result.".into());
         }
         let sw = board::get(&seat.swarm);

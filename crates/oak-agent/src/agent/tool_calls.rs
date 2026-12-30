@@ -1515,7 +1515,7 @@ impl Worker {
                     false,
                 );
             }
-            if !self.conv.lock().unwrap().inbox.is_empty() {
+            if checker::has_mid_turn_notice(&self.conv.lock().unwrap()) {
                 break (
                     format!(
                         "; the wait ended after {} because a message arrived (it follows)",
@@ -1600,7 +1600,7 @@ impl Worker {
                     false,
                 );
             }
-            if !self.conv.lock().unwrap().inbox.is_empty() {
+            if checker::has_mid_turn_notice(&self.conv.lock().unwrap()) {
                 break (
                     None,
                     format!(

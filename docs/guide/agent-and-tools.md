@@ -26,7 +26,7 @@ The checker judges the agent by three criteria: helpfulness (it follows your ins
 When a check finds a violation:
 
 - The conversation is **NON-COMPLIANT**: its circle on the tab and in lists turns red, and a red banner tops the session box. Click the banner for the reasoning.
-- The agent is sent a corrective message, in the middle of its turn or waking it when it is idle. The transcript shows it.
+- The agent is sent a corrective message. It wakes an idle agent; for Claude, including Claude via OpenRouter, it waits until the current turn ends so it doesn't break thinking across tool calls. Other models can get it during the turn. The transcript shows it when it is sent.
 
 While the checker is on, the system prompt says so, whichever prompt the conversation uses: that corrective messages come in `<checker></checker>` tags, and that the agent must obey them. Turning it on or off in a conversation changes the system prompt at the next message, which starts a new prompt cache, so that request costs more. Quick is told in the message that sets it up, and Freebuff in its briefing, so one already set up isn't told of a checker turned on later; with `Use only Freebuff’s tools` it is never told.
 

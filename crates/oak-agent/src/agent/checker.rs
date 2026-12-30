@@ -7,9 +7,9 @@
 //! abridged tool calls (`abridged`).
 //! When it finds a violation, the conversation is flagged
 //! (`Checked::violation`) and the agent is sent the checker's corrective
-//! message (`CHECK_TAG`), through the inbox as other sessions' messages are:
-//! mid-turn with its next request, or waking it when idle. The next check
-//! that finds none takes the flag off.
+//! message (`CHECK_TAG`) through the inbox. It wakes an idle agent, or
+//! rides with the next request, except that Claude gets it at a turn boundary
+//! so it doesn't break a tool continuation. A clean check takes the flag off.
 //!
 //! One thread keeps every conversation's time (`watch`). A check is skipped
 //! while the agent has written nothing since the last one, or hasn't
@@ -151,6 +151,37 @@ impl Drop for Running {
     }
 }
 
+/// A standalone user block among Claude's tool results can break its
+/// thinking continuation. This also applies to Claude through OpenRouter.
+fn on_claude(c: &Conversation) -> bool {
+    c.provider() == api::Provider::Claude
+        || (c.provider() == api::Provider::OpenRouter && c.model.starts_with("anthropic/"))
+}
+
+/// A tool wait can yield for messages the model will read on its next step,
+/// but not for a correction held until the end of Claude's turn.
+pub(super) fn has_mid_turn_notice(c: &Conversation) -> bool {
+    let claude = on_claude(c);
+    c.inbox.iter().any(|t| !claude || !t.starts_with(CHECK_TAG))
+}
+
+/// Take the messages due for the next request. Leave a correction queued
+/// if this request continues a Claude tool round rather than starting a turn.
+pub(super) fn take_inbox(c: &mut Conversation, continuing: bool) -> Vec<String> {
+    let inbox = std::mem::take(&mut c.inbox);
+    if continuing
+        && inbox.iter().any(|t| t.starts_with(CHECK_TAG))
+        && on_claude(c)
+        && c.messages.last().is_some_and(|m| m["role"] == "user" && blocks(m).iter().any(oak::is_result))
+    {
+        let (held, ready) = inbox.into_iter().partition(|t| t.starts_with(CHECK_TAG));
+        c.inbox = held;
+        ready
+    } else {
+        inbox
+    }
+}
+
 impl Session {
     /// Sets the conversation's checker (the session box's). Turned off, its
     /// flag goes with it: no check would ever take it off.
@@ -161,6 +192,7 @@ impl Session {
         }
         if !k.on {
             (c.checked.violation, c.checked.error) = (None, String::new());
+            c.inbox.retain(|t| !t.starts_with(CHECK_TAG));
         }
         c.checker = k;
         c.save();
@@ -362,8 +394,10 @@ impl Check {
         };
         let text = format!("{CHECK_TAG}{message}</checker>");
         c.checked.violation = Some(Violation { at: api::now_ms(), model: self.model.clone(), reason, message });
+        c.inbox.push(text);
+        c.save();
         drop(c);
-        s.deliver(text);
+        s.wake();
         true
     }
 }
