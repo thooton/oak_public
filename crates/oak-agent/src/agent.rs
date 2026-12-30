@@ -1658,11 +1658,7 @@ impl Worker {
         // The checker reads what comes after the revert as new. An unsent
         // correction is for the old transcript and must not reach the agent.
         if done {
-            let queued = c.inbox.len();
             c.inbox.retain(|t| !t.starts_with(CHECK_TAG));
-            if c.inbox.len() != queued {
-                c.checked.violation = None;
-            }
         }
         let n = c.messages.len();
         c.checked.seen = c.checked.seen.min(n);

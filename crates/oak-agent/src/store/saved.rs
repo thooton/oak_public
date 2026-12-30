@@ -286,7 +286,8 @@ impl Default for Checker {
 pub struct Checked {
     /// How many of its messages the last check read.
     pub seen: usize,
-    /// The last check found it non-compliant.
+    /// The last accepted verdict found it non-compliant. Only a later clean
+    /// verdict clears this flag.
     pub violation: Option<Violation>,
     /// Why the last check gave no verdict; empty when it did.
     pub error: String,

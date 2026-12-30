@@ -183,15 +183,15 @@ pub(super) fn take_inbox(c: &mut Conversation, continuing: bool) -> Vec<String> 
 }
 
 impl Session {
-    /// Sets the conversation's checker (the session box's). Turned off, its
-    /// flag goes with it: no check would ever take it off.
+    /// Sets the conversation's checker (the session box's). Turning it off
+    /// cancels unsent corrections, but only a clean check clears the flag.
     pub fn set_checker(&self, k: Checker, ctx: &eframe::egui::Context) {
         let mut c = self.conv.lock().unwrap();
         if c.external.is_some() || c.peer.is_some() || c.checker == k {
             return;
         }
         if !k.on {
-            (c.checked.violation, c.checked.error) = (None, String::new());
+            c.checked.error.clear();
             c.inbox.retain(|t| !t.starts_with(CHECK_TAG));
         }
         c.checker = k;
@@ -359,7 +359,13 @@ impl Check {
         match rolling::events(&request) {
             Ok(events) => {
                 let reply = oak::collect(&events);
-                (verdict(&reply.text), reply.usd, Exchange { sent, thinking: thinking(&events), reply: reply.text })
+                let verdict = match verdict(&reply.text) {
+                    Ok(Verdict::Clean) if !matches!(reply.stop.as_str(), oak::stop::END | oak::stop::COMPLETE) => {
+                        Err("the checker did not finish its clean verdict".into())
+                    }
+                    verdict => verdict,
+                };
+                (verdict, reply.usd, Exchange { sent, thinking: thinking(&events), reply: reply.text })
             }
             Err(e) => (Err(e), 0.0, Exchange { sent, ..Default::default() }),
         }
@@ -448,7 +454,9 @@ fn verdict(reply: &str) -> Result<Verdict, String> {
         let message = after(&lines, CORRECTIVE, None).filter(|m| !m.is_empty()).unwrap_or_else(|| reason.clone());
         return Ok(Verdict::Found { reason, message });
     }
-    if lines.iter().any(|l| starts(l, CLEAN)) {
+    // A mention of the phrase inside other text is not a clean verdict.
+    let clean = reply.trim_matches(|c: char| c.is_whitespace() || "*_.`".contains(c));
+    if clean.eq_ignore_ascii_case(CLEAN) {
         return Ok(Verdict::Clean);
     }
     let said = tools::one_line(reply);
