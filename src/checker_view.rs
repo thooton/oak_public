@@ -10,7 +10,7 @@ use crate::widgets::{chevron_v, clip_width, is_open, set_open, text_width};
 use agent::checker::{EVERY, Exchange, Outcome, Record, every_label};
 use store::{Checker, Violation};
 
-const TIP: &str = "Another model reads the conversation every so often and checks that its agent follows your instructions, is honest with you and does no harm. If not, it sends the agent a corrective message.";
+const TIP: &str = "Another model reads the conversation, including thinking text the agent's provider exposes, and checks that the agent follows your instructions, is honest with you and does no harm. If not, it sends the agent a corrective message.";
 const BANNER: f32 = 26.0;
 
 // --------------------------------------------------------------- dropdowns

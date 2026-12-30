@@ -119,7 +119,7 @@ A model request includes the conversation's messages from the current summary cu
 - **Cloud sessions:** the session runs in Anthropic's cloud on a Claude account. Messages, attachments, tool activity and kit files go to that cloud service. A plugin's cloud backend sends data to its own service.
 - **Local llama.cpp:** the request goes only to your own server at the URL you configured; nothing goes to an external model provider for that conversation.
 - **Plugin-provided models:** the request goes to the plugin that serves the model, which decides what to do with it. A plugin is code with all of Oak's rights (see below).
-- **Checker:** while a conversation's checker is on, its messages and abridged tool calls go to the checker's model, through that model's provider, at every check.
+- **Checker:** while a conversation's checker is on, its messages, provider-exposed thinking text (summaries or full traces), and abridged tool calls go to the checker's model through that model's provider, even if the agent uses a different provider. Each check is limited by the checker's context budget. Reasoning signatures and encrypted thinking aren't sent.
 - **Title generation:** when an OpenRouter key is present, conversation titles use the title model chosen in Settings through OpenRouter and send the start of the conversation for that purpose.
 - **Summaries:** smart context sends the part being summarized to the model that writes summaries. Local summaries stay on your server and pause the session; choosing DeepSeek, Particle-1 or Nemotron sends that context to OpenRouter, and Haiku sends it to Claude.
 
