@@ -17,8 +17,8 @@ pub struct State {
     /// before is folded (`fold`).
     pub folded: usize,
     /// The summary cut the pin was renewed on: a request on another cut (a
-    /// summary acted) renews it, and nothing else does. None in a state
-    /// from an older Oak: the cut it is on now is taken as it.
+    /// summary acted) renews it. None in a state from an older Oak: the cut
+    /// it is on now is taken as it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cut: Option<usize>,
 }
@@ -52,6 +52,9 @@ pub struct Pin {
     /// none: a session without notes, or a pin from an older Oak).
     #[serde(skip_serializing_if = "is_zero")]
     pub notes_limit: u64,
+    /// The system prompt tells the model of the conversation's checker.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub checker: bool,
 }
 
 /// A change the model is told of, before transcript message `at`.

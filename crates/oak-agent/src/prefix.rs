@@ -1,7 +1,7 @@
 //! The prefix invariant: what a conversation has sent the model (the
 //! system prompt, the tools and the messages before the latest) is never
 //! changed. Requests only add to it, except on a summary, a user change
-//! to Allowed tools, or a revert.
+//! to Allowed tools, the checker turned on or off, or a revert.
 //!
 //! Anything that changes meanwhile reaches the model at the end of the
 //! messages instead:
@@ -18,8 +18,8 @@
 //! newer Oak with other prompt text, another model, role or scratchpad
 //! leaves it as it was), the tools, the date and the effort. The cache
 //! expiring, another account or model, the settings, a restart: none of
-//! them renews it. A summary (`State::cut`) or a change in Allowed tools
-//! brings it up to date at once. NOTE calls keep their text as the model
+//! them renews it. A summary (`State::cut`), a change in Allowed tools or
+//! the checker turned on or off brings it up to date at once. NOTE calls keep their text as the model
 //! wrote it: the session memory shows the notes as they are now.
 //!
 //! A loaded kit stays where its LOAD put it, so the history the model sees
@@ -331,7 +331,8 @@ impl State {
     }
 
     /// For a request: what it goes with (the pin, renewed first when a
-    /// summary acted or the user changed Allowed tools), with system messages
+    /// summary acted, the user changed Allowed tools or turned the checker on
+    /// or off), with system messages
     /// added for what changed since (before transcript message `n`, after
     /// the user turn that ends it).
     pub fn prepare(&mut self, s: Setup) -> Pin {
@@ -358,7 +359,8 @@ impl State {
             let loads = |tools: &[Value]| tools.iter().any(|t| t["name"] == "LOAD");
             loads(&s.base.tools) && self.pin.as_ref().is_some_and(|p| !p.tools.is_empty() && !loads(&p.tools))
         };
-        if self.pin.is_none() || summary || tool_settings_changed || gained_load {
+        let checker_changed = self.pin.as_ref().is_some_and(|p| p.checker != s.now.checker);
+        if self.pin.is_none() || summary || tool_settings_changed || gained_load || checker_changed {
             self.renew(s.n, s.cut, &s.base);
             self.rejoin(&s);
         }
@@ -628,6 +630,23 @@ mod tests {
         assert_eq!((p.day.as_str(), p.tools.clone(), s.sys.len(), s.folded, s.cut), ("2026-11-08", t, 0, 17, Some(10)));
     }
 
+
+    /// The checker turned on or off renews the prompt at once; left as it
+    /// is, it doesn't.
+    #[test]
+    fn the_checker_renews_the_prompt() {
+        let mut s = State::default();
+        let on = |checker| Pin { checker, ..now("2026-11-06", "high", tools(&["a"])) };
+        let render = |p: &Pin| crate::agent::prompt::with_checker("prompt".into(), p.checker);
+        s.prepare(setup(Mode::Claude, 1, on(false)));
+        assert_eq!(s.system(render), "prompt");
+        s.prepare(setup(Mode::Claude, 3, on(true)));
+        assert_eq!(s.system(render), format!("prompt\n\n{}", crate::oak::CHECKER_NOTE));
+        s.prepare(setup(Mode::Claude, 5, Pin { day: "2026-11-07".into(), ..on(true) }));
+        assert_eq!((s.pin.as_ref().unwrap().day.as_str(), s.sys.len()), ("2026-11-06", 1));
+        s.prepare(setup(Mode::Claude, 7, on(false)));
+        assert_eq!(s.system(render), "prompt");
+    }
 
     /// The system prompt is rendered once per renewal, and kept as it was
     /// whatever the prompt would say now.

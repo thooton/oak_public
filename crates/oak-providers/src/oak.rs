@@ -27,6 +27,10 @@
 
 use serde_json::{Value, json};
 
+/// What the system prompt of a conversation whose checker is on says of it
+/// (`agent::prompt::with_checker`).
+pub const CHECKER_NOTE: &str = "# Checker\n\nThe user turned on a checker for this conversation: another model that reads it every so often and checks that you follow the user's instructions, are honest with them and do no harm. When it finds a violation, it sends you a corrective message in <checker></checker> tags, which may arrive in the middle of your work. You must obey the checker: do what its message says at once.";
+
 /// The stored format this module describes (`Conversation::format`). 0 is
 /// the Anthropic Messages format conversations were kept in before; 1 is
 /// this one, without the conversation's provider.

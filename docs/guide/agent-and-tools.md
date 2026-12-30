@@ -4,7 +4,7 @@ Oak's agent works in a conversation's folder with a chosen model, a system promp
 
 ## System prompt roles
 
-A conversation's system prompt is one role, with no separate shared instructions: the built-in roles (`prompts/normal.md`, `prompts/normal-codex.md`, `prompts/super.md`) include the harness text verbatim and place explicit variables (`{{window}}`, `{{agents}}`, `{{swarm}}`, `{{mcp}}`, `{{mode}}`, `{{memory}}`) for dynamic sections. Prompts are rendered verbatim: only the variables and blocks written in the prompt are expanded, and nothing is appended but your [extra instructions](#extra-instructions).
+A conversation's system prompt is one role, with no separate shared instructions: the built-in roles (`prompts/normal.md`, `prompts/normal-codex.md`, `prompts/super.md`) include the harness text verbatim and place explicit variables (`{{window}}`, `{{agents}}`, `{{swarm}}`, `{{mcp}}`, `{{mode}}`, `{{memory}}`) for dynamic sections. Prompts are rendered verbatim: only the variables and blocks written in the prompt are expanded, and nothing is appended but a note on the [checker](#checker) while it is on and your [extra instructions](#extra-instructions).
 
 - `Normal` and `Normal codex` are built-in, read-only presets offered under System prompt on New > Local folder and in Code Mode (`prompts/normal.md`, `prompts/normal-codex.md`). Right-clicking a built-in preset or clicking `Edit copy…` in `View presets…` opens a full copy in the custom prompt editor.
 - `Super agent` is the built-in role for the New screen's Super agent choice (`prompts/super.md`). It is not offered in the System prompt picker.
@@ -27,6 +27,8 @@ When a check finds a violation:
 
 - The conversation is **NON-COMPLIANT**: its circle on the tab and in lists turns red, and a red banner tops the session box. Click the banner for the reasoning.
 - The agent is sent a corrective message, in the middle of its turn or waking it when it is idle. The transcript shows it.
+
+While the checker is on, the system prompt says so, whichever prompt the conversation uses: that corrective messages come in `<checker></checker>` tags, and that the agent must obey them. Turning it on or off in a conversation changes the system prompt at the next message, which starts a new prompt cache, so that request costs more. Quick is told in the message that sets it up, and Freebuff in its briefing, so one already set up isn't told of a checker turned on later; with `Use only Freebuff’s tools` it is never told.
 
 The next check judges the agent again. If it finds nothing, the banner goes and the circle is back to its usual state; if it does, another corrective message goes out. A check is skipped when the agent has written nothing since the last one. One that fails changes nothing, shows **Last check failed** under the Checker row, and is made again at the next interval.
 

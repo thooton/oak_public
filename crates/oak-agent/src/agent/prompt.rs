@@ -259,6 +259,16 @@ pub fn system_prompt_on(
     if mcp.is_empty() { out } else { format!("{}\n\n{mcp}", out.trim_end()) }
 }
 
+/// `system` with what the model must know of the conversation's checker
+/// after it, while that is `on`.
+pub fn with_checker(system: String, on: bool) -> String {
+    match (on, system.trim_end()) {
+        (false, _) => system,
+        (true, "") => crate::oak::CHECKER_NOTE.to_string(),
+        (true, system) => format!("{system}\n\n{}", crate::oak::CHECKER_NOTE),
+    }
+}
+
 /// What the user's extra instructions go under, at a system prompt's end.
 const EXTRA_HEAD: &str = "# Extra instructions from the user\n\n";
 

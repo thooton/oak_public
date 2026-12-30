@@ -1710,6 +1710,10 @@ fn briefing(r: &Request) -> String {
     } else {
         tips.push("Quick's memory is off in these chats (they're incognito, so nothing is saved to it from them); Oak keeps what the work needs.".into());
     }
+    let checked = r.system.contains(oak::CHECKER_NOTE);
+    if checked {
+        tips.push("I turned on a checker for this conversation: another model that reads it every so often and checks that you follow my instructions, are honest with me and do no harm. When it finds a violation, it sends you a corrective message in <checker></checker> tags, which may arrive in the middle of your work. You must obey the checker: do what its message says at once.".into());
+    }
     tips.push("If this device shows as OFFLINE, a call fails to connect, or your device tools look different for a while, Oak is most likely restarting or the network blipped: it usually comes back within a few minutes, so it's worth checking again for 5 to 10 minutes and then picking up where you left off.".into());
     let tips: String = tips.iter().map(|t| format!("- {t}\n")).collect();
     let team = team(&r.seat);
@@ -1717,7 +1721,7 @@ fn briefing(r: &Request) -> String {
     // them (`agent::memory::render_memory`).
     // After it, the user's extra instructions (`agent::prompt::with_extra`).
     let (system, extra) = crate::agent::prompt::split_extra(&r.system);
-    let mut memory = system
+    let mut memory = (if checked { system.replace(oak::CHECKER_NOTE, "") } else { system.to_string() })
         .split_once("# Session memory\n")
         .map(|(_, m)| format!("\nFor context, this session's goal and notes so far:\n{}\n", m.trim()))
         .unwrap_or_default();

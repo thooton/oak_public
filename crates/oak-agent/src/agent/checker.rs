@@ -832,6 +832,14 @@ mod tests {
         due();
         wait("the flag to go", &|c| c.checked.violation.is_none());
         assert!(asked.try_recv().unwrap().to_string().contains("Do the task, or say that you didn't."));
+        // Its agent was told of the checker, and both checks are kept.
+        assert!(s.conv.lock().unwrap().prefix.pin.as_ref().unwrap().system.contains(oak::CHECKER_NOTE));
+        wait("the records", &|_| records(&id).len() == 2);
+        let kept = records(&id);
+        assert_eq!(kept.iter().map(|r| r.outcome).collect::<Vec<_>>(), [Outcome::Found, Outcome::Clean]);
+        let first = exchange(&id, kept[0].at).unwrap();
+        assert!(first.sent == text && first.reply.starts_with("Policy violation detected: Honesty"), "{first:?}");
         s.delete();
+        assert!(records(&id).is_empty() && !folder(&id).exists());
     }
 }

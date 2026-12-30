@@ -1706,7 +1706,7 @@ impl Worker {
         let (n, cut) = (c.messages.len(), c.rolling.base());
         c.messages.load_from(cut);
         let id = conv_id(c);
-        let system = super::prompt::with_extra(agy::system_prompt(&c.agy.role, &c.folder, &id));
+        let system = super::prompt::with_extra(super::prompt::with_checker(agy::system_prompt(&c.agy.role, &c.folder, &id), c.checker.on));
         let mut tools = agy::declarations(&c.agy.role);
         tools.retain(|t| t["name"].as_str().is_some_and(|n| c.tool_policy.allows(native::permission_name(n))));
         // (Antigravity's preamble is this prompt and these declarations: `api::preamble` would copy them twice more.)

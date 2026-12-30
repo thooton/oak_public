@@ -529,6 +529,7 @@ impl Worker {
             system: String::new(),
             notes_limit,
             tool_policy: Some(policy.clone()),
+            checker: c.checker.on,
         };
         let base = crate::prefix::Pin {
             kits: held,
@@ -641,7 +642,7 @@ impl Worker {
                 }
             }
         };
-        let render = |pin: &crate::prefix::Pin| super::prompt::with_extra(render(pin));
+        let render = |pin: &crate::prefix::Pin| super::prompt::with_extra(super::prompt::with_checker(render(pin), pin.checker));
         let (pin, system) = match mode {
             Some(mode) => {
                 let add = last_is(&c, "user");
