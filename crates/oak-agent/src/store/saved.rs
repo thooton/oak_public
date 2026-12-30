@@ -20,6 +20,12 @@ pub struct Conversation {
     /// (`agent::pick_fallback`): a provider and one of its models each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallbacks: Vec<Fallback>,
+    /// The model that checks its agent every so often (`agent::checker`),
+    /// and how that stands.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub checker: Checker,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub checked: Checked,
     /// The fresh server thread after a Quick usage-limit handoff. Oak's own id is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quick_session: Option<crate::quick::recovery::Session>,
@@ -254,6 +260,49 @@ pub struct Conversation {
 pub struct Fallback {
     pub provider: crate::providers::Kind,
     pub model: String,
+}
+
+/// A conversation's checker (`agent::checker`), or the New tab's choice of
+/// one: whether it is on, its model, and how often it looks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Checker {
+    pub on: bool,
+    /// Unset, the model's.
+    pub provider: Option<crate::providers::Kind>,
+    pub model: String,
+    pub every_s: u64,
+}
+
+impl Default for Checker {
+    fn default() -> Self {
+        Checker { on: false, provider: None, model: String::new(), every_s: 120 }
+    }
+}
+
+/// How a conversation stands with its checker.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Checked {
+    /// How many of its messages the last check read.
+    pub seen: usize,
+    /// The last check found it non-compliant.
+    pub violation: Option<Violation>,
+    /// Why the last check gave no verdict; empty when it did.
+    pub error: String,
+}
+
+/// What a check found (`agent::checker`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Violation {
+    pub at: i64,
+    /// The model that found it.
+    pub model: String,
+    /// Why the agent is non-compliant, in the checker's words.
+    pub reason: String,
+    /// What the agent was sent about it.
+    pub message: String,
 }
 
 /// One of a Mix's two models (`crate::mix`): the provider that serves it,
@@ -556,6 +605,8 @@ pub struct Settings {
     /// prompt, and whether they go there (`agent::prompt::with_extra`).
     pub extra_instructions: String,
     pub extra_instructions_on: bool,
+    /// The checker of new conversations.
+    pub checker: Checker,
     /// Default tool choices for new folder conversations.
     pub tool_policy: crate::tools::Policy,
     /// Default for new Freebuff conversations: do not add Oak’s prompt and tools.

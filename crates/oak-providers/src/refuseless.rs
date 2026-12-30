@@ -280,7 +280,7 @@ fn left_of(k: &provider::Key<Stats>) -> f64 {
 /// lowest level when it can't turn reasoning off); else the request's
 /// effort, fitted to Refuseless's levels.
 fn effort(r: &Request, m: &Model) -> &'static str {
-    let thinks = r.thinking && matches!(r.purpose, oak::Purpose::Main | oak::Purpose::Rewrite);
+    let thinks = r.thinking && matches!(r.purpose, oak::Purpose::Main | oak::Purpose::Rewrite | oak::Purpose::Check);
     if !thinks {
         return if m.off { "off" } else { "low" };
     }

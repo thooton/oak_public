@@ -774,8 +774,8 @@ pub fn stream(mut body: Request, tx: Sender<Sse>) {
     // outpost ONLINE for the socket that names it, which is what makes it
     // eligible to run tools).
     // A summary is written on a thread of its own, which has no business
-    // with this machine: it is given none of its tools.
-    let outpost = if body.purpose == crate::oak::Purpose::Summary { None } else { outpost() };
+    // with this machine: it is given none of its tools. Nor is a checker.
+    let outpost = if matches!(body.purpose, crate::oak::Purpose::Summary | crate::oak::Purpose::Check) { None } else { outpost() };
     let mut path = format!(
         "/streaming/quickwork-chat-bidirectional-stream?surfaceType={SURFACE}&token={}&workingSessionId={thread}&channel=prod",
         urlencode(&token)

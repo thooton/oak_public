@@ -30,6 +30,7 @@ pub fn copy_fork(source: &Conversation, id: String, now: i64) -> Conversation {
         model: source.model.clone(),
         effort: source.effort.clone(),
         fallbacks: source.fallbacks.clone(),
+        checker: source.checker.clone(),
         role: source.role.clone(),
         custom_prompt: source.custom_prompt.clone(),
         freebuff_native_tools: source.freebuff_native_tools,
@@ -65,6 +66,8 @@ pub fn finish_fork(mut c: Conversation, at: Option<agent::RevertTo>) -> Option<C
     }
     agent::answer_lost_calls(&mut c);
     agent::quick_replies_elsewhere(&mut c);
+    // A fork waits for the user: its checker reads what comes after.
+    c.checked.seen = c.messages.len();
     Some(c)
 }
 

@@ -622,6 +622,7 @@ impl App {
                     busy: glance.busy,
                     paused: glance.paused,
                     tasks: glance.tasks,
+                    flagged: glance.flagged,
                     // (One another computer's agent started has no parent here.)
                     renamable: c.parent.is_none() || c.from.is_some(),
                     icon: self.settings.chat_icons.get(id).cloned(),
@@ -1849,6 +1850,8 @@ pub(crate) struct ChatRow {
     pub(crate) paused: bool,
     /// How many of its background tasks run.
     pub(crate) tasks: usize,
+    /// Its checker found it non-compliant.
+    pub(crate) flagged: bool,
     /// It can be renamed (not a subagent).
     pub(crate) renamable: bool,
     /// The chosen Workbench picture, if it overrides the title.
@@ -1863,7 +1866,7 @@ pub(crate) struct ChatRow {
 impl ChatRow {
     /// The sign it has in a list.
     pub(crate) fn mark(&self) -> Mark {
-        Mark::of(self.busy, self.paused, self.tasks)
+        if self.flagged { Mark::Flagged } else { Mark::of(self.busy, self.paused, self.tasks) }
     }
 }
 

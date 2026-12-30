@@ -526,7 +526,10 @@ impl App {
 
     fn info_overview(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
         ui.add_space(10.0);
+        crate::checker_view::banner(ui, t, key, info);
         crate::session_box::folder_row(ui, info, RichText::new(&info.folder).size(13.0).color(t.ink3));
+        ui.add_space(8.0);
+        crate::checker_view::row(ui, t, info, act, 13.5);
         self.info_goal(ui, t, key, info, act, false);
         self.box_tasks(ui, t, key, TaskRows::Overview);
         for s in crate::session_box::about(info) {

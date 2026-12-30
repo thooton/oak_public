@@ -86,7 +86,7 @@ fn unit_conv(name: &str, conv: Conversation) -> Conversation {
 
 /// A test's session, deleted (unregistered, its tasks killed and its
 /// conversation removed) when dropped.
-pub(super) struct Deleting(Session);
+pub(super) struct Deleting(pub(super) Session);
 
 impl std::ops::Deref for Deleting {
     type Target = Session;

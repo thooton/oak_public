@@ -242,8 +242,8 @@ impl App {
     }
 
     /// Whether `id`'s tab is inactive: not the one shown, and its work
-    /// neither running (a turn or tasks) nor paused. "Close inactive tabs"
-    /// closes these.
+    /// neither running (a turn or tasks) nor paused, nor flagged by its
+    /// checker. "Close inactive tabs" closes these.
     pub(crate) fn tab_inactive(&self, id: &str) -> bool {
         !self.tab_look(id).1.shows() && self.current_tab() != Some(id)
     }
@@ -270,7 +270,8 @@ impl App {
             };
             let icon = Some(icon).filter(|i| !i.is_empty()).map(|i| (i.to_string(), crate::workbench::icon_font(i, 12.0 + !crate::workbench::on() as u8 as f32)));
             let g = s.glance(&c);
-            return (title, Mark::of(g.busy, g.paused, g.tasks), icon);
+            let mark = if g.flagged { Mark::Flagged } else { Mark::of(g.busy, g.paused, g.tasks) };
+            return (title, mark, icon);
         }
         if let Some(kind) = crate::plugins::tab_kind(id) {
             let look = kind.look(id);

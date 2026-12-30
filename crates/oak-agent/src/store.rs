@@ -2,7 +2,7 @@
 // ~/.config/oak on Linux (or under OAK_DIR when set).
 
 mod saved;
-pub use saved::{AgentRef, ChatFolder, Conversation, Earlier, Fallback, Format, Heartbeat, Mark, MarkKind, Memory, Meter, Mix, MixModel, Note, Rewrite, Seat, Settings, SplitColumn, SplitPane, SplitView, TaskWait, Tokens};
+pub use saved::{AgentRef, ChatFolder, Checked, Checker, Conversation, Earlier, Fallback, Format, Heartbeat, Mark, MarkKind, Memory, Meter, Mix, MixModel, Note, Rewrite, Seat, Settings, SplitColumn, SplitPane, SplitView, TaskWait, Tokens, Violation};
 
 use crate::tools::{Head, one_line};
 use serde::{Deserialize, Serialize};
@@ -2352,6 +2352,7 @@ impl Default for Settings {
             custom_prompts: vec![],
             extra_instructions: String::new(),
             extra_instructions_on: false,
+            checker: Default::default(),
             tool_policy: Default::default(),
             freebuff_native_tools: false,
             rolling: true,

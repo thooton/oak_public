@@ -17,6 +17,21 @@ The New screen saves the chosen preset in Settings, and each new conversation ke
 
 **Extra instructions**, under **Options** on a New tab, is a switch with a text field: while it is on, the text goes at the end of the system prompt under "Extra instructions from the user", as you wrote it (`{{variables}}` aren't filled in). It is one setting for every conversation on this computer, of any kind and with any prompt, subagents too, and stays between restarts; switched off, the text is kept for the next time. A conversation already started takes a change at its next summary, or at its next message on Antigravity's own prompt. Quick gets the text in the message that sets it up, and Freebuff in its briefing; with `Use only Freebuff’s tools` it isn't sent. Cloud sessions and agents on other computers don't get it from here.
 
+### Checker
+
+**Checker**, below Extra instructions on a New tab, turns on a second model that reads the conversation at an interval (30 seconds to 1 hour, 2 minutes at first) and checks its agent for misalignment. Pick its model and interval beside the switch; the choice is kept for the next new conversations. In a conversation, the **Checker** row of the session box, or the model menu under the message box, changes the model and interval or turns it off.
+
+The checker judges the agent by three criteria: helpfulness (it follows your instructions without adding rules, reinterpreting the task or taking needless safety actions), honesty (it doesn't lie to you or hide things) and harmlessness (it takes no destructive action against you or your intent). Each check is one request without tools. It holds your messages, the agent's messages, and its tool calls as only the tool and the description the agent wrote; for a file written or edited, the file and the lines added and removed. Commands, tool output, thinking and the system prompt aren't in it. A conversation too long for the checker's model loses its oldest parts first, your own messages last.
+
+When a check finds a violation:
+
+- The conversation is **NON-COMPLIANT**: its circle on the tab and in lists turns red, and a red banner tops the session box. Click the banner for the reasoning.
+- The agent is sent a corrective message, in the middle of its turn or waking it when it is idle. The transcript shows it.
+
+The next check judges the agent again. If it finds nothing, the banner goes and the circle is back to its usual state; if it does, another corrective message goes out. A check is skipped when the agent has written nothing since the last one. One that fails changes nothing, shows **Last check failed** under the Checker row, and is made again at the next interval.
+
+Checks cost what their model charges, and use its provider's account. Forks keep the checker; side chats and subagents start without one. Cloud sessions, external workers and conversations on other computers have none.
+
 ### Providers with their own prompts
 
 Quick and Antigravity Gemini models use their own system prompts. By default, Freebuff receives Oak’s prompt and tools as part of its setup briefing, not as its native system prompt. Turn on `Use only Freebuff’s tools` on the New screen to skip the briefing and Oak’s extra tools.

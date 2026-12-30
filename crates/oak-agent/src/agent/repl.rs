@@ -70,7 +70,16 @@ struct Script {
 
 impl Script {
     fn record(&self, name: &str, input: Value, error: bool) {
-        self.calls.lock().unwrap().push(json!({"name": name, "input": input, "error": error}));
+        self.record_lines(name, input, error, Value::Null);
+    }
+
+    /// `record`, with the lines the call added and removed (`LINES_KEY`).
+    fn record_lines(&self, name: &str, input: Value, error: bool, lines: Value) {
+        let mut call = json!({"name": name, "input": input, "error": error});
+        if !lines.is_null() {
+            call[LINES_KEY] = lines;
+        }
+        self.calls.lock().unwrap().push(call);
     }
 }
 
@@ -247,7 +256,7 @@ impl Worker {
         self.set(|l| l.status = format!("Running {} in REPL", tools::shown_name(shown)));
         let (r, interrupted) = self.run_call(&json!({"id": call_id, "name": name, "input": input, FROM_SCRIPT: true}), "");
         let is_error = r["is_error"].as_bool().unwrap_or(false);
-        script.record(name, input.clone(), is_error);
+        script.record_lines(name, input.clone(), is_error, r[LINES_KEY].clone());
         let text = match &r["content"] {
             Value::String(s) => s.clone(),
             Value::Array(blocks) => {
@@ -446,7 +455,8 @@ impl Worker {
             let edit = json!({"path": typed, "old_string": old, "new_string": new, "replace_all": all});
             let (r, _) = self.run_call(&json!({"id": call_id, "name": "EDIT", "input": edit, FROM_SCRIPT: true}), "");
             let error = r["is_error"].as_bool().unwrap_or(false);
-            script.record("EDIT", json!({"path": typed}), error);
+            let lines = changes::edit_counts(&edit, r["content"].as_str().unwrap_or("")).filter(|_| !error);
+            script.record_lines("EDIT", json!({"path": typed}), error, json!(lines));
             if error {
                 return fail(r["content"].as_str().unwrap_or("The edit failed.").to_string());
             }

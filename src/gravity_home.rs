@@ -300,6 +300,7 @@ impl App {
             );
             let what = match r.mark() {
                 crate::widgets::Mark::Paused => "Paused".to_string(),
+                crate::widgets::Mark::Flagged => "Non-compliant".to_string(),
                 crate::widgets::Mark::Tasks { working: false } => crate::transcript::tasks_running(r.tasks),
                 _ => "Working".into(),
             };

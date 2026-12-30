@@ -114,6 +114,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `role` | `""` | System prompt role id for new conversations. |
 | `custom_prompts` | `[]` | User-created prompt presets, copied into conversations at creation. |
 | `extra_instructions`, `extra_instructions_on` | `""`, `false` | Text for the end of every system prompt, and whether it goes there. |
+| `checker` | off, `every_s` 120 | The checker of new conversations: whether it is on, its provider, model and interval in seconds. |
 | `tool_policy` | default | Default Allowed tools for new folder conversations. |
 | `rolling` | `true` | Smart context on for new conversations. |
 | `roll_trigger`, `roll_keep`, `roll_recent` | `120000`, `40000`, default recent value | Smart context trigger, kept tail and recent tool-output size, in tokens. |
@@ -149,7 +150,7 @@ Each conversation is a JSON object serialized from `store::Conversation`. The fi
 
 Top-level fields include:
 
-- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mini_swe`, `mix`, `phone`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name. `peer` is present for a conversation that runs on another computer, `from` for one another computer started here ([Other computers](computers.md)).
+- Identity and setup: `id`, `title`, `folder`, `provider`, `model`, `effort`, `fallbacks`, `checker` (on, provider, model, `every_s`), `checked` (how many messages the last check read, the violation in force, why the last check failed), `role`, `custom_prompt`, `tool_policy`, `chat`, `code_mode`, `mini_swe`, `mix`, `phone`, `scratch`, `titled`, `last_message_at`. `external` is present only for `oak-worker` conversations and stores the CLI turn count, last status, elapsed seconds and last tool name. `peer` is present for a conversation that runs on another computer, `from` for one another computer started here ([Other computers](computers.md)).
 - Transcript and prefix: `messages`, `format`, `prefix`, `rolling`, `cache`, `memory`, `earlier`.
 - Goals, notes and progress: `goal`, `goal_justification`, `goal_finished`, `goal_endless`, `goal_paused`, `pending_ask`, `notes`, `next_note_id`, `heartbeats`, `next_heartbeat_id`, `meters`, `next_meter_id`, `progress_at`, `progress`, `marks`.
 - Relations and orchestration: `parent`, `agent_id`, `side_chat_of`, `spawner`, `swarm`, `agents`, `next_agent_id`, `advisor`, `is_advisor`, `inbox`, `held`, `quiet` (the ends of tasks the user stopped, for the next request), `task_waits`.

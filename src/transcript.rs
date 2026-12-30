@@ -5,6 +5,7 @@ use super::*;
 
 pub(crate) mod phone;
 pub(crate) use crate::look::{ROW_H, size_text};
+use crate::changes::diff_lines;
 use crate::theme::{hex, mix};
 use crate::widgets::{chevron, clip_width, draw_pencil, draw_x, icon_button, paint_pause};
 
@@ -652,51 +653,6 @@ fn search_view(ui: &mut Ui, t: &Theme, found: &crate::tools::SearchResults) {
 const DIFF_RED: u32 = 0xe5534b;
 const DIFF_GREEN: u32 = 0x57ab5a;
 
-/// Past this many lines on a side, a change is compared by how it starts and
-/// ends only (`diff_lines`).
-const DIFF_LINES: usize = 400;
-
-/// An edit's lines in order: those it keeps (None), removes (false) and adds
-/// (true), a removed run before what replaces it. While its new text still
-/// streams in, the old lines it hasn't come to yet read as removed, and turn
-/// back as it writes them again.
-fn diff_lines<'a>(old: &'a str, new: &'a str) -> Vec<(Option<bool>, &'a str)> {
-    let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
-    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let room = a.len().min(b.len()) - start;
-    let end = a.iter().rev().zip(b.iter().rev()).take(room).take_while(|(x, y)| x == y).count();
-    let (ma, mb) = (&a[start..a.len() - end], &b[start..b.len() - end]);
-    let mut out: Vec<(Option<bool>, &str)> = a[..start].iter().map(|l| (None, *l)).collect();
-    if ma.len() > DIFF_LINES || mb.len() > DIFF_LINES {
-        out.extend(ma.iter().map(|l| (Some(false), *l)));
-        out.extend(mb.iter().map(|l| (Some(true), *l)));
-    } else {
-        // The longest run of lines both have, from each pair of places on.
-        let w = mb.len() + 1;
-        let mut long = vec![0u16; (ma.len() + 1) * w];
-        for i in (0..ma.len()).rev() {
-            for j in (0..mb.len()).rev() {
-                long[i * w + j] = if ma[i] == mb[j] { long[(i + 1) * w + j + 1] + 1 } else { long[(i + 1) * w + j].max(long[i * w + j + 1]) };
-            }
-        }
-        let (mut i, mut j) = (0, 0);
-        while i < ma.len() || j < mb.len() {
-            if i < ma.len() && j < mb.len() && ma[i] == mb[j] {
-                out.push((None, ma[i]));
-                (i, j) = (i + 1, j + 1);
-            } else if i < ma.len() && (j == mb.len() || long[(i + 1) * w + j] >= long[i * w + j + 1]) {
-                out.push((Some(false), ma[i]));
-                i += 1;
-            } else {
-                out.push((Some(true), mb[j]));
-                j += 1;
-            }
-        }
-    }
-    out.extend(a[a.len() - end..].iter().map(|l| (None, *l)));
-    out
-}
-
 /// `lines` (`diff_lines`) as `code_view` takes them: runs of a kind joined,
 /// the kept ones indented as far as a sign takes.
 fn diff_parts(lines: &[(Option<bool>, &str)]) -> Vec<(Option<bool>, String)> {
@@ -914,6 +870,9 @@ pub(crate) enum Item<'a> {
     /// The user's answers to questions asked during a goal (or an older
     /// Oak's answer to a REQUEST_ASK), as sent to the model.
     AskReply(&'a str, Option<i64>),
+    /// The corrective message of the conversation's checker, as sent to the
+    /// model (`agent::checker`).
+    Checker(&'a str, Option<i64>),
     /// A message from another session (a subagent, or for a subagent the
     /// main session or another agent); `last` marks a final reply.
     AgentMessage {
@@ -1096,7 +1055,8 @@ impl<'a> UserBlock<'a> {
                         || text.starts_with(agent::SCHEDULE_TAG)
                         || text.starts_with(agent::AGENT_TAG)
                         || text.starts_with(agent::ASK_TAG)
-                        || text.starts_with(agent::ANSWERS_TAG))
+                        || text.starts_with(agent::ANSWERS_TAG)
+                        || text.starts_with(agent::CHECK_TAG))
             }
             _ => false,
         }
@@ -1881,6 +1841,8 @@ const IDENTITY_ICON: &str = "\u{f0dab}";
 const TOOLS_ICON: &str = "\u{f1064}";
 /// A heartbeat came due (nf-fa-heartbeat).
 const HEARTBEAT_ICON: &str = "\u{f21e}";
+/// The checker's corrective message, on a phone (nf-fa-shield).
+const CHECKER_ICON: &str = "\u{f132}";
 /// A task notification: a background task finished (nf-md-rice).
 const TASK_NOTE_ICON: &str = "\u{f07ea}";
 /// The goal set, cleared or continued.
@@ -2044,6 +2006,8 @@ fn user_item<'a>(b: &'a Value, f: &UserBlock<'a>, key: (usize, usize), revert: O
                 Item::Beat(text, f.at)
             } else if text.starts_with(agent::ASK_TAG) || text.starts_with(agent::ANSWERS_TAG) {
                 Item::AskReply(text, f.at)
+            } else if text.starts_with(agent::CHECK_TAG) {
+                Item::Checker(text, f.at)
             } else if let Some((from, last, body)) = agent::parse_agent_message(text) {
                 Item::AgentMessage { from, last, body, key, at: f.at }
             } else {
@@ -2776,14 +2740,7 @@ pub(crate) fn edit_stats(
     if !matches!(name, "EDIT" | "Edit") || result.is_some_and(|r| r.error) {
         return None;
     }
-    let lines = diff_lines(input["old_string"].as_str()?, input["new_string"].as_str().unwrap_or(""));
-    let count = |added: bool| lines.iter().filter(|(k, _)| *k == Some(added)).count();
-    // "(3 replacements; …)" with replace_all.
-    let times = result
-        .and_then(|r| r.text.split_once(" replacements;"))
-        .and_then(|(before, _)| before.rsplit('(').next()?.parse::<usize>().ok())
-        .unwrap_or(1);
-    Some((count(true) * times, count(false) * times))
+    crate::changes::edit_counts(input, result.map_or("", |r| &r.text))
 }
 
 /// The lines a READ covers, for its row: from its result (the numbered
@@ -3711,7 +3668,7 @@ pub(crate) fn unit_sig(run: &[Item], results: &Results) -> u64 {
         std::mem::discriminant(x).hash(&mut h);
         match x {
             Item::Summary { text, cut, time } => (text.len(), cut, time).hash(&mut h),
-            Item::Note(s, _) | Item::Beat(s, _) | Item::AskReply(s, _) => {
+            Item::Note(s, _) | Item::Beat(s, _) | Item::AskReply(s, _) | Item::Checker(s, _) => {
                 (addr(s), s.len()).hash(&mut h)
             }
             Item::AgentMessage {
@@ -3939,6 +3896,7 @@ fn unit_view(
                     );
                 });
             }
+            Item::Checker(text, _) => crate::checker_view::message(ui, t, text),
             Item::Mark(m) => mark_row(ui, t, m),
             Item::AgentMessage {
                 from,
@@ -4113,6 +4071,7 @@ fn item_at(x: &Item) -> Option<i64> {
         Item::Note(_, at)
         | Item::Beat(_, at)
         | Item::AskReply(_, at)
+        | Item::Checker(_, at)
         | Item::AgentMessage { at, .. }
         | Item::UserText(_, _, at, _)
         | Item::Text(_, _, at, ..) => *at,

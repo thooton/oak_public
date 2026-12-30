@@ -1899,6 +1899,8 @@ fn user_message_as(r: &Request, thread: &str, m: &Model, outpost: Option<&str>, 
         .instruction
         .as_deref()
         .is_some_and(|i| !i.trim().is_empty())
+        // (A checker works with none of Oak's tools.)
+        || r.purpose == oak::Purpose::Check
     {
         None
     } else {

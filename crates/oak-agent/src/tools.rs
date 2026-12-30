@@ -713,6 +713,11 @@ impl Encoding {
     }
 }
 
+/// The text of the file at `path`; empty when there is none to read.
+pub fn text_of(path: &Path) -> String {
+    std::fs::read(path).ok().and_then(|b| decode_text(&b)).unwrap_or_default()
+}
+
 /// Decodes file bytes for display: UTF-16 with a BOM is converted, anything
 /// else goes through lossy UTF-8. None means the file looks binary.
 fn decode_text(bytes: &[u8]) -> Option<String> {

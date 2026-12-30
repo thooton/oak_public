@@ -31,6 +31,11 @@ pub(crate) struct SessionInfo {
     /// Where its requests go when its model fails, in order, each with
     /// its model's name (`Conversation::fallbacks`).
     pub(crate) fallbacks: Vec<(store::Fallback, String)>,
+    /// Its checker with the model's name, and how it stands with it
+    /// (`crate::checker_view`).
+    pub(crate) checker: store::Checker,
+    pub(crate) checker_model: String,
+    pub(crate) checked: store::Checked,
     /// As the model takes it (`agent::effort_for`), and its levels.
     pub(crate) effort: String,
     pub(crate) efforts: Vec<&'static str>,
@@ -177,6 +182,9 @@ impl SessionInfo {
             provider,
             models,
             fallbacks: vec![],
+            checker: Default::default(),
+            checker_model: String::new(),
+            checked: Default::default(),
             effort: agent::effort_for(&model, effort),
             efforts: agent::efforts(&model),
             model_id: model,
@@ -298,6 +306,9 @@ impl SessionInfo {
                 .iter()
                 .map(|f| (f.clone(), model_name(&f.model)))
                 .collect(),
+            checker: c.checker.clone(),
+            checker_model: model_name(&c.checker.model),
+            checked: c.checked.clone(),
             ..with(title, folder, provider, model, &effort)
         };
         if let Some(p) = &c.peer {
@@ -421,6 +432,8 @@ pub(crate) struct BoxActions {
     pub(crate) rename: bool,
     /// Open the fallbacks dialog (`fallback_dialog`).
     pub(crate) fallbacks: bool,
+    /// The checker, as changed.
+    pub(crate) checker: Option<store::Checker>,
     pub(crate) tool_policy: Option<tools::Policy>,
     advisor_nudges: Option<bool>,
 }
@@ -486,6 +499,7 @@ impl App {
         self.session_boxes = crate::look::panel_boxes(|| {
             corner_area(ctx, "session-box", area, |ui| {
                 panel_box(ui, t, w, 10, 8.0, |ui| {
+                    crate::checker_view::banner(ui, t, &key, &info);
                     session_rows(ui, t, &info, editing, &mut act);
                 });
                 if let Some(tasks) = tasks {
@@ -577,6 +591,9 @@ impl App {
                 self.settings.model = m;
                 store::save_settings(&self.settings);
             }
+        }
+        if let (Some(k), Some(s)) = (act.checker, self.sessions.get(key)) {
+            s.set_checker(k, ctx);
         }
         if act.fallbacks && self.sessions.contains_key(key) {
             self.fallback_edit = Some(key.to_string());
@@ -1358,6 +1375,8 @@ fn effort_and_fallbacks(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut Bo
             act.fallbacks = true;
         }
     }
+    let size = egui::TextStyle::Small.resolve(ui.style()).size;
+    crate::checker_view::row(ui, t, info, act, size);
 }
 
 /// The session box's links: the parent, the subagents and the heartbeats.

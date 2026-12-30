@@ -57,6 +57,7 @@ fn item(x: &Item, results: &Results) -> Value {
         Item::Summary { text, time, .. } => json!({"t": "s", "x": text, "at": time}),
         Item::Note(s, at) => json!({"t": "n", "x": bare(s), "i": if s.starts_with(agent::ALERT_TAG) { "\u{f0026}" } else { TASK_NOTE_ICON }, "up": s.starts_with(NOTE_TAG), "at": at}),
         Item::Beat(s, at) => json!({"t": "n", "x": bare(s), "i": HEARTBEAT_ICON, "at": at}),
+        Item::Checker(s, at) => json!({"t": "n", "x": bare(s), "i": CHECKER_ICON, "at": at}),
         Item::AskReply(s, at) => json!({"t": "n", "x": bare(s), "i": CHECK_ICON, "at": at}),
         Item::AgentMessage { from, last, body, at, .. } => json!({"t": "g", "from": from, "last": last, "x": body, "at": at}),
         Item::Mark(m) => {

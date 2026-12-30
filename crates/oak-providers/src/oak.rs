@@ -169,6 +169,8 @@ pub enum Purpose {
     Title,
     /// A subagent's prompt, rewritten.
     Rewrite,
+    /// A conversation's checker reading it (`agent::checker`).
+    Check,
     /// A plugin's request (`model_stream`), by the name it gives it.
     Plugin(&'static str),
 }
@@ -181,6 +183,7 @@ impl Purpose {
             Purpose::Summary => "summary",
             Purpose::Title => "title",
             Purpose::Rewrite => "agent prompt rewrite",
+            Purpose::Check => "checker",
             Purpose::Plugin(name) => name,
         }
     }

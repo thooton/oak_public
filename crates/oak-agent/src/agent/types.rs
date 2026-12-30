@@ -115,8 +115,8 @@ pub struct Live {
     pub(super) waiting: usize,
     /// Its phase (`pulse`) and since when (ms since 1970).
     pub(super) phase_at: (&'static str, i64),
-    /// Answers to questions asked during a goal (`ANSWERS_TAG` messages in
-    /// `Conversation::inbox`) handed to the Quick turn running meanwhile, as
+    /// Answers to questions asked during a goal and checkers' messages
+    /// (`ANSWERS_TAG` and `CHECK_TAG` in `Conversation::inbox`) handed to the Quick turn running meanwhile, as
     /// a typed message is (`Worker::steer_quick`): its steer id, the text,
     /// and whether Quick took it in (then it joins the transcript where
     /// Quick read it, `absorb_notices`, and no request sends it again).
@@ -176,6 +176,8 @@ pub struct Glance {
     pub paused: bool,
     /// How many background tasks run.
     pub tasks: usize,
+    /// Its checker found it non-compliant (`checker`).
+    pub flagged: bool,
 }
 
 /// Token counts the API reported for one request.

@@ -270,6 +270,7 @@ impl App {
 
     fn max_box_rows(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
         const ICON: f32 = 18.0;
+        crate::checker_view::banner(ui, t, key, info);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
         let picture = Rect::from_center_size(r.left_center() + vec2(ICON / 2.0, 0.0), egui::Vec2::splat(ICON));
         self.box_picture(ui, picture, key, &info.title);
@@ -277,6 +278,8 @@ impl App {
         wb::bold(ui, title_at, &info.title, 15.0, r.right() - title_at.x, t.ink);
         box_title_actions(ui, r, info, act);
         crate::session_box::folder_row(ui, info, RichText::new(&info.folder).size(13.0).color(t.ink3));
+        ui.add_space(6.0);
+        crate::checker_view::row(ui, t, info, act, 13.0);
         self.info_goal(ui, t, key, info, act, false);
         self.box_tasks(ui, t, key, TaskRows::Compact);
 
@@ -289,6 +292,7 @@ impl App {
 
     fn box_rows(&mut self, ui: &mut Ui, t: &Theme, key: &str, info: &SessionInfo, act: &mut BoxActions) {
         let id = |part: &str| Id::unique(("bench-box", part));
+        crate::checker_view::banner(ui, t, key, info);
         // Its picture, and beside that the title, on two lines when it's long.
         let bold = FontId::new(13.5, egui::FontFamily::Name(markdown::BOLD_FAMILY.into()));
         let mut job = egui::text::LayoutJob::simple(info.title.clone(), bold, t.ink, ui.available_width() - WORDS_X);
@@ -325,6 +329,7 @@ impl App {
             };
             act.fallbacks |= pick_row(ui, t, id("fallbacks"), "Fallbacks", &shown, !info.fallbacks.is_empty()).on_hover_text("Models to move to when this one fails").clicked();
         }
+        crate::checker_view::row(ui, t, info, act, TEXT);
         // The goal: a row like those until there is one.
         let goal_row = crate::session_box::takes_goal(info) && info.goal.trim().is_empty() && self.goal_edit.as_ref().is_none_or(|g| g.key != key);
         if goal_row {

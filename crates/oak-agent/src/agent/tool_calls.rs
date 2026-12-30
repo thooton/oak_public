@@ -519,6 +519,25 @@ impl Worker {
     /// Runs one tool call and returns its tool_result block, and whether
     /// the user sent a message.
     pub(super) fn run_call(&self, call: &Value, stop: &str) -> (Value, bool) {
+        // What a WRITE replaces, for its lines added and removed (`LINES_KEY`).
+        let (name, input) = tools::canonical_cow(call["name"].as_str().unwrap_or(""), &call["input"]);
+        let written = match (name.as_ref(), input["path"].as_str(), input["content"].as_str()) {
+            ("WRITE", Some(path), Some(content)) => {
+                let path = tools::resolve(&self.conv.lock().unwrap().folder, path);
+                Some((tools::text_of(&path), content))
+            }
+            _ => None,
+        };
+        let (mut r, interrupted) = self.run_call_as(call, stop);
+        if let Some((old, new)) = written
+            && r["is_error"] != true
+        {
+            r[LINES_KEY] = json!(changes::counts(&old, new));
+        }
+        (r, interrupted)
+    }
+
+    fn run_call_as(&self, call: &Value, stop: &str) -> (Value, bool) {
         if self.conv.lock().unwrap().mini_swe {
             return self.mini_bash(call, stop);
         }

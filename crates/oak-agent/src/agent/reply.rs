@@ -842,14 +842,15 @@ impl Worker {
     /// stay queued (shown as sent) till Quick says it took them in.
     fn steer_quick(&self, thread: &str) {
         // The answers to questions asked during a goal go to the turn too:
-        // ASK didn't wait for them, so neither does Quick's turn.
+        // ASK didn't wait for them, so neither does Quick's turn. And a
+        // checker's message is about what the turn is doing.
         let answers: Vec<String> = self
             .conv
             .lock()
             .unwrap()
             .inbox
             .iter()
-            .filter(|t| t.starts_with(super::ANSWERS_TAG))
+            .filter(|t| t.starts_with(super::ANSWERS_TAG) || t.starts_with(super::CHECK_TAG))
             .cloned()
             .collect();
         let mut l = self.live.lock().unwrap();

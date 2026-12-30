@@ -279,6 +279,8 @@ impl App {
                         ui.add_space(8.0);
                     }
                     self.extra_instructions(ui, t);
+                    ui.add_space(8.0);
+                    self.checker_option(ui, t);
                 }
                 ui.add_space(24.0);
             });

@@ -365,7 +365,7 @@ fn strip_anthropic_only(v: &mut Value) {
 /// only way it heeds) at low effort and for summaries and titles; images
 /// as text.
 fn body_for(req: &Request, alias: &str) -> Value {
-    let think = req.thinking && req.effort.as_deref() != Some("low") && matches!(req.purpose, oak::Purpose::Main | oak::Purpose::Rewrite);
+    let think = req.thinking && req.effort.as_deref() != Some("low") && matches!(req.purpose, oak::Purpose::Main | oak::Purpose::Rewrite | oak::Purpose::Check);
     let mut body = crate::wire_anthropic::body(req, "local", false);
     if let Some(o) = body.as_object_mut() {
         for k in ["thinking", "output_config"] {

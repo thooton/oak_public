@@ -258,6 +258,7 @@ impl App {
             Mark::Paused => Some(("Paused".to_string(), t.ink3)),
             Mark::Working | Mark::Tasks { working: true } => Some(("Working".into(), t.accent)),
             Mark::Tasks { working: false } => Some((crate::transcript::tasks_running(row.tasks), t.ink3)),
+            Mark::Flagged => Some(("Non-compliant".into(), t.error)),
             Mark::None => None,
         };
         let mut state_left = state.map_or(r.right() - 14.0, |(s, c)| wb::text_right(ui, egui::pos2(r.right() - 14.0, y + 10.0), &s, 12.0, c).left());

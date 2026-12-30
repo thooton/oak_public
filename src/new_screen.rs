@@ -109,6 +109,8 @@ impl App {
                 self.freebuff_tools_row(ui, t);
                 ui.add_space(16.0);
                 self.extra_instructions(ui, t);
+                ui.add_space(8.0);
+                self.checker_option(ui, t);
                 ui.add_space(16.0);
                 if ui.button("Create").on_hover_text("Or send its first message below").clicked() {
                     let ctx = ui.ctx().clone();
@@ -123,6 +125,8 @@ impl App {
                 self.effort_row(ui, t);
                 ui.add_space(16.0);
                 self.extra_instructions(ui, t);
+                ui.add_space(8.0);
+                self.checker_option(ui, t);
                 ui.add_space(16.0);
                 return;
             }
@@ -134,6 +138,8 @@ impl App {
                 self.folder_row(ui, t);
                 ui.add_space(16.0);
                 self.extra_instructions(ui, t);
+                ui.add_space(8.0);
+                self.checker_option(ui, t);
                 ui.add_space(16.0);
                 if ui.button("Start Skydive").on_hover_text("Opens the floating top-of-screen pill on monitor 0, or send your first message below").clicked() {
                     let ctx = ui.ctx().clone();
@@ -153,6 +159,8 @@ impl App {
             }
             ui.add_space(12.0);
             self.extra_instructions(ui, t);
+            ui.add_space(8.0);
+            self.checker_option(ui, t);
             ui.add_space(12.0);
             self.new_tools(ui, height);
         }));
@@ -599,6 +607,7 @@ impl App {
             provider: Some(provider),
             model: self.settings.model.clone(),
             effort: agent::effort_for(&self.settings.model, &self.settings.effort),
+            checker: self.settings.checker.clone(),
             role,
             custom_prompt,
             tool_policy,

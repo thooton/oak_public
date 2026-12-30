@@ -148,6 +148,70 @@ pub fn diff(old: &str, new: &str) -> String {
     out
 }
 
+/// Past this many lines on a side, a change is compared by how it starts and
+/// ends only (`diff_lines`).
+const DIFF_LINES: usize = 400;
+
+/// An edit's lines in order: those it keeps (None), removes (false) and adds
+/// (true), a removed run before what replaces it. While its new text still
+/// streams in, the old lines it hasn't come to yet read as removed, and turn
+/// back as it writes them again.
+pub fn diff_lines<'a>(old: &'a str, new: &'a str) -> Vec<(Option<bool>, &'a str)> {
+    let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let room = a.len().min(b.len()) - start;
+    let end = a.iter().rev().zip(b.iter().rev()).take(room).take_while(|(x, y)| x == y).count();
+    let (ma, mb) = (&a[start..a.len() - end], &b[start..b.len() - end]);
+    let mut out: Vec<(Option<bool>, &str)> = a[..start].iter().map(|l| (None, *l)).collect();
+    if ma.len() > DIFF_LINES || mb.len() > DIFF_LINES {
+        out.extend(ma.iter().map(|l| (Some(false), *l)));
+        out.extend(mb.iter().map(|l| (Some(true), *l)));
+    } else {
+        // The longest run of lines both have, from each pair of places on.
+        let w = mb.len() + 1;
+        let mut long = vec![0u16; (ma.len() + 1) * w];
+        for i in (0..ma.len()).rev() {
+            for j in (0..mb.len()).rev() {
+                long[i * w + j] = if ma[i] == mb[j] { long[(i + 1) * w + j + 1] + 1 } else { long[(i + 1) * w + j].max(long[i * w + j + 1]) };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < ma.len() || j < mb.len() {
+            if i < ma.len() && j < mb.len() && ma[i] == mb[j] {
+                out.push((None, ma[i]));
+                (i, j) = (i + 1, j + 1);
+            } else if i < ma.len() && (j == mb.len() || long[(i + 1) * w + j] >= long[i * w + j + 1]) {
+                out.push((Some(false), ma[i]));
+                i += 1;
+            } else {
+                out.push((Some(true), mb[j]));
+                j += 1;
+            }
+        }
+    }
+    out.extend(a[a.len() - end..].iter().map(|l| (None, *l)));
+    out
+}
+
+/// The lines an EDIT added and removed: those its change shows, times the
+/// replacements its `result` counts ("(3 replacements; …)" with replace_all).
+/// None without an old text.
+pub fn edit_counts(input: &serde_json::Value, result: &str) -> Option<(usize, usize)> {
+    let (added, removed) = counts(input["old_string"].as_str()?, input["new_string"].as_str().unwrap_or(""));
+    let times = result
+        .split_once(" replacements;")
+        .and_then(|(before, _)| before.rsplit('(').next()?.parse::<usize>().ok())
+        .unwrap_or(1);
+    Some((added * times, removed * times))
+}
+
+/// The lines added and removed from `old` to `new`.
+pub fn counts(old: &str, new: &str) -> (usize, usize) {
+    let lines = diff_lines(old, new);
+    let count = |added: bool| lines.iter().filter(|(k, _)| *k == Some(added)).count();
+    (count(true), count(false))
+}
+
 /// `p` with `.` and `..` resolved lexically, as notices show it.
 fn flat(p: &std::path::Path) -> std::path::PathBuf {
     use std::path::Component;

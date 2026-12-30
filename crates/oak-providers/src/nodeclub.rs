@@ -381,7 +381,7 @@ pub fn chat_tools(tools: &[Value]) -> Vec<Value> {
 /// Whether the reply should think: not at low effort, not for summaries
 /// and titles, and not when the request turns thinking off.
 fn thinks(req: &Request) -> bool {
-    req.effort.as_deref() != Some("low") && matches!(req.purpose, oak::Purpose::Main | oak::Purpose::Rewrite) && req.thinking
+    req.effort.as_deref() != Some("low") && matches!(req.purpose, oak::Purpose::Main | oak::Purpose::Rewrite | oak::Purpose::Check) && req.thinking
 }
 
 /// Tokens a request takes, about: its text (images not counted by their

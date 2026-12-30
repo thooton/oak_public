@@ -402,6 +402,7 @@ fn local_controls(ui: &mut Ui, t: &Theme, w: f32, bottom: f32, key: &str, info: 
     // a local conversation's provider switching, goals, meters, heartbeats,
     // folder actions or navigation back to its parent.
     crate::look::panel_box(ui, t, w, 8, 2.0, |ui| {
+        crate::checker_view::banner(ui, t, key, info);
         let label = if info.goal.is_empty() { "Local controls" } else { "Local controls (Goal)" };
         egui::CollapsingHeader::new(label).id_salt(("local-super-controls", key))
             .open(editing.as_ref().map(|_| true)).show(ui, |ui| {

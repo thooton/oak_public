@@ -218,12 +218,22 @@ impl App {
                 if !info.elsewhere {
                     ui.separator();
                     crate::session_box::fallback_item(ui, &info, &mut act);
+                    crate::checker_view::menu_items(ui, t, &info, &mut act);
                 }
             });
         }
         if !info.efforts.is_empty() {
             let effort = word(ui, &info.effort, "effort", 90.0, t.ink2).on_hover_text("Effort");
             egui::Popup::menu(&effort).width(120.0).show(|ui| crate::session_box::effort_menu(ui, t, &info, &mut act));
+        }
+        // (With no session box, or Max's card, to have the banner.)
+        let card = self.settings.navigation() == store::Navigation::TopBarMax && self.bench.info.docked && !self.bench.info.max_expanded;
+        if let Some(v) = info.checked.violation.as_ref().filter(|_| !self.has_bench_box() && !card) {
+            let flag = word(ui, "NON-COMPLIANT", "non-compliant", 160.0, crate::theme::hex(crate::widgets::FLAG_RED)).on_hover_text("Show why");
+            egui::Popup::menu(&flag).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(320.0).show(|ui| {
+                ui.set_max_width(320.0);
+                crate::checker_view::details(ui, t, v);
+            });
         }
         self.box_actions(ui.ctx(), t, &key, &info, act);
 

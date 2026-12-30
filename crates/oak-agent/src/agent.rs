@@ -52,6 +52,7 @@ pub mod repl;
 mod reply;
 mod rewrite;
 pub mod advisor;
+pub mod checker;
 mod subagents;
 pub mod peer;
 pub use subagents::on_model;
@@ -93,6 +94,12 @@ pub const AGENT_TAG: &str = "<agent-message";
 /// questions it asked with ASK while a goal was active (or says they were
 /// skipped), questions and answers together.
 pub const ANSWERS_TAG: &str = "<ask-answers>";
+/// Starts the corrective message a conversation's checker sends its agent
+/// (`checker`).
+pub const CHECK_TAG: &str = "<checker>";
+/// A tool result's key for the lines its WRITE added and removed (never
+/// sent): the call holds only the new text.
+pub const LINES_KEY: &str = "_oak_lines";
 /// Starts the message an older Oak sent about a REQUEST_ASK (accepted or
 /// declined); conversations keep showing it as they did.
 pub const ASK_TAG: &str = "<ask-request>";
@@ -730,6 +737,7 @@ impl Session {
             background: true,
             ..a
         });
+        let watch_ctx = ctx.clone();
         let (s, w) = Session::with_worker(conv, ctx, resume, tasks);
         s.live.lock().unwrap().ask = pending;
         *w.open_waits.lock().unwrap() = waits;
@@ -754,6 +762,7 @@ impl Session {
             *s.start.lock().unwrap() = Some(Box::new(move || w.run()));
         }
         SESSIONS.lock().unwrap().insert(id, s.clone());
+        checker::watch(&s, &watch_ctx);
         if hosted {
             peer::host(&s);
         }
@@ -1109,6 +1118,7 @@ impl Session {
             busy: if stopped { l.pausing(true) } else { l.busy },
             paused: c.paused && !stopped,
             tasks,
+            flagged: c.checked.violation.is_some(),
         }
     }
 
@@ -1643,6 +1653,9 @@ impl Worker {
                 *f = (*f).min(n);
             }
         }
+        // The checker reads what comes after the revert as new.
+        let n = c.messages.len();
+        c.checked.seen = c.checked.seen.min(n);
         // Questions asked during a goal go too (with `Live::ask`).
         let asked = !std::mem::take(&mut c.pending_ask).is_null();
         if done || asked {
@@ -1782,8 +1795,8 @@ impl Worker {
     /// a wait ended by it ("a message arrived (it follows)") showed nothing,
     /// and every wait after it in that turn ended at once. It goes in the
     /// result instead, after its text, where the model reads it now. (Not
-    /// the answers to questions asked during a goal: `steer_quick` hands
-    /// those to the turn.)
+    /// the answers to questions asked during a goal, nor a checker's message:
+    /// `steer_quick` hands those to the turn.)
     fn with_arrivals(&self, mut r: Value) -> Value {
         let of_quick = r["call_id"]
             .as_str()
@@ -1794,7 +1807,7 @@ impl Worker {
         }
         let inbox: Vec<String> = {
             let mut c = self.conv.lock().unwrap();
-            let (answers, rest): (Vec<String>, Vec<String>) = std::mem::take(&mut c.inbox).into_iter().partition(|t| t.starts_with(ANSWERS_TAG));
+            let (answers, rest): (Vec<String>, Vec<String>) = std::mem::take(&mut c.inbox).into_iter().partition(|t| t.starts_with(ANSWERS_TAG) || t.starts_with(CHECK_TAG));
             c.inbox = answers;
             if !rest.is_empty() {
                 c.save();

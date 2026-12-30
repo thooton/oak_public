@@ -99,6 +99,10 @@ pub fn state_dot(p: &egui::Painter, t: &Theme, at: egui::Pos2, paused: bool) {
     }
 }
 
+/// The red of what a checker flagged, in every theme (some have a pale one
+/// for errors).
+pub const FLAG_RED: u32 = 0xe5383b;
+
 /// What a conversation's sign in a list or on a tab says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mark {
@@ -109,6 +113,8 @@ pub enum Mark {
     Paused,
     /// Background tasks run, and maybe a turn too.
     Tasks { working: bool },
+    /// Its checker found it non-compliant, whatever it is doing.
+    Flagged,
 }
 
 impl Mark {
@@ -134,6 +140,7 @@ pub fn state_mark(p: &egui::Painter, t: &Theme, at: egui::Pos2, mark: Mark) {
         Mark::None => {}
         Mark::Working => state_dot(p, t, at, false),
         Mark::Paused => state_dot(p, t, at, true),
+        Mark::Flagged => _ = p.circle_filled(at, 3.5, crate::theme::hex(FLAG_RED)),
         Mark::Tasks { working } => paint_prompt(p, at, if working { t.accent } else { t.ink2 }),
     }
 }
@@ -143,7 +150,7 @@ pub fn state_mark(p: &egui::Painter, t: &Theme, at: egui::Pos2, mark: Mark) {
 pub fn lead_mark(p: &egui::Painter, t: &Theme, left: f32, y: f32, mark: Mark) -> f32 {
     let (center, room) = match mark {
         Mark::None => return 0.0,
-        Mark::Working | Mark::Paused => (3.0, 12.0),
+        Mark::Working | Mark::Paused | Mark::Flagged => (3.0, 12.0),
         Mark::Tasks { .. } => (4.5, 16.0),
     };
     state_mark(p, t, egui::pos2(left + center, y), mark);
