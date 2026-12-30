@@ -50,7 +50,7 @@ New tabs started with [**Work in a worktree**](conversations.md#local-folder) pu
 - `quick-handoff/`: copies of long messages uploaded to Quick's workspace, kept about three days (`src/quick/handoff.rs`).
 - `swarms/`: each swarm's board `board.jsonl` and roster `roster.json`, under its coordinator's conversation id; deleted with that conversation.
 - `code-mode/`: each Code Mode conversation's saved REPL context.
-- `checks/`: the [checker](agent-and-tools.md#checker)'s latest 500 checks of each conversation, with all the checker was sent and wrote; deleted with that conversation.
+- `checks/`: the [checker](agent-and-tools.md#checker)'s checks of each conversation, with all the checker was sent and wrote; deleted with that conversation.
 
 ### Accounts and secrets
 

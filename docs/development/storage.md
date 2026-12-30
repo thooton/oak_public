@@ -50,7 +50,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `protocols.json` | Protocol switches: `{"off": ["name", ...]}`. All protocols are on unless listed. |
 | `protocol-cache.json` | Each external MCP server's last tool listing, instructions, name and time, keyed by server and checked against its configuration key. |
 | `protocol-logs/` | Stderr logs of stdio MCP servers, one `<name>.log` per server, from its newest run. |
-| `checks/<conversation id>/` | The checker's checks (`agent::checker`): `list.json`, an array of `Record` (when, model, cost, outcome, error), and an `Exchange` (what was sent, thinking, reply) each in `<ms>.json.gz`. The newest 500 are kept. |
+| `checks/<conversation id>/` | The checker's checks (`agent::checker`): `list.json`, an array of `Record` (when, model, cost, outcome, error), and an `Exchange` (what was sent, thinking, reply) each in `<ms>.json.gz`. |
 | `code-mode/` | One `<conversation id>.json` per Code Mode conversation with its saved JavaScript REPL context. |
 | `swarms/` | One folder per swarm, named after the coordinator's conversation id, with `board.jsonl` and `roster.json`. |
 | `quick-handoff/` | Copies of long Quick messages uploaded to Quick in files, kept three days. |

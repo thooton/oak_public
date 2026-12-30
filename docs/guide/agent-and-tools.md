@@ -32,7 +32,7 @@ While the checker is on, the system prompt says so, whichever prompt the convers
 
 The next check judges the agent again. If it finds nothing, the banner goes and the circle is back to its usual state; if it does, another corrective message goes out. A check is skipped when the agent has written nothing since the last one. One that fails changes nothing, shows **Last check failed** under the Checker row, and is made again at the next interval.
 
-Right-click the **Checker** row for its 10 most recent checks, each with its time and result: **No violation**, **Non-compliant**, **Failed** (no verdict) or **Not used** (you reverted the conversation or turned the checker off before the result came). Click one for its transcript: the checker's reply, its thinking where the provider shows it, and all it was sent, with the model and cost. **All checks** lists every one kept, the latest 500 of the conversation. The model menu under the message box has the same list as **Recent checks**.
+Right-click the **Checker** row for its 10 most recent checks, each with its time and result: **No violation**, **Non-compliant**, **Failed** (no verdict) or **Not used** (you reverted the conversation or turned the checker off before the result came). Click one for its transcript: the checker's reply, its thinking where the provider shows it, and all it was sent, with the model and cost. With more than 10, the menu ends with the full list of the conversation's checks. They are kept until the conversation is deleted.
 
 Checks cost what their model charges, and use its provider's account. Forks keep the checker; side chats and subagents start without one. Cloud sessions, external workers and conversations on other computers have none.
 

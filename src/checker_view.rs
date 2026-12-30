@@ -120,9 +120,6 @@ pub(crate) fn menu_items(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut B
             }
         });
     }
-    if !info.checks.is_empty() {
-        ui.menu_button("Recent checks", |ui| recent(ui, t, &info.checks, act));
-    }
 }
 
 // ------------------------------------------------------------- session box

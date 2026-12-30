@@ -170,9 +170,6 @@ impl Session {
 
 // ------------------------------------------------------------- checks made
 
-/// The most checks kept of a conversation; over that, the oldest go.
-const KEPT: usize = 500;
-
 /// What came of a check.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -251,12 +248,8 @@ fn keep(id: &str, mut record: Record, said: &Exchange) {
         let _ = store::write_atomic_unsynced(&exchange_file(id, record.at), data);
     }
     list.push(record);
-    let old: Vec<Record> = list.drain(..list.len().saturating_sub(KEPT)).collect();
     let _ = store::write_json(&folder(id).join("list.json"), &list);
     RECORDS.lock().unwrap().insert(id.to_string(), Arc::new(list));
-    for r in old {
-        let _ = std::fs::remove_file(exchange_file(id, r.at));
-    }
 }
 
 /// Conversation `id` is deleted: its checks go.
