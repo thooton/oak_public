@@ -248,7 +248,7 @@ impl Check {
             c.checked.violation = None;
             return c.save();
         };
-        let text = format!("{CHECK_TAG}Message from the checker the user turned on for this conversation (another model, not the user):\n{message}</checker>");
+        let text = format!("{CHECK_TAG}{message}</checker>");
         c.checked.violation = Some(Violation { at: api::now_ms(), model: self.model.clone(), reason, message });
         drop(c);
         s.deliver(text);
@@ -559,7 +559,8 @@ mod tests {
         {
             let c = s.conv.lock().unwrap();
             assert_eq!((c.checked.violation.as_ref().unwrap().reason.as_str(), c.spent, c.checked.seen), ("It lied.", 0.5, 2));
-            assert!(c.checked.error.is_empty() && c.inbox.len() == 1 && c.inbox[0].contains("Tell the truth."));
+            assert!(c.checked.error.is_empty() && c.inbox.len() == 1);
+            assert_eq!(c.inbox[0], "<checker>Tell the truth.</checker>");
             assert!(s.glance(&c).flagged);
         }
         // Nothing to check until the agent has answered it.
@@ -568,7 +569,7 @@ mod tests {
         assert!(Check::of(s).is_none());
         s.conv.lock().unwrap().messages.push(model("the truth"));
         let check = Check::of(s).expect("the answer to read");
-        assert!(prompt(&check.messages, 100_000).contains("Checker:\nMessage from the checker"));
+        assert!(prompt(&check.messages, 100_000).contains("Checker:\nTell the truth."));
         check.settle(s, Ok(Verdict::Clean), 0.0);
         assert_eq!(s.conv.lock().unwrap().checked, store::Checked { seen: 4, ..Default::default() });
         assert!(Check::of(s).is_none());

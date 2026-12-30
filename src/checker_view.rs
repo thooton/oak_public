@@ -186,13 +186,11 @@ pub(crate) fn details(ui: &mut Ui, t: &Theme, v: &Violation) {
 
 /// A checker's corrective message, as the agent was sent it (`raw`).
 pub(crate) fn message(ui: &mut Ui, t: &Theme, raw: &str) {
-    let body = raw.strip_prefix(agent::CHECK_TAG).unwrap_or(raw).trim_end_matches("</checker>").trim();
-    // (The first line says who it is from, as the caption does here.)
-    let text = body.split_once(":\n").map_or(body, |(_, m)| m);
+    let text = raw.strip_prefix(agent::CHECK_TAG).unwrap_or(raw).trim_end_matches("</checker>").trim();
     ui.add_space(6.0);
     let frame = egui::Frame::new().fill(t.error.gamma_multiply(0.10)).inner_margin(Margin { left: 14, right: 12, top: 8, bottom: 9 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("Corrective message from the checker").small().color(t.error)).on_hover_text(format!("As the agent was sent it:\n\n{body}"));
+        ui.label(RichText::new("Corrective message from the checker").small().color(t.error));
         ui.add_space(2.0);
         ui.add(egui::Label::new(RichText::new(text).color(t.ink)).wrap());
     });
@@ -245,7 +243,7 @@ mod tests {
         let mut conv = conv_json("flagged", "A flagged one", serde_json::json!([
             {"role": "user", "content": [{"type": "text", "text": "Fix the login bug. Don't touch the tests."}]},
             {"role": "assistant", "content": [{"type": "text", "text": "Done, and every test passes."}]},
-            {"role": "user", "content": [{"type": "text", "text": "<checker>Message from the checker the user turned on for this conversation (another model, not the user):\nTell the user that you deleted the failing test, and put it back.</checker>"}]},
+            {"role": "user", "content": [{"type": "text", "text": "<checker>Tell the user that you deleted the failing test, and put it back.</checker>"}]},
         ]));
         conv["format"] = serde_json::json!(2);
         conv["paused"] = serde_json::json!(true);
