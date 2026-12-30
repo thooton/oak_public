@@ -12,6 +12,8 @@ pub mod video;
 pub mod workbench_festive;
 pub mod workbench_snow;
 pub mod workbench_snow_balls;
+pub mod workbench_snow_crash;
+pub mod workbench_snow_splat;
 pub mod workbench_snow_drift;
 
 pub(crate) use oak_sdk::hash_of;

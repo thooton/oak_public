@@ -621,7 +621,7 @@ impl App {
         }
         // (Home paints it over its wallpaper; a plugin's page is its own.)
         if self.settings.festive && !matches!(self.bench.place, Place::Home | Place::Widget(_)) {
-            crate::workbench_festive::paint(ui, ui.max_rect(), 0.6);
+            crate::workbench_festive::paint(ui, ui.max_rect(), 0.6, None);
         }
         match self.bench.place.clone() {
             Place::Home => self.bench_home(ui, t),

@@ -22,8 +22,8 @@ pub struct Ball {
     pub id: u32,
     pub x: f64,
     pub z: f64,
-    vx: f64,
-    vz: f64,
+    pub vx: f64,
+    pub vz: f64,
     mass: f64,
     pub angle: f64,
     /// How flat it still is from being rolled up, 1 to 0.
@@ -385,6 +385,37 @@ impl Balls {
 
     pub fn holds(&self) -> bool {
         self.held.is_some()
+    }
+
+    /// Bursts the balls in the air that met the box from `low` to `high` in
+    /// the last `dt`: each as it was when it did.
+    pub fn strike(&mut self, low: (f64, f64), high: (f64, f64), dt: f64, d: &mut Bank) -> Vec<Ball> {
+        let mut struck = vec![];
+        for i in 0..self.all.len() {
+            let b = self.all[i];
+            if b.mass <= 0.0 || b.grounded || b.on.is_some() || b.carried.is_some() || self.held == Some(b.id) {
+                continue;
+            }
+            // (A fast one would be past it from one frame to the next.)
+            let way = (0..=12).rev().map(|k| dt * f64::from(k) / 12.0).map(|t| (b.x - b.vx * t, b.z - b.vz * t));
+            let near = |(x, z): &(f64, f64)| (x - x.clamp(low.0, high.0)).hypot(z - z.clamp(low.1, high.1)) < b.radius() * 0.8;
+            if let Some((x, z)) = way.into_iter().find(near) {
+                (self.all[i].x, self.all[i].z) = (x, z);
+                struck.push(self.all[i]);
+                self.burst(i, 0.0, d);
+            }
+        }
+        struck
+    }
+
+    /// Bursts all within `reach` of `x`, but what is in the hand.
+    pub fn blast(&mut self, x: f64, reach: f64, d: &mut Bank) {
+        for i in 0..self.all.len() {
+            let b = self.all[i];
+            if b.mass > 0.0 && (b.x - x).abs() < reach && self.held != Some(self.all[self.stack(i)[0]].id) {
+                self.burst(i, 0.0, d);
+            }
+        }
     }
 
     /// Where the ball the hand pushes is.

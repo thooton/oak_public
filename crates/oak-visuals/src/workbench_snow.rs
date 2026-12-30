@@ -9,8 +9,11 @@
 //! Each tab owns its simulation. `behind` advances it and paints the drifts
 //! behind the page; `over` paints the falling flakes and overhanging snow.
 
+use crate::workbench_festive::Rider;
 use crate::workbench_snow_balls::{Ball, FACE_DELAY, Hand, Plop, gap};
-use crate::workbench_snow_drift::{Bank, Pile, Room, add_ridges, hash, lerp, noise1, noise2, shoulder, smooth, top_of};
+use crate::workbench_snow_crash::{Crash, Event as Scene};
+use crate::workbench_snow_drift::{Bank, Moving, Pile, Room, add_ridges, hash, lerp, noise1, noise2, shoulder, smooth, top_of};
+use crate::workbench_snow_splat::Splat;
 use eframe::egui::{self, Color32, ColorImage, CursorIcon, Event, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
 use rand::{RngExt, rngs::SmallRng};
 use std::collections::HashMap;
@@ -93,6 +96,10 @@ pub struct Snow {
     clumps: Vec<Clump>,
     shed: (f64, f64),
     hand: Hand,
+    /// What the balls that hit Clawd left.
+    pub splat: Splat,
+    /// His sleigh going down.
+    crash: Option<Crash>,
     pile: Pile,
     depths: Vec<f64>,
     /// How long it has snowed, how much of a blizzard it is, and how much
@@ -131,6 +138,8 @@ impl Snow {
             clumps: vec![],
             shed: (f64::NEG_INFINITY, 1.0),
             hand: Hand::new(Bank::new(0.0, 0.0, 0.0)),
+            splat: Splat::default(),
+            crash: None,
             pile: Pile::new(),
             depths: vec![],
             clock: 0.0,
@@ -150,7 +159,8 @@ impl Snow {
 
     /// Advances the drifts and draws the snow behind the page. Returns the
     /// step for the flakes, which are drawn later, over the message box.
-    pub fn behind(&mut self, ui: &mut Ui, area: Rect) -> f64 {
+    /// `rider`: Clawd, when he is flying by for the balls to hit.
+    pub fn behind(&mut self, ui: &mut Ui, area: Rect, rider: Option<Rider>) -> f64 {
         let Some(at) = self.layout else {
             ui.ctx().request_repaint();
             return 0.0;
@@ -195,6 +205,10 @@ impl Snow {
         let more = self.gusts.len().saturating_sub(160);
         self.gusts.drain(..more);
         let moved = self.hand.step(dt, f64::from(card.height()), &mut self.pile.on_box);
+        if let Some(rider) = rider {
+            self.strike(rider.from(area.min), origin, dt.min(1.0 / 30.0), now, area.size());
+        }
+        self.film(dt, typing, origin, now, area.size());
 
         self.clock += gone;
         if self.clock > 600.0 {
@@ -209,6 +223,7 @@ impl Snow {
         self.hand.balls.sink(&before, &self.hand.bank, &self.pile.on_box);
         self.pile.step(dt, self.clock, origin, h, over_box);
         self.depths = self.hand.depths(&self.pile.on_box);
+        let bleeds = self.splat.step(now, dt as f32, surface(&self.hand.bank, &self.depths, origin));
         self.step_wisps(dt);
         self.step_clumps(dt);
         if self.shown > 0.0 {
@@ -222,7 +237,7 @@ impl Snow {
         }
         self.paint_grains(&p, area.min);
 
-        let busy = moved && now - self.idle < 5.0 || !self.gusts.is_empty() || !self.pile.grains.is_empty() || !self.clumps.is_empty() || self.hand.balls.holds();
+        let busy = moved && now - self.idle < 5.0 || !self.gusts.is_empty() || !self.pile.grains.is_empty() || !self.clumps.is_empty() || bleeds || self.crash.is_some() || self.hand.balls.holds();
         if busy {
             ui.ctx().request_repaint();
         } else if self.shown > 0.0 {
@@ -258,6 +273,62 @@ impl Snow {
         if self.sprites.is_some() {
             self.paint_box(&p, card, false);
             self.paint_grains(&p, area.min);
+        }
+        let origin = (f64::from(card.left() - area.left()) + 3.0, f64::from(card.top() - area.top()));
+        let p = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+        self.splat.paint(&p, area.min, self.last, surface(&self.hand.bank, &self.depths, origin));
+        if let Some(crash) = &self.crash {
+            crash.paint(&p, area, self.last, &self.splat);
+        }
+    }
+
+    /// How far off its place the page is, as the sleigh blows up.
+    pub fn quake(&self) -> Vec2 {
+        self.crash.as_ref().map_or(Vec2::ZERO, Crash::quake)
+    }
+
+    /// The sleigh goes down: what that does to the snow.
+    fn film(&mut self, dt: f64, typing: bool, origin: (f64, f64), now: f64, page: Vec2) {
+        let Some(crash) = &mut self.crash else { return };
+        let event = crash.step(dt as f32, typing, page, surface(&self.hand.bank, &self.depths, origin), &mut self.rng);
+        if crash.done() {
+            self.crash = None;
+        }
+        let (at, blast) = match event {
+            Some(Scene::Blast(at)) => (at, true),
+            Some(Scene::Landed(at)) => (at, false),
+            None => return,
+        };
+        let (x, z) = (f64::from(at.x) - origin.0, origin.1 - f64::from(at.y));
+        let bank = &mut self.hand.bank;
+        if blast {
+            self.splat.gush(at - vec2(0.0, 8.0), 90, 2.5, now, &mut self.rng);
+            self.hand.balls.blast(x, 90.0, bank);
+            for c in bank.around(x, 60.0) {
+                let left = ((c as f64 - x) / 60.0).powi(2);
+                bank.cut(c, bank.depth[c] * left, 0.6);
+                self.pile.on_box.take(c, self.pile.on_box.depth[c] * (1.0 - left));
+            }
+            bank.spray(2600.0, Moving { x, z: z + 6.0, vx: 0.0, vz: 620.0 }, 34.0, 900.0);
+        } else {
+            self.splat.gush(at - vec2(0.0, 4.0), 14, 2.0, now, &mut self.rng);
+            bank.spray(420.0, Moving { x, z: z + 4.0, vx: 0.0, vz: 420.0 }, 14.0, 380.0);
+        }
+    }
+
+    /// The balls that met Clawd burst on him, and he bleeds: more the
+    /// faster and larger they were.
+    fn strike(&mut self, rider: Rider, origin: (f64, f64), dt: f64, now: f64, page: Vec2) {
+        let body = rider.body();
+        let to = |p: Pos2| (f64::from(p.x) - origin.0, origin.1 - f64::from(p.y));
+        for b in self.hand.balls.strike(to(body.left_bottom()), to(body.right_top()), dt, &mut self.hand.bank) {
+            let at = body.clamp(pos2((origin.0 + b.x) as f32, (origin.1 - b.z) as f32));
+            let hard = (b.vx.hypot(b.vz) / 1500.0 + b.radius() / 60.0).min(1.0);
+            self.splat.hit(&rider, at, vec2(b.vx as f32, -b.vz as f32), hard as f32, now, &mut self.rng);
+        }
+        if self.splat.downs(&rider) {
+            let left = origin.0 as f32;
+            self.crash = Some(Crash::new(rider, (left, left + self.hand.bank.width as f32), page));
         }
     }
 
@@ -562,6 +633,14 @@ impl Snow {
             crumb(&mut mesh, g.shape, min + vec2(g.x as f32, g.y as f32), (g.left * 3.0).min(1.25) * g.size);
         }
         p.add(mesh);
+    }
+}
+
+/// How far down the page the top of the snow on the box is, by `x`.
+fn surface<'a>(bank: &'a Bank, depths: &'a [f64], origin: (f64, f64)) -> impl Fn(f32) -> Option<f32> + 'a {
+    move |x| {
+        let c = bank.col(f64::from(x) - origin.0)?;
+        Some((origin.1 - bank.floor[c] - depths.get(c)?) as f32)
     }
 }
 

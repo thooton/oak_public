@@ -3,6 +3,7 @@
 //! under warm string lights. Everything is drawn from the clock, behind
 //! the page's contents and without taking pointer input.
 
+use crate::workbench_snow_splat::{BLOOD, Splat};
 use chrono::Datelike;
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use std::time::Duration;
@@ -130,20 +131,69 @@ fn of(i: usize, salt: u32) -> f32 {
     (crate::hash_of(&(i, salt)) % 1009) as f32 / 1009.0
 }
 
-/// Paints it over `area`, with Clawd about `sky` of the way down.
-pub fn paint(ui: &Ui, area: Rect, sky: f32) {
+/// Where Clawd is on the screen as he flies by, for snowballs to hit.
+pub struct Rider {
+    /// His sprite's first corner and its pixels, `x` negative facing left.
+    origin: Pos2,
+    step: Vec2,
+    /// How fast he goes to the right, in points a second.
+    pub vx: f32,
+    /// Which crossing this is, and where the reindeer are.
+    pub crossing: f64,
+    deer: [Pos2; 2],
+}
+
+impl Rider {
+    /// The middle of him, in the sprite's pixels.
+    pub const MIDDLE: Vec2 = vec2(20.0, 8.0);
+
+    /// What of him shows over the sleigh's side.
+    pub fn body(&self) -> Rect {
+        let at = |x: f32, y: f32| self.origin + vec2(x, y) * self.step;
+        Rect::from_two_pos(at(10.0, 3.0), at(30.0, 13.0))
+    }
+
+    /// The same, as seen from `min`.
+    pub fn from(self, min: Pos2) -> Rider {
+        Rider { origin: self.origin - min.to_vec2(), deer: self.deer.map(|d| d - min.to_vec2()), ..self }
+    }
+
+    pub fn cell(&self, at: Pos2) -> Vec2 {
+        (at - self.origin) / self.step
+    }
+
+    /// The sleigh's middle.
+    pub fn middle(&self) -> Pos2 {
+        self.origin + vec2(SLEIGH[0].len() as f32, SLEIGH.len() as f32) * 0.5 * self.step
+    }
+
+    /// Reindeer `i`'s first corner.
+    pub fn deer(&self, i: usize) -> Pos2 {
+        self.deer[i]
+    }
+
+    /// How large a sprite pixel is.
+    pub fn px(&self) -> f32 {
+        self.step.y
+    }
+}
+
+/// Paints it over `area`, with Clawd about `sky` of the way down and what
+/// `splat` has on him. Where he is, when he is crossing.
+pub fn paint(ui: &Ui, area: Rect, sky: f32, splat: Option<&Splat>) -> Option<Rider> {
     let clip = area.intersect(ui.clip_rect());
     if area.width() < 200.0 || area.height() < 100.0 || !clip.is_positive() || !season() {
-        return;
+        return None;
     }
     let (time, focused) = ui.input(|i| (i.time, i.focused));
     let p = ui.painter().with_clip_rect(clip);
     stars(&p, area, time);
-    let flying = sleigh(&p, area, sky, time);
+    let rider = sleigh(&p, area, sky, time, splat);
     lights(&p, area);
     if focused {
-        ui.ctx().request_repaint_after(Duration::from_millis(if flying { 33 } else { 125 }));
+        ui.ctx().request_repaint_after(Duration::from_millis(if rider.is_some() { 33 } else { 125 }));
     }
+    rider
 }
 
 fn stars(p: &Painter, area: Rect, time: f64) {
@@ -204,10 +254,10 @@ fn sparkle(mesh: &mut Mesh, at: Pos2, size: f32, color: Color32) {
 }
 
 /// Place a sprite on the snapped grid. `step.x` is negative when facing left.
-fn sprite<const W: usize>(mesh: &mut Mesh, rows: &[&[u8; W]], origin: Pos2, step: Vec2, ink: impl Fn(usize, u8) -> Option<Color32>) {
+fn sprite<const W: usize>(mesh: &mut Mesh, rows: &[&[u8; W]], origin: Pos2, step: Vec2, ink: impl Fn(usize, usize, u8) -> Option<Color32>) {
     for (y, cells) in rows.iter().enumerate() {
         for (x, &cell) in cells.iter().enumerate() {
-            if let Some(color) = ink(y, cell) {
+            if let Some(color) = ink(x, y, cell) {
                 let at = origin + vec2(x as f32 * step.x, y as f32 * step.y);
                 mesh.add_colored_rect(Rect::from_two_pos(at, at + step), color);
             }
@@ -215,20 +265,22 @@ fn sprite<const W: usize>(mesh: &mut Mesh, rows: &[&[u8; W]], origin: Pos2, step
     }
 }
 
-/// Whether the sleigh is crossing. It takes the same route back after a rest.
-fn sleigh(p: &Painter, area: Rect, sky: f32, time: f64) -> bool {
+/// The sleigh, when it is crossing. It takes the same route back after a rest.
+fn sleigh(p: &Painter, area: Rect, sky: f32, time: f64, splat: Option<&Splat>) -> Option<Rider> {
     let cycle = CROSSING + REST;
     let since = time.rem_euclid(cycle);
-    if since >= CROSSING {
-        return false;
+    let crossing = (time / cycle).floor();
+    if since >= CROSSING || splat.is_some_and(|s| s.is_down(crossing)) {
+        return None;
     }
-    let right = (time / cycle).floor().rem_euclid(2.0) == 0.0;
+    let right = crossing.rem_euclid(2.0) == 0.0;
     let scale = p.ctx().pixels_per_point();
     let px = (PX * scale).round().max(1.0) / scale;
     let snap = |x: f32| (x * scale).round() / scale;
     let width = (TEAM[1] + DEER[0].len() as f32) * px;
     let height = SLEIGH.len() as f32 * px;
-    let along = -width - px + (area.width() + width + WAKE + 2.0 * px) * (since / CROSSING) as f32;
+    let route = area.width() + width + WAKE + 2.0 * px;
+    let along = -width - px + route * (since / CROSSING) as f32;
     let x = snap(if right { area.left() + along } else { area.right() - along });
     let bob = |t: f64| (t * 1.65).sin() as f32 * 3.5;
     let high = 24.0 + RISE * px;
@@ -246,25 +298,110 @@ fn sleigh(p: &Painter, area: Rect, sky: f32, time: f64) -> bool {
             dot(&mut mesh, at, vec2(1.5, 1.5), color);
         }
     }
+    let smokes = splat.map_or(0.0, Splat::smokes);
+    for i in (0..24).filter(|_| smokes > 0.0) {
+        let age = (since * 0.7 + f64::from(of(i, 5))).fract() as f32;
+        let from = at((12.0 - 40.0 * age) * px, y + height * 0.6 + 8.0 * of(i, 6) - 46.0 * age);
+        let color = if i % 4 == 0 && age < 0.3 { Color32::from_rgb(240, 124, 38) } else { Color32::from_gray(92) };
+        dot(&mut mesh, from, Vec2::splat(px * (1.5 + 2.5 * age)), color.gamma_multiply(0.3 + 0.5 * smokes).gamma_multiply(1.0 - age));
+    }
     let step = vec2(if right { px } else { -px }, px);
-    let top = snap(y + bob(time - 0.36));
+    let top = snap(y + bob(time - 0.36) + splat.map_or(0.0, |s| s.sway(time)));
     let deer_top = [snap(y + bob(time - 0.18)), snap(y - RISE * px + bob(time))];
     let harness = |i: usize| at((TEAM[i] + 15.0) * px, deer_top[i] + 12.0 * px);
     let rein = Stroke::new(1.0, Color32::from_rgb(164, 137, 98));
     p.line_segment([at(37.0 * px, top + 12.0 * px), harness(0)], rein);
     p.line_segment([harness(0), harness(1)], rein);
 
-    let blink = (since + 1.2).rem_euclid(4.1) < 0.14;
-    sprite(&mut mesh, &SLEIGH, at(0.0, top), step, |row, cell| color(if blink && cell == b'e' && row == 5 { b'g' } else { cell }));
+    let blink = (since + 1.2).rem_euclid(4.1) < 0.14 || splat.is_some_and(|s| s.winces(time));
+    let rider = Rider { origin: at(0.0, top), step, vx: route / CROSSING as f32 * if right { 1.0 } else { -1.0 }, crossing, deer: [0, 1].map(|i| at(TEAM[i] * px, deer_top[i])) };
+    sprite(&mut mesh, &SLEIGH, rider.origin, step, |x, y, cell| stained(x, y, cell, blink, time, splat));
     let stride = (time * 7.0).floor() as usize;
-    for (i, x) in TEAM.into_iter().enumerate() {
-        let dx = x * px;
-        sprite(&mut mesh, &LEGS[(stride + i) % LEGS.len()], at(dx, deer_top[i] + 14.0 * px), step, |_, cell| color(cell));
-        sprite(&mut mesh, &DEER, at(dx, deer_top[i]), step, |_, cell| {
-            // The lead reindeer has a little red nose.
-            color(if i == 1 && cell == b'k' { b'R' } else { cell })
-        });
+    for (i, at) in rider.deer.into_iter().enumerate() {
+        reindeer(&mut mesh, i, at, step, stride);
     }
     p.add(mesh);
-    true
+    Some(rider)
+}
+
+/// The sleigh's pixel `cell` at (`x`, `y`), with what `splat` has on it.
+fn stained(x: usize, y: usize, cell: u8, shut: bool, time: f64, splat: Option<&Splat>) -> Option<Color32> {
+    let clean = color(if shut && cell == b'e' && y == 5 { b'g' } else { cell })?;
+    // (His eyes stay clear of it.)
+    let red = splat.filter(|_| cell != b'e').map_or(0.0, |s| s.red(x, y, time));
+    Some(clean.lerp_to_gamma(BLOOD, red))
+}
+
+fn reindeer(mesh: &mut Mesh, i: usize, at: Pos2, step: Vec2, stride: usize) {
+    sprite(mesh, &LEGS[(stride + i) % LEGS.len()], at + vec2(0.0, 14.0 * step.y), step, |_, _, cell| color(cell));
+    // The lead reindeer has a little red nose.
+    sprite(mesh, &DEER, at, step, |_, _, cell| color(if i == 1 && cell == b'k' { b'R' } else { cell }));
+}
+
+/// Clawd out of his sleigh, two of its pixels to one of these.
+const CLAWD: [&[u8; 12]; 8] = [
+    b"..gggggggg..",
+    b"..geggggeg..",
+    b"gggggggggggg",
+    b"ggRRRRRRRRgg",
+    b"..ggggggHR..",
+    b"..ggggggHR..",
+    b"..g.g..g.g..",
+    b"..g.g..g.g..",
+];
+
+pub(crate) fn turned(v: Vec2, angle: f32) -> Vec2 {
+    let (s, c) = angle.sin_cos();
+    vec2(v.x * c - v.y * s, v.x * s + v.y * c)
+}
+
+/// Place a sprite by its middle, turned by `angle`.
+fn sprite_turned<const W: usize>(mesh: &mut Mesh, rows: &[&[u8; W]], mid: Pos2, step: Vec2, angle: f32, ink: impl Fn(usize, usize, u8, Pos2) -> Option<Color32>) {
+    let half = vec2(W as f32, rows.len() as f32) * 0.5;
+    let at = |x: f32, y: f32| mid + turned((vec2(x, y) - half) * step, angle);
+    for (y, cells) in rows.iter().enumerate() {
+        for (x, &cell) in cells.iter().enumerate() {
+            let (l, t) = (x as f32, y as f32);
+            if let Some(color) = ink(x, y, cell, at(l + 0.5, t + 0.5)) {
+                let n = mesh.vertices.len() as u32;
+                for corner in [at(l, t), at(l + 1.0, t), at(l + 1.0, t + 1.0), at(l, t + 1.0)] {
+                    mesh.colored_vertex(corner, color);
+                }
+                mesh.add_triangle(n, n + 1, n + 2);
+                mesh.add_triangle(n, n + 2, n + 3);
+            }
+        }
+    }
+}
+
+/// The reindeer running loose, each with its first corner at `at`.
+pub(crate) fn paint_bolting(mesh: &mut Mesh, step: Vec2, time: f64, at: impl Fn(usize) -> Pos2) {
+    for i in 0..TEAM.len() {
+        reindeer(mesh, i, at(i), step, (time * 13.0) as usize);
+    }
+}
+
+/// The sleigh without them, its middle at `mid`, Clawd in it with his eyes shut.
+pub(crate) fn paint_wreck(mesh: &mut Mesh, mid: Pos2, step: Vec2, angle: f32, time: f64, splat: &Splat) {
+    sprite_turned(mesh, &SLEIGH, mid, step, angle, |x, y, cell, _| stained(x, y, cell, true, time, Some(splat)));
+}
+
+/// Clawd thrown out of it, bloody, as far as he is above `under`; his legs
+/// kick by `kicks`.
+pub(crate) fn paint_thrown(mesh: &mut Mesh, mid: Pos2, px: f32, angle: f32, under: f32, kicks: usize, blood: Color32) {
+    sprite_turned(mesh, &CLAWD, mid, vec2(px, px), angle, |x, y, cell, at| {
+        if at.y > under || y == 7 && (x / 2 + kicks) % 2 == 0 {
+            return None;
+        }
+        let red = if cell == b'g' && of(x + y * 12, 7) < 0.3 { 0.9 } else { 0.0 };
+        Some(color(cell)?.lerp_to_gamma(blood, red))
+    });
+}
+
+/// What the sleigh breaks into: how far from its middle each piece is, in
+/// its pixels, and its color.
+pub(crate) fn splinters() -> impl Iterator<Item = (Vec2, Color32)> {
+    let half = vec2(SLEIGH[0].len() as f32, SLEIGH.len() as f32) * 0.5;
+    let cells = SLEIGH.iter().enumerate().flat_map(|(y, row)| row.iter().enumerate().map(move |(x, c)| (x, y, *c)));
+    cells.filter(|(x, y, c)| (x + y) % 2 == 0 && !matches!(c, b'g' | b'e')).filter_map(move |(x, y, c)| Some((vec2(x as f32, y as f32) - half, color(c)?)))
 }

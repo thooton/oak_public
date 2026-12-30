@@ -70,7 +70,7 @@ impl App {
                 let fade = Rect::from_min_max(egui::pos2(hero.left(), hero.bottom() - 110.0), hero.max + vec2(0.0, 1.0));
                 providers_view::fade(ui.painter(), fade, t.bg);
                 if self.settings.festive {
-                    crate::workbench_festive::paint(ui, hero, 0.35);
+                    crate::workbench_festive::paint(ui, hero, 0.35, None);
                 }
             });
             // What plugins draw on Home, over the wallpaper's band.

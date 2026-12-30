@@ -241,12 +241,13 @@ impl App {
         let area = ui.max_rect();
         let key = self.bench.new_tab.clone();
         let mut snow = self.settings.snow.then(|| self.bench.snow.remove(&key).unwrap_or_default());
-        if self.settings.festive {
-            crate::workbench_festive::paint(ui, area, 0.09);
-        }
+        let rider = if self.settings.festive { crate::workbench_festive::paint(ui, area, 0.09, snow.as_ref().map(|s| &s.splat)) } else { None };
         ScrollArea::vertical().id_salt(("bench-new", &key)).auto_shrink([false, false]).show(ui, |ui| {
-            let dt = snow.as_mut().map_or(0.0, |snow| snow.behind(ui, area));
-            let r = ui.available_rect_before_wrap();
+            let dt = snow.as_mut().map_or(0.0, |snow| snow.behind(ui, area, rider));
+            // (Clawd's sleigh blowing up shakes all but the snow's own area.)
+            let (still, quake) = (area, snow.as_ref().map_or(egui::Vec2::ZERO, |s| s.quake()));
+            let area = area.translate(quake);
+            let r = ui.available_rect_before_wrap().translate(quake);
             let col = transcript_x(area.x_range());
             let mid = area.center().x;
             let mut y = r.top().round() + (area.height() * 0.2).max(24.0).round();
@@ -283,7 +284,7 @@ impl App {
             });
             if let Some(snow) = &mut snow {
                 let end = form.response.rect.bottom().max(used.bottom());
-                snow.over(ui, area, crate::workbench_snow::Layout { card, corner: 4.0, over, title: title.top(), end }, dt);
+                snow.over(ui, still, crate::workbench_snow::Layout { card, corner: 4.0, over, title: title.top(), end }, dt);
             }
         });
         // Sending or opening a conversation can replace this tab while drawing.
