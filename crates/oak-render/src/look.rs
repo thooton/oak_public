@@ -47,9 +47,11 @@ pub fn narrow() -> bool {
     IS_NARROW.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Each frame, before anything is laid out: the window's width.
-pub fn set_window_width(w: f32) {
-    IS_NARROW.store(w < NARROW, std::sync::atomic::Ordering::Relaxed);
+/// Each frame, before anything is laid out: the window's size. (A phone held
+/// sideways is wide, but too short for anything beside the page.)
+pub fn set_window_size(size: egui::Vec2) {
+    let sideways = cfg!(target_os = "android") && size.y < 440.0;
+    IS_NARROW.store(size.x < NARROW || sideways, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The transcript's column in a panel spanning `area`: centred, at most

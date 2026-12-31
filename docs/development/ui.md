@@ -28,7 +28,7 @@ On exit, `main` calls `plugins::exiting`, saves geometry, closes tasks, flushes 
 
 ### A phone's window
 
-Below `look::NARROW` (600 points; `look::narrow()`, set each frame) the window shows one thing at a time, on any platform, so narrowing a desktop window shows it too. The sidebar is a drawer over the page (`App::drawer`), and session info or a side chat takes the conversation's place (`App::phone_sheet`), both in `src/workbench_phone.rs`. There are no splits, navigation is always the sidebar's, and Settings puts each value under its name. New rows and forms must fit about 340 points: use `horizontal_wrapped`, and cap fixed widths with `available_width()`.
+Below `look::NARROW` (600 points; `look::narrow()`, set each frame), and on Android also when held sideways, the window shows one thing at a time, on any platform, so narrowing a desktop window shows it too. The sidebar is a drawer over the page (`App::drawer`), and session info or a side chat takes the conversation's place (`App::phone_sheet`), both in `src/workbench_phone.rs`. There are no splits, navigation is always the sidebar's, and Settings puts each value under its name. New rows and forms must fit about 340 points: use `horizontal_wrapped`, and cap fixed widths with `available_width()`.
 
 On Android (`src/android.rs`):
 

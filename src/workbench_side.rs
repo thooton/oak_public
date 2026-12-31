@@ -85,6 +85,19 @@ impl App {
     }
 
     pub(crate) fn bench_side(&mut self, ui: &mut Ui, t: &Theme) {
+        // Shorter than its parts need (a phone held sideways): it scrolls.
+        const LEAST: f32 = 400.0;
+        if ui.max_rect().height() >= LEAST {
+            return self.bench_side_in(ui, t);
+        }
+        ScrollArea::vertical().id_salt("bench-side-short").auto_shrink([false, false]).show(ui, |ui| {
+            let r = Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), LEAST));
+            ui.allocate_rect(r, Sense::hover());
+            ui.scope_builder(UiBuilder::new().max_rect(r), |ui| self.bench_side_in(ui, t));
+        });
+    }
+
+    fn bench_side_in(&mut self, ui: &mut Ui, t: &Theme) {
         let r = ui.max_rect();
         let mut y = r.top() + 8.0;
         // (A finger needs more than a pointer.)

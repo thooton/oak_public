@@ -763,7 +763,8 @@ impl App {
     /// The whole window, each frame.
     fn window(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         startup::frame(ui.ctx());
-        look::set_window_width(ui.max_rect().width());
+        // (The height without the keyboard, which would change the layout.)
+        look::set_window_size(vec2(ui.max_rect().width(), ui.ctx().viewport_rect().height()));
         self.sync_zoom(ui.ctx());
         // Plugins were reloaded: their themes and fonts may have changed.
         if plugins::take_reloaded() {

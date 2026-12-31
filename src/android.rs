@@ -318,6 +318,8 @@ impl App {
         let path = || store::dir().join("drafts.json");
         if !LOADED.swap(true, Ordering::SeqCst) {
             self.drafts = std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            // (A New tab closed before the restart can't be reopened.)
+            self.drafts.retain(|k, _| !crate::workbench_new::is_new(k) || self.settings.tabs.contains(k));
             if self.input.is_empty() && self.attachments.is_empty() {
                 (self.input, self.attachments) = self.drafts.remove(&self.draft_key).unwrap_or_default();
             }
