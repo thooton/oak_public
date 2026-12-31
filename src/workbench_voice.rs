@@ -489,7 +489,7 @@ impl App {
 
     /// The speech model, its language, and whether "um" is left out.
     fn voice_menu(&mut self, ui: &mut Ui, t: &Theme) {
-        ui.set_width(320.0);
+        ui.set_width(crate::look::dialog_width(ui.ctx(), 320.0));
         let mut changed = false;
         caption(ui, "Written down by", t.ink3);
         self.claude_row(ui, t);

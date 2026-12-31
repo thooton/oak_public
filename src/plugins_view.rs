@@ -107,7 +107,7 @@ pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect, filter: &str, icons: &BTr
         ui.ctx().request_repaint_after(plugins::DISK_EVERY);
     }
     let found = plugins::found();
-    let head = Rect::from_min_max(egui::pos2(area.left() + 12.0, area.top() + 8.0), egui::pos2(area.right() - BAR_ROOM - 8.0, area.top() + 8.0 + HEAD_H));
+    let head = Rect::from_min_max(egui::pos2(area.left() + 12.0, area.top() + 8.0), egui::pos2(area.right() - BAR_ROOM - 8.0, area.top() + 8.0 + if crate::look::narrow() { 2.0 * HEAD_H + 6.0 } else { HEAD_H }));
     let list = Rect::from_min_max(egui::pos2(area.left(), head.bottom() + 6.0), area.max);
     head_row(ui, t, head, &found);
     let mut asked = Asked::default();
@@ -139,14 +139,21 @@ pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect, filter: &str, icons: &BTr
 
 /// The heading: how many run (or for a while what the last Reload did),
 /// then (from the right) the folder, Disable all, Enable all, Reload and,
-/// when a switch changed, Restart to apply.
+/// when a switch changed, Restart to apply. On a phone the buttons are under
+/// the heading.
 fn head_row(ui: &mut Ui, t: &Theme, head: Rect, found: &[Found]) {
     let ids: Vec<String> = found.iter().filter_map(id_of).map(str::to_string).collect();
     let on: Vec<&String> = ids.iter().filter(|id| plugins::enabled(id)).collect();
     let n = found.iter().filter(|f| f.info.is_some()).count();
     let run = found.iter().filter(|f| running(f)).count();
-    ui.scope_builder(UiBuilder::new().max_rect(head).layout(Layout::right_to_left(Align::Center)), |ui| {
+    let pending = plugins::pending();
+    let phone = crate::look::narrow();
+    let line = if phone { Rect::from_min_max(egui::pos2(head.left(), head.bottom() - HEAD_H), head.max) } else { head };
+    ui.scope_builder(UiBuilder::new().max_rect(line).layout(Layout::right_to_left(Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
+        if phone {
+            ui.spacing_mut().button_padding.x = 7.0;
+        }
         let small = |s: &str| RichText::new(s).size(12.0);
         let dirs = plugins::dirs().iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join("\n");
         if ui.button(small("Open folder")).on_hover_text(format!("Plugins are looked for in:\n{dirs}")).clicked() {
@@ -161,7 +168,6 @@ fn head_row(ui: &mut Ui, t: &Theme, head: Rect, found: &[Found]) {
         if ui.add_enabled(on.len() < ids.len(), Button::new(small("Enable all"))).clicked() {
             plugins::set_enabled(&ids, true);
         }
-        let pending = plugins::pending();
         let disk = plugins::on_disk();
         let due = pending || disk.any();
         let reload = if due { Button::new(RichText::new("Reload").size(12.0).color(t.bg)).fill(t.accent) } else { Button::new(small("Reload")) };
@@ -176,25 +182,37 @@ fn head_row(ui: &mut Ui, t: &Theme, head: Rect, found: &[Found]) {
             let changes = plugins::reload();
             *LAST.lock().unwrap() = Some((std::time::Instant::now(), outcome(&changes)));
         }
-        if pending && ui.button(small("Restart to apply")).on_hover_text("Starts Oak again with every plugin loaded fresh. Active conversations pause for the restart, then resume.").clicked() {
-            crate::update::restart(ui.ctx());
+        if !phone {
+            heading(ui, t, n, run, found.len(), pending);
         }
-        let last = LAST.lock().unwrap().clone().filter(|(at, _)| at.elapsed() < SHOW_OUTCOME);
-        let summary = if let Some((at, said)) = last {
-            ui.ctx().request_repaint_after(SHOW_OUTCOME.saturating_sub(at.elapsed()));
-            said
-        } else if n == 0 && !found.is_empty() {
-            format!("{} librar{}, none a plugin", found.len(), if found.len() == 1 { "y" } else { "ies" })
-        } else {
-            format!("{n} plugin{}, {run} running", crate::plural(n))
-        };
-        // What is left of the row, left aligned.
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let w = ui.available_width();
-            let font = FontId::proportional(12.5);
-            ui.label(RichText::new(clip_width(ui, &summary, &font, w)).font(font).color(t.ink3))
-                .on_hover_text("A plugin runs with all of Oak's access to this computer: add only those you trust.");
-        });
+    });
+    if phone {
+        let line = Rect::from_min_size(head.min, vec2(head.width(), HEAD_H));
+        ui.scope_builder(UiBuilder::new().max_rect(line).layout(Layout::right_to_left(Align::Center)), |ui| heading(ui, t, n, run, found.len(), pending));
+    }
+}
+
+/// How many plugins run, of `n` in `files` libraries, and Restart to apply
+/// at its right.
+fn heading(ui: &mut Ui, t: &Theme, n: usize, run: usize, files: usize, pending: bool) {
+    if pending && ui.button(RichText::new("Restart to apply").size(12.0)).on_hover_text("Starts Oak again with every plugin loaded fresh. Active conversations pause for the restart, then resume.").clicked() {
+        crate::update::restart(ui.ctx());
+    }
+    let last = LAST.lock().unwrap().clone().filter(|(at, _)| at.elapsed() < SHOW_OUTCOME);
+    let summary = if let Some((at, said)) = last {
+        ui.ctx().request_repaint_after(SHOW_OUTCOME.saturating_sub(at.elapsed()));
+        said
+    } else if n == 0 && files > 0 {
+        format!("{files} librar{}, none a plugin", if files == 1 { "y" } else { "ies" })
+    } else {
+        format!("{n} plugin{}, {run} running", crate::plural(n))
+    };
+    // What is left of the row, left aligned.
+    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+        let w = ui.available_width();
+        let font = FontId::proportional(12.5);
+        ui.label(RichText::new(clip_width(ui, &summary, &font, w)).font(font).color(t.ink3))
+            .on_hover_text("A plugin runs with all of Oak's access to this computer: add only those you trust.");
     });
 }
 

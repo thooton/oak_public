@@ -348,7 +348,7 @@ impl App {
             .collect();
         let mut choice = None;
         let modal = crate::widgets::dialog("resume-dialog", t).show(ctx, |ui| {
-            ui.set_width(380.0);
+            ui.set_width(crate::look::dialog_width(ui.ctx(), 380.0));
             let n = titles.len();
             // Oak closed itself and started again (`gpu::recover`).
             let restarted = crate::gpu::restarted();
@@ -403,7 +403,7 @@ impl App {
 fn close_box(ctx: &egui::Context, t: &Theme, active: String, tasks: usize, pausing: bool) -> Option<CloseChoice> {
     let mut choice = None;
     let modal = crate::widgets::dialog("close-dialog", t).show(ctx, |ui| {
-        ui.set_width(380.0);
+        ui.set_width(crate::look::dialog_width(ui.ctx(), 380.0));
         ui.label(RichText::new("Close Oak?").strong().color(t.ink));
         ui.add_space(8.0);
         ui.label(RichText::new(active).color(t.ink2));

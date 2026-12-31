@@ -106,6 +106,8 @@ impl App {
             let row = Rect::from_min_size(egui::pos2(r.left() + PAD, y), vec2(r.width() - 2.0 * PAD, nav_h));
             if nav_row(ui, t, row, icon, label, self.place_shown(&place)).on_hover_text(tip).clicked() {
                 self.show_place(ui, place);
+                // (Also when it is the page already shown.)
+                self.drawer_open = false;
             }
             y += nav_h;
         }

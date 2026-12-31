@@ -598,7 +598,7 @@ pub fn confirm_dialog(
 ) -> (bool, bool) {
     let (mut act, mut cancel) = (false, false);
     let modal = dialog(id, t).show(ctx, |ui| {
-        ui.set_width(340.0);
+        ui.set_width(crate::look::dialog_width(ui.ctx(), 340.0));
         ui.label(RichText::new(title).size(16.0).color(t.ink));
         body(ui);
         if let Some(e) = error {

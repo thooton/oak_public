@@ -743,7 +743,7 @@ impl App {
         let (mut go, mut close) = (false, false);
         let running = m.work.is_some();
         let modal = crate::widgets::dialog("chat-move", t).show(ctx, |ui| {
-            ui.set_width(if m.back { 340.0 } else { 480.0 });
+            ui.set_width(crate::look::dialog_width(ui.ctx(), if m.back { 340.0 } else { 480.0 }));
             ui.label(RichText::new(if m.back { "Move to this computer" } else { "Move to command center" }).size(16.0).color(t.ink));
             if let Some(w) = &m.work {
                 ui.horizontal(|ui| {

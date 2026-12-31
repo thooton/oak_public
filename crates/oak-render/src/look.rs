@@ -47,6 +47,11 @@ pub fn narrow() -> bool {
     IS_NARROW.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The width of a dialog's contents: `w`, or what a phone's screen has.
+pub fn dialog_width(ctx: &egui::Context, w: f32) -> f32 {
+    w.min(ctx.content_rect().width() - 56.0)
+}
+
 /// Each frame, before anything is laid out: the window's size. (A phone held
 /// sideways is wide, but too short for anything beside the page.)
 pub fn set_window_size(size: egui::Vec2) {

@@ -176,7 +176,7 @@ impl App {
                     egui::Frame::new()
                         .inner_margin(Margin::symmetric(if bench { 0 } else { 16 }, 16))
                         .show(ui, |ui| {
-                            ui.set_max_width(if bench { 740.0 } else { 560.0 });
+                            ui.set_max_width(ui.available_width().min(if bench { 740.0 } else { 560.0 }));
                             for (i, section) in sections.iter().enumerate() {
                                 if i > 0 {
                                     ui.add_space(18.0);

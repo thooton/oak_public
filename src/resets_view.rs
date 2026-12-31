@@ -95,7 +95,7 @@ impl ResetDialog {
         let (mut use_it, mut close) = (false, false);
         let running = matches!(*phase, Phase::Checking | Phase::Using);
         let modal = crate::widgets::dialog("limit-reset", t).show(ctx, |ui| {
-            ui.set_width(380.0);
+            ui.set_width(crate::look::dialog_width(ui.ctx(), 380.0));
             let text = |ui: &mut Ui, s: &str, c| {
                 ui.add(egui::Label::new(RichText::new(s).color(c)).wrap());
             };
