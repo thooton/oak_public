@@ -321,6 +321,34 @@ pub struct Host {
 
 static HOST: Host = Host { _private: () };
 
+/// Opens a web address, or a file or folder by its path, in the app the user
+/// has for it.
+pub fn open(what: impl AsRef<std::path::Path>) {
+    unsafe { (api().open_url)(s(&what.as_ref().to_string_lossy())) };
+}
+
+/// The user's pick of a file that is there, offering those with `extensions`
+/// (named `filter`; none: any file), in the system's dialog. None: nothing
+/// was picked. (Oak 27, as the two below.)
+pub fn pick_file(filter: &str, extensions: &[&str]) -> Option<std::path::PathBuf> {
+    pick_path("file", "", filter, extensions)
+}
+
+/// The user's pick of a folder.
+pub fn pick_folder() -> Option<std::path::PathBuf> {
+    pick_path("folder", "", "", &[])
+}
+
+/// Where the user wants a file saved, offered as `name`.
+pub fn save_path(name: &str) -> Option<std::path::PathBuf> {
+    pick_path("save", name, "", &[])
+}
+
+fn pick_path(mode: &str, name: &str, filter: &str, extensions: &[&str]) -> Option<std::path::PathBuf> {
+    let (some, path) = text_from(|out, user| unsafe { (api().pick_path)(s(mode), s(name), s(filter), s(&extensions.join("\n")), out, user) });
+    some.then(|| path.into())
+}
+
 /// Oak. Panics before Oak started the plugin (`has_host` tells).
 pub fn host() -> &'static Host {
     api();

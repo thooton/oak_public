@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="back">#141414</color>
+    <style name="Oak" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/back</item>
+        <item name="android:windowActivityTransitions">false</item>
+    </style>
+</resources>

@@ -994,7 +994,7 @@ impl Widget {
     fn click(&mut self, hit: Hit) -> Option<Action> {
         match hit {
             Hit::Task(i) => {
-                let _ = open::that_detached(&self.tasks[i].k.log);
+                let _ = oak_sys::desk::open(&self.tasks[i].k.log);
                 Some(Action::HidePopup)
             }
             Hit::OpenOak => {

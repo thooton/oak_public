@@ -12,7 +12,7 @@ mod ink;
 pub(crate) mod kit;
 mod volume;
 
-use crate::dictation::{Heard, How, claude, hex};
+use crate::dictation::{Heard, How, claude};
 use crate::store::Conversation;
 use crate::tools::Head;
 use crate::workbench as wb;
@@ -254,7 +254,7 @@ impl App {
 
     fn overseer_listen(&mut self, ctx: &egui::Context) {
         let s = &self.settings;
-        if s.dictation_model != claude::ID && hex::exe().is_none() {
+        if s.dictation_model != claude::ID && !crate::dictation::there() {
             // (Nothing here writes speech down yet.)
             self.overseer.typed = Some(String::new());
             return;

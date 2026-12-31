@@ -1,10 +1,11 @@
 # Architecture
 
-Oak is one Rust desktop executable built with egui; it runs the window, the agent workers, providers and tool execution in one process and keeps its persistent state in a local data folder. Plugins extend the same process through a stable C ABI, and providers translate Oak's own conversation format to their wire formats.
+Oak is one Rust program built with egui, for the desktop and for Android; it runs the window, the agent workers, providers and tool execution in one process and keeps its persistent state in a local data folder. Plugins extend the same process through a stable C ABI, and providers translate Oak's own conversation format to their wire formats.
 
 ## What Oak is
 
 - One executable for Windows and Linux. `crates/oak-app/src/main.rs` calls into the library in `src/lib.rs`, which holds the app state and the egui frame loop. There is no separate backend service or database.
+- The Android app is the same library, loaded by an activity (`crates/oak-android/`, `android/`): the same screens, workers and plugins, on the phone itself. What differs is in `src/android.rs` and `crates/oak-sys/src/android.rs`.
 - Users work in conversations, each in a folder the user chooses (or on a remote Cloud session). Each conversation runs on a provider and account model: Claude, Codex, Google Antigravity, OpenRouter, Muse Code, NodeClub, Freebuff, Refuseless, AWS Quick, a local llama.cpp server, or a model a plugin serves. Cloud sessions run Claude Code in Anthropic's cloud on the user's Claude accounts, and plugins can add other cloud backends.
 - The common currency is the Oak conversation format in `src/oak.rs` (stored format version 2, `Request`, `Event` and blocks). Every provider turns an Oak request into its own wire format and turns its stream back into Oak events; no code outside a provider module knows a provider's wire format.
 - Plugins are dynamic libraries loaded at startup or reload. They register tabs, themes, fonts, roles, cloud backends, session kits, vaults, providers, hooks and more through a C ABI (`sdk/src/abi.rs`, `sdk/include/oak_plugin.h`). Protocols add MCP servers and Oak's own Browser, Window and Blender kits (`protocols/`, `src/mcp.rs`).
@@ -56,6 +57,16 @@ See [guide/providers-and-accounts.md](guide/providers-and-accounts.md) for the p
 - **Plugins.** Plugin libraries run inside Oak's process. Hooks and parts may be called from the window thread or other threads as their interface permits; drawing hooks receive Oak's window only while it draws. A plugin is code with all of Oak's rights, and libraries are never unloaded after a reload.
 - **Updates and lifecycle.** Shutdown runs `plugins::exiting`, saves geometry, detaches or kills tasks according to the close dialog, flushes pending saves, releases Freebuff, shuts down browsers, Blender jobs and MCP servers, then relaunches for an update or GPU recovery (`src/lib.rs`).
 
+### On Android
+
+`OakActivity` (`android/java/`, a `NativeActivity`) loads `liboak.so`, whose `android_main` calls `oak::android::main`: it sets the environment a login shell would have (`HOME` in the app's files, `TMPDIR`, `OAK`), then runs the same `main`. Three things connect the two sides:
+
+- **Rust to Java:** `oak_sys::android::call(what, arg)` runs `OakActivity.call` for what only Java can do: the keyboard, the clipboard, file dialogs, opening other apps, permissions, speech recognition, notifications, restarting. `oak_sys::desk::open` and `src/dialog.rs` are the calls the rest of Oak uses on every platform.
+- **Java to Rust:** `OakActivity.event` queues an `Event`, which the `Phone` egui plugin (`src/android.rs`) turns into egui input at the start of the next frame.
+- **In the background:** Android draws no frames for an app that isn't on the screen, and stops it within minutes. While a conversation works, `watch` (`src/android.rs`) keeps a foreground service (`Work.java`) with a notification, and says when one finishes. When the activity is destroyed, `closing` saves everything and the process ends.
+
+The app targets Android 9's rules (`targetSdkVersion` 28): later ones forbid running any program an app has written, which commands, ripgrep and scripts need. Google Play takes no such app, so it is installed from its file. Oak's command line, which on a desktop is its executable, is `liboakrun.so`, a launcher that loads `liboak.so`. WINDOW, the browser kits and Blender have no Android side.
+
 ### One Oak per data folder
 
 `src/instance.rs` takes an OS lock on `oak.lock` in the data folder before plugins load and holds it while the window runs. A second Oak started on the same folder would read the same conversations, take over running tasks by process id and stop them on exit, so it does not start: it touches `oak.raise`, which the running Oak watches every 0.4 seconds and answers by coming to the front and asking for attention, then exits. If it was started from inside Oak (`OAK_INSTANCE`, set on the Oak that holds the lock and inherited by everything it starts), it only explains the conflict on stderr and exits with code 1. A different data folder (`OAK_DIR=<scratch folder>`) has its own lock and runs beside the first. The lock is released before a self-restart for an update or a lost GPU device, and command-line modes that do not run the window do not take it.
@@ -76,6 +87,7 @@ Oak is split into a Cargo workspace of layered crates so edits in one subsystem 
 | `crates/oak-visuals/` | Syntax/diff highlighting (`highlight.rs`), text selection & menus (`select.rs`, `copy_menu.rs`, `text_menu.rs`), approval dialogs (`approval.rs`), animations & video playback (`animation.rs`, `video/`), mascot & festive snow visuals (`bot.rs`, `workbench_festive.rs`, `workbench_snow*.rs`) |
 | `crates/oak-sys/` | OS/platform utilities: data folder & atomic path helpers (`paths.rs`), destructive-command guard (`guard.rs`), sleep limits (`sleeps.rs`), OOM protection (`oom.rs`), disk sizing (`disksize.rs`), CDP framing (`cdp.rs`), CLI pass-through (`cli.rs`), schedule parser (`schedule_when.rs`), time formatting (`time.rs`), Windows hidden desktop & UIA (`winctl.rs`, `uia.rs`, `skydive_overlay.rs`), icon/glyph decoding (`workbench_icons.rs`, `workbench_glyphs.rs`, `image_io.rs`), and bundled ripgrep (`ripgrep.rs` + `build.rs`) |
 | `crates/oak-app/` | The binaries (`src/main.rs`, `src/bin/oak-worker.rs`) and their `build.rs`: the version, commit hash and update repository from git, and the Windows icon. Nothing depends on it, so a new commit rebuilds only this |
+| `crates/oak-android/` | The Android app's `liboak.so` and the launcher of its command line; `build.rs` shares `crates/oak-app/build/version.rs` |
 | `crates/oak-macros/` | `#[by_module]`, which has methods compiled with the file they are written in, for faster rebuilds |
 | `crates/oak-version/` | Holds the version, commit hash and update repository the binaries set at start, for every other crate to read |
 | `core/` | `oak-core`: what Oak shares with programs that aren't the app, so nothing in it may depend on the app. Ids, hashes and PKCE (`id.rs`), files replaced whole (`file.rs`), the sleep check (`sleep.rs`), what a Claude profile and a Codex login say (`claude.rs`, `codex.rs`), renewing a sign-in (`login.rs`), AWS Quick's frames and snippets (`quick.rs`), WebSocket frames (`ws.rs`), the HTTP client (`net.rs`, feature `net`). `core/ffi/` is the same as a C static library, declared in `core/ffi/include/oak_core.h` |
@@ -85,6 +97,7 @@ Oak is split into a Cargo workspace of layered crates so edits in one subsystem 
 | `prompts/` | Built-in system prompts: `normal.md`, `normal-codex.md`, `super.md`, `chat.md`, shared `tools.md`, and self-contained Windows prompts `normal-win.md`, `normal-codex-win.md`, `super-win.md` |
 | `assets/` | Fonts, logos, pictures, the Blender add-on `assets/blender/oak_mcp.py`, the browser extension `assets/brave-extension/` and Antigravity prompt/skill files |
 | `linux/` | Linux bundle scripts and desktop entry: `linux/package.sh`, `linux/install.sh`, `linux/oak.desktop` |
+| `android/` | The Android app's Java, manifest and resources, and `build.sh`, which builds, signs and installs it |
 | `.github/` | Release and CI workflow `.github/workflows/client.yml` and startup profiling helper |
 | `Cargo.toml`, `.cargo/config.toml`, `clippy.toml` | Workspace manifest, profiles, linker and lints |
 | `docs/` | `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/guide/`, `docs/development/` and `docs/PLUGINS.md` |

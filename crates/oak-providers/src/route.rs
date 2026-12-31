@@ -335,7 +335,7 @@ mod linux {
     /// Adds the relay to the applications Mullvad lists.
     fn offer() -> io::Result<()> {
         let file = entry_file().ok_or_else(|| io::Error::other("there is no home folder"))?;
-        let exe = std::env::current_exe()?;
+        let exe = oak_sys::desk::exe()?;
         // The data folder it is for: the relay is started without Oak's
         // environment.
         let dir = std::path::absolute(crate::store::dir())?;

@@ -53,7 +53,11 @@ pub(crate) fn apply_theme(ctx: &egui::Context, t: &Theme) {
     // Antigravity's buttons are roomier, as the Hub's are.
     let round = crate::gravity::is(t);
     ctx.all_styles_mut(|s| {
-        s.spacing.button_padding = if round { vec2(12.0, 6.0) } else { vec2(10.0, 5.0) };
+        s.spacing.button_padding = if round { vec2(12.0, 6.0) } else { vec2(10.0, if cfg!(target_os = "android") { 7.0 } else { 5.0 }) };
+        // (A finger lands beside a small button more often than a pointer.)
+        if cfg!(target_os = "android") {
+            s.interaction.interact_radius = 12.0;
+        }
         s.spacing.menu_margin = if round { Margin::same(8) } else { Margin::same(6) };
     });
 }

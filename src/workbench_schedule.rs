@@ -551,7 +551,7 @@ impl App {
             let w = ui.available_width() - 85.0;
             crate::text_menu::add(ui, TextEdit::singleline(&mut k.folder).desired_width(w).hint_text("No folder"));
             if ui.button("Choose…").clicked()
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                && let Some(dir) = crate::dialog::FileDialog::new().pick_folder()
             {
                 k.folder = dir.display().to_string();
             }

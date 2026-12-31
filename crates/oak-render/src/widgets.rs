@@ -318,13 +318,10 @@ pub fn working(ui: &mut Ui, t: &Theme, what: &str) {
 /// A short note centered in `rect` (an empty list, a page that needs a
 /// connection).
 pub fn center_note(ui: &Ui, t: &Theme, rect: Rect, text: &str) {
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional(12.5),
-        t.ink3,
-    );
+    let mut job = egui::text::LayoutJob::simple(text.to_string(), FontId::proportional(12.5), t.ink3, (rect.width() - 24.0).max(80.0));
+    job.halign = egui::Align::Center;
+    let note = ui.painter().layout_job(job);
+    ui.painter().galley(rect.center() - vec2(0.0, note.size().y / 2.0), note, t.ink3);
 }
 
 /// "Loading…", or what kept it from loading.
@@ -538,19 +535,29 @@ pub fn left_with(ui: &Ui, edit: &egui::Response, key: Key) -> bool {
     edit.lost_focus() && ui.input(|i| i.key_pressed(key))
 }
 
+/// Enter sends what is written. A phone's keyboard has no Shift+Enter: there
+/// Enter makes the newline and the button sends.
+pub const ENTER_SENDS: bool = !cfg!(target_os = "android");
+
+/// The key that makes a newline in a box `ENTER_SENDS` is about.
+pub fn newline_key() -> KeyboardShortcut {
+    KeyboardShortcut::new(if ENTER_SENDS { Modifiers::SHIFT } else { Modifiers::NONE }, Key::Enter)
+}
+
 /// A text box Enter sends from (`enter_pressed`), Shift+Enter making a
 /// newline.
 pub fn sending_edit(text: &mut String, id: Id) -> TextEdit<'_> {
     TextEdit::multiline(text)
         .id(id)
-        .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+        .return_key(newline_key())
 }
 
 /// Enter pressed in text box `id`, which has the keyboard (taken, so the
 /// box doesn't get a newline); Shift+Enter is left to it as a newline
 /// (consume_key alone would match Shift+Enter too).
 pub fn enter_pressed(ui: &Ui, id: Id) -> bool {
-    ui.memory(|m| m.has_focus(id))
+    ENTER_SENDS
+        && ui.memory(|m| m.has_focus(id))
         && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter))
 }
 

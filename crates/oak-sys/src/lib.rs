@@ -1,9 +1,12 @@
 //! Low-level platform, OS, process, guard, disk-sizing, CDP, and bundled
 //! ripgrep modules shared across Oak's crates.
 
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod bench;
 pub mod cdp;
 pub mod cli;
+pub mod desk;
 pub mod disksize;
 pub mod guard;
 pub mod image_io;

@@ -361,11 +361,12 @@ impl App {
         let stacked = side.is_some() && available < TWO_CHATS + MAX_MODE_MIN;
         let room = if side.is_some() && !stacked { TWO_CHATS } else { ROOM };
         let most = if max { (available - room).max(MAX_MODE_MIN.min(available * 0.4)) } else { available - room };
-        if !max && most < MIN_WIDTH {
+        let phone = look::narrow();
+        if !max && !phone && most < MIN_WIDTH {
             return false;
         }
         let least = if max { MAX_MODE_MIN.min(most) } else { MIN_WIDTH };
-        let w = self.settings.info_width.clamp(least, most);
+        let w = if phone { available } else { self.settings.info_width.clamp(least, most) };
         let id = if max { "bench-info-max" } else { "bench-info" };
         self.bench.info.docked = true;
         let r = egui::Panel::right(id)
@@ -392,6 +393,9 @@ impl App {
             })
             .response
             .rect;
+        if phone {
+            return stacked;
+        }
         // Keep the inspector's chosen width on release.
         ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0, t.line));
         let edge = Rect::from_x_y_ranges(r.left() - 4.0..=r.left() + 4.0, r.y_range());
@@ -451,7 +455,7 @@ impl App {
             if wb::panel_btn(ui, t, b, "max-info-collapse", true, true, "Collapse session info") {
                 self.bench.info.max_expanded = false;
             }
-        } else {
+        } else if !look::narrow() {
             let wide = r.width() > (WIDTH + WIDE) / 2.0;
             let resp = ui.interact(b, Id::unique("bench-info-wide"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.hovered() {

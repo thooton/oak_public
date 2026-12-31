@@ -91,7 +91,7 @@ fn put(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
 /// The running Oak executable as a path a POSIX shell can run: forward
 /// slashes on Windows (MSYS bash takes `C:/...`), and no `\\?\` prefix.
 fn oak_exe() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = oak_sys::desk::exe().ok()?;
     #[cfg(windows)]
     {
         let exe = if exe.is_file() { exe } else { std::fs::canonicalize(&exe).unwrap_or(exe) };
@@ -112,7 +112,8 @@ fn sh_quote(s: &str) -> String {
 
 /// What a wrapper runs: the current Oak executable with its flag.
 fn wrapper_script(exe: &str, flag: &str) -> String {
-    format!("#!/bin/sh\nexec {} {flag} \"$@\"\n", sh_quote(exe))
+    let sh = if cfg!(target_os = "android") { "/system/bin/sh" } else { "/bin/sh" };
+    format!("#!{sh}\nexec {} {flag} \"$@\"\n", sh_quote(exe))
 }
 
 /// Writes the wrappers into `dir` pointing at `exe`; an error is logged and

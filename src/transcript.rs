@@ -4559,7 +4559,7 @@ fn file_link(ui: &mut Ui, t: &Theme, name: &str, path: &str, note: &str) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if resp.on_hover_text(path).clicked() {
-            let _ = open::that(path);
+            let _ = oak_sys::desk::open(path);
         }
         if !note.is_empty() {
             caption(ui, note, t.ink3);
@@ -4979,17 +4979,14 @@ pub(crate) fn queue_view(
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let id = Id::unique(("queue-edit", conv, q.id));
-                    let enter = ui.memory(|m| m.has_focus(id))
-                        && ui.input_mut(|i| {
-                            !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter)
-                        });
+                    let enter = crate::widgets::enter_pressed(ui, id);
                     let resp = crate::text_menu::add(
                         ui,
                         TextEdit::multiline(&mut e.text)
                             .id(id)
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
-                            .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)),
+                            .return_key(crate::widgets::newline_key()),
                     );
                     if std::mem::take(&mut e.focus) {
                         resp.request_focus();

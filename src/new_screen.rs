@@ -251,7 +251,7 @@ impl App {
             let w = ui.available_width() - 100.0;
             crate::text_menu::add(ui, TextEdit::singleline(&mut self.settings.folder).desired_width(w).hint_text(if cfg!(windows) { "C:\\path\\to\\project" } else { "/path/to/project" }));
             if ui.button("Choose…").clicked()
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                && let Some(dir) = crate::dialog::FileDialog::new().pick_folder()
             {
                 self.settings.folder = dir.display().to_string();
                 store::save_settings(&self.settings);

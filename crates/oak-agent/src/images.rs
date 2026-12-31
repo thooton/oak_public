@@ -439,7 +439,7 @@ fn caption_row(ui: &Ui, frame: egui::Rect, caption: String, style: &ViewerStyle,
     }
     if ext_resp.on_hover_text("Open in image viewer").clicked() {
         match path.filter(|p| p.exists()) {
-            Some(p) => drop(open::that(p)),
+            Some(p) => drop(oak_sys::desk::open(p)),
             None => open_externally(block),
         }
     }
@@ -468,7 +468,7 @@ fn open_externally(block: &Value) {
     let ext = ext_of(block);
     let path = crate::temp_dir().join(format!("oak-image-{:x}.{ext}", crate::hash_of(&bytes)));
     if std::fs::write(&path, &bytes).is_ok() {
-        let _ = open::that(&path);
+        let _ = oak_sys::desk::open(&path);
     }
 }
 

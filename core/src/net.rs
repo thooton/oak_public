@@ -19,7 +19,16 @@ pub fn tls_provider() {
 #[allow(clippy::disallowed_methods)]
 pub fn client_builder() -> reqwest::blocking::ClientBuilder {
     tls_provider();
-    reqwest::blocking::Client::builder()
+    let b = reqwest::blocking::Client::builder();
+    // reqwest asks the system which certificates to trust, which on Android
+    // takes Java classes the app would have to carry: Mozilla's there.
+    #[cfg(target_os = "android")]
+    let b = {
+        static ROOTS: OnceLock<Vec<reqwest::Certificate>> = OnceLock::new();
+        let roots = ROOTS.get_or_init(|| webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().filter_map(|c| reqwest::Certificate::from_der(c).ok()).collect());
+        b.tls_certs_only(roots.iter().cloned())
+    };
+    b
 }
 
 /// A builder with the options of Oak's clients; `redirects` false answers a

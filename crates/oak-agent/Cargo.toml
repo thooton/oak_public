@@ -13,7 +13,6 @@ ab_glyph = "0.2"
 base64 = "0.23.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "7.0.0"
-eframe = "0.37"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 memchr = "2.8"
@@ -27,7 +26,6 @@ oak-sdk = { path = "../../sdk" }
 oak-sys = { path = "../oak-sys" }
 oak-version = { path = "../oak-version" }
 oak-visuals = { path = "../oak-visuals" }
-open = "5.4.5"
 pulldown-cmark = { version = "0.13.5", default-features = false }
 rand = "0.10.3"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "gzip", "brotli", "deflate", "zstd", "socks"] }
@@ -35,6 +33,13 @@ ring = "0.17"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11.1"
+
+# Android: a `NativeActivity` (`android/`), which AccessKit does not work with.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = "0.37"
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["android-native-activity", "default_fonts", "links", "wgpu"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -6,7 +6,7 @@ edition = "2024"
 [workspace]
 # (`cargo build` here builds the binaries too: `crates/oak-app`.)
 default-members = [".", "crates/oak-app"]
-members = ["sdk", "core", "core/ffi", "plugins/hello", "crates/oak-app", "crates/oak-macros", "crates/oak-version", "crates/oak-sys", "crates/oak-visuals", "crates/oak-render", "crates/oak-browser", "crates/oak-protocols", "crates/oak-providers", "crates/oak-agent"]
+members = ["sdk", "core", "core/ffi", "plugins/hello", "crates/oak-app", "crates/oak-android", "crates/oak-macros", "crates/oak-version", "crates/oak-sys", "crates/oak-visuals", "crates/oak-render", "crates/oak-browser", "crates/oak-protocols", "crates/oak-providers", "crates/oak-agent"]
 
 [dependencies]
 anyhow = "1"
@@ -15,7 +15,6 @@ base64 = "0.23.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "7.0.0"
 ed25519-dalek = { version = "3.0", features = ["rand_core"] }
-eframe = "0.37"
 libloading = "0.8"
 oak-agent = { path = "crates/oak-agent" }
 oak-browser = { path = "crates/oak-browser" }
@@ -31,11 +30,9 @@ oak-visuals = { path = "crates/oak-visuals" }
 iana-time-zone = "0.1"
 memchr = "2.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-open = "5.4.5"
 pulldown-cmark = { version = "0.13.5", default-features = false }
 rand = "0.10.3"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "gzip", "brotli", "deflate", "zstd", "socks"] }
-rfd = "0.17"
 # Quick's chat is a WebSocket of its own (src/quick.rs): its TLS is rustls, as reqwest's is.
 # Both use ring (`api::tls_provider`); reqwest's `rustls-no-provider` keeps out
 # aws-lc, its default, a second large C library to build.
@@ -51,6 +48,15 @@ flate2 = "1"
 str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
 if-addrs = "0.16.0"
 
+# Android: a `NativeActivity` (`android/`), which AccessKit does not work with.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = "0.37"
+rfd = "0.17"
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["android-native-activity", "default_fonts", "links", "wgpu"] }
+egui-winit = { version = "0.37", default-features = false }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
@@ -63,10 +69,12 @@ x11rb = { version = "0.13", default-features = false, features = ["allow-unsafe-
 # The desktop portals and KWin, for WINDOW (`src/window_linux.rs`); in the tree already.
 zbus = "5"
 
+# The microphone (`src/dictation/mic.rs`).
+[target.'cfg(any(windows, target_os = "android"))'.dependencies]
+cpal = "0.18"
+
 [target.'cfg(windows)'.dependencies]
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
-# The microphone (`src/dictation/mic.rs`).
-cpal = "0.18"
 # Reading videos (`src/video/media_foundation.rs`); in the tree already.
 windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 windows-core = "0.62"

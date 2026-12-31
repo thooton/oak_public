@@ -18,6 +18,8 @@ pub(crate) const FOOT_H: f32 = 52.0;
 /// buttons.
 const WIDGET: egui::Vec2 = vec2(208.0, 31.0);
 const WIDGET_RIGHT: f32 = 150.0;
+/// The same in a phone's window, which has no buttons of its own.
+const WIDGET_RIGHT_PHONE: f32 = 12.0;
 const WIDGET_GAP: f32 = 8.0;
 /// How long it takes to come out, and to go.
 const WIDGET_TIME: f32 = 0.24;
@@ -192,7 +194,7 @@ impl App {
         if key(Key::D, Modifiers::COMMAND) {
             match here {
                 true => self.stop_dictation(false),
-                false if self.by_claude() || hex::exe().is_some() => self.start_dictation(ui.ctx(), id),
+                false if self.by_claude() || crate::dictation::there() => self.start_dictation(ui.ctx(), id),
                 false => {}
             }
         } else if here && key(Key::Enter, Modifiers::NONE) {
@@ -297,7 +299,8 @@ impl App {
             return;
         }
         let screen = ctx.content_rect();
-        let full = Rect::from_min_size(egui::pos2(screen.right() - WIDGET_RIGHT - WIDGET.x, screen.top() + 6.0), WIDGET);
+        let right = if crate::look::narrow() { WIDGET_RIGHT_PHONE } else { WIDGET_RIGHT };
+        let full = Rect::from_min_size(egui::pos2(screen.right() - right - WIDGET.x, screen.top() + 6.0), WIDGET);
         let shown = full.with_min_x((full.right() - full.width() * out).round());
         let Some(d) = self.bench.voice.now.as_mut().filter(|_| away) else {
             // On its way back only the box is left.
@@ -340,7 +343,7 @@ impl App {
     /// click picks how. Without Hex, a click offers to install it.
     pub(crate) fn mic_button(&mut self, ui: &mut Ui, t: &Theme, r: Rect, id: Id) {
         let resp = ui.interact(r, Id::unique(("bench-mic", &self.bench.salt)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let there = self.by_claude() || *self.bench.voice.there.get_or_insert_with(|| hex::exe().is_some());
+        let there = self.by_claude() || *self.bench.voice.there.get_or_insert_with(crate::dictation::there);
         let installing = self.installing_hex();
         if resp.hovered() {
             ui.painter().rect_filled(r, wb::R, wb::hover());
@@ -495,11 +498,17 @@ impl App {
             ui.add(egui::Label::new(RichText::new("What you say goes to Anthropic. Claude Code's voice mode works this way, but it isn't a public service and may stop working.").small().color(t.ink3)).wrap().halign(egui::Align::LEFT));
         }
         ui.add_space(4.0);
-        caption(ui, "Or on this computer, by Hex", t.ink3);
-        if !*self.bench.voice.there.get_or_insert_with(|| hex::exe().is_some()) {
+        if cfg!(target_os = "android") {
+            if ui.selectable_label(!by_claude, "This phone's speech recognizer").clicked() && by_claude {
+                self.settings.dictation_model.clear();
+                changed = true;
+            }
+        } else if !*self.bench.voice.there.get_or_insert_with(crate::dictation::there) {
+            caption(ui, "Or on this computer, by Hex", t.ink3);
             let installing = self.installing_hex();
             self.install_hex(ui, t, installing);
         } else {
+            caption(ui, "Or on this computer, by Hex", t.ink3);
             changed |= self.hex_models(ui, t, by_claude);
         }
         if by_claude {

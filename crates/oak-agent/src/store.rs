@@ -2461,6 +2461,10 @@ impl Settings {
     }
 
     pub fn navigation(&self) -> Navigation {
+        // (A phone's has the sidebar, as a drawer: `workbench_phone.rs`.)
+        if crate::look::narrow() {
+            return Navigation::Sidebar;
+        }
         match (self.top_bar, self.top_bar_max) {
             (true, true) => Navigation::TopBarMax,
             (true, false) => Navigation::TopBar,
@@ -2475,7 +2479,7 @@ impl Settings {
 
     /// The Workbench look's sidebar is there, and not shut.
     pub fn side_shown(&self) -> bool {
-        !self.top_bar && !self.side_shut
+        !self.top_bar && !self.side_shut && !crate::look::narrow()
     }
 
     /// A file from before themes had ids says only whether the theme is

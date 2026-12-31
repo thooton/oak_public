@@ -3001,6 +3001,7 @@ dependencies = [
  "dirs",
  "ed25519-dalek",
  "eframe",
+ "egui-winit",
  "flate2",
  "iana-time-zone",
  "if-addrs",
@@ -3019,7 +3020,6 @@ dependencies = [
  "oak-sys",
  "oak-version",
  "oak-visuals",
- "open",
  "pulldown-cmark",
  "rand 0.10.3",
  "reqwest",
@@ -3065,7 +3065,6 @@ dependencies = [
  "oak-sys",
  "oak-version",
  "oak-visuals",
- "open",
  "pulldown-cmark",
  "rand 0.10.3",
  "reqwest",
@@ -3075,6 +3074,15 @@ dependencies = [
  "sha2",
  "toml_edit",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "oak-android"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "oak",
+ "oak-version",
 ]
 
 [[package]]
@@ -3118,6 +3126,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "webpki-root-certs",
 ]
 
 [[package]]
@@ -3203,7 +3212,6 @@ dependencies = [
  "oak-sdk",
  "oak-sys",
  "oak-visuals",
- "open",
  "pulldown-cmark",
  "serde",
  "serde_json",
@@ -3216,6 +3224,7 @@ dependencies = [
  "chrono",
  "ecolor",
  "emath",
+ "ndk-context",
  "serde",
  "serde_json",
 ]
@@ -3230,10 +3239,12 @@ dependencies = [
  "dirs",
  "flate2",
  "image",
+ "jni",
  "libc",
  "oak-core",
  "oak-sdk",
  "oak-version",
+ "open",
  "rand 0.10.3",
  "serde",
  "serde_json",

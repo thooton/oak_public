@@ -7,6 +7,8 @@ pub(crate) use oak_visuals::animation;
 pub(crate) use oak_providers::antigravity;
 pub(crate) use oak_providers::api;
 pub(crate) use oak_visuals::approval;
+#[cfg(target_os = "android")]
+pub mod android;
 mod bench;
 pub(crate) use oak_agent::blobs;
 pub(crate) use oak_agent::changes;
@@ -68,6 +70,7 @@ pub(crate) use oak_providers::usage;
 pub(crate) use oak_browser::web;
 #[cfg(windows)]
 pub(crate) use oak_sys::winctl;
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) use oak_protocols::window_tool;
 #[cfg(windows)]
 mod window_view;
@@ -95,6 +98,7 @@ pub(crate) use oak_visuals::highlight;
 mod home;
 pub(crate) use oak_render::markdown;
 mod mcp_view;
+mod dialog;
 mod dictation;
 mod new_screen;
 mod agent_options;
@@ -138,6 +142,7 @@ mod workbench_info;
 pub(crate) use oak_sys::workbench_icons;
 mod workbench_schedule;
 mod workbench_pages;
+mod workbench_phone;
 mod workbench_side;
 mod workbench_top;
 mod worktree;
@@ -149,7 +154,7 @@ use cloud_view::{cloud_chat_view, cloud_list_view, cloud_new_info, provider_icon
 use composer::{SizeInputs, chat_column};
 use conversations::{Editing, QueueAction};
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, CornerRadius, FontId, Id, Key, KeyboardShortcut, Layout,
+    self, Align, Align2, Button, Color32, CornerRadius, FontId, Id, Key, Layout,
     Margin, Modifiers, Rangef, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder,
     vec2,
 };
@@ -231,7 +236,7 @@ fn speed_up_touchpad(raw: &mut egui::RawInput, speed: f32) {
 }
 
 /// The New conversation screen, or the open conversation (by id).
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 enum Screen {
     #[default]
     New,
@@ -379,6 +384,8 @@ struct App {
     /// The Home plugin tab named by `home_list` is open full screen under
     /// the title bar (`home::App::plugin_maximized`).
     home_max: bool,
+    /// The sidebar is out, in a narrow window (`workbench_phone.rs`).
+    pub(crate) drawer_open: bool,
     /// The Home tab whose page `Page::Plugin` shows, by its id.
     plugin_page: String,
     /// The private browser, kept only while its plugin page is shown.
@@ -459,6 +466,8 @@ impl App {
         plugins::wait_loaded();
         gpu::watch(cc);
         instance::watch(&cc.egui_ctx);
+        #[cfg(target_os = "android")]
+        android::install(&cc.egui_ctx);
         let settings = store::load_settings();
         rolling::set_config(rolling::Config {
             trigger: settings.roll_trigger,
@@ -492,8 +501,7 @@ impl App {
             download_font(&cc.egui_ctx, &font_job, &settings.font);
         }
         setup_style(&cc.egui_ctx);
-        cc.egui_ctx
-            .set_zoom_factor(settings::saved_zoom(settings.zoom));
+        settings::set_zoom(&cc.egui_ctx, settings.zoom);
         copy_menu::install(&cc.egui_ctx);
         autoscroll::install(&cc.egui_ctx);
         apply_theme(&cc.egui_ctx, &theme::theme(&settings.theme));
@@ -624,6 +632,10 @@ impl App {
         }
         self.screen = Screen::Chat(id);
         self.page = Page::Chats;
+        // (There it covers the conversation asked for.)
+        if look::narrow() {
+            self.settings.session_info = false;
+        }
     }
 
     /// Fetches every account's usage now and then: every two minutes,
@@ -731,7 +743,27 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        #[cfg(target_os = "android")]
+        {
+            // Inside the status bar, the notch, the navigation bar and the
+            // keyboard, which are over the window's edges.
+            self.phone_tick();
+            let t = theme::theme(&self.settings.theme);
+            ui.painter().rect_filled(ui.max_rect(), 0.0, if workbench::is(&t) { workbench::band() } else { t.bg });
+            let safe = ui.ctx().content_rect();
+            ui.scope_builder(UiBuilder::new().max_rect(safe), |ui| self.window(ui, frame));
+            self.phone_back(ui.ctx());
+        }
+        #[cfg(not(target_os = "android"))]
+        self.window(ui, frame);
+    }
+}
+
+impl App {
+    /// The whole window, each frame.
+    fn window(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         startup::frame(ui.ctx());
+        look::set_window_width(ui.max_rect().width());
         self.sync_zoom(ui.ctx());
         // Plugins were reloaded: their themes and fonts may have changed.
         if plugins::take_reloaded() {
@@ -802,8 +834,11 @@ impl eframe::App for App {
                     self.side_chat_toggle(ui, &t);
                 }
             });
-        window_edges(ui.ctx());
-        geometry::track(ui.ctx());
+        // (On Android the window is the screen.)
+        if !cfg!(target_os = "android") {
+            window_edges(ui.ctx());
+            geometry::track(ui.ctx());
+        }
         // Closing with conversations at work asks first; the offer to
         // resume those paused by the last close.
         self.intercept_close(ui.ctx());
@@ -834,7 +869,9 @@ impl eframe::App for App {
             self.forget(&id);
         }
         // Antigravity has the tabs down a sidebar, the others in a strip.
-        if round {
+        if round && look::narrow() {
+            self.drawer(ui, &t, gravity::shell(), App::side_bar);
+        } else if round {
             let side_w = (ui.available_width() * 0.21).clamp(178.0, gravity::SIDE_W);
             egui::Panel::left("antigravity-tabs")
                 .exact_size(side_w)
@@ -972,6 +1009,9 @@ impl App {
         find::keyboard_target(ui.ctx(), None);
         let ctx = ui.ctx().clone();
         self.browser_lightbox(&ctx, t);
+        if look::narrow() && self.phone_sheet(ui, t) {
+            return;
+        }
         let bench = workbench::is(t);
         let max = bench && self.settings.navigation() == store::Navigation::TopBarMax;
         if max {
@@ -1420,6 +1460,8 @@ pub fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport,
         wgpu_options: gpu::wgpu_options(),
+        #[cfg(target_os = "android")]
+        android_app: android::app(),
         ..Default::default()
     };
     images::sweep_copies();
@@ -1439,6 +1481,18 @@ pub fn main() -> eframe::Result {
         && gpu::relaunch_with_all_backends(&e.to_string())
     {
         return Ok(());
+    }
+    closing();
+    result
+}
+
+/// The window is gone: the last saves, and what Oak started ends. (Android
+/// ends the window from its own thread, with `main` still in it: once,
+/// whichever comes first.)
+fn closing() {
+    static CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if CLOSED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
     }
     // The tasks' records, for the next start (those left running first
     // detached, if the close dialog said so); what else commands left
@@ -1469,7 +1523,6 @@ pub fn main() -> eframe::Result {
     }
     #[cfg(not(windows))]
     drop(kept);
-    result
 }
 
 /// The conversations and their tasks, read (`read_conversations`).

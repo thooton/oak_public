@@ -39,7 +39,9 @@ const SUMMARY: &str = "A short present-tense label shown to the user in place of
 /// The shell EXECUTE and TASK new run in, as their descriptions name it.
 #[cfg(windows)]
 const SHELL: (&str, &str) = ("Git Bash (Windows)", "Git Bash");
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+const SHELL: (&str, &str) = ("Android's sh (mksh with toybox's commands; there is no bash)", "sh");
+#[cfg(not(any(windows, target_os = "android")))]
 const SHELL: (&str, &str) = ("bash", "bash");
 
 /// The range of EXECUTE's `timeout`, in seconds (in the

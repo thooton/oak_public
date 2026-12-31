@@ -116,7 +116,8 @@ pub(crate) fn show(ui: &mut Ui, t: &Theme, area: Rect, filter: &str, icons: &BTr
             let note = if plugins::none_loaded() { "Started without plugins" } else { "No plugins found" };
             crate::widgets::center_note(ui, t, list, note);
             let sub = format!("Add libraries to {}", folder().display());
-            ui.painter().text(list.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, sub, FontId::proportional(11.5), t.ink4);
+            let sub = ui.painter().layout(sub, FontId::proportional(11.5), t.ink4, list.width() - 32.0);
+            ui.painter().galley(list.center_top() + vec2(-sub.size().x / 2.0, list.height() / 2.0 + 13.0), sub, t.ink4);
             return;
         }
         let changed = plugins::on_disk().changed;
@@ -151,7 +152,7 @@ fn head_row(ui: &mut Ui, t: &Theme, head: Rect, found: &[Found]) {
         if ui.button(small("Open folder")).on_hover_text(format!("Plugins are looked for in:\n{dirs}")).clicked() {
             let dir = folder();
             let _ = std::fs::create_dir_all(&dir);
-            let _ = open::that_detached(&dir);
+            let _ = oak_sys::desk::open(&dir);
         }
         let all_off = on.is_empty();
         if ui.add_enabled(!all_off, Button::new(small("Disable all"))).clicked() {
@@ -308,7 +309,7 @@ fn row(ui: &mut Ui, t: &Theme, f: &Found, changed: bool, icons: &BTreeMap<String
         }
         if ui.button("Open folder").clicked() {
             if let Some(dir) = f.path.parent() {
-                let _ = open::that_detached(dir);
+                let _ = oak_sys::desk::open(dir);
             }
             ui.close();
         }

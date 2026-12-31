@@ -429,7 +429,7 @@ impl App {
             name.truncate(name.trim_end_matches('.').len());
             name.push_str(".txt");
         }
-        let mut dialog = rfd::FileDialog::new().set_title("Export transcript").set_file_name(name);
+        let mut dialog = crate::dialog::FileDialog::new().set_title("Export transcript").set_file_name(name);
         if let Some(dir) = dirs::download_dir().or_else(dirs::home_dir) {
             dialog = dialog.set_directory(dir);
         }
@@ -589,7 +589,7 @@ impl App {
 
     /// Asks for files to attach: any kind.
     pub(crate) fn pick_files(&mut self) {
-        let Some(files) = rfd::FileDialog::new().pick_files() else { return };
+        let Some(files) = crate::dialog::FileDialog::new().pick_files() else { return };
         for f in files {
             attach_file(&mut self.attachments, &mut self.hint, &f);
         }

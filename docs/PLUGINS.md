@@ -47,7 +47,8 @@ Oak looks for libraries in, in this order:
 
 1. the folders `OAK_PLUGINS` names (separated as `PATH` is);
 2. `plugins` in Oak's folder (`~/.config/oak/plugins`, `%APPDATA%\oak\plugins`, or under `OAK_DIR`);
-3. `plugins` beside the executable.
+3. `plugins` beside the executable (on Android: those packed into the app by
+   `android/build.sh --plugins`).
 
 - `oak --plugins` lists the folders, each library found and whether it runs, and what was
   registered. It exits with 1 when a library found is not a usable plugin (wrong interface,
@@ -382,6 +383,10 @@ What a look's sizes mean to each:
 - **Depend on another plugin with `needs`.** It starts after the ones it names, and doesn't run
   without them. Plugins can't call each other: they share JSON values through `share(name,
   value)`, and each reads them with `shared(name)`.
+- **Ask Oak for the desktop.** `host::open` opens an address, file or folder in the user's app
+  for it; `host::pick_file`, `pick_folder` and `save_path` (version 27) show the system's
+  dialogs. Crates that do this themselves don't know Android. Fit a phone's width too, about
+  340 points.
 - **Ids.** A plugin's id is lower case with no spaces. A Home tab's id is what `app_go_home`
   takes; a cloud backend's id starts its accounts' ids (`"<id>~..."`), and its Home tab, if it
   has one, has the same id. A tab kind owns the keys its `owns` says; pick a prefix nothing

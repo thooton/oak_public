@@ -8,7 +8,6 @@ description = "MCP client/server infrastructure, built-in Blender protocol, WIND
 [dependencies]
 base64 = "0.23.1"
 dirs = "7.0.0"
-eframe = "0.37"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 oak-browser = { path = "../oak-browser" }
 oak-core = { path = "../../core", features = ["net"] }
@@ -19,6 +18,13 @@ oak-visuals = { path = "../oak-visuals" }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls-no-provider", "gzip", "brotli", "deflate", "zstd", "socks"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
+
+# Android: a `NativeActivity` (`android/`), which AccessKit does not work with.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = "0.37"
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["android-native-activity", "default_fonts", "links", "wgpu"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", default-features = false, features = ["allow-unsafe-code", "dl-libxcb", "randr"] }

@@ -260,7 +260,7 @@ impl App {
             cloud::move_chat(key, text, attachments, ctx);
         }
         if let Some(name) = act.save
-            && let Some(dest) = rfd::FileDialog::new().set_file_name(&name).save_file()
+            && let Some(dest) = crate::dialog::FileDialog::new().set_file_name(&name).save_file()
         {
             cloud::save_file(provider, &name, dest, ctx);
         }

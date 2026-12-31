@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo's tree (assets/oak-icon.png), pixel for pixel, in the status bar's one color. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M9.50,4.50h5.00v1.64h-5.00zM7.86,6.14h8.28v1.72h-8.28zM6.14,7.86h11.72v1.64h-11.72zM4.50,9.50h15.00v1.64h-15.00zM6.14,11.14h11.72v1.72h-11.72zM7.86,12.86h1.64v1.64h-1.64zM11.14,12.86h1.72v1.64h-1.72zM14.50,12.86h1.64v1.64h-1.64zM11.14,14.50h1.72v1.64h-1.72zM9.50,16.14h5.00v1.72h-5.00zM7.86,17.86h3.28v1.64h-3.28zM12.86,17.86h3.28v1.64h-3.28z" />
+</vector>

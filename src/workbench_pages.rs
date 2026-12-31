@@ -13,6 +13,10 @@ use crate::workbench::{self as wb, Place};
 const TILE_W: f32 = 230.0;
 const TILE_H: f32 = 66.0;
 
+/// What a plugin adds: its id, its plugin's, its name, what it is, and
+/// whether it is a link.
+type Tile = (String, String, String, String, bool);
+
 #[oak_macros::by_module]
 impl App {
     pub(crate) fn bench_conversations(&mut self, ui: &mut Ui, t: &Theme) {
@@ -50,8 +54,7 @@ impl App {
         };
         // What they add: each opens as a page under this one (or, for a
         // link, what it opens).
-        // Each: its id, its plugin's, its name, what it is, whether it is a link.
-        let mut tiles: Vec<(String, String, String, String, bool)> = vec![(
+        let mut tiles: Vec<Tile> = vec![(
             crate::mcp_view::TAB.into(),
             String::new(),
             "Protocols".into(),
@@ -64,39 +67,72 @@ impl App {
         tiles.retain(|x| has(&[&x.2, &x.3]));
         let found = plugins::found();
         let mut y = field.bottom() + 22.0;
-        if !tiles.is_empty() {
-            let gap = 8.0;
-            let cols = ((body.width() + gap) / (TILE_W + gap)).floor().max(1.0) as usize;
-            let w = (body.width() - gap * (cols - 1) as f32) / cols as f32;
-            for (i, (id, of, label, tip, link)) in tiles.iter().enumerate() {
-                let r = Rect::from_min_size(egui::pos2(body.left() + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (TILE_H + gap)), vec2(w, TILE_H));
-                let resp = ui.interact(r, Id::unique(("bench-tile", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                let lit = resp.hovered();
-                ui.painter().rect(r, wb::R, if lit { wb::hover() } else { t.bg }, Stroke::new(1.0, if lit { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
-                // The same picture as its plugin's row below, unless it has its own.
-                let s = crate::workbench_icons::of_page(id).unwrap_or_else(|| {
-                    let info = found.iter().filter_map(|f| f.info.as_ref()).find(|i| i.id == *of);
-                    let (name, about) = info.map_or((label.clone(), tip.as_str()), |i| (plugins::name_of(i), i.about.as_str()));
-                    crate::workbench_icons::of_plugin(of, &name, about, self.settings.plugin_icons.get(of).map(String::as_str))
-                });
-                wb::paint_bits(ui.painter(), Rect::from_center_size(egui::pos2(r.left() + 26.0, r.center().y), vec2(18.0, 18.0)), &s.bits, crate::theme::hex(s.color));
-                let x = r.left() + 50.0;
-                wb::bold(ui, egui::pos2(x, r.center().y - 10.0), label, 14.5, r.right() - 12.0 - x, t.ink);
-                wb::text(ui, egui::pos2(x, r.center().y + 10.0), tip, 12.5, r.right() - 12.0 - x, t.ink3);
-                if resp.on_hover_text(tip).clicked() {
-                    self.open_tile(id, *link);
-                }
+        if crate::look::narrow() {
+            // One of the two at a time: there isn't room for both.
+            let tab = Id::unique("bench-plugins-installed");
+            let mut installed = ui.data(|d| d.get_temp::<bool>(tab)).unwrap_or(false);
+            if let Some(i) = wb::words(ui, t, egui::pos2(body.left(), y - 6.0), "bench-plugins", &["What they add", "Installed"], installed as usize) {
+                installed = i == 1;
+                ui.data_mut(|d| d.insert_temp(tab, installed));
             }
-            y += tiles.len().div_ceil(cols) as f32 * (TILE_H + gap) + 16.0;
+            y += 34.0;
+            let list = Rect::from_min_max(egui::pos2(body.left(), y), egui::pos2(body.right(), body.bottom()));
+            if installed {
+                self.installed_list(ui, t, list);
+            } else {
+                ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+                    ScrollArea::vertical().id_salt("bench-tiles").auto_shrink(false).show(ui, |ui| {
+                        let at = ui.max_rect().min;
+                        let h = self.plugin_tiles(ui, t, &tiles, &found, at, list.width());
+                        ui.allocate_space(vec2(list.width(), h));
+                    });
+                });
+            }
+            return;
+        }
+        if !tiles.is_empty() {
+            y += self.plugin_tiles(ui, t, &tiles, &found, egui::pos2(body.left(), y), body.width()) + 16.0;
         }
         wb::bold(ui, egui::pos2(body.left(), y + 8.0), "Installed", 17.0, body.width(), t.ink);
         y += 20.0;
         // (At least a few rows, in a window short for all the tiles.)
         let list = Rect::from_min_max(egui::pos2(body.left() - 12.0, y.min(body.bottom() - 190.0)), egui::pos2(body.right() + 20.0, body.bottom() - 8.0));
+        self.installed_list(ui, t, list);
+    }
+
+    fn installed_list(&mut self, ui: &mut Ui, t: &Theme, list: Rect) {
         let filter = self.bench.plugin_filter.clone();
         let icons = &self.settings.plugin_icons;
         let asked = ui.scope_builder(UiBuilder::new().max_rect(list), |ui| crate::plugins_view::show(ui, t, list, &filter, icons)).inner;
         self.plugins_asked(asked);
+    }
+
+    /// The tiles of what plugins add, from `at`, `width` wide; how tall they
+    /// are.
+    fn plugin_tiles(&mut self, ui: &mut Ui, t: &Theme, tiles: &[Tile], found: &[plugins::Found], at: egui::Pos2, width: f32) -> f32 {
+        let gap = 8.0;
+        let cols = ((width + gap) / (TILE_W + gap)).floor().max(1.0) as usize;
+        let w = (width - gap * (cols - 1) as f32) / cols as f32;
+        for (i, (id, of, label, tip, link)) in tiles.iter().enumerate() {
+            let r = Rect::from_min_size(egui::pos2(at.x + (i % cols) as f32 * (w + gap), at.y + (i / cols) as f32 * (TILE_H + gap)), vec2(w, TILE_H));
+            let resp = ui.interact(r, Id::unique(("bench-tile", id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let lit = resp.hovered();
+            ui.painter().rect(r, wb::R, if lit { wb::hover() } else { t.bg }, Stroke::new(1.0, if lit { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
+            // The same picture as its plugin's row below, unless it has its own.
+            let s = crate::workbench_icons::of_page(id).unwrap_or_else(|| {
+                let info = found.iter().filter_map(|f| f.info.as_ref()).find(|i| i.id == *of);
+                let (name, about) = info.map_or((label.clone(), tip.as_str()), |i| (plugins::name_of(i), i.about.as_str()));
+                crate::workbench_icons::of_plugin(of, &name, about, self.settings.plugin_icons.get(of).map(String::as_str))
+            });
+            wb::paint_bits(ui.painter(), Rect::from_center_size(egui::pos2(r.left() + 26.0, r.center().y), vec2(18.0, 18.0)), &s.bits, crate::theme::hex(s.color));
+            let x = r.left() + 50.0;
+            wb::bold(ui, egui::pos2(x, r.center().y - 10.0), label, 14.5, r.right() - 12.0 - x, t.ink);
+            wb::text(ui, egui::pos2(x, r.center().y + 10.0), tip, 12.5, r.right() - 12.0 - x, t.ink3);
+            if resp.on_hover_text(tip).clicked() {
+                self.open_tile(id, *link);
+            }
+        }
+        tiles.len().div_ceil(cols) as f32 * (TILE_H + gap)
     }
 
     /// Opens what a tile stands for: a page under Plugins, a page of its

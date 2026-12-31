@@ -3088,6 +3088,7 @@ fn run_python(args: &Value, folder: &std::path::Path) -> Result<String, String> 
 /// program, so a console program it starts would otherwise get a console of
 /// its own, shown on the user's desktop. The program still has a (hidden)
 /// console, which what it starts in turn shares.
+#[cfg_attr(not(windows), allow(unused_mut))]
 fn no_console(mut cmd: std::process::Command) -> std::process::Command {
     #[cfg(windows)]
     {

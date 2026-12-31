@@ -36,6 +36,8 @@
 //! it.
 
 pub mod blender;
+// (Android runs no Blender.)
+#[cfg_attr(target_os = "android", allow(dead_code, unused_variables))]
 pub mod blender_run;
 
 use serde::{Deserialize, Serialize};

@@ -1,0 +1,21 @@
+[package]
+name = "oak-android"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "Oak's Android app: liboak.so, which Android starts, and the launcher that runs Oak's command line from it."
+
+# Packed into the app by `android/build.sh`, as liboak.so.
+[lib]
+name = "oak_android"
+crate-type = ["cdylib"]
+
+# As liboakrun.so: Android unpacks (and lets run) only files named so.
+[[bin]]
+name = "oakrun"
+path = "src/bin/oakrun.rs"
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+oak = { path = "../.." }
+oak-version = { path = "../oak-version" }

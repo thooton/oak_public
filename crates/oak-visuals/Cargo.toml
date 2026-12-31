@@ -7,13 +7,19 @@ description = "Self-contained egui visual, animation, highlighting, text/copy me
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-eframe = "0.37"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 libloading = "0.8"
 oak-sdk = { path = "../../sdk" }
 oak-sys = { path = "../oak-sys" }
 rand = "0.10.3"
 serde_json = { version = "1.0.154", features = ["raw_value"] }
+
+# Android: a `NativeActivity` (`android/`), which AccessKit does not work with.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = "0.37"
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["android-native-activity", "default_fonts", "links", "wgpu"] }
 
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18"

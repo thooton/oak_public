@@ -5,6 +5,7 @@ How to build, run and test Oak, including the workspace crates, build scripts, c
 ## Requirements
 
 - Rust stable with edition 2024 support. `Cargo.toml` sets `edition = "2024"` and the workspace includes `crates/*` (`oak-app`, `oak-macros`, `oak-version`, `oak-sys`, `oak-visuals`, `oak-render`, `oak-browser`, `oak-protocols`, `oak-providers`, `oak-agent`), `sdk`, `core`, `core/ffi` and `plugins/hello`.
+- For Android, see [Android](#android).
 - Windows 10 or 11 with [Git for Windows](https://gitforwindows.org/). Agent commands run in the MSYS bash installed by Git, with Oak's `bin` folder first on `PATH`.
 - Linux with X11 or Wayland and `bash`. The release workflow installs `build-essential`, `pkg-config`, `libudev-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libegl1-mesa-dev`, `libgl1-mesa-dev`, `libx11-dev`, `libxi-dev`, `libxcursor-dev`, `libxrandr-dev` and `libxinerama-dev`.
 - Optional, for agent tools: Chrome, Chromium, Brave or Edge for FETCH render, SCREENSHOT and the BROWSER kit; `curl` on `PATH` for SEARCH and for the build script's ripgrep download; Blender for the BLENDER kit.
@@ -37,6 +38,17 @@ With the default destination the built exe is the installed one. An existing exe
 Last, the script prunes `target/debug/incremental` and `target/release/incremental`, keeping the 6 most recently used caches of each crate. Cargo keeps one for every mix of build kind, features, profile and dependencies a crate was ever built with and never removes any, so they came to tens of GB in days. One that a running build has open is left alone on Windows. Old files in `target/*/deps` stay; `cargo clean` is what removes those.
 
 Commit before running it: `crates/oak-app/build.rs` stamps the version from `git rev-list --count HEAD` and the commit hash of `HEAD`, so a build of uncommitted changes reports the previous commit, and the release later published by CI for the new commit is then offered as an update to identical code.
+
+### Android
+
+`android/build.sh` builds `target/android/oak.apk`: `crates/oak-android` for `aarch64-linux-android`, the few Java files with `javac` and `d8`, and the resources with `aapt2`. There is no Gradle. It needs the Android SDK (`ANDROID_HOME`, else Android Studio's place for it) with build-tools, a platform and an NDK, a JDK, and `rustup target add aarch64-linux-android`.
+
+- `--install` installs it with adb, on `--serial DEVICE` when several are connected. Google Play Protect warns about the app's old target version; **More details** has **Install anyway**.
+- `--plugins DIR` also builds the plugins of a checkout whose `scripts/build.sh` takes `--android` (`../oak`) and packs them in.
+- `--emulator` builds `oak-emulator.apk` for a PC's emulator (needs the `x86_64-linux-android` target).
+- It is signed with `OAK_KEYSTORE` (password `OAK_KEYSTORE_PASS`), else Android's debug key. Android refuses an update signed with another key than the installed app's.
+
+`cargo check -p oak-android --target aarch64-linux-android` is the quick check, with `CC_aarch64_linux_android` and `AR_aarch64_linux_android` naming the NDK's compilers as the script does. The release workflow doesn't build the Android app, and it has no self-updater.
 
 ### Profiles and dependencies
 

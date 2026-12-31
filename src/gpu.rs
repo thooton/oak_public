@@ -42,6 +42,16 @@ static DX12_ONLY: AtomicBool = AtomicBool::new(false);
 /// when set.
 pub(crate) fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
+    // Phones' drivers differ, and some offer less than egui-wgpu asks for,
+    // which fails: there Oak asks for what the driver has.
+    #[cfg(target_os = "android")]
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(new) = &mut options.wgpu_setup {
+        new.device_descriptor = std::sync::Arc::new(|adapter| eframe::wgpu::DeviceDescriptor {
+            label: Some("Oak's device"),
+            required_limits: adapter.limits(),
+            ..Default::default()
+        });
+    }
     if cfg!(windows)
         && std::env::var_os("WGPU_BACKEND").is_none()
         && let eframe::egui_wgpu::WgpuSetup::CreateNew(new) = &mut options.wgpu_setup
@@ -182,6 +192,9 @@ pub(crate) fn relaunch() {
     if !RESTART.load(Ordering::SeqCst) {
         return;
     }
+    // (There the system starts the app, and this process ends.)
+    #[cfg(target_os = "android")]
+    oak_sys::android::call("restart", "");
     let Ok(exe) = std::env::current_exe() else { return };
     // The data folder's lock, for the new one to take (`instance.rs`).
     crate::instance::release();

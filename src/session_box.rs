@@ -413,7 +413,7 @@ pub(crate) fn folder_row(ui: &mut Ui, info: &SessionInfo, text: RichText) {
 
 /// Opens `path` in the system's file manager, without waiting for it.
 fn open_folder(path: &std::path::Path) {
-    let _ = open::that_detached(path);
+    let _ = oak_sys::desk::open(path);
 }
 
 /// What the user did in the session box.

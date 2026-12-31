@@ -10,6 +10,12 @@ A tab strip runs below the title bar; Antigravity replaces it with a left sideba
 
 The window opens with the size, place and maximized state it was closed with (`src/geometry.rs`): default 1200 by 800 points, minimum 760 by 480, stored in logical pixels independent of zoom and kept only after holding for a second. A place on no monitor is dropped; a partly off-screen place is moved onto the monitor and shrunk to fit. A maximized window reopens maximized on the same monitor and restores to its normal size and place. On Wayland only size and maximized state come back.
 
+## On a phone
+
+Oak for Android is the whole app, running on the phone. The button beside **Oak** at the top opens the sidebar: your pages, conversations and Settings. Session info and side chats, from their buttons at the right end of the tabs, fill the screen, and Back closes them. Back also closes menus, returns to the conversations from another page, and then leaves Oak.
+
+Enter starts a new line in the message box; the arrow sends. While a conversation works, a notification keeps Oak running with the screen off or another app in front, and one more says when it has finished. Other apps can share text and files to Oak, which go to the message box.
+
 ## Tabs
 
 The first tab is Home, a forest picture (Alt+H). Conversation and plugin tabs follow in their opening order, kept across restarts. Drag a tab to move it; `x` or a middle click closes it. The right-click menu has everything the conversation's menu has in the lists (below), then **Close tab**, **Close others**, **Close tabs to the left**, **Close tabs to the right**, **Close inactive tabs**, **Close all tabs** and **Reopen closed tab**. Tabs scroll when they do not fit.

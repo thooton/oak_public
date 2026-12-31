@@ -542,7 +542,7 @@ impl App {
             "zoom" => {
                 let p = if value.trim().starts_with(['+', '-']) { self.settings.zoom * 100.0 } else { 0.0 } + value.trim().trim_end_matches('%').parse::<f32>().map_err(|_| "Give a percentage.".to_string())?;
                 // (`App::sync_zoom` keeps it.)
-                ctx.set_zoom_factor(crate::settings::saved_zoom(p.clamp(50.0, 300.0) / 100.0));
+                crate::settings::set_zoom(ctx, p.clamp(50.0, 300.0) / 100.0);
                 return Ok(format!("The zoom is {}%.", p.clamp(50.0, 300.0).round()));
             }
             "snow" => self.settings.snow = on_off(value)?,

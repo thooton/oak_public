@@ -120,6 +120,11 @@ pub struct List {
     bar_grab: Option<(f32, f32)>,
     /// Dragging the minimap's slider.
     map_grab: Option<MapGrab>,
+    /// The finger on the transcript, on a touch screen.
+    finger: Finger,
+    /// How fast the transcript runs on after the finger left it (points a
+    /// second, positive: towards the end).
+    fling: f32,
     /// What the last frame showed: the view's height.
     view_h: f32,
     /// How many units the last frame laid out on screen.
@@ -154,6 +159,18 @@ pub struct List {
     map: std::cell::RefCell<Option<(u64, u64, std::sync::Arc<egui::Mesh>)>>,
 }
 
+/// What the finger on the transcript is doing.
+#[derive(Clone, Copy, PartialEq)]
+enum Finger {
+    Off,
+    /// Down, and not yet moved enough to say.
+    Down,
+    /// Scrolling, at this speed (as `List::fling`).
+    Scrolls(f32),
+    /// Something else: sideways, for a wide code block.
+    Other,
+}
+
 impl Default for List {
     fn default() -> List {
         List {
@@ -169,6 +186,8 @@ impl Default for List {
             },
             bar_grab: None,
             map_grab: None,
+            finger: Finger::Off,
+            fling: 0.0,
             view_h: 600.0,
             laid: 0,
             hold: 0,
@@ -199,6 +218,8 @@ impl List {
         self.bar_grab = None;
         self.map_grab = None;
         self.glide = 0.0;
+        self.finger = Finger::Off;
+        self.fling = 0.0;
     }
 
     /// Brings the units in line with the transcript's: `sigs` holds one
@@ -424,6 +445,7 @@ impl List {
                 self.scroll_by(-dy, vh);
             }
         }
+        self.finger_input(ui, view);
         // PageUp and PageDown (no widget uses them): glide a page.
         let (up, down) = ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::PageUp), i.consume_key(Modifiers::NONE, Key::PageDown)));
         if up || down {
@@ -459,6 +481,45 @@ impl List {
             ctx.request_repaint();
         }
         self.autoscroll(ui, t, view);
+    }
+
+    /// A finger drags the transcript, which runs on when it is let go.
+    fn finger_input(&mut self, ui: &Ui, view: Rect) {
+        let ctx = ui.ctx();
+        let (pressed, down, touch, moved, dragging, delta, speed) = ctx.input(|i| {
+            let p = &i.pointer;
+            (p.primary_pressed(), p.primary_down(), i.any_touches(), p.total_drag_delta().unwrap_or_default(), p.is_decidedly_dragging(), p.delta().y, p.velocity().y)
+        });
+        if pressed {
+            self.fling = 0.0;
+            self.finger = if touch && ui.rect_contains_pointer(view) { Finger::Down } else { Finger::Off };
+        }
+        if !down {
+            if let Finger::Scrolls(speed) = self.finger {
+                self.fling = speed;
+            }
+            self.finger = Finger::Off;
+        } else if self.finger == Finger::Down && dragging && moved.length() > 6.0 {
+            self.finger = if moved.y.abs() >= moved.x.abs() { Finger::Scrolls(0.0) } else { Finger::Other };
+        }
+        if let Finger::Scrolls(_) = self.finger {
+            // (What is under the finger doesn't take the drag.)
+            ctx.stop_dragging();
+            self.glide = 0.0;
+            self.finger = Finger::Scrolls(-speed);
+            self.scroll_by(-delta, view.height());
+            // (So that a finger held still before it leaves has no speed.)
+            ctx.request_repaint();
+        } else if self.fling != 0.0 {
+            let dt = ctx.input(|i| i.stable_dt).min(0.1);
+            let before = self.pos();
+            self.scroll_by(self.fling * dt, view.height());
+            self.fling *= (-dt / 0.35).exp();
+            if self.fling.abs() < 15.0 || (self.pos() - before).abs() < 0.01 {
+                self.fling = 0.0; // done, or at an end
+            }
+            ctx.request_repaint();
+        }
     }
 
     /// Middle-click scrolling (`autoscroll`).
@@ -717,7 +778,8 @@ impl List {
     pub fn bar_input(&mut self, ui: &mut Ui, track: Rect) {
         let vh = self.view_h;
         let total = self.total();
-        if total <= vh + 0.5 {
+        // (A finger drags the transcript itself: the bar is too thin for one.)
+        if total <= vh + 0.5 || ui.input(|i| i.any_touches()) {
             self.bar_grab = None;
             return;
         }

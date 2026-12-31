@@ -91,7 +91,13 @@ impl App {
             ui.spacing_mut().interact_size.y = 28.0;
             ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
             ScrollArea::vertical().id_salt("settings-scroll").auto_shrink([false, false]).show(ui, |ui| {
-                egui::Grid::new("settings-grid").num_columns(2).spacing(vec2(40.0, 16.0)).min_col_width(240.0).show(ui, |ui| self.settings_rows(ui, t));
+                if crate::look::narrow() {
+                    // Each value under its name.
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    self.settings_rows(ui, t);
+                } else {
+                    egui::Grid::new("settings-grid").num_columns(2).spacing(vec2(40.0, 16.0)).min_col_width(240.0).show(ui, |ui| self.settings_rows(ui, t));
+                }
                 ui.add_space(28.0);
             });
         });
@@ -212,7 +218,7 @@ impl App {
         use store::Navigation::{Sidebar, TopBar, TopBarMax};
         let mut navigation = self.settings.navigation();
         let tip = "Top bar puts navigation in the title bar. Top bar (Max) also moves the session summary to a resizable panel on the right.";
-        if option_row(ui, t, "Navigation", &mut navigation, [(Sidebar, "Sidebar"), (TopBar, "Top bar"), (TopBarMax, "Top bar (Max)")], Some(tip)) {
+        if !crate::look::narrow() && option_row(ui, t, "Navigation", &mut navigation, [(Sidebar, "Sidebar"), (TopBar, "Top bar"), (TopBarMax, "Top bar (Max)")], Some(tip)) {
             self.settings.set_navigation(navigation);
             self.bench.info.max_expanded = false;
             store::save_settings(&self.settings);
@@ -363,10 +369,10 @@ impl App {
         caption(ui, "Connections", t.ink3);
         // Two lines: the providers outgrow one line of the dialog.
         ui.vertical(|ui| {
-            for line in connections().chunks(4) {
+            for some in connections().chunks(if crate::look::narrow() { 3 } else { 4 }) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 18.0;
-                    for (name, state, tip) in line {
+                    for (name, state, tip) in some {
                         status_dot(ui, t, name, *state).on_hover_text(tip);
                     }
                 });
@@ -399,7 +405,7 @@ impl App {
         }
 
         caption(ui, "Scratchpads", t.ink3);
-        ui.horizontal(|ui| self.scratch_row(ui, t));
+        line(ui, |ui| self.scratch_row(ui, t));
         ui.end_row();
     }
 
@@ -416,7 +422,7 @@ impl App {
             store::save_settings(&self.settings);
         }
 
-        if cfg!(all(unix, not(target_os = "macos"))) {
+        if cfg!(target_os = "linux") {
             caption(ui, "Touchpad scroll", t.ink3);
             let r = ui
                 .add(
@@ -634,7 +640,7 @@ impl App {
                     let tip = format!("PNG, JPEG, GIF or WebP files put in\n{}\nshow here. Animated GIF and WebP play.", folder.display());
                     if ui.button("Open folder").on_hover_text(tip).clicked() {
                         let _ = std::fs::create_dir_all(&folder);
-                        let _ = open::that_detached(&folder);
+                        let _ = oak_sys::desk::open(&folder);
                     }
                 });
             });
@@ -919,7 +925,7 @@ impl App {
             markdown::PLEX.to_string()
         };
         caption(ui, "Font", t.ink3);
-        ui.horizontal(|ui| {
+        line(ui, |ui| {
             for (id, name) in &faces {
                 if ui.selectable_label(now == *id, name).clicked() && now != *id {
                     self.settings.font = id.clone();
@@ -1512,9 +1518,18 @@ fn connections() -> [(&'static str, Conn, String); 9] {
 /// The zoom factors Oak takes, as egui's own Ctrl+Plus and Ctrl+Minus.
 const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.2..=5.0;
 
+/// What egui zooms by at 100%. Oak's sizes are a desktop's; Android's text
+/// and buttons, read in the hand and pressed with a finger, are larger.
+const FULL_ZOOM: f32 = if cfg!(target_os = "android") { 1.2 } else { 1.0 };
+
+/// Zooms the interface to `z` (1: 100%).
+pub(crate) fn set_zoom(ctx: &egui::Context, z: f32) {
+    ctx.set_zoom_factor(saved_zoom(z) * FULL_ZOOM);
+}
+
 /// A saved zoom factor made safe to apply: within `ZOOM_RANGE`, 100% when
 /// it is no number.
-pub(crate) fn saved_zoom(z: f32) -> f32 {
+fn saved_zoom(z: f32) -> f32 {
     if z.is_finite() {
         z.clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end())
     } else {
@@ -1529,7 +1544,7 @@ impl App {
     /// Settings row asks for it, so each frame saves what is new since the
     /// last one.
     pub(crate) fn sync_zoom(&mut self, ctx: &egui::Context) {
-        let z = ctx.zoom_factor();
+        let z = ctx.zoom_factor() / FULL_ZOOM;
         if z != self.settings.zoom {
             self.settings.zoom = z;
             store::save_settings(&self.settings);
@@ -1574,9 +1589,15 @@ fn zoom_row(ui: &mut Ui, zoom: f32) {
             .on_hover_text(format!("100% ({})", shortcut(&kb::ZOOM_RESET)))
             .clicked()
         {
-            ctx.set_zoom_factor(1.0);
+            set_zoom(&ctx, 1.0);
         }
     });
+}
+
+/// A row's values side by side, on as many lines as a phone's window needs.
+/// (One too wide would widen the page, and every row after it.)
+fn line<R>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    if crate::look::narrow() { ui.horizontal_wrapped(show) } else { ui.horizontal(show) }
 }
 
 /// One setting's caption and its options in a row (`tip` on the row), in
@@ -1591,11 +1612,12 @@ fn option_row<T: PartialEq + Clone>(
 ) -> bool {
     caption(ui, label, t.ink3);
     let before = value.clone();
-    let r = ui.horizontal(|ui| {
+    let show = |ui: &mut Ui| {
         for (v, label) in choices {
             ui.selectable_value(value, v, label);
         }
-    });
+    };
+    let r = line(ui, show);
     if let Some(tip) = tip {
         r.response.on_hover_text(tip);
     }

@@ -400,6 +400,10 @@ impl App {
             let d = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta));
             self.tab_scroll -= d.x + d.y;
         }
+        // A finger scrolls them too (it doesn't grab one: `tabs`).
+        if s.max_scroll > 0.0 && ui.input(|i| i.any_touches() && i.pointer.is_decidedly_dragging() && i.pointer.press_origin().is_some_and(|o| s.area.contains(o))) {
+            self.tab_scroll -= ui.input(|i| i.pointer.delta().x);
+        }
         // Dragged near an end, the tabs scroll under the dragged one: only
         // towards the end it is being dragged to (so grabbing an end tab to
         // drag it the other way doesn't scroll).
@@ -505,6 +509,7 @@ impl App {
             let xr = Rect::from_center_size(egui::pos2(tab.right() - 15.0, tab.center().y), vec2(20.0, 20.0));
             let x_resp = ui.interact(xr.intersect(area), Id::unique(("tab-x", &id)), Sense::click()).on_hover_text(format!("Close tab\n{title}"));
             if resp.drag_started()
+                && !ui.input(|i| i.any_touches())
                 && let Some(origin) = ui.input(|i| i.pointer.press_origin())
             {
                 grabbed = Some((id.clone(), origin.x - tab.left()));

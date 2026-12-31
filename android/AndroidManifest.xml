@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- android/build.sh adds the version.
+
+     targetSdkVersion 28 is on purpose: from 29 on, Android refuses to run any program an app has
+     written, which is what an agent's commands do (Termux stays there for the same reason). It also
+     keeps the phone's shared storage readable by path. Google Play takes no app that targets it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.thooton.oak">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- allowBackup is off: Oak's folder has the logins. -->
+    <application
+        android:label="Oak"
+        android:icon="@mipmap/oak"
+        android:theme="@style/Oak"
+        android:allowBackup="false"
+        android:extractNativeLibs="true"
+        android:usesCleartextTraffic="true"
+        android:hasCode="true">
+        <activity
+            android:name=".OakActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|touchscreen|mcc|mnc">
+            <meta-data android:name="android.app.lib_name" android:value="oak" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <service android:name=".Work" android:exported="false" />
+        <provider android:name=".Files" android:authorities="io.github.thooton.oak.files" android:exported="false" android:grantUriPermissions="true" />
+    </application>
+</manifest>

@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define OAK_ABI 1
-#define OAK_API_VERSION 26
+#define OAK_API_VERSION 27
 #define OAK_CALL_UNKNOWN INT64_MIN
 #define OAK_FILL ((float)INFINITY)
 
@@ -2309,6 +2309,14 @@ struct OakApi {
      * the tab has no transcript.
      */
     bool (*app_export_transcript)(OakStr key, OakSink out, void *out_user);
+
+    /* Asks the user for a path in the system's dialog and waits for it.
+     * `mode`: `file` (one that is there), `folder`, or `save` (where to
+     * write one, offered as `name`). `extensions`: those of the files to
+     * offer, one a line, named `filter` (none: any file). Out gets the path;
+     * false: the user picked none.
+     */
+    bool (*pick_path)(OakStr mode, OakStr name, OakStr filter, OakStr extensions, OakSink out, void *out_user);
 };
 
 /* Text from a C string, and from a literal. */

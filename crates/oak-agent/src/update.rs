@@ -585,6 +585,9 @@ pub fn relaunch_if_asked() {
     if !RESTART.load(Ordering::SeqCst) {
         return;
     }
+    // (There the system starts the app, and this process ends.)
+    #[cfg(target_os = "android")]
+    oak_sys::android::call("restart", "");
     let Some(exe) = exe() else { return };
     // The data folder's lock, for the new one to take (`instance.rs`).
     crate::instance::release();

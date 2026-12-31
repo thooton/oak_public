@@ -1148,7 +1148,7 @@ fn open_link(target: &str) {
         let target = target.to_string();
         // (Off the UI thread: the shell can take a while.)
         std::thread::spawn(move || {
-            let _ = open::that(&target);
+            let _ = oak_sys::desk::open(&target);
         });
     }
 }

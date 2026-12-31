@@ -7,7 +7,7 @@ publish = false
 
 [features]
 # The HTTP client Oak's requests go through (`net`).
-net = ["dep:reqwest", "dep:rustls"]
+net = ["dep:reqwest", "dep:rustls", "dep:webpki-root-certs"]
 
 [dependencies]
 base64 = "0.23.1"
@@ -17,3 +17,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11.1"
+
+# The certificates trusted on Android (`net::client_builder`).
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = { version = "1", optional = true }

@@ -237,6 +237,9 @@ pub(crate) fn dirs() -> Vec<PathBuf> {
     if let Some(beside) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("plugins"))) {
         dirs.push(beside);
     }
+    // Those packed into the Android app, beside its library.
+    #[cfg(target_os = "android")]
+    dirs.extend(std::env::var_os("OAK_LIBS").map(PathBuf::from));
     let mut seen = vec![];
     dirs.retain(|d| {
         let real = d.canonicalize().unwrap_or_else(|_| d.clone());
@@ -249,6 +252,10 @@ pub(crate) fn dirs() -> Vec<PathBuf> {
 
 /// Whether `path` is named as a dynamic library is on this platform.
 fn is_library(path: &Path) -> bool {
+    // (The Android app's own libraries are beside its plugins.)
+    if cfg!(target_os = "android") && path.file_name().is_some_and(|n| n == "liboak.so" || n == "liboakrun.so") {
+        return false;
+    }
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(std::env::consts::DLL_EXTENSION))
 }
 
@@ -375,6 +382,15 @@ fn open(path: &Path, stamp: Option<Stamp>, copies: &mut Vec<PathBuf>) -> Opened 
 /// Who the plugin in `lib` is, and its `init`. Err: why it can't run in
 /// this Oak.
 fn describe(lib: &'static libloading::Library) -> Result<(Info, OakInit), String> {
+    // A library's own crates can't find Java by themselves (sound needs it).
+    #[cfg(target_os = "android")]
+    // SAFETY: the symbol's type is the one docs/PLUGINS.md gives it.
+    unsafe {
+        type Java = unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void);
+        if let (Ok(java), Some((vm, activity))) = (lib.get::<Java>(b"oak_plugin_android\0"), oak_sys::android::pointers()) {
+            java(vm, activity);
+        }
+    }
     // SAFETY: the symbol's type is the one the interface gives it.
     let entry = unsafe { lib.get::<unsafe extern "C" fn() -> *const OakPlugin>(ENTRY_SYMBOL) }.map_err(|_| "it isn't an Oak plugin (it exports no oak_plugin)".to_string())?;
     // SAFETY: as above.

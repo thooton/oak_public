@@ -80,7 +80,7 @@ fn head_row(ui: &mut Ui, t: &Theme, head: Rect, servers: &[Config]) {
         if ui.button(small("Open folder")).on_hover_text(tip).clicked() {
             let dir = mcp::folder();
             let _ = std::fs::create_dir_all(&dir);
-            let _ = open::that_detached(&dir);
+            let _ = oak_sys::desk::open(&dir);
         }
         if ui.button(small("Reload")).on_hover_text("Reads the folder again; protocols whose file changed restart on their next use.").clicked() {
             let n = mcp::reload();
@@ -260,7 +260,7 @@ fn set_up_extension() -> Result<std::path::PathBuf, String> {
     for (name, body) in crate::browser::bridge::FILES {
         std::fs::write(dir.join(name), body).map_err(|e| format!("Couldn't write {name}: {e}"))?;
     }
-    let _ = open::that_detached(&dir);
+    let _ = oak_sys::desk::open(&dir);
     Ok(dir)
 }
 
@@ -280,7 +280,7 @@ fn menu(ui: &mut Ui, c: &Config, live: bool, ctx: &egui::Context) {
     }
     if let Some(f) = &c.file {
         if ui.button("Open file").clicked() {
-            let _ = open::that_detached(f);
+            let _ = oak_sys::desk::open(f);
             ui.close();
         }
         if ui.button("Copy path").clicked() {
@@ -290,7 +290,7 @@ fn menu(ui: &mut Ui, c: &Config, live: bool, ctx: &egui::Context) {
     }
     let log = mcp::logs_dir().join(format!("{}.log", c.name));
     if log.is_file() && ui.button("Open log").on_hover_text("What it last wrote to stderr").clicked() {
-        let _ = open::that_detached(&log);
+        let _ = oak_sys::desk::open(&log);
         ui.close();
     }
     if c.native() && c.family == "BROWSER" {
@@ -324,7 +324,7 @@ fn menu(ui: &mut Ui, c: &Config, live: bool, ctx: &egui::Context) {
             ui.close();
         }
         if ui.button("Save add-on file...").on_hover_text("For Blender's Preferences > Add-ons > Install from Disk").clicked() {
-            if let Some(to) = rfd::FileDialog::new().set_file_name(format!("{}.py", mcp::blender::ADDON_MODULE)).save_file() {
+            if let Some(to) = crate::dialog::FileDialog::new().set_file_name(format!("{}.py", mcp::blender::ADDON_MODULE)).save_file() {
                 match std::fs::write(&to, mcp::blender::ADDON) {
                     Ok(()) => said(format!("Saved {}", to.display()), false),
                     Err(e) => said(format!("Couldn't save {}: {e}", to.display()), true),
@@ -338,7 +338,7 @@ fn menu(ui: &mut Ui, c: &Config, live: bool, ctx: &egui::Context) {
             let _ = std::process::Command::new(&exe).spawn();
             ui.close();
         }
-        let oak = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "oak".into());
+        let oak = oak_sys::desk::exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "oak".into());
         if ui.button("Copy Claude Code command").on_hover_text("Serves Oak's Blender tools to Claude Code (needs this add-on, or the community one, running in Blender)").clicked() {
             ui.ctx().copy_text(format!("claude mcp add blender -- \"{oak}\" --mcp blender"));
             said("Copied the claude mcp add command".into(), false);

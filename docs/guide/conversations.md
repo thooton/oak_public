@@ -141,7 +141,7 @@ Attach files with the paperclip button or by dropping them on the window (`Drop 
 
 Images sent in a message are saved as files in the data folder and copied to `image-temp/`; a text block right after each image tells the model the copy's path and that it is deleted in one minute, so the model can copy it to its scratchpad to keep it. The model's context receives the image normally.
 
-Each conversation keeps its own draft and attachments while Oak runs. Closing the tab does not discard them. Drafts last only while Oak runs, so they do not survive a restart.
+Each conversation keeps its own draft and attachments while Oak runs. Closing the tab does not discard them. Drafts last only while Oak runs, so they do not survive a restart (on Android they do).
 
 ### Queueing and steering
 
@@ -159,7 +159,7 @@ The Stop button stops everything at once: it discards the reply streaming in, ki
 
 In the Oak look, the microphone beside send (or Ctrl+D) writes down what you say, at the cursor. The words show in grey italics while you speak and may still change until a pause. **Stop** (Ctrl+D again) makes them part of the message, the arrow (Enter) also sends it, and the X (Esc) drops them. It goes on in its tab while you are elsewhere in Oak: a box in the title bar, left of the window's buttons, then shows a waveform and the elapsed time. Click it to go back, or its stop button to end it there; the words wait in the tab they were for.
 
-The words are written by Hex (from anoma.ly) on this computer; nothing said leaves it. Without Hex, the microphone offers to install it. On Linux Oak records with `parec` (pulseaudio-utils), `pw-record` or `arecord`, whichever is there first. The first dictation downloads its speech model (about 730 MB), and what you say meanwhile is kept and written after. Right-click the microphone to pick another model or language, or to leave out "um" and "uh".
+The words are written by Hex (from anoma.ly) on this computer; nothing said leaves it. On Android the phone's own speech recognizer writes them, which may send what you say to its maker (usually Google). Without Hex, the microphone offers to install it. On Linux Oak records with `parec` (pulseaudio-utils), `pw-record` or `arecord`, whichever is there first. The first dictation downloads its speech model (about 730 MB), and what you say meanwhile is kept and written after. Right-click the microphone to pick another model or language, or to leave out "um" and "uh".
 
 Its menu also has **Claude**, which sends what you say to Anthropic on your Claude login (a subscription, not an API key), as Claude Code's voice mode does. It downloads nothing, but it is not a public service: it may change or stop working, and Anthropic may not want it used from other apps.
 

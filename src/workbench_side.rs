@@ -87,12 +87,14 @@ impl App {
     pub(crate) fn bench_side(&mut self, ui: &mut Ui, t: &Theme) {
         let r = ui.max_rect();
         let mut y = r.top() + 8.0;
+        // (A finger needs more than a pointer.)
+        let nav_h = if crate::look::narrow() { 42.0 } else { NAV_H };
         for (icon, label, tip, place) in wb::PLACES {
-            let row = Rect::from_min_size(egui::pos2(r.left() + PAD, y), vec2(r.width() - 2.0 * PAD, NAV_H));
+            let row = Rect::from_min_size(egui::pos2(r.left() + PAD, y), vec2(r.width() - 2.0 * PAD, nav_h));
             if nav_row(ui, t, row, icon, label, self.place_shown(&place)).on_hover_text(tip).clicked() {
                 self.show_place(ui, place);
             }
-            y += NAV_H;
+            y += nav_h;
         }
         y += 12.0;
         let folders = self.settings.side_folders;
@@ -137,7 +139,8 @@ impl App {
         if place == Place::Conversations {
             self.home_list = home::LOCAL_TAB.into();
         }
-        if place == Place::Plugins {
+        // (On a phone that would bring up the keyboard.)
+        if place == Place::Plugins && !crate::look::narrow() {
             ui.memory_mut(|m| m.request_focus(Id::unique("bench-plugin-search")));
         }
         self.go(place);

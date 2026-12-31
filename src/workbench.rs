@@ -550,6 +550,10 @@ impl App {
         self.overseer_logo(ui, logo);
         let font = FontId::new(15.0, egui::FontFamily::Name(markdown::BOLD_FAMILY.into()));
         let name = crate::widgets::ink_centered(ui.painter(), egui::pos2(logo.right() + 9.0, y), Align::Min, "Oak".into(), font, t.ink);
+        if look::narrow() {
+            let btn = Rect::from_center_size(egui::pos2(name.right() + 26.0, y), vec2(36.0, 36.0));
+            return self.drawer_button(ui, t, btn);
+        }
         if self.settings.top_bar {
             return self.top_nav(ui, t);
         }
@@ -595,6 +599,9 @@ impl App {
             .frame(egui::Frame::new().fill(band()))
             .show_separator_line(false)
             .show(ui, |ui| self.tab_bar(ui, t));
+        if look::narrow() {
+            self.drawer(ui, t, t.bg, App::bench_side);
+        }
         // (Home's own dialog, as its menus open from everywhere here.)
         self.reset_dialog(ui.ctx(), t);
     }
@@ -643,9 +650,9 @@ impl App {
 /// where it is (`from`, a link back), its name. Gives the column under it
 /// and whether the link was clicked.
 pub(crate) fn page_head(ui: &mut Ui, t: &Theme, area: Rect, max_w: f32, from: Option<&str>, name: &str) -> (Rect, bool) {
-    let w = (area.width() - 48.0).min(max_w).max(100.0);
+    let w = (area.width() - if look::narrow() { 24.0 } else { 48.0 }).min(max_w).max(100.0);
     let x = area.center().x - w / 2.0;
-    let y = area.top() + 40.0;
+    let y = area.top() + if look::narrow() { 28.0 } else { 40.0 };
     let mut at = x;
     let mut back = false;
     if let Some(from) = from {

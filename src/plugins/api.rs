@@ -1544,7 +1544,7 @@ impl HostApi for Oak {
     }
 
     unsafe extern "C" fn open_url(url: OakStr) {
-        let _ = open::that(str_of(url));
+        let _ = oak_sys::desk::open(str_of(url));
     }
 
     unsafe extern "C" fn window(window: *const OakWindow, body: OakBody, user: *mut c_void, out: *mut OakResponse) -> u32 {
@@ -1870,9 +1870,29 @@ impl HostApi for Oak {
         give_result(result, out, out_user)
     }
 
+    unsafe extern "C" fn pick_path(mode: OakStr, name: OakStr, filter: OakStr, extensions: OakStr, out: OakSink, out_user: *mut c_void) -> bool {
+        let mut dialog = crate::dialog::FileDialog::new();
+        if !str_of(name).is_empty() {
+            dialog = dialog.set_file_name(str_of(name));
+        }
+        let exts: Vec<&str> = str_of(extensions).lines().map(str::trim).filter(|e| !e.is_empty()).collect();
+        if !exts.is_empty() {
+            let filter = str_of(filter);
+            dialog = dialog.add_filter(if filter.is_empty() { "Files" } else { filter }, &exts);
+        }
+        let path = match str_of(mode) {
+            "folder" => dialog.pick_folder(),
+            "save" => dialog.save_file(),
+            _ => dialog.pick_file(),
+        };
+        let Some(path) = path else { return false };
+        give_text(out, out_user, &path.to_string_lossy());
+        true
+    }
+
     unsafe extern "C" fn pick_files(filter: OakStr, extensions: OakStr, out: OakSink, out_user: *mut c_void) -> bool {
         let exts: Vec<&str> = str_of(extensions).lines().map(str::trim).filter(|e| !e.is_empty()).collect();
-        let mut dialog = rfd::FileDialog::new();
+        let mut dialog = crate::dialog::FileDialog::new();
         if !exts.is_empty() {
             let name = str_of(filter);
             dialog = dialog.add_filter(if name.is_empty() { "Files" } else { name }, &exts).add_filter("Any file", &["*"]);

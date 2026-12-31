@@ -9,10 +9,12 @@
 pub(crate) mod claude;
 pub(crate) mod hex;
 mod listen;
-#[cfg_attr(not(windows), path = "dictation/mic_command.rs")]
+#[cfg_attr(not(any(windows, target_os = "android")), path = "dictation/mic_command.rs")]
 mod mic;
 pub(crate) mod phone;
 pub(crate) mod scope;
+#[cfg(target_os = "android")]
+pub(crate) mod system;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -94,10 +96,28 @@ pub(crate) struct How {
 /// service alone.
 static LAST: AtomicU64 = AtomicU64::new(0);
 
+/// Whether speech can be written down here without a login: by Hex, or on
+/// Android by the phone's own recognizer.
+pub(crate) fn there() -> bool {
+    cfg!(target_os = "android") || hex::exe().is_some()
+}
+
 /// Starts listening to the microphone here.
 pub(crate) fn start(how: How, ctx: &eframe::egui::Context) -> Arc<Heard> {
     let heard = Arc::new(Heard::default());
+    #[cfg(target_os = "android")]
+    if how.model != claude::ID {
+        let (h, ctx) = (heard.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let end = system::run(&h, &how, &ctx);
+            h.level.store(0, Ordering::Relaxed);
+            h.change(&ctx, |l| l.end = Some(end));
+        });
+        return heard;
+    }
     begin(heard.clone(), how, ctx, |h| {
+        #[cfg(target_os = "android")]
+        system::allowed(&h)?;
         let mut mic = mic::Mic::open(h)?;
         Ok(move |last| {
             if last {

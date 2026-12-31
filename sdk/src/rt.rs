@@ -178,6 +178,15 @@ pub fn outer<R>(default: impl FnOnce() -> R, f: impl FnOnce() -> R) -> R {
     }
 }
 
+/// Android: keeps Java's virtual machine and Oak's activity where this
+/// library's crates look for them (`ndk_context`; cpal's sound is one).
+#[cfg(target_os = "android")]
+pub fn android(vm: *mut std::ffi::c_void, activity: *mut std::ffi::c_void) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: Oak gives its own, good for as long as the process.
+    ONCE.call_once(|| unsafe { ndk_context::initialize_android_context(vm, activity) });
+}
+
 /// `export_plugin!`'s body: the plugin's descriptor, made once.
 pub fn entry(make: fn() -> Box<dyn Plugin>) -> *const OakPlugin {
     let made = PLUGIN.get_or_init(|| {
@@ -245,6 +254,13 @@ macro_rules! export_plugin {
         #[unsafe(no_mangle)]
         pub extern "C" fn oak_plugin() -> *const $crate::abi::OakPlugin {
             $crate::rt::entry(|| Box::new($make))
+        }
+
+        /// On Android, Oak calls this before anything else in the library.
+        #[cfg(target_os = "android")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn oak_plugin_android(vm: *mut ::std::ffi::c_void, activity: *mut ::std::ffi::c_void) {
+            $crate::rt::android(vm, activity)
         }
     };
 }

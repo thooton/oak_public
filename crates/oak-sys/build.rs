@@ -63,7 +63,7 @@ fn download_ripgrep(cache: &Path, windows: bool, release: bool) -> Result<(Strin
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     let triple = match (os.as_str(), arch.as_str()) {
-        ("linux", "x86_64" | "aarch64") => format!("{arch}-unknown-linux-musl"),
+        ("linux" | "android", "x86_64" | "aarch64") => format!("{arch}-unknown-linux-musl"),
         ("windows", "x86_64" | "aarch64") => format!("{arch}-pc-windows-msvc"),
         ("macos", "x86_64" | "aarch64") => format!("{arch}-apple-darwin"),
         _ => return Err(format!("ripgrep publishes no build for {arch} {os}")),

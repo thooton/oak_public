@@ -76,6 +76,10 @@ pub(crate) fn title_bar(ui: &mut Ui, t: &Theme) {
         p.rect_filled(r, 0.0, t.bg);
         p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, t.line));
     }
+    // (A phone's window has none of these.)
+    if cfg!(target_os = "android") && bench {
+        return;
+    }
     let close = Rect::from_min_max(egui::pos2(r.right() - caption_w, r.top()), r.max - vec2(0.0, if bench { 1.0 } else { 0.0 }));
     let max = close.translate(vec2(-caption_w, 0.0));
     let min = max.translate(vec2(-caption_w, 0.0));

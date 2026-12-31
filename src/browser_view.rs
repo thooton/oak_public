@@ -962,7 +962,7 @@ fn page_view(ui: &mut Ui, t: &Theme, inst: &Arc<Instance>, rect: Rect, k: f32) {
     }
     // The page's file chooser, opened by the user.
     if let Some(c) = inst.take_chooser() {
-        let dialog = rfd::FileDialog::new();
+        let dialog = crate::dialog::FileDialog::new();
         let files = if c.multiple { dialog.pick_files().unwrap_or_default() } else { dialog.pick_file().into_iter().collect() };
         inst.choose_files(&c, files);
     }

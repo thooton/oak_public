@@ -122,7 +122,8 @@ fn bash(args: &[&str]) -> Command {
 #[cfg(unix)]
 fn bash(args: &[&str]) -> Command {
     use std::os::unix::process::CommandExt;
-    let mut cmd = Command::new("bash");
+    // (Android has no bash; its sh runs most of what is written for it.)
+    let mut cmd = Command::new(if cfg!(target_os = "android") { "/system/bin/sh" } else { "bash" });
     if let Some(path) = crate::toolbin::path_with_bin() {
         cmd.env("PATH", path);
     }
@@ -359,7 +360,7 @@ pub fn spawn_with(command: &str, cwd: &Path, opts: Opts) -> Result<Arc<Proc>, St
         .env("GIT_PAGER", "cat")
         .env("OAK_EXIT_FILE", bash_path(&files.exit))
         // `"$OAK" --window ...` drives GUI apps on a hidden desktop (Windows).
-        .env("OAK", std::env::current_exe().map(|p| bash_path(&p)).unwrap_or_default())
+        .env("OAK", oak_sys::desk::exe().map(|p| bash_path(&p)).unwrap_or_default())
         .envs(opts.env.iter().map(|(k, v)| (k, v)))
         .stdin(if opts.stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::from(out))
@@ -753,7 +754,7 @@ impl Proc {
         };
         let count = if ok != 0 { (list[0] >> 32).min(1024) } else { 0 };
         let pids = list[1..=count].iter().map(|p| p.to_string());
-        if let Ok(exe) = std::env::current_exe() {
+        if let Ok(exe) = oak_sys::desk::exe() {
             let _ = Command::new(exe).arg("--ctrl-c").arg(self.pid.to_string()).args(pids).creation_flags(DETACHED_PROCESS).status();
         }
     }

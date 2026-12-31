@@ -2,6 +2,8 @@
 //! desktop/app automation (`window_tool`), and Skydive overlay controller (`skydive`).
 
 pub mod mcp;
+// (Android has no overlay to show it on.)
+#[cfg_attr(target_os = "android", allow(dead_code, unused_variables))]
 pub mod skydive;
 #[cfg(windows)]
 pub mod window_tool;
@@ -9,8 +11,11 @@ pub mod window_tool;
 #[path = "window_linux.rs"]
 pub mod window_tool;
 
+#[cfg(not(target_os = "android"))]
 pub(crate) use oak_browser::browser;
+#[cfg(not(target_os = "android"))]
 pub(crate) use oak_sdk::plural;
+#[cfg(not(target_os = "android"))]
 pub(crate) use oak_sys::cdp;
 pub(crate) use oak_sys::image_io as images;
 pub(crate) use oak_sys::oom;

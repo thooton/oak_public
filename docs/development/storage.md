@@ -39,6 +39,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `image-temp/` | Temporary copies of images the user sends in a message; deleted after one minute. |
 | `phone-files/` | Files sent from a phone, a folder for each message. |
 | `settings.json` | Application settings (`store::Settings`). An unreadable file is renamed `settings.json.unreadable`. |
+| `drafts.json` | Android: what is written in each tab's message box and not sent (`App::keep_drafts`), as `{"<conversation id>": [text, attachments]}`. |
 | `schedule.json` | The schedule (`schedule::Book`): `next_id`, `tasks` and the last 40 `runs`. Oak look only. |
 | `work/` | A folder for each conversation started without one in the Oak look (`workbench_new::work_folder`); removed with the conversation when empty. |
 | `worktrees/<id>/` | Linked Git checkout made by `src/worktree.rs` on branch `oak/<id>`. Stored apart from `work/` and scratchpads; neither conversation deletion nor scratchpad cleanup removes it. |

@@ -1,11 +1,12 @@
 # Getting started with Oak
 
-Oak is a coding agent app for Windows and Linux. One Rust executable opens a window where you work with AI models in conversations that can read, change and run code in a folder you choose. This guide takes you from installing Oak to a first working conversation.
+Oak is a coding agent app for Windows, Linux and Android. One Rust executable opens a window where you work with AI models in conversations that can read, change and run code in a folder you choose. This guide takes you from installing Oak to a first working conversation.
 
 ## What Oak needs
 
 - **Windows:** Windows 10 or 11 with Git for Windows. Oak's commands run in Git Bash.
 - **Linux:** a desktop with X11 or Wayland. Oak's commands run in `bash`.
+- **Android:** Android 8 or later on a 64-bit ARM phone. Commands run in Android's own `sh` with its basic tools, and in Oak's own folder or the phone's shared storage. See [On a phone](interface.md#on-a-phone).
 - **To build from source:** a recent stable Rust toolchain (edition 2024). Full build details are in [development/build-and-test.md](../development/build-and-test.md).
 - **Optional for the agent's tools:** Chrome, Chromium, Brave or Edge for `FETCH` `render`, `SCREENSHOT` and the `BROWSER` kit; `curl` on the `PATH` for `SEARCH`; on Linux, `Xvfb`, `xdotool` and ImageMagick for off-screen GUI testing, `parec`, `pw-record` or `arecord` for dictation, and `pactl` or `wpctl` for the volume.
 
@@ -26,6 +27,10 @@ The Linux bundle needs no extra libraries to start: it links only glibc and libg
 ### From source
 
 With Rust installed, run `cargo run --release` from the repository. Build requirements, `build.rs`, the bundled ripgrep and the test commands are in [development/build-and-test.md](../development/build-and-test.md).
+
+### On Android
+
+The app is built from source with `android/build.sh --install`, with the phone connected by USB; releases don't have it yet. See [development/build-and-test.md](../development/build-and-test.md#android).
 
 ## First start
 

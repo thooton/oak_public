@@ -39,7 +39,7 @@ use std::ffi::{c_char, c_void};
 /// Changes only if the interface is ever broken (never, by intent).
 pub const OAK_ABI: u32 = 1;
 /// Counts up whenever functions are added at the table's end.
-pub const OAK_API_VERSION: u32 = 26;
+pub const OAK_API_VERSION: u32 = 27;
 /// The symbol a plugin exports: `const OakPlugin *oak_plugin(void)`.
 pub const ENTRY_SYMBOL: &[u8] = b"oak_plugin\0";
 
@@ -2199,6 +2199,15 @@ c_api! {
     /// compaction begins (null when none). False with a reason in `out` when
     /// the tab has no transcript.
     fn app_export_transcript(key: OakStr, out: OakSink, out_user: *mut c_void) -> bool;
+
+    // Version 27.
+
+    /// Asks the user for a path in the system's dialog and waits for it.
+    /// `mode`: `file` (one that is there), `folder`, or `save` (where to
+    /// write one, offered as `name`). `extensions`: those of the files to
+    /// offer, one a line, named `filter` (none: any file). Out gets the path;
+    /// false: the user picked none.
+    fn pick_path(mode: OakStr, name: OakStr, filter: OakStr, extensions: OakStr, out: OakSink, out_user: *mut c_void) -> bool;
 }
 
 /// The C header: everything declared above, in C.

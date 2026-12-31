@@ -1131,6 +1131,7 @@ impl Worker {
                 Event::Input { index, .. } => Some(*index),
                 _ => None,
             };
+            #[cfg_attr(target_os = "android", allow(unused_variables))]
             let (drawn, viewport, fast_browser, fast_window, skydive_text) = {
                 let mut l = self.live.lock().unwrap();
                 s.apply(&mut l, batch, ev);

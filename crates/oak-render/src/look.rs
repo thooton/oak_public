@@ -36,10 +36,26 @@ pub const MIN_CHAT_W: f32 = 460.0;
 /// A transcript row's height (a tool call's, a file's).
 pub const ROW_H: f32 = 24.0;
 
+/// A window narrower than this is laid out as a phone's (`narrow`).
+pub const NARROW: f32 = 600.0;
+
+static IS_NARROW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The window is as narrow as a phone's: one thing at a time, nothing
+/// beside it.
+pub fn narrow() -> bool {
+    IS_NARROW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Each frame, before anything is laid out: the window's width.
+pub fn set_window_width(w: f32) {
+    IS_NARROW.store(w < NARROW, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The transcript's column in a panel spanning `area`: centred, at most
 /// `TRANSCRIPT_W` wide, 16 points clear of the sides.
 pub fn transcript_x(area: Rangef) -> Rangef {
-    let w = TRANSCRIPT_W.min(area.span() - 32.0).max(100.0);
+    let w = TRANSCRIPT_W.min(area.span() - if narrow() { 20.0 } else { 32.0 }).max(100.0);
     let x = area.center() - w / 2.0;
     Rangef::new(x, x + w)
 }

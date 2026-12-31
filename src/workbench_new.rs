@@ -859,7 +859,7 @@ fn places(ui: &mut Ui, t: &Theme, rows: &[home::ChatRow], folder: &str) -> Optio
     ui.add_space(6.0);
     if menu_row(ui, t, w, Some(glyph::FOLDER_OPEN), "Choose a folder…", "", false, true) {
         ui.close();
-        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+        if let Some(dir) = crate::dialog::FileDialog::new().pick_folder() {
             pick = Some(dir.display().to_string());
         }
     }
