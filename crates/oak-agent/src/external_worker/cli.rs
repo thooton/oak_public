@@ -5,11 +5,16 @@ use std::ffi::OsString;
 
 const USAGE: &str = "Usage: oak-worker run --name LABEL --task-file PATH --report-file PATH --cwd DIR\n\
     \x20                       [--session ID] [--timeout SECONDS] [--model MODEL]\n\
+    \x20                       [--effort LEVEL]\n\
     \x20      oak-worker status --session ID\n\
     \x20      oak-worker stop --session ID\n\
     \x20      oak-worker list\n\
-    Models: freebuff (default for a new session), codex, claude, local\n\
-    \x20       (the llama.cpp server added in Oak), or an exact model ID.\n\
+    \x20      oak-worker models\n\
+    Models: an exact model ID, or a provider signed in to in Oak (freebuff, the\n\
+    \x20       default for a new session, claude, codex, antigravity, openrouter, ...).\n\
+    \x20       `oak-worker models` lists each ID, its provider and its effort levels.\n\
+    Effort: a level the model has (minimal, low, medium, high, xhigh, max, ultra);\n\
+    \x20       without it, Oak's selected one, or the session's own.\n\
     No timeout unless specified. Requires the running Oak app (same OAK_DIR).";
 
 fn parse(
@@ -98,6 +103,7 @@ fn run(args: &[OsString]) -> i32 {
                 "--session",
                 "--timeout",
                 "--model",
+                "--effort",
             ],
         )?;
         let text = |s: OsString| {
@@ -120,6 +126,7 @@ fn run(args: &[OsString]) -> i32 {
             })
             .transpose()?;
         let model = opts.remove("--model").map(text).transpose()?;
+        let effort = opts.remove("--effort").map(text).transpose()?;
         let mut required = |k: &str| opts.remove(k).ok_or_else(|| format!("Missing {k}"));
         let name = text(required("--name")?)?;
         let cwd = PathBuf::from(required("--cwd")?);
@@ -163,6 +170,7 @@ fn run(args: &[OsString]) -> i32 {
             session: (!session.is_empty()).then(|| session.clone()),
             timeout,
             model,
+            effort,
         })
     })();
     let mut outcome = match start {
@@ -249,9 +257,9 @@ fn write_footer(
 }
 
 fn helper(args: &[OsString], cmd: &str) -> Result<(), String> {
-    let req = if cmd == "list" {
+    let req = if matches!(cmd, "list" | "models") {
         parse(args, &[])?;
-        Request::List
+        if cmd == "list" { Request::List } else { Request::Models }
     } else {
         let mut opts = parse(args, &["--session"])?;
         let id = opts
@@ -292,6 +300,11 @@ fn helper(args: &[OsString], cmd: &str) -> Result<(), String> {
                 );
             }
         }
+        Frame::Models(rows) => {
+            for m in rows {
+                println!("{}\t{}\t{}", m.id, m.provider, m.efforts.join(","));
+            }
+        }
         Frame::Error(e) => return Err(e),
         _ => return Err("Unexpected response from Oak".into()),
     }
@@ -312,7 +325,7 @@ pub fn main() -> i32 {
     if cmd == "run" {
         return run(rest);
     }
-    if matches!(cmd.as_ref(), "status" | "stop" | "list") {
+    if matches!(cmd.as_ref(), "status" | "stop" | "list" | "models") {
         return match helper(rest, &cmd) {
             Ok(()) => 0,
             Err(e) => {

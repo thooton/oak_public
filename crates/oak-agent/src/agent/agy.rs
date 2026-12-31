@@ -323,6 +323,8 @@ impl Worker {
         }
         let (_, folder, _) = self.agy_ids();
         let wait = Duration::from_millis(native::int(&args["WaitMsBeforeAsync"]).unwrap_or(5_000).clamp(500, 10_000));
+        let external = self.conv.lock().unwrap().external.is_some();
+        let wait = if external && args["IsDaemon"] != true { external::COMMAND_WAIT } else { wait };
         if let Err(e) = crate::guard::check(&cmd, &folder) {
             return (err(e), false);
         }

@@ -47,6 +47,7 @@ fn dropping_the_client_cancels_a_run_awaiting_the_app() {
             session: None,
             timeout: None,
             model: None,
+            effort: None,
         }),
     )
     .unwrap();
@@ -66,7 +67,6 @@ fn dropping_the_client_cancels_a_run_awaiting_the_app() {
 fn local_models_resolve_to_the_one_the_server_serves() {
     let id = || Some("local/q".to_string());
     let found = Ok((api::Provider::Local, "local/q".to_string()));
-    assert!(allowed(api::Provider::of("local/q")));
     assert_eq!(local_model(true, "local", id()), found);
     assert_eq!(local_model(false, "local/q", id()), found);
     assert!(local_model(false, "local/other", id()).unwrap_err().contains("serves local/q"));

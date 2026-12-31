@@ -40,7 +40,21 @@ const HEADLESS_DISABLED: &[&str] = &[
     "GOAL",
     "REQUEST_ASK",
     "CD",
+    // Antigravity's own, which its Gemini models get in place of Oak's.
+    "schedule",
+    "send_message",
+    "invoke_subagent",
+    "define_subagent",
+    "manage_subagents",
+    "run_workflow",
+    "swarm",
 ];
+
+/// How long a Gemini model's command (Antigravity's `run_command`) runs in
+/// the foreground of an External conversation. Its prompt tells it to end its
+/// turn and be woken when a background command exits, but the end of an
+/// External turn kills those: the command is waited for instead.
+pub(super) const COMMAND_WAIT: Duration = Duration::from_secs(600);
 
 pub fn external_policy(mut policy: tools::Policy) -> tools::Policy {
     for name in HEADLESS_DISABLED {
@@ -75,6 +89,8 @@ fn file_and_shell(name: &str) -> bool {
             | "TASK_DELETE"
             | "TASK_STOP"
             | "TASK_CONTINUE"
+            | "manage_task"
+            | "update_steps"
     )
 }
 
@@ -85,6 +101,7 @@ impl Session {
         run: Arc<Run>,
         name: String,
         prompt: String,
+        effort: Option<String>,
     ) -> Result<String, String> {
         let mut c = self.conv.lock().unwrap();
         let mut l = self.live.lock().unwrap();
@@ -118,6 +135,7 @@ impl Session {
         l.ultra = false;
         l.closing = false;
         l.pause_queued = false;
+        l.commands.extend(effort.filter(|e| *e != c.effort).map(Command::Effort));
         l.external = Some(run);
         l.external_prompt = Some(prompt);
         c.save();

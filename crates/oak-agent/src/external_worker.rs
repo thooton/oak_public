@@ -3,7 +3,7 @@
 
 mod saved;
 pub use saved::{External, Outcome, Status};
-use saved::{Endpoint, Frame, Info, Request, Start};
+use saved::{Choice, Endpoint, Frame, Info, Request, Start};
 
 use crate::agent::Session;
 use crate::store::{self, Conversation};
@@ -367,11 +367,39 @@ fn serve(
     }
 }
 
-fn allowed(provider: api::Provider) -> bool {
-    matches!(
-        provider,
-        api::Provider::Codex | api::Provider::Claude | api::Provider::Freebuff | api::Provider::Local
-    )
+/// Every model a worker can run on now, as the pickers list them.
+fn choices() -> Vec<Choice> {
+    api::known_models()
+        .into_iter()
+        .filter(|m| m.provider.on())
+        .map(|m| Choice {
+            efforts: crate::agent::efforts(&m.id).into_iter().map(String::from).collect(),
+            provider: m.provider.id().into(),
+            id: m.id,
+        })
+        .collect()
+}
+
+/// `--effort` as `model` takes it. A level it lacks is refused rather than
+/// rounded, so a run is never on another effort than the one asked for.
+fn checked_effort(model: &str, asked: &str) -> Result<String, String> {
+    let asked = asked.trim().to_ascii_lowercase();
+    let levels = crate::agent::efforts(model);
+    if levels.contains(&asked.as_str()) {
+        Ok(asked)
+    } else if levels.is_empty() {
+        Err(format!("{model} has no effort levels. Omit --effort."))
+    } else {
+        Err(format!("{model} has no effort level {asked}. Pick one of: {}.", levels.join(", ")))
+    }
+}
+
+/// The provider `word` names, by its id or its name as Oak shows it.
+fn provider_named(word: &str) -> Option<api::Provider> {
+    api::Provider::ALL
+        .iter()
+        .copied()
+        .find(|p| word.eq_ignore_ascii_case(p.id()) || word.eq_ignore_ascii_case(p.name()))
 }
 
 fn resolve_model(
@@ -379,17 +407,8 @@ fn resolve_model(
     settings: &store::Settings,
 ) -> Result<(api::Provider, String), String> {
     use api::Provider::*;
-    let alias = match model.to_ascii_lowercase().as_str() {
-        "codex" => Some(Codex),
-        "claude" => Some(Claude),
-        "freebuff" => Some(Freebuff),
-        "local" => Some(Local),
-        _ => None,
-    };
+    let alias = provider_named(model);
     let provider = alias.unwrap_or_else(|| api::Provider::of(model));
-    if !allowed(provider) {
-        return Err("External workers support only Codex, Claude, Freebuff and local models.".into());
-    }
     if provider == Local {
         return local_model(alias.is_some(), model, crate::local::model_id());
     }
@@ -397,16 +416,20 @@ fn resolve_model(
         return Err(format!("Sign in to {} in Oak first.", provider.name()));
     }
     let known = api::known_models();
-    let exact = |id: &str| match provider {
-        Codex => crate::codex::model(id).is_some(),
-        Freebuff => crate::freebuff::model(id).is_some(),
-        Claude => known.iter().any(|m| m.provider == Claude && m.id == id),
-        _ => false,
+    // Codex's and Claude's older models work too, though the pickers leave
+    // them out.
+    let exact = |id: &str| {
+        known.iter().any(|m| m.provider == provider && m.id == id)
+            || match provider {
+                Codex => crate::codex::model(id).is_some(),
+                Claude => api::claude_efforts(id).is_some(),
+                _ => false,
+            }
     };
     if alias.is_none() {
         return exact(model)
             .then(|| (provider, model.into()))
-            .ok_or_else(|| format!("Unknown External worker model: {model}"));
+            .ok_or_else(|| format!("Unknown External worker model: {model}. `oak-worker models` lists them."));
     }
     if exact(&settings.model) && settings.provider.is_none_or(|p| p == provider) {
         return Ok((provider, settings.model.clone()));
@@ -510,6 +533,7 @@ pub fn external_requests(
                     Frame::Error(format!("External session not found: {id}"))
                 },
             ),
+            Request::Models => Err(Frame::Models(choices())),
             Request::List => {
                 let mut rows: Vec<_> = sessions.values().filter_map(info).collect();
                 rows.sort_by(|(a, _), (b, _)| b.cmp(a));
@@ -546,7 +570,7 @@ fn start_external(
     if run.cancelled() {
         return Err("The External request ended before the turn started.".into());
     }
-    let (s, new) = if let Some(id) = &start.session {
+    let (s, effort, new) = if let Some(id) = &start.session {
         let s = sessions
             .get(id)
             .ok_or_else(|| format!("External session not found: {id}"))?;
@@ -564,21 +588,16 @@ fn start_external(
         }
         if let Some(choice) = &start.model {
             let provider = c.provider();
-            let alias = match provider {
-                api::Provider::Codex => "codex",
-                api::Provider::Claude => "claude",
-                api::Provider::Local => "local",
-                _ => "freebuff",
-            };
-            if !choice.eq_ignore_ascii_case(alias) && choice != &c.model {
+            if provider_named(choice) != Some(provider) && choice != &c.model {
                 return Err("An External session keeps its original model. Omit --model or pass the same provider or model.".into());
             }
         }
-        if !allowed(c.provider()) || !c.provider().on() {
+        if !c.provider().on() {
             return Err("Sign in to the session's original provider in Oak first (for a local model, add its server).".into());
         }
+        let effort = start.effort.as_deref().map(|e| checked_effort(&c.model, e)).transpose()?;
         drop(c);
-        (s.clone(), false)
+        (s.clone(), effort, false)
     } else {
         let (provider, model) =
             resolve_model(start.model.as_deref().unwrap_or("freebuff"), settings)?;
@@ -590,10 +609,14 @@ fn start_external(
             .cloned();
         let custom_prompt = match provider {
             api::Provider::Freebuff => None,
-            api::Provider::Local => preset,
-            _ => Some(preset.ok_or_else(|| {
+            api::Provider::Claude | api::Provider::Codex => Some(preset.ok_or_else(|| {
                 format!("Create the {PRESET} custom system prompt in Oak Settings first.")
             })?),
+            _ => preset,
+        };
+        let effort = match &start.effort {
+            Some(e) => checked_effort(&model, e)?,
+            None => crate::agent::effort_for(&model, &settings.effort),
         };
         let now = api::now_ms();
         let conv = Conversation {
@@ -602,7 +625,7 @@ fn start_external(
             title: start.name.clone(),
             titled: true,
             provider: Some(provider),
-            effort: crate::agent::effort_for(&model, &settings.effort),
+            effort,
             model,
             role: custom_prompt
                 .as_ref()
@@ -619,9 +642,9 @@ fn start_external(
             },
             ..Default::default()
         };
-        (Session::start(conv, ctx.clone()), true)
+        (Session::start(conv, ctx.clone()), None, true)
     };
-    let id = s.start_external_turn(run, start.name, start.prompt)?;
+    let id = s.start_external_turn(run, start.name, start.prompt, effort)?;
     if new {
         sessions.insert(id, s.clone());
     }

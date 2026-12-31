@@ -44,6 +44,16 @@ pub(super) struct Start {
     pub(super) session: Option<String>,
     pub(super) timeout: Option<u64>,
     pub(super) model: Option<String>,
+    #[serde(default)]
+    pub(super) effort: Option<String>,
+}
+
+/// A model a worker can run on, with the effort levels it takes.
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct Choice {
+    pub(super) id: String,
+    pub(super) provider: String,
+    pub(super) efforts: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -52,6 +62,7 @@ pub(super) enum Request {
     Status(String),
     Stop(String),
     List,
+    Models,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -69,6 +80,7 @@ pub(super) enum Frame {
     Finished(Outcome),
     Info(Info),
     List(Vec<Info>),
+    Models(Vec<Choice>),
 }
 
 #[derive(Deserialize, Serialize)]
