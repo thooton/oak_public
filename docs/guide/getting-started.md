@@ -33,20 +33,24 @@ Oak opens to Home: a wallpaper with the Settings gear and the menu button in its
 
 ### Where it runs
 
-The first choice on the New screen picks the kind of conversation:
+One choice on the New screen is the kind of conversation (in the Oak look a picker at the right under the message box, with the less common kinds under **More**):
 
-- **Local folder** (**Agent** in the Oak look): runs on this machine in the folder you choose. This is the standard coding-agent conversation. In the Oak look it can also have **No folder**: it then works in one Oak makes for it, under `work/` in the data folder, which goes with the conversation if nothing was left in it.
+- **Agent**: works in the folder you choose. This is the standard coding-agent conversation. In the Oak look it can also have **No folder**: it then works in one Oak makes for it, under `work/` in the data folder, which goes with the conversation if nothing was left in it.
 - **Chat**: web search and fetch only; no access to files, commands or the browser. A chat has no folder, no goal and no system prompt role.
 - **Super agent**: runs subagents in a folder on this machine. Give it a name and a folder; it coordinates subagents to get a larger task done. See [agent-and-tools.md](agent-and-tools.md).
 - **Code Mode**: experimental; the model works in a folder by running JavaScript in a persistent Node.js REPL, with Oak's tools as functions. When Node.js is missing the choice is shown greyed out, and its hover text says that Node.js 18 or later is needed.
 - **Mini SWE**: works on an issue in a local folder with a mini-SWE-agent-style prompt and one Bash tool. It has no system prompt picker.
-- **Cloud**: a Claude Code session in Anthropic's cloud on one of your Claude accounts, offered when you have a Claude sign-in. A plugin can add other cloud services.
+- **Skydive**: controls your desktop, by voice too.
 
-A plugin can add its own choice to this row.
+A plugin can add its own kinds. The other choice, beside it, is where it runs:
+
+- **Local**: on this computer.
+- A [connected computer](computers.md) or the command center, when there is one. It starts an **Agent** there.
+- **Cloud**: a Claude Code session in Anthropic's cloud on one of your Claude accounts; it needs a Claude sign-in. A plugin can add other cloud services.
 
 ### Folder, provider, model and effort
 
-For a **Local folder** or **Code Mode** conversation, the screen shows these fields:
+For a local **Agent** or **Code Mode** conversation, the screen shows these fields:
 
 - **Folder**: type the working folder or use **Choose…**. The folder must exist (only the Oak look starts without one). `~` expands to your home folder.
 - **Provider**: the providers that have models available, each with its logo. A chat hides providers that cannot serve a chat, and Code Mode hides providers it cannot use.
@@ -55,7 +59,7 @@ For a **Local folder** or **Code Mode** conversation, the screen shows these fie
 - **System prompt**: the role prompt for the conversation. Built-in roles are **Normal** and **Normal codex**; plugins can add more. `+` adds a custom prompt; right-click a custom prompt to edit it. Each conversation keeps its own copy of the prompt it started with. Quick and Freebuff use their own prompts; some Antigravity models use Antigravity's prompt, and the screen says so.
 - **Allowed tools**: an expandable list with a **Search tools…** field and checkboxes grouped by tool family. A check means the tool is allowed, not that it is loaded or usable with this model. Model and kit requirements still apply. The choices are saved as the default for new conversations; each conversation keeps its own copy.
 
-A **Super agent** has a **Name** field, then Folder, Provider, Model and Effort, and a **Create** button; sending a first message from the message box starts it too. It has no system prompt picker or Allowed tools and always uses the super-agent role. A **Chat** shows only Provider, Model and Effort. The system prompt picker and Allowed tools appear for Local folder conversations and Code Mode.
+A **Super agent** has a **Name** field, then Folder, Provider, Model and Effort, and a **Create** button; sending a first message from the message box starts it too. It has no system prompt picker or Allowed tools and always uses the super-agent role. A **Chat** shows only Provider, Model and Effort. The system prompt picker and Allowed tools appear for a local Agent and Code Mode.
 
 ## First conversation
 

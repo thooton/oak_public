@@ -50,12 +50,28 @@ pub(crate) struct Choice {
 
 /// What can be started, as the picker at the right under the box has it.
 #[derive(Clone, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Here(Here),
-    Cloud(cloud::Provider),
     Plugin(String),
-    /// An agent on a connected computer, by its id.
+}
+
+/// Where it runs, as the picker beside that one has it.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Place {
+    Local,
+    /// A connected computer, by its id.
     Peer(String),
+    Cloud(cloud::Provider),
+}
+
+/// A row of either picker.
+pub(crate) struct Pick<T> {
+    pub(crate) is: T,
+    pub(crate) name: String,
+    /// What it is, in a line.
+    pub(crate) what: String,
+    /// Why it can't be picked, if it can't.
+    pub(crate) off: Option<String>,
 }
 
 #[oak_macros::by_module]
@@ -185,52 +201,95 @@ impl App {
         self.drafts.contains_key(key) || (self.draft_key == key && (!self.input.trim().is_empty() || !self.attachments.is_empty()))
     }
 
-    fn kind_now(&self) -> Kind {
-        if let Some(c) = self.new_on() {
-            return Kind::Peer(c.id);
-        }
-        match (self.new_kind(), self.new_cloud) {
-            (Some(k), _) => Kind::Plugin(k.id()),
-            (None, true) => Kind::Cloud(self.new_provider),
-            (None, false) => Kind::Here(self.new_here),
+    pub(crate) fn place_now(&self) -> Place {
+        match self.new_on() {
+            Some(c) => Place::Peer(c.id),
+            None if self.new_cloud && self.new_kind().is_none() => Place::Cloud(self.new_provider),
+            None => Place::Local,
         }
     }
 
-    /// The kinds, each with its name, what it is and why it can't be
-    /// picked, if it can't. (What a temporary tab starts has to be Oak's to
-    /// delete, in a tab.)
-    fn kinds(&self, ctx: &egui::Context) -> Vec<(Kind, String, String, Option<String>)> {
-        let temporary = self.bench.new_tab.ends_with(TEMP);
-        let mut out: Vec<(Kind, String, String, Option<String>)> = [
+    pub(crate) fn kind_now(&self) -> Kind {
+        match self.new_kind() {
+            _ if self.place_now() != Place::Local => Kind::Here(Here::Folder),
+            Some(k) => Kind::Plugin(k.id()),
+            None => Kind::Here(self.new_here),
+        }
+    }
+
+    /// Where a conversation can run: here, on the connected computers, and
+    /// in the cloud.
+    pub(crate) fn new_places(&self) -> Vec<Pick<Place>> {
+        let mut out = vec![Pick { is: Place::Local, name: "Local".into(), what: format!("This computer, {}", peers::computer_name()), off: None }];
+        out.extend(peers::linked().into_iter().map(|c| {
+            let off = (!c.online).then(|| "Off now".to_string());
+            let (name, what) = if c.id == peers::CENTER {
+                ("Command center".to_string(), "Keeps running when your computers are off")
+            } else {
+                (c.name, "Uses that computer's files and accounts")
+            };
+            Pick { is: Place::Peer(c.id), name, what: what.into(), off }
+        }));
+        out.extend(cloud::Provider::all().into_iter().map(|p| Pick { is: Place::Cloud(p), name: p.name(), what: p.tip(), off: None }));
+        out
+    }
+
+    /// It is to run at `place`: an agent, which is what each of them has.
+    pub(crate) fn pick_place(&mut self, place: Place) {
+        if place == self.place_now() {
+            return;
+        }
+        (self.new_cloud, self.new_kind, self.new_peer, self.new_here, self.hint) = (false, None, None, Here::Folder, None);
+        match place {
+            Place::Local => {}
+            Place::Peer(id) => self.pick_peer(&id),
+            Place::Cloud(p) => (self.new_cloud, self.new_provider) = (true, p),
+        }
+    }
+
+    /// It is to be a `kind`, where it was to run. (A plugin's runs where
+    /// the plugin has it.)
+    pub(crate) fn pick_kind(&mut self, kind: Kind) {
+        if kind == self.kind_now() {
+            return;
+        }
+        (self.new_cloud, self.new_kind, self.new_peer, self.hint) = (false, None, None, None);
+        match kind {
+            Kind::Here(h) => self.new_here = h,
+            Kind::Plugin(id) => self.new_kind = Some(id),
+        }
+    }
+
+    /// The kinds, the everyday ones (`MAIN_KINDS`) first. (What a temporary
+    /// tab starts has to be Oak's to delete, in a tab.)
+    pub(crate) fn new_kinds(&self, ctx: &egui::Context) -> Vec<Pick<Kind>> {
+        let temporary = crate::workbench::on() && self.bench.new_tab.ends_with(TEMP);
+        let local = self.place_now() == Place::Local;
+        let mut out: Vec<Pick<Kind>> = [
             (Here::Folder, "Agent", "Works with files, commands and tools"),
             (Here::Chat, "Chat", "Web search only, no files or commands"),
-            (Here::Oak, "Oak", "Controls Oak itself, as the logo's does"),
             (Here::Super, "Super agent", "Has a name and runs agents of its own"),
             (Here::Code, "Code Mode", "Works by running JavaScript"),
             (Here::MiniSwe, "Mini SWE", "One Bash tool and a short prompt"),
             (Here::Skydive, "Skydive", "Controls your desktop, by voice too"),
+            (Here::Oak, "Oak", "Controls Oak itself, as the logo's does"),
         ]
         .into_iter()
         .filter(|k| !temporary || k.0 != Here::Skydive)
         .map(|(h, name, what)| {
-            let off = (h == Here::Code && !crate::code_mode::available(ctx)).then(|| format!("Needs Node.js {} or later", crate::code_mode::NODE_MIN));
-            let off = off.or_else(|| (h == Here::Skydive && !crate::tools::WINDOW_TOOL).then(|| "Needs Windows or Linux".to_string()));
-            (Kind::Here(h), name.to_string(), what.to_string(), off)
+            let off = match h {
+                Here::Folder => None,
+                _ if !local => Some("Local only".to_string()),
+                Here::Code if !crate::code_mode::available(ctx) => Some(format!("Needs Node.js {} or later", crate::code_mode::NODE_MIN)),
+                Here::Skydive if !crate::tools::WINDOW_TOOL => Some("Needs Windows or Linux".to_string()),
+                _ => None,
+            };
+            Pick { is: Kind::Here(h), name: name.into(), what: what.into(), off }
         })
         .collect();
-        if temporary {
-            return out;
+        if !temporary {
+            out.extend(plugins::parts().new_kinds.iter().map(|k| Pick { is: Kind::Plugin(k.id()), name: k.label(), what: k.tip(), off: None }));
         }
-        // Right after Oak's own: the agents on other computers.
-        out.splice(3..3, peers::linked().into_iter().map(|c| {
-            let off = (!c.online).then(|| "Off now".to_string());
-            if c.id == peers::CENTER {
-                return (Kind::Peer(c.id), "Agent on the command center".to_string(), "Keeps running when your computers are off, on a cloud computer of its own".to_string(), off);
-            }
-            (Kind::Peer(c.id), format!("Agent on {}", c.name), "Runs on that computer, with its files and accounts".to_string(), off)
-        }));
-        out.extend(cloud::Provider::all().into_iter().map(|p| (Kind::Cloud(p), p.name().to_string(), p.tip().to_string(), None)));
-        out.extend(plugins::parts().new_kinds.iter().map(|k| (Kind::Plugin(k.id()), k.label(), k.tip(), None)));
         out
     }
 
@@ -253,13 +312,13 @@ impl App {
             let mut y = r.top().round() + (area.height() * 0.2).max(24.0).round();
             wb::paint_logo(ui.painter(), Rect::from_center_size(egui::pos2(mid, y + 24.0), vec2(46.0, 46.0)));
             y += 76.0;
-            let kind = self.kind_now();
+            let (kind, place) = (self.kind_now(), self.place_now());
             let title = self.new_kind().map_or_else(|| "What do you want to do?".to_string(), |k| k.heading());
             let bold = FontId::new(20.0, egui::FontFamily::Name(markdown::BOLD_FAMILY.into()));
             let title = ui.painter().text(egui::pos2(mid, y), Align2::CENTER_CENTER, title, bold, t.ink);
             let mut over = title;
             y += 26.0;
-            if matches!(&kind, Kind::Here(h) if *h != Here::Chat) {
+            if place == Place::Local && matches!(&kind, Kind::Here(h) if *h != Here::Chat) {
                 over = self.place_picker(ui, t, egui::pos2(mid, y + 14.0));
             } else if let Some(to) = self.new_on() {
                 over = self.peer_place(ui, t, egui::pos2(mid, y + 14.0), &to);
@@ -272,9 +331,9 @@ impl App {
             let form = Rect::from_x_y_ranges(col.min + 14.0..=col.max - 14.0, used.bottom() + 14.0..=used.bottom() + 4000.0);
             let form = ui.scope_builder(UiBuilder::new().max_rect(form), |ui| {
                 let top = ui.cursor().top();
-                self.new_form(ui, t, &kind, area.height());
+                self.new_form(ui, t, &kind, &place, area.height());
                 // (Everything started here has them, not only what has Options.)
-                if matches!(kind, Kind::Here(_)) {
+                if place == Place::Local && matches!(kind, Kind::Here(_)) {
                     if ui.cursor().top() > top {
                         ui.add_space(8.0);
                     }
@@ -329,51 +388,28 @@ impl App {
         r
     }
 
-    /// Under a New tab's message box: the model and effort at the left, the
-    /// kind of conversation at the right.
+    /// Under a New tab's message box: the model and effort at the left; at
+    /// the right where it runs, and the kind of conversation.
     pub(crate) fn new_row(&mut self, ui: &mut Ui, t: &Theme, r: Rect) {
+        let mut right = r.right() - 4.0;
         let kind = self.kind_now();
-        let kinds = self.kinds(ui.ctx());
-        let mut right = r.right();
-        if let Some((_, name, _, _)) = kinds.iter().find(|k| k.0 == kind) {
-            let w = crate::widgets::text_width(ui, name, &FontId::proportional(13.5)) + 34.0;
-            let b = Rect::from_min_max(egui::pos2(r.right() - w - 4.0, r.top() + 3.0), egui::pos2(r.right() - 4.0, r.bottom() - 3.0));
-            let resp = ui.interact(b, Id::unique("bench-kind"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let lit = resp.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-            if lit {
-                ui.painter().rect_filled(b, 4.0, wb::hover());
-            }
-            wb::text(ui, egui::pos2(b.left() + 8.0, b.center().y), name, 13.5, w, if lit { t.ink } else { t.ink2 });
-            wb::icon(ui.painter(), egui::pos2(b.right() - 13.0, b.center().y), glyph::EXPAND_MORE, 12.0, t.ink3);
-            right = b.left() - 8.0;
-            let pick = egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END).show(|ui| {
-                let mut pick = None;
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ScrollArea::vertical().max_height((ui.ctx().content_rect().bottom() - b.bottom() - 40.0).max(200.0)).auto_shrink([true, true]).show(ui, |ui| {
-                    for (k, name, what, off) in &kinds {
-                        if menu_row(ui, t, 290.0, None, name, off.as_deref().unwrap_or(what), *k == kind, off.is_none()) {
-                            pick = Some(k.clone());
-                        }
-                    }
-                });
-                pick
-            });
-            if let Some(k) = pick.and_then(|p| p.inner) {
-                self.hint = None;
-                self.new_peer = None;
-                (self.new_cloud, self.new_kind) = (matches!(k, Kind::Cloud(_)), None);
-                match k {
-                    Kind::Here(h) => self.new_here = h,
-                    Kind::Cloud(p) => self.new_provider = p,
-                    Kind::Plugin(id) => self.new_kind = Some(id),
-                    Kind::Peer(id) => self.pick_peer(&id),
-                }
+        if let Some(k) = pick_button(ui, t, r, &mut right, "bench-kind", &self.new_kinds(ui.ctx()), &kind, MAIN_KINDS) {
+            self.pick_kind(k);
+        }
+        // (A plugin's kind says itself where it runs; what a temporary tab
+        // starts is here.)
+        if matches!(kind, Kind::Here(_)) && !self.bench.new_tab.ends_with(TEMP) {
+            let places = self.new_places();
+            if let Some(p) = pick_button(ui, t, r, &mut right, "bench-computer", &places, &self.place_now(), places.len()) {
+                self.pick_place(p);
             }
         }
+        // What is left of the row, for the model.
+        let r = Rect::from_min_max(r.min, egui::pos2(right, r.bottom()));
         if let Some(to) = self.new_on() {
             return self.peer_model(ui, t, r, r.left() + 6.0, &to);
         }
-        if !matches!(kind, Kind::Here(_)) {
+        if self.place_now() != Place::Local || !matches!(self.kind_now(), Kind::Here(_)) {
             return;
         }
         let models = match &*self.models.lock().unwrap() {
@@ -401,7 +437,8 @@ impl App {
         let info = SessionInfo::new(None, &self.settings, list, |m| self.model_name(m));
         let mut act = BoxActions::default();
         let name = if info.model.is_empty() { "Pick a model".to_string() } else { info.model.clone() };
-        let model = wb::status_word(ui, t, &mut x, r, &name, "new-model", r.width() * 0.4, t.ink).on_hover_text(info.provider.name());
+        let room = model_room(ui, r, x, &info);
+        let model = wb::status_word(ui, t, &mut x, r, &name, "new-model", room, t.ink).on_hover_text(info.provider.name());
         egui::Popup::menu(&model).width(190.0).show(|ui| {
             crate::session_box::provider_menu(ui, t, &info, &mut act);
             if let Some(e) = api::claude_models_error() {
@@ -438,18 +475,14 @@ impl App {
     }
 
     /// What else the kind picked asks for or says, under the message box.
-    fn new_form(&mut self, ui: &mut Ui, t: &Theme, kind: &Kind, height: f32) {
+    fn new_form(&mut self, ui: &mut Ui, t: &Theme, kind: &Kind, place: &Place, height: f32) {
         let note = |ui: &mut Ui, s: &str| {
             ui.add(egui::Label::new(RichText::new(s).small().color(t.ink3)).wrap());
         };
-        match kind {
-            Kind::Plugin(_) => {
-                if let Some(k) = self.new_kind() {
-                    k.form(ui, self);
-                }
-                return;
-            }
-            Kind::Cloud(provider) => {
+        match place {
+            Place::Local => {}
+            Place::Peer(_) => return,
+            Place::Cloud(provider) => {
                 crate::cloud_view::cloud_new_info(ui, t, *provider);
                 if let Some(backend) = plugins::parts().cloud_backends.iter().find(|b| !provider.is_own() && b.id() == provider.id()) {
                     ui.add_space(8.0);
@@ -457,7 +490,15 @@ impl App {
                 }
                 return;
             }
-            Kind::Here(Here::Chat) | Kind::Peer(_) => return,
+        }
+        match kind {
+            Kind::Plugin(_) => {
+                if let Some(k) = self.new_kind() {
+                    k.form(ui, self);
+                }
+                return;
+            }
+            Kind::Here(Here::Chat) => return,
             Kind::Here(Here::Skydive) => {
                 note(ui, "Opens a small bar at the top of your first monitor. Send a message, or start it and talk.");
                 ui.add_space(8.0);
@@ -571,6 +612,87 @@ impl App {
         if keep {
             self.keep_temporary(&id);
         }
+    }
+}
+
+/// How many of the kinds are always listed (Agent, Chat, Super agent); the
+/// others are under More.
+const MAIN_KINDS: usize = 3;
+
+/// The width the model's name can have in what is left of a New tab's row
+/// from `x`, with its effort after it.
+pub(crate) fn model_room(ui: &Ui, r: Rect, x: f32, info: &SessionInfo) -> f32 {
+    let effort = if info.efforts.is_empty() { 0.0 } else { crate::widgets::text_width(ui, &info.effort, &FontId::proportional(13.5)).min(90.0) + 20.0 };
+    (r.right() - x - effort - 16.0).max(24.0)
+}
+
+/// A picker in the row under a New tab's message box: what is picked, its
+/// right end at `right`, which moves to its left. Its menu lists the first
+/// `main` of `all`, and the others once More is clicked (or when one of
+/// them is picked). Gives the one clicked.
+#[allow(clippy::too_many_arguments)]
+fn pick_button<T: Clone + PartialEq>(ui: &mut Ui, t: &Theme, r: Rect, right: &mut f32, salt: &str, all: &[Pick<T>], now: &T, main: usize) -> Option<T> {
+    const W: f32 = 290.0;
+    let at = all.iter().position(|p| p.is == *now)?;
+    let font = FontId::proportional(13.5);
+    // (A computer's name can be any length, and a phone's row is short.)
+    let name = crate::widgets::clip_width(ui, &all[at].name, &font, if r.width() < 480.0 { 84.0 } else { 200.0 });
+    let w = crate::widgets::text_width(ui, &name, &font) + 34.0;
+    let b = Rect::from_min_max(egui::pos2(*right - w, r.top() + 3.0), egui::pos2(*right, r.bottom() - 3.0));
+    *right = b.left() - 4.0;
+    let resp = ui.interact(b, Id::unique(salt), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let lit = resp.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    if lit {
+        ui.painter().rect_filled(b, 4.0, wb::hover());
+    }
+    wb::text(ui, egui::pos2(b.left() + 8.0, b.center().y), &name, 13.5, w, if lit { t.ink } else { t.ink2 });
+    wb::icon(ui.painter(), egui::pos2(b.right() - 13.0, b.center().y), glyph::EXPAND_MORE, 12.0, t.ink3);
+    let more_id = Id::unique((salt, "more"));
+    if resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(more_id, at >= main));
+    }
+    let more = ui.data(|d| d.get_temp::<bool>(more_id)).unwrap_or(false);
+    let most = (ui.ctx().content_rect().bottom() - b.bottom() - 40.0).max(200.0);
+    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let shown = if more { all } else { &all[..main.min(all.len())] };
+        let rest = all.len() > main;
+        // (Asked for whole: a popup only offers the height it had.)
+        let tall = (shown.len() as f32 * 46.0 + if rest { 34.0 } else { 0.0 }).min(most);
+        let mut pick = None;
+        ui.allocate_ui(vec2(W, tall), |ui| {
+            ScrollArea::vertical().id_salt(salt).max_height(tall).auto_shrink([true, true]).show(ui, |ui| {
+                for (i, p) in shown.iter().enumerate() {
+                    if i == main {
+                        more_row(ui, t, W, more_id, more);
+                    }
+                    if menu_row(ui, t, W, None, &p.name, p.off.as_deref().unwrap_or(&p.what), i == at, p.off.is_none()) {
+                        pick = Some(p.is.clone());
+                    }
+                }
+                if rest && !more {
+                    more_row(ui, t, W, more_id, more);
+                }
+            });
+        });
+        if pick.is_some() {
+            ui.close();
+        }
+        pick
+    })?.inner
+}
+
+/// The row of a picker that shows and hides the ones after it.
+fn more_row(ui: &mut Ui, t: &Theme, w: f32, id: Id, open: bool) {
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 4.0, t.tool_hover);
+    }
+    wb::text(ui, egui::pos2(r.left() + 10.0, r.center().y), "More", 13.0, w - 40.0, t.ink3);
+    crate::widgets::chevron(ui.painter(), egui::pos2(r.right() - 16.0, r.center().y), open, t.ink3);
+    if resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, !open));
     }
 }
 

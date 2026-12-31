@@ -18,7 +18,7 @@ Accepting lets the other computer's user and agents use files and run commands o
 
 ## Agents on another computer
 
-- **New tab:** the kinds of conversation have **Agent on** *computer* beside Agent, Chat and Oak, for each connected one. **New agent** on Home opens a tab set to it. Pick the folder there, and one of its models. Without a folder, Oak there gives it one.
+- **New tab:** the picker left of the kind of conversation says where it runs: **Local**, a connected computer, the command center or **Cloud**. Computers start an **Agent**; the other kinds are local only. **New agent** on Home opens a tab set to that computer. Pick the folder there, and one of its models. Without a folder, Oak there gives it one.
 - **The conversation** works as any other: messages with files, the queue, pause, stop, revert, model, effort, goals and answers to its questions. Lists show the computer after its folder. It can't be forked, have a side chat or run a swarm from here; its fallbacks, prompt and tools are set on the computer it runs on, and commands that need approval are approved there. Requests for a window, the desktop or a browser tab are approved without asking when **Auto-approve attachments** is on in Settings on either computer; otherwise the card shows there.
 - **There**, it is listed as well, with "for" and the name of the computer that started it, and can be worked from either.
 - **Subagents:** an agent can start its subagents on a connected computer (`computer` in `AGENT action=new`), message them, wait for them and get their final replies like those here. Tell it which computer to use, or let it pick.
@@ -29,7 +29,7 @@ If the other computer goes off or offline, the conversation keeps what it has an
 
 A command center that runs agents itself is listed among the computers, with nothing to connect. An agent there works on a cloud computer of its own and carries on while all of yours are off; its conversation is shown here like any other computer's.
 
-- **New tab:** pick **Agent on the command center**.
+- **New tab:** pick **Command center** as where it runs.
 - **Moving a conversation there:** right-click it and pick **Move to command center**. Tick the files it takes along: nothing is ticked at first, a ticked folder goes with everything in it, and the agent has no other files there. They keep their paths. The messages, goal and reminders always go. The conversation stops here first, so its running commands end; if the move fails or you cancel it, it stays here as it was.
 - **Moving it back:** right-click it and pick **Move to this computer**. The files it changed return to their places. A file you changed here meanwhile stays, with the agent's version beside it, ending in `.from-command-center`.
 

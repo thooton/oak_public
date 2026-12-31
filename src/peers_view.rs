@@ -295,7 +295,8 @@ impl App {
         };
         let mut act = BoxActions::default();
         let name = if info.model.is_empty() { "Pick a model".to_string() } else { info.model.clone() };
-        let model = wb::status_word(ui, t, &mut x, r, &name, "new-peer-model", r.width() * 0.4, t.ink).on_hover_text(info.provider.name());
+        let room = crate::workbench_new::model_room(ui, r, x, &info);
+        let model = wb::status_word(ui, t, &mut x, r, &name, "new-peer-model", room, t.ink).on_hover_text(info.provider.name());
         egui::Popup::menu(&model).width(190.0).show(|ui| crate::session_box::provider_menu(ui, t, &info, &mut act));
         if !info.efforts.is_empty() {
             let effort = wb::status_word(ui, t, &mut x, r, &info.effort, "new-peer-effort", 90.0, t.ink2).on_hover_text("Effort");

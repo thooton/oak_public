@@ -82,7 +82,7 @@ impl App {
                 ui.heading(title);
             }
             ui.add_space(16.0);
-            self.where_row(ui);
+            self.where_row(ui, t);
             ui.add_space(18.0);
             if let Some(to) = self.new_on() {
                 return self.peer_form(ui, t, &to);
@@ -193,85 +193,55 @@ impl App {
         self.effort_row(ui, t);
     }
 
-    /// Where it runs: a local folder, a chat (no folder), a super agent
-    /// (in a folder) or a cloud session (Oak's, or through a plugin's
-    /// service), or what a plugin starts instead.
-    fn where_row(&mut self, ui: &mut Ui) {
-        let choice = (self.new_cloud, self.new_provider, self.new_kind.clone(), self.new_here);
-        let on = self.new_on().map(|c| c.id);
-        let mut picked = false;
-        let kind = self.new_kind().map(|k| k.id());
+    /// What to start, and under it where it runs: here, on a connected
+    /// computer or in the cloud (Oak's, or through a plugin's service).
+    fn where_row(&mut self, ui: &mut Ui, t: &Theme) {
+        use crate::workbench_new::{Kind, Place};
+        let (kind, place) = (self.kind_now(), self.place_now());
         ui.horizontal_wrapped(|ui| {
-            let here = !self.new_cloud && kind.is_none() && on.is_none();
-            let choices = [
-                (Here::Folder, "Local folder".to_string(), "Runs on this machine"),
-                (Here::Chat, "Chat".to_string(), "Web search and fetch only; no access to files, commands or the browser"),
-                (Here::Super, format!("{} Super agent", agent::prompt::role(agent::prompt::SUPER_ROLE).icon), "Runs subagents in a folder on this machine"),
-                (Here::Code, "Code Mode".to_string(), CODE_TIP),
-                (Here::MiniSwe, "Mini SWE".to_string(), "Uses a mini-SWE-agent-style prompt and a single native Bash tool"),
-                (Here::Skydive, "Skydive".to_string(), SKYDIVE_TIP),
-            ];
-            let node = crate::code_mode::available(ui.ctx());
-            for (h, label, tip) in choices {
-                if h == Here::Code && !node {
-                    let missing = format!("Experimental. Needs Node.js {} or later, and none was found on this computer", crate::code_mode::NODE_MIN);
-                    ui.add_enabled(false, egui::Button::selectable(false, label)).on_disabled_hover_text(missing);
-                    continue;
-                }
-                if h == Here::Skydive && !crate::tools::WINDOW_TOOL {
-                    ui.add_enabled(false, egui::Button::selectable(false, label)).on_disabled_hover_text("Skydive needs Windows or Linux");
-                    continue;
-                }
-                if ui.selectable_label(here && self.new_here == h, label).on_hover_text(tip).clicked() {
-                    picked = true;
-                    self.new_cloud = false;
-                    self.new_kind = None;
-                    self.new_here = h;
-                }
-            }
-            for provider in cloud::Provider::all() {
-                let (icon, text) = provider.icon();
-                // (An icon of the text font is a letter: no icon font for it.)
-                let label = if text { format!("{icon} {}", provider.name()) } else { format!("{icon}  {}", provider.name()) };
-                let mut r = ui.selectable_label(self.new_cloud && kind.is_none() && self.new_provider == provider, label);
-                let tip = provider.tip();
-                if !tip.is_empty() {
-                    r = r.on_hover_text(tip);
-                }
-                if r.clicked() {
-                    picked = true;
-                    self.new_cloud = true;
-                    self.new_kind = None;
-                    self.new_provider = provider;
-                }
-            }
-            for k in &crate::plugins::parts().new_kinds {
-                let (id, icon) = (k.id(), k.icon());
-                let label = if icon.is_empty() { k.label() } else { format!("{icon} {}", k.label()) };
-                let mut r = ui.selectable_label(kind.as_deref() == Some(id.as_str()), label);
-                let tip = k.tip();
-                if !tip.is_empty() {
-                    r = r.on_hover_text(tip);
-                }
-                if r.clicked() {
-                    picked = true;
-                    self.new_kind = Some(id);
-                    self.new_cloud = false;
-                }
-            }
-            for c in peers::linked() {
-                if ui.selectable_label(on.as_deref() == Some(c.id.as_str()), format!("On {}", c.name)).on_hover_text("An agent on that computer, in its Oak").clicked() {
-                    self.pick_peer(&c.id);
+            // (Oak's own agent is the Oak look's.)
+            for k in self.new_kinds(ui.ctx()).into_iter().filter(|k| k.is != Kind::Here(Here::Oak)) {
+                let tip = match &k.is {
+                    Kind::Here(Here::Code) => CODE_TIP,
+                    Kind::Here(Here::Skydive) => SKYDIVE_TIP,
+                    _ => &k.what,
+                };
+                let icon = match &k.is {
+                    Kind::Here(Here::Super) => agent::prompt::role(agent::prompt::SUPER_ROLE).icon.to_string(),
+                    Kind::Plugin(id) => crate::plugins::parts().new_kinds.iter().find(|n| n.id() == *id).map(|n| n.icon()).unwrap_or_default(),
+                    _ => String::new(),
+                };
+                let label = if icon.is_empty() { k.name } else { format!("{icon} {}", k.name) };
+                let resp = ui.add_enabled(k.off.is_none(), Button::selectable(k.is == kind, label));
+                let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
+                if resp.on_disabled_hover_text(k.off.unwrap_or_default()).clicked() {
+                    self.pick_kind(k.is);
                 }
             }
         });
-        if picked {
-            self.new_peer = None;
+        // (A plugin's kind says itself where it runs.)
+        if !matches!(kind, Kind::Here(_)) {
+            return;
         }
-        // A hint is about the choice it was given for.
-        if choice != (self.new_cloud, self.new_provider, self.new_kind.clone(), self.new_here) {
-            self.hint = None;
-        }
+        ui.add_space(12.0);
+        caption(ui, "Runs on", t.ink3);
+        ui.horizontal_wrapped(|ui| {
+            for p in self.new_places() {
+                let label = match &p.is {
+                    Place::Cloud(c) => match c.icon() {
+                        // (An icon of the text font is a letter: no icon font for it.)
+                        (icon, true) => format!("{icon} {}", p.name),
+                        (icon, false) => format!("{icon}  {}", p.name),
+                    },
+                    _ => p.name,
+                };
+                let resp = ui.add_enabled(p.off.is_none(), Button::selectable(p.is == place, label));
+                let resp = if p.what.is_empty() { resp } else { resp.on_hover_text(p.what) };
+                if resp.on_disabled_hover_text(p.off.unwrap_or_default()).clicked() {
+                    self.pick_place(p.is);
+                }
+            }
+        });
     }
 
     /// The folder, typed or chosen.

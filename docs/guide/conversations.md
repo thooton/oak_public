@@ -4,19 +4,24 @@ A conversation is one ongoing exchange with a model: its transcript, working fol
 
 ## Starting a conversation
 
-The New screen starts every conversation. The top row chooses where it runs:
+The New screen starts every conversation. One choice is what to start:
 
-- `Local folder` starts a conversation in a folder on this computer. This is the default kind.
+- `Agent` starts a conversation in a folder. This is the default kind.
 - `Chat` starts a conversation with no folder, role or goal.
 - `Super agent` starts a coordinating agent in a folder, under a name.
 - `Code Mode` starts an experimental JavaScript REPL conversation in a folder.
 - `Mini SWE` starts a local coding conversation with the mini-SWE-agent-style prompt and one `bash` tool.
+- `Skydive` controls your desktop, by voice too.
+
+The other (`Runs on`; in the Oak look the picker left of the kind) is where it runs:
+
+- `Local` is this computer.
+- A [connected computer](computers.md) or the command center runs an agent in its own Oak.
 - `Cloud` starts a Claude Code session in Anthropic's cloud on one of your Claude accounts.
-- `On` *computer* starts an agent on a [connected computer](computers.md), in its Oak.
 
-The same row also lists cloud services and new conversation kinds that plugins add. Each choice has its own form below the row.
+Everywhere but `Local` only `Agent` can be started. Plugins can add kinds, which say themselves where they run, and cloud services. Each choice has its own form below. In the Oak look, the kinds after `Super agent` are under **More**.
 
-For `Local folder` and `Code Mode`, the form has:
+For a local `Agent` and `Code Mode`, the form has:
 
 - `Folder`: the working folder where the agent works. `Chooseâ€¦` opens a folder picker, and a leading `~` expands to the home folder. Starting without a folder says `Folder required`; a folder that does not exist says `Folder not found`.
 - `Provider`, `Model` and `Effort`: the provider, model and thinking effort for the conversation. Only models allowed for the chosen kind are offered. Effort levels belong to the model; a saved level the model lacks shows its nearest level, and a model without effort says `Not supported by this model`.
@@ -32,7 +37,7 @@ Starting requires a model, and a valid folder except for `Chat` and `Cloud`. Sen
 
 ### Local folder
 
-A local folder conversation works in the chosen working folder with the full tool set allowed by its model and `Allowed tools`. Relative paths, commands and new tasks resolve from that folder. `CD` can move the working folder for the rest of the session. Each session gets a scratchpad at `.oak/tmp/tempN` in its working folder for scripts, downloads, screenshots and logs; Settings â†’ Scratchpads can clear idle ones.
+A local `Agent` works in the chosen working folder with the full tool set allowed by its model and `Allowed tools`. Relative paths, commands and new tasks resolve from that folder. `CD` can move the working folder for the rest of the session. Each session gets a scratchpad at `.oak/tmp/tempN` in its working folder for scripts, downloads, screenshots and logs; Settings â†’ Scratchpads can clear idle ones.
 
 In the Oak look, open **Options â†’ Work in a worktree** on a New tab for **Agent**, **Code Mode** or **Mini SWE**. Pick a Git folder with an existing commit. When you send the first message, Oak checks out that folder's committed `HEAD` in a separate Git worktree, on a new local `oak/<id>` branch. Staged, unstaged and untracked changes aren't copied. If you chose a subfolder, Oak starts there in the new checkout. If checkout fails, the conversation doesn't start and your draft stays put. The option is off by default and applies only to that New tab.
 
