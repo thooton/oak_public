@@ -436,17 +436,30 @@ impl Worker {
                 return Err(format!("@{name} is taken (a killed member's name can't be used again): pick another name."));
             }
         }
+        let want_worktree = input["worktree"].as_bool().unwrap_or(false);
         let mut added = vec![];
         for (name, brief) in members {
-            let mut conv = {
+            let (child_id, parent_folder, k) = {
                 let mut c = coord.conv.lock().unwrap();
                 c.next_agent_id += 1;
                 let k = c.next_agent_id;
+                (format!("{}-agent{k}", c.id), c.folder.clone(), k)
+            };
+            let (member_folder, wt_note) = if want_worktree {
+                match crate::worktree::for_conversation(&parent_folder, &child_id) {
+                    Ok((wt, branch)) => (wt.clone(), format!(", worktree {} ({branch})", wt.display())),
+                    Err(e) => return Err(format!("Couldn't create worktree for @{name}: {e}")),
+                }
+            } else {
+                (parent_folder, String::new())
+            };
+            let mut conv = {
+                let mut c = coord.conv.lock().unwrap();
                 let conv = Conversation {
-                    id: format!("{}-agent{k}", c.id),
+                    id: child_id,
                     title: format!("@{name}"),
                     titled: true,
-                    folder: c.folder.clone(),
+                    folder: member_folder,
                     provider: Some(provider),
                     model: model.clone(),
                     effort: effort.clone(),
@@ -479,7 +492,7 @@ impl Worker {
             let s = Session::start(conv, self.ctx.clone());
             SPAWNED.lock().unwrap().push((id, s));
             let (p, _) = post(&seat.swarm, &seat.name, &format!("@{name} {brief}"));
-            added.push(format!("@{name} (brief #{})", p.seq));
+            added.push(format!("@{name} (brief #{}{wt_note})", p.seq));
         }
         self.ctx.request_repaint();
         let who = if seat.name == COORDINATOR { "you".to_string() } else { format!("you, @{}", seat.name) };

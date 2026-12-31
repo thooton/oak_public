@@ -131,6 +131,87 @@ pub fn probe(path: &Path) -> Result<Info, String> {
     std::thread::spawn(move || open(&path).map(|(d, _)| d.info())).join().unwrap_or_else(|_| Err("reading it failed".into()))
 }
 
+/// Samples up to `count` evenly spaced frames from `path` across
+/// `[start_sec, end_sec]` (defaulting to the full video length when known).
+/// Runs on a dedicated thread so Windows Media Foundation COM init stays isolated.
+pub fn sample_frames(
+    path: &Path,
+    start_sec: f64,
+    end_sec: Option<f64>,
+    count: usize,
+) -> Result<(Info, Vec<(f64, image::DynamicImage)>), String> {
+    let path = path.to_path_buf();
+    let count = count.clamp(1, 24);
+    std::thread::spawn(move || {
+        let (mut decoder, first) = open(&path)?;
+        let info = decoder.info();
+        let start = start_sec.max(0.0);
+        let duration = if info.length > 0.0 { info.length } else { 0.0 };
+        let end = match end_sec {
+            Some(e) if duration > 0.0 => e.min(duration).max(start),
+            Some(e) => e.max(start),
+            None if duration > 0.0 => duration,
+            None => start,
+        };
+        let to_dyn = |img: ColorImage| -> image::DynamicImage {
+            let [w, h] = img.size;
+            let mut rgba = Vec::with_capacity(w * h * 4);
+            for p in img.pixels {
+                rgba.extend_from_slice(&p.to_srgba_unmultiplied());
+            }
+            let buf = image::RgbaImage::from_raw(w as u32, h as u32, rgba)
+                .unwrap_or_else(|| image::RgbaImage::new(w.max(1) as u32, h.max(1) as u32));
+            image::DynamicImage::ImageRgba8(buf)
+        };
+        let targets: Vec<f64> = if count == 1 || end <= start + 0.05 {
+            vec![start]
+        } else {
+            // Leave a tiny margin before the exact end so seek lands on a real frame.
+            let span = (end - start).max(0.0);
+            let effective_end = if end >= duration && duration > 0.5 { (end - 0.15).max(start) } else { end };
+            let eff_span = (effective_end - start).max(0.0).min(span);
+            (0..count).map(|i| start + eff_span * (i as f64) / ((count - 1) as f64)).collect()
+        };
+        let mut frames: Vec<(f64, image::DynamicImage)> = Vec::with_capacity(targets.len());
+        let mut first_opt = Some(first);
+        for target in targets {
+            if let Some(f) = first_opt.take()
+                && target <= f.at + 0.15
+            {
+                frames.push((f.at.max(0.0), to_dyn(f.image)));
+                continue;
+            }
+            let _ = decoder.seek(target);
+            let min_from = (target - 0.25).max(0.0);
+            match decoder.picture(min_from) {
+                Ok(Got::Picture(f)) => {
+                    if frames.last().is_some_and(|(prev, _)| (f.at - *prev).abs() < 0.02) {
+                        continue;
+                    }
+                    frames.push((f.at.max(0.0), to_dyn(f.image)));
+                }
+                Ok(Got::Skipped) => {
+                    if let Ok(Got::Picture(f)) = decoder.picture(f64::NEG_INFINITY) {
+                        frames.push((f.at.max(0.0), to_dyn(f.image)));
+                    }
+                }
+                Ok(Got::End) | Err(_) => break,
+            }
+        }
+        if frames.is_empty()
+            && let Some(f) = first_opt
+        {
+            frames.push((f.at.max(0.0), to_dyn(f.image)));
+        }
+        if frames.is_empty() {
+            return Err("Couldn't decode any frames from this video.".into());
+        }
+        Ok((info, frames))
+    })
+    .join()
+    .unwrap_or_else(|_| Err("video frame sampling panicked".into()))
+}
+
 // ---------------------------------------------------------------- playing
 
 struct State {

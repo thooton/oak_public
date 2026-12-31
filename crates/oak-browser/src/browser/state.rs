@@ -576,19 +576,41 @@ fn accept_language(locale: &str) -> String {
 }
 
 impl Instance {
+    /// Applies the Chrome User-Agent + matching Client Hints (`userAgentMetadata`)
+    /// for `e` to `page` (or an OOPIF target). Keeps UA, `platform`,
+    /// `acceptLanguage` and `Sec-CH-UA*` consistent so headless builds never
+    /// leak `HeadlessChrome` or strip high-entropy Client Hints.
+    pub(super) fn apply_ua_override(&self, page: &Cdp, e: &Emulation) -> Result<(), String> {
+        let raw = if e.user_agent.is_empty() { self.user_agent.lock().unwrap().clone() } else { e.user_agent.clone() };
+        if raw.is_empty() {
+            return Ok(());
+        }
+        let mut p = if let Some((ua, platform, meta)) = super::chrome_identity(&raw) {
+            json!({
+                "userAgent": ua,
+                "acceptLanguage": if e.locale.is_empty() { "en-US,en".to_string() } else { accept_language(&e.locale) },
+                "platform": platform,
+                "userAgentMetadata": meta,
+            })
+        } else {
+            let mut o = json!({"userAgent": raw.replace("HeadlessChrome", "Chrome")});
+            if !e.locale.is_empty() {
+                o["acceptLanguage"] = json!(accept_language(&e.locale));
+            }
+            o
+        };
+        if !e.locale.is_empty() && p.get("acceptLanguage").is_none() {
+            p["acceptLanguage"] = json!(accept_language(&e.locale));
+        }
+        page.call("Emulation.setUserAgentOverride", p).map(|_| ()).map_err(|err| err.to_string())
+    }
+
     /// Applies overrides `e` to the page, those that differ from `base`
-    /// (what is in effect now): the user agent always (it is how the page
-    /// passes for a plain Chrome).
+    /// (what is in effect now): the user agent and Client Hints always (it is
+    /// how the page passes for a plain Chrome).
     pub(super) fn apply_emulation_from(&self, page: &Cdp, e: &Emulation, base: &Emulation) -> Result<(), String> {
         let call = |m: &str, p: Value| page.call(m, p).map(|_| ()).map_err(|err| err.to_string());
-        let ua = if e.user_agent.is_empty() { self.user_agent.lock().unwrap().clone() } else { e.user_agent.clone() };
-        if !ua.is_empty() {
-            let mut p = json!({"userAgent": ua});
-            if !e.locale.is_empty() {
-                p["acceptLanguage"] = json!(accept_language(&e.locale));
-            }
-            call("Emulation.setUserAgentOverride", p)?;
-        }
+        self.apply_ua_override(page, e)?;
         if e.locale != base.locale {
             let _ = call("Emulation.setLocaleOverride", json!({}));
             if !e.locale.is_empty() {

@@ -66,14 +66,27 @@ impl Worker {
         let effort = effort.unwrap_or_else(|| c.effort.clone());
         // Only the main session can make a sub-orchestrator.
         let spawner = input["can_spawn"].as_bool().unwrap_or(false) && c.parent.is_none();
+        let want_worktree = input["worktree"].as_bool().unwrap_or(false);
         c.next_agent_id += 1;
         let n = c.next_agent_id;
+        let child_id = format!("{}-agent{n}", c.id);
+        let parent_folder = c.folder.clone();
+        drop(c);
+        let (child_folder, wt_note) = if want_worktree {
+            match crate::worktree::for_conversation(&parent_folder, &child_id) {
+                Ok((wt, branch)) => (wt.clone(), format!(" Working in Git worktree {} (branch {branch}).", wt.display())),
+                Err(e) => return Err(format!("Couldn't create worktree: {e}")),
+            }
+        } else {
+            (parent_folder, String::new())
+        };
+        let mut c = self.conv.lock().unwrap();
         let now = api::now_ms();
         let conv = Conversation {
-            id: format!("{}-agent{n}", c.id),
+            id: child_id,
             title: name.clone(),
             titled: true,
-            folder: c.folder.clone(),
+            folder: child_folder,
             provider: Some(if model == c.model { c.provider() } else { api::Provider::of(&model) }),
             model: model.clone(),
             effort: effort.clone(),
@@ -99,7 +112,7 @@ impl Worker {
         SPAWNED.lock().unwrap().push((id, s));
         self.ctx.request_repaint();
         Ok(format!(
-            "Started agent {n} ({name}) on {model} at {effort} effort.{reworded} It works in the background; its messages come to you as <agent-message> blocks with your \
+            "Started agent {n} ({name}) on {model} at {effort} effort.{wt_note}{reworded} It works in the background; its messages come to you as <agent-message> blocks with your \
              next request, and so does its final reply when it ends its turn. AGENT action=send id {n} sends it a message."
         ))
     }

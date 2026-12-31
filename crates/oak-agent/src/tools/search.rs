@@ -2,12 +2,15 @@
 //! pages, each with its title, link and a summary, and no page text: the
 //! model FETCHes the pages worth reading, as a person clicks results.
 //!
-//! Two engines answer, neither needing a key or a browser: DuckDuckGo and
-//! Parallel. By default both are asked at once and their rankings merged; a
-//! provider name asks just that one. `recency` narrows results to the past
-//! day, week, month or year. `page` reads on: each engine is asked for
-//! everything up to the page's end (as far as it goes) and the earlier pages
-//! are left out.
+//! Two keyless engines always answer, needing neither a key nor a browser:
+//! DuckDuckGo and Parallel. When an Antigravity account is signed in,
+//! `Google (Antigravity)` (Gemini `googleSearch` grounding — AI-grounded
+//! summaries and cited sources, not raw Google SERP rankings) also joins
+//! the default `auto` pool. By default all active engines are asked at once
+//! and their rankings merged; a provider name asks just that one. `recency`
+//! narrows results to the past day, week, month or year. `page` reads on:
+//! each engine is asked for everything up to the page's end (as far as it
+//! goes) and the earlier pages are left out.
 //!
 //! Left out on purpose, as measured in December 2026: Bing gives a client
 //! that isn't a browser results for the query's first word or so, as an
@@ -78,10 +81,13 @@ type EngineRuns = Result<Vec<Vec<Hit>>, String>;
 /// The `provider` a SEARCH call picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
-    /// Every engine at once, merged.
+    /// Every available engine at once, merged.
     Auto,
     Ddg,
     Parallel,
+    /// Gemini `googleSearch` grounding via a signed-in Antigravity account
+    /// (AI-grounded summaries + cited sources, not raw Google SERP output).
+    AgyGoogle,
 }
 
 impl Provider {
@@ -91,16 +97,24 @@ impl Provider {
             "" | "auto" | "meta" | "meta-search" | "metasearch" | "all" => Some(Provider::Auto),
             "ddg" | "duckduckgo" | "duck-duck-go" => Some(Provider::Ddg),
             "parallel" => Some(Provider::Parallel),
+            "google" | "agy" | "antigravity" | "agy-google" | "google-agy" => Some(Provider::AgyGoogle),
             _ => None,
         }
     }
 
     /// The engines this provider asks.
-    fn engines(self) -> &'static [Engine] {
+    fn engines(self) -> Vec<Engine> {
         match self {
-            Provider::Auto => &[Engine::Ddg, Engine::Parallel],
-            Provider::Ddg => &[Engine::Ddg],
-            Provider::Parallel => &[Engine::Parallel],
+            Provider::Auto => {
+                let mut list = vec![Engine::Ddg, Engine::Parallel];
+                if crate::antigravity::on() {
+                    list.push(Engine::AgyGoogle);
+                }
+                list
+            }
+            Provider::Ddg => vec![Engine::Ddg],
+            Provider::Parallel => vec![Engine::Parallel],
+            Provider::AgyGoogle => vec![Engine::AgyGoogle],
         }
     }
 }
@@ -109,6 +123,7 @@ impl Provider {
 enum Engine {
     Ddg,
     Parallel,
+    AgyGoogle,
 }
 
 impl Engine {
@@ -116,6 +131,7 @@ impl Engine {
         match self {
             Engine::Ddg => "DuckDuckGo",
             Engine::Parallel => "Parallel",
+            Engine::AgyGoogle => "Google (Antigravity)",
         }
     }
 }
@@ -199,7 +215,7 @@ pub fn search(input: &Value) -> Result<String, String> {
     }
     let objective = if objective.is_empty() { queries.join(", ") } else { objective };
     let provider = match input["provider"].as_str() {
-        Some(s) => Provider::parse(s).ok_or_else(|| format!("Unknown provider \"{s}\": use auto (the default), ddg or parallel."))?,
+        Some(s) => Provider::parse(s).ok_or_else(|| format!("Unknown provider \"{s}\": use auto (the default), ddg, parallel or google."))?,
         None => Provider::Auto,
     };
     let recency = match input["recency"].as_str().or_else(|| input["filter"].as_str()).map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("any")) {
@@ -212,7 +228,8 @@ pub fn search(input: &Value) -> Result<String, String> {
     let (skip, want) = ((page - 1) * limit, page * limit);
     let sites = sites(&queries);
     let per_query = want.min(PER_ENGINE);
-    let Ranked { hits: ranked, via, failed } = rank_engines(provider.engines(), &objective, &queries, per_query, recency, &sites)?;
+    let engines = provider.engines();
+    let Ranked { hits: ranked, via, failed } = rank_engines(&engines, &objective, &queries, per_query, recency, &sites)?;
     let total = ranked.len();
     let hits: Vec<Hit> = ranked.into_iter().skip(skip).take(limit).collect();
     if !hits.is_empty() {
@@ -288,6 +305,7 @@ fn engine_search(engine: Engine, objective: &str, queries: &[String], want: usiz
     match engine {
         Engine::Ddg => query_runs(queries, |q| ddg(q, want, recency)),
         Engine::Parallel => parallel(objective, queries, recency).map(|hits| vec![hits]),
+        Engine::AgyGoogle => query_runs(queries, |q| agy_google(q, want, recency)),
     }
 }
 
@@ -857,6 +875,54 @@ fn parse_parallel(result: &Value) -> Vec<Hit> {
             hit(r["url"].as_str()?, r["title"].as_str(), &excerpts.join("\n"), r["publish_date"].as_str())
         })
         .collect()
+}
+
+/// Antigravity Google Search grounding (Gemini `googleSearch`): returns
+/// AI-grounded cited sources (not raw Google SERP rankings). Resolves
+/// Vertex grounding redirect URLs in parallel when possible so RRF and
+/// `site:` filters see the real destinations.
+fn agy_google(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<Hit>, String> {
+    if !crate::antigravity::on() {
+        return Err("not signed in to Antigravity".into());
+    }
+    let q = match recency {
+        Some(r) => format!("{query} (prefer results from the past {})", r.name()),
+        None => query.to_string(),
+    };
+    let raw = crate::antigravity::side::search_hits(&q)?;
+    let resolved: Vec<String> = std::thread::scope(|s| {
+        let jobs: Vec<_> = raw.iter().map(|h| s.spawn(move || resolve_grounding_redirect(&h.url))).collect();
+        jobs.into_iter().zip(raw.iter()).map(|(j, h)| j.join().ok().flatten().unwrap_or_else(|| h.url.clone())).collect()
+    });
+    let mut out = vec![];
+    for (h, url) in raw.into_iter().zip(resolved) {
+        if let Some(entry) = hit(&url, Some(&h.title), &h.summary, None)
+            && !out.iter().any(|o: &Hit| page_key(&o.url) == page_key(&entry.url))
+        {
+            out.push(entry);
+        }
+    }
+    out.truncate(want);
+    Ok(out)
+}
+
+/// Follows one hop of a Vertex grounding redirect URL to recover the
+/// destination link without downloading the page body.
+fn resolve_grounding_redirect(url: &str) -> Option<String> {
+    if !url.contains("vertexaisearch.cloud.google.com/grounding-api-redirect/") {
+        return None;
+    }
+    static REDIR_CLIENT: std::sync::LazyLock<reqwest::blocking::Client> = std::sync::LazyLock::new(|| {
+        crate::api::client_builder()
+            .timeout(Duration::from_secs(4))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent("oak/0.1")
+            .build()
+            .unwrap_or_default()
+    });
+    let resp = REDIR_CLIENT.head(url).send().ok()?;
+    let loc = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?.trim();
+    (loc.starts_with("http://") || loc.starts_with("https://")).then(|| loc.to_string())
 }
 
 #[cfg(test)]

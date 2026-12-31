@@ -7,14 +7,21 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const RG_REPO: &str = "https://github.com/BurntSushi/ripgrep";
+const LSPCTL_REPO: &str = "https://github.com/spiritledsoftware/lspctl";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=OAK_RIPGREP");
+    println!("cargo:rerun-if-env-changed=OAK_LSPCTL");
     println!("cargo:rerun-if-env-changed=OAK_RELEASE");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let windows = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
     let release = std::env::var("OAK_RELEASE").is_ok_and(|v| v == "1");
+    bundle_ripgrep(&out, windows, release);
+    bundle_lspctl(&out, windows, release);
+}
+
+fn bundle_ripgrep(out: &Path, windows: bool, release: bool) {
     let found = match std::env::var_os("OAK_RIPGREP").filter(|p| !p.is_empty()) {
         Some(p) => {
             let p = PathBuf::from(p);
@@ -39,6 +46,33 @@ fn main() {
         }
     };
     let target_file = out.join("ripgrep.rs");
+    if std::fs::read_to_string(&target_file).ok().as_deref() != Some(code.as_str()) {
+        std::fs::write(target_file, code).unwrap();
+    }
+}
+
+fn bundle_lspctl(out: &Path, windows: bool, release: bool) {
+    let found = match std::env::var_os("OAK_LSPCTL").filter(|p| !p.is_empty()) {
+        Some(p) => {
+            let p = PathBuf::from(p);
+            println!("cargo:rerun-if-changed={}", p.display());
+            assert!(p.is_file(), "OAK_LSPCTL: {} isn't a file", p.display());
+            Ok(("custom".to_string(), p))
+        }
+        None => download_lspctl(&out.join("lspctl"), windows, release),
+    };
+    let code = match found {
+        Ok((version, exe)) => {
+            let exe = exe.canonicalize().unwrap_or(exe);
+            let exe = exe.to_str().expect("lspctl's path isn't UTF-8");
+            format!("pub static LSPCTL_VERSION: &str = {version:?};\npub static LSPCTL: &[u8] = include_bytes!({exe:?});\n")
+        }
+        Err(e) => {
+            println!("cargo:warning=Built without lspctl: {e} (OAK_LSPCTL can name an lspctl executable)");
+            "pub static LSPCTL_VERSION: &str = \"\";\npub static LSPCTL: &[u8] = &[];\n".to_string()
+        }
+    };
+    let target_file = out.join("lspctl.rs");
     if std::fs::read_to_string(&target_file).ok().as_deref() != Some(code.as_str()) {
         std::fs::write(target_file, code).unwrap();
     }
@@ -125,9 +159,9 @@ fn download_ripgrep(cache: &Path, windows: bool, release: bool) -> Result<(Strin
     Ok((version, path))
 }
 
-fn latest_ripgrep() -> Result<String, String> {
+fn latest_release(repo: &str, name: &str) -> Result<String, String> {
     let head = std::process::Command::new("curl")
-        .args(["-sSI", "--max-time", "20", &format!("{RG_REPO}/releases/latest")])
+        .args(["-sSI", "--max-time", "20", &format!("{repo}/releases/latest")])
         .output()
         .map_err(|e| format!("couldn't run curl: {e}"))?;
     let head = String::from_utf8_lossy(&head.stdout);
@@ -137,7 +171,76 @@ fn latest_ripgrep() -> Result<String, String> {
             name.trim().eq_ignore_ascii_case("location").then(|| value.trim().rsplit('/').next().unwrap_or("").to_string())
         })
         .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'))
-        .ok_or_else(|| "couldn't find ripgrep's latest release (offline?)".to_string())
+        .ok_or_else(|| format!("couldn't find {name}'s latest release (offline?)"))
+}
+
+fn latest_ripgrep() -> Result<String, String> {
+    latest_release(RG_REPO, "ripgrep")
+}
+
+fn download_lspctl(cache: &Path, windows: bool, release: bool) -> Result<(String, PathBuf), String> {
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let triple = match (os.as_str(), arch.as_str()) {
+        ("linux", "x86_64" | "aarch64") => format!("{arch}-unknown-linux-gnu"),
+        ("windows", "x86_64") => "x86_64-pc-windows-msvc".to_string(),
+        ("macos", "x86_64" | "aarch64") => format!("{arch}-apple-darwin"),
+        _ => return Err(format!("lspctl publishes no build for {arch} {os}")),
+    };
+    let exe_name = if windows { "lspctl.exe" } else { "lspctl" };
+    if !release && let Some(cached) = newest_cached(cache, exe_name) {
+        return Ok(cached);
+    }
+    let kept = |version: &str| Some(cache.join(version).join(exe_name)).filter(|p| p.is_file());
+    let version = match latest_release(LSPCTL_REPO, "lspctl") {
+        Ok(v) => v,
+        Err(e) => {
+            let (v, _) = newest_cached(cache, exe_name).ok_or(e)?;
+            println!("cargo:warning=Couldn't look for the latest lspctl; bundling {v}, built before");
+            v
+        }
+    };
+    if let Some(p) = kept(&version) {
+        return Ok((version, p));
+    }
+    let asset = format!("lspctl-{version}-{triple}.{}", if windows { "zip" } else { "tar.gz" });
+    let url = format!("{LSPCTL_REPO}/releases/download/{version}/{asset}");
+    let archive = curl(&url)?;
+    let sums = String::from_utf8_lossy(&curl(&format!("{url}.sha256"))?).to_lowercase();
+    let want = sums
+        .split(|c: char| !c.is_ascii_hexdigit())
+        .find(|w| w.len() == 64)
+        .ok_or_else(|| format!("{asset}.sha256 has no SHA-256"))?
+        .to_string();
+    let got: String = {
+        use sha2::Digest;
+        sha2::Sha256::digest(&archive).iter().map(|b| format!("{b:02x}")).collect()
+    };
+    if got != want {
+        return Err(format!("{asset} has SHA-256 {got}, its .sha256 says {want}"));
+    }
+    let bytes = if windows { from_zip(&archive, exe_name) } else { from_tar_gz(&archive, exe_name) }
+        .ok_or_else(|| format!("{asset} has no {exe_name}"))?;
+    let dir = cache.join(&version);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    let path = dir.join(exe_name);
+    let tmp = dir.join(format!("{exe_name}.tmp"));
+    std::fs::write(&tmp, &bytes)
+        .and_then(|()| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("writing {}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+    }
+    if std::env::var("HOST") == std::env::var("TARGET") {
+        let ok = std::process::Command::new(&path).arg("--version").output().is_ok_and(|o| o.status.success());
+        if !ok {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(format!("the lspctl from {asset} doesn't run"));
+        }
+    }
+    Ok((version, path))
 }
 
 fn curl(url: &str) -> Result<Vec<u8>, String> {

@@ -12,7 +12,12 @@ use std::time::{Duration, Instant};
 /// How much text one FETCH returns; `start` reads on.
 pub const PAGE_CHARS: usize = 30_000;
 
-const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+#[cfg(windows)]
+const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+#[cfg(target_os = "macos")]
+const AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+#[cfg(not(any(windows, target_os = "macos")))]
+const AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 
 pub fn fetch(input: &Value) -> Result<String, String> {
     let url = input["url"].as_str().unwrap_or("").trim();
@@ -43,9 +48,14 @@ pub fn fetch(input: &Value) -> Result<String, String> {
         if kind.starts_with("image/") || image::guess_format(&bytes).is_ok() {
             return Err(format!("{final_url} is an image, not text: SEARCH with `image` set to this url shows it."));
         }
-        if bytes[..bytes.len().min(4096)].contains(&0) || kind.contains("pdf") || kind.contains("octet-stream") {
+        if kind.contains("pdf") || oak_sys::pdf::is_pdf_bytes(&bytes) {
+            let pdf_text = oak_sys::pdf::extract_all_text(&bytes)?;
+            let head = if final_url != url { format!("URL: {final_url} (redirected)\n") } else { String::new() };
+            return Ok(head + &window(&pdf_text, start));
+        }
+        if bytes[..bytes.len().min(4096)].contains(&0) || kind.contains("octet-stream") {
             return Err(format!(
-                "{final_url} is not text ({}, {} bytes). Download it with curl in EXECUTE (READ shows image files).",
+                "{final_url} is not text ({}, {} bytes). Download it with curl in EXECUTE (READ shows image, PDF, audio and video files).",
                 if kind.is_empty() { "unknown type" } else { &kind },
                 bytes.len()
             ));
@@ -485,11 +495,14 @@ fn chrome(extra: &[String], url: &str, shot: Option<&Path>) -> Result<Vec<u8>, S
     let mut cmd = Command::new(&exe);
     crate::oom::isolate(&mut cmd);
     cmd.args([
-        "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+        "--headless=new", "--no-first-run", "--no-default-browser-check",
         "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
-        "--disable-features=Translate,OptimizationHints,MediaRouter", "--renderer-process-limit=1",
+        "--disable-features=Translate,OptimizationHints,MediaRouter",
+        "--disable-blink-features=AutomationControlled",
+        "--screen-info={1920x1080 workAreaBottom=40}",
         "--mute-audio", "--hide-scrollbars",
     ])
+    .arg(format!("--user-agent={AGENT}"))
     .arg(format!("--user-data-dir={}", profile.display()))
     .args(extra)
     .arg(url)

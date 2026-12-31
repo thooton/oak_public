@@ -606,6 +606,9 @@ pub struct Settings {
     /// prompt, and whether they go there (`agent::prompt::with_extra`).
     pub extra_instructions: String,
     pub extra_instructions_on: bool,
+    /// Load project instruction files (`CLAUDE.md` / `AGENTS.md`) from the
+    /// working folder at session start. Off by default.
+    pub load_instructions: bool,
     /// The checker of new conversations.
     pub checker: Checker,
     /// Default tool choices for new folder conversations.

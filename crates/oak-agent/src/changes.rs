@@ -197,6 +197,17 @@ pub fn diff_lines<'a>(old: &'a str, new: &'a str) -> Vec<(Option<bool>, &'a str)
 /// replacements its `result` counts ("(3 replacements; …)" with replace_all).
 /// None without an old text.
 pub fn edit_counts(input: &serde_json::Value, result: &str) -> Option<(usize, usize)> {
+    if let Some(arr) = input["edits"].as_array() {
+        let (mut added, mut removed) = (0usize, 0usize);
+        for item in arr {
+            if let Some(old) = item["old_string"].as_str() {
+                let (a, r) = counts(old, item["new_string"].as_str().unwrap_or(""));
+                added += a;
+                removed += r;
+            }
+        }
+        return (!arr.is_empty()).then_some((added, removed));
+    }
     let (added, removed) = counts(input["old_string"].as_str()?, input["new_string"].as_str().unwrap_or(""));
     let times = result
         .split_once(" replacements;")

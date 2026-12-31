@@ -242,8 +242,14 @@ impl Worker {
         match name {
             "READ" => {
                 let path = tools::resolve(&folder, input["path"].as_str()?);
-                crate::images::is_image_path(&path)
-                    .then(|| (crate::images::read_for_model(&path), false))
+                if crate::images::is_image_path(&path) {
+                    Some((crate::images::read_for_model(&path), false))
+                } else if oak_visuals::video::is_video_path(&path) {
+                    let input = input.clone();
+                    Some(self.abandonable("Read video", move || tools::media::read_video(&path, &input)))
+                } else {
+                    None
+                }
             }
             "SCREENSHOT" => {
                 let save = input["path"].as_str().map(|p| tools::resolve(&folder, p));
@@ -1380,10 +1386,77 @@ impl Worker {
             "AGENT_DELETE" => self.agent_delete(id),
             "AGENT_WAIT" => return self.agent_wait(input),
             n if n.starts_with("SWARM_") => self.swarm_tool(n, input),
+            n if n.starts_with("TRANSCRIPT_") => self.transcript_tool(n, input),
             n if n.starts_with("MONITOR_") => self.monitor_tool(n, input, &folder),
             _ => Err(format!("Unknown tool {name}")),
         };
         (result, false)
+    }
+
+    /// Ephemeral disk-cached transcript reading and searching (`TRANSCRIPT` kit).
+    /// Renders `--transcript` into `<oak-data>/transcript-cache/<conv_id>.txt`
+    /// (auto-deleted after ~30 minutes) without loading full history into the
+    /// live session's RAM, and exposes both the cached text path and raw JSON
+    /// path so agents can also `READ` or `rg` directly.
+    fn transcript_tool(&self, name: &str, input: &Value) -> Result<String, String> {
+        let target = input["id"]
+            .as_str()
+            .map(str::trim)
+            .map(String::from)
+            .or_else(|| input["id"].as_u64().map(|n| n.to_string()))
+            .filter(|s| !s.is_empty() && s != "0" && !s.eq_ignore_ascii_case("self"));
+
+        let conv_id: String = match target {
+            None => {
+                let c = self.conv.lock().unwrap();
+                c.save();
+                c.id.clone()
+            }
+            Some(target) => {
+                let resolved = if let Ok(num) = target.parse::<u64>() {
+                    let c = self.conv.lock().unwrap();
+                    c.agents.iter().find(|a| a.id == num).map(|a| a.conv.clone())
+                } else {
+                    let wanted = target.trim_start_matches('@');
+                    let c = self.conv.lock().unwrap();
+                    c.agents
+                        .iter()
+                        .find(|a| a.name.trim_start_matches('@').eq_ignore_ascii_case(wanted) || a.conv == target)
+                        .map(|a| a.conv.clone())
+                        .or_else(|| {
+                            c.swarm.as_ref().and_then(|seat| {
+                                crate::swarm::get(&seat.swarm)
+                                    .lock()
+                                    .unwrap()
+                                    .member(&wanted.to_lowercase())
+                                    .map(|m| m.conv.clone())
+                            })
+                        })
+                };
+                let Some(id) = resolved else {
+                    return Err(format!("No subagent or swarm member matching {target:?}."));
+                };
+                if let Some(session) = find_session(&id) {
+                    session.conv.lock().unwrap().save();
+                }
+                id
+            }
+        };
+
+        match name {
+            "TRANSCRIPT_READ" => {
+                let from = input["from"].as_u64().map(|v| v as usize);
+                let to = input["to"].as_u64().map(|v| v as usize);
+                let full = input["full"].as_bool().unwrap_or(false);
+                crate::transcript_dump::read_cached(&conv_id, from, to, full)
+            }
+            "TRANSCRIPT_SEARCH" => {
+                let query = input["query"].as_str().unwrap_or("");
+                let max = input["max_matches"].as_u64().unwrap_or(20) as usize;
+                crate::transcript_dump::search_cached(&conv_id, query, max)
+            }
+            _ => Err(format!("Unknown tool {name}")),
+        }
     }
 
     /// After PROGRESS_SET: the meter's first reading, or why it gave none,
@@ -2110,17 +2183,7 @@ pub fn change_folder(
     if !c.scratch.is_empty() {
         out += &format!(" Your scratchpad stays at {}.", c.scratch);
     }
-    let mut skipped = vec![];
-    let files: Vec<instructions::File> = instructions::load(&c.folder, home, &mut skipped)
-        .into_iter()
-        .filter(|f| f.kind != instructions::Kind::User)
-        .collect();
-    if !files.is_empty() {
-        out += &format!(
-            "\n\nThe new folder's project instructions:\n{}",
-            instructions::render(&files, &[])
-        );
-    }
+    let _ = home;
     Ok(out)
 }
 

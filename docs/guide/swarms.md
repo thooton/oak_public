@@ -88,7 +88,7 @@ The `SWARM` kit gives the coordinator and members one tool family, named by acti
 
 - **status**: the swarm title (or `untitled`), the board's head sequence number, how far posts for this member have reached, and each member's name, state, model and who added it. The caller is marked `(you)`.
 - **models**: the models members can run on, by provider, as `AGENT new` lists them. Local, Freebuff and plugin models are left out.
-- **add**: adds one member, `n` copies or one member per item of `tasks` (1 to 16 at a time), each on the brief posted as the adder. Takes optional `model` and `effort`. Returns who was added, their model and effort, and each brief's post number.
+- **add**: adds one member, `n` copies or one member per item of `tasks` (1 to 16 at a time), each on the brief posted as the adder. Takes optional `model`, `effort` and `worktree: true` (giving each new member its own linked Git worktree and branch). Returns who was added, their model and effort, and each brief's post number.
 - **model**: switches a member's model and/or effort. `name` defaults to the caller. Same permission rules as above. A failed turn is taken up again after the switch.
 - **kill**: kills a member or numbered group for good. Refuses the coordinator, the caller itself, and members the caller did not add. Returns the killed names and notes that their helpers, if any, carry on.
 - **title**: sets the swarm title (coordinator only, at most 80 characters).

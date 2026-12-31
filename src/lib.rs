@@ -484,6 +484,7 @@ impl App {
         init_crate_hooks();
         approval::set_context(&cc.egui_ctx);
         approval::set_auto_approve(settings.auto_approve_attachments);
+        instructions::set_enabled(settings.load_instructions);
         api::set_rotation(settings.rotation);
         agent::set_notes_alert(settings.notes_alert);
         agent::set_notes_limit(settings.notes_limit);
@@ -1401,6 +1402,10 @@ pub fn main() -> eframe::Result {
     // A directory-size scan for agents (`toolbin`'s oak-size/oakdu), never a window.
     if args.len() > 1 && args[1] == "--size" {
         std::process::exit(disksize::main(&args[2..]));
+    }
+    // Custom binary analysis CLI for agents (`toolbin`'s oak-bin), never a window.
+    if args.len() > 1 && args[1] == "--bin" {
+        std::process::exit(oak_sys::bin_analyze::main(&args[2..]));
     }
     // A notification on the user's phone (`toolbin`'s oak-notify).
     if args.len() > 1 && args[1] == "--notify" {

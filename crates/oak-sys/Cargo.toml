@@ -8,23 +8,29 @@ description = "Platform, OS, process, command-guard, disk-sizing, CDP, and bundl
 [dependencies]
 base64 = "0.23.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+cpp_demangle = "0.6"
 dirs = "7.0.0"
+iced-x86 = "1.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 oak-core = { path = "../../core", features = ["net"] }
 oak-sdk = { path = "../../sdk" }
 oak-version = { path = "../oak-version" }
+object = "0.41"
+pdf-extract = "0.12"
 rand = "0.10.3"
+rustc-demangle = "0.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+sha2 = "0.11.1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.4"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 open = "5.4.5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 ab_glyph = "0.2"

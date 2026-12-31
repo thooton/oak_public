@@ -17,11 +17,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use oak_sys::lspctl::{LSPCTL, LSPCTL_VERSION};
 use oak_sys::ripgrep::{RG, RG_VERSION};
 
 /// The wrappers written into `bin/` beside `rg`, and the flag each runs Oak
 /// with.
-const WRAPPERS: [(&str, &str); 3] = [("oak-size", "--size"), ("oakdu", "--size"), ("oak-notify", "--notify")];
+const WRAPPERS: [(&str, &str); 4] = [("oak-size", "--size"), ("oakdu", "--size"), ("oak-notify", "--notify"), ("oak-bin", "--bin")];
 
 /// The folder to put first on commands' PATH, with rg and the wrappers
 /// in it (written the first time it is asked for). None when it can't be
@@ -30,7 +31,10 @@ pub fn dir() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
         let dir = crate::store::dir().join("bin");
-        let rg = install(&dir, RG);
+        let rg = install_bin(&dir, exe_name("rg"), RG);
+        if let Err(e) = install_bin(&dir, exe_name("lspctl"), LSPCTL) {
+            eprintln!("oak: couldn't put lspctl {LSPCTL_VERSION} in {}: {e}", dir.display());
+        }
         // Wrappers never stop rg from installing, and rg errors don't stop them.
         // (Not under test: the test binary isn't Oak.)
         if !oak_sys::under_test() {
@@ -44,25 +48,25 @@ pub fn dir() -> Option<&'static Path> {
             Err(e) => {
                 eprintln!("oak: couldn't put ripgrep {RG_VERSION} in {}: {e}", dir.display());
                 // An rg written by an earlier run still serves.
-                dir.join(exe_name()).is_file().then_some(dir)
+                dir.join(exe_name("rg")).is_file().then_some(dir)
             }
         }
     })
     .as_deref()
 }
 
-fn exe_name() -> &'static str {
-    if cfg!(windows) { "rg.exe" } else { "rg" }
+fn exe_name(stem: &str) -> String {
+    if cfg!(windows) { format!("{stem}.exe") } else { stem.to_string() }
 }
 
-/// Makes `dir` and puts `rg` in it as an executable, unless it is there
-/// already, byte for byte. An empty `rg` (a build without it) writes nothing.
-fn install(dir: &Path, rg: &[u8]) -> std::io::Result<()> {
+/// Makes `dir` and puts `bytes` in it as `name`, unless it is there
+/// already, byte for byte. Empty `bytes` (a build without it) writes nothing.
+fn install_bin(dir: &Path, name: String, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    if rg.is_empty() {
+    if bytes.is_empty() {
         return Ok(());
     }
-    put(dir, exe_name(), rg)
+    put(dir, &name, bytes)
 }
 
 /// Writes `bytes` to `dir/name` (0755 on Unix) unless the file there is
@@ -117,11 +121,21 @@ fn wrapper_script(exe: &str, flag: &str) -> String {
 }
 
 /// Writes the wrappers into `dir` pointing at `exe`; an error is logged and
-/// leaves the others (and rg) alone.
+/// leaves the others (and rg) alone. On Windows, `.cmd` wrappers are written
+/// alongside the POSIX shell scripts so PowerShell and cmd can run them too.
 fn install_wrappers(dir: &Path, exe: &str) {
     for (name, flag) in WRAPPERS {
         if let Err(e) = put(dir, name, wrapper_script(exe, flag).as_bytes()) {
             eprintln!("oak: couldn't put {name} in {}: {e}", dir.display());
+        }
+        #[cfg(windows)]
+        {
+            let win_exe = exe.replace('/', "\\");
+            let cmd = format!("@echo off\r\n\"{win_exe}\" {flag} %*\r\n");
+            let cmd_name = format!("{name}.cmd");
+            if let Err(e) = put(dir, &cmd_name, cmd.as_bytes()) {
+                eprintln!("oak: couldn't put {cmd_name} in {}: {e}", dir.display());
+            }
         }
     }
 }

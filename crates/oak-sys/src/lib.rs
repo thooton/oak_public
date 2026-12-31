@@ -4,6 +4,7 @@
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod bench;
+pub mod bin_analyze;
 pub mod cdp;
 pub mod cli;
 pub mod desk;
@@ -12,6 +13,7 @@ pub mod guard;
 pub mod image_io;
 pub mod oom;
 pub mod paths;
+pub mod pdf;
 pub mod schedule_when;
 #[cfg(windows)]
 pub mod skydive_overlay;
@@ -26,6 +28,10 @@ pub mod workbench_icons;
 
 pub mod ripgrep {
     include!(concat!(env!("OUT_DIR"), "/ripgrep.rs"));
+}
+
+pub mod lspctl {
+    include!(concat!(env!("OUT_DIR"), "/lspctl.rs"));
 }
 
 pub(crate) use oak_sdk::plural;

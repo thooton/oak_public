@@ -36,6 +36,7 @@ pub mod progress;
 pub mod rewrites;
 pub mod rolling;
 pub mod scratch;
+pub mod skills;
 pub mod startup;
 pub mod store;
 pub mod swarm;
@@ -44,6 +45,7 @@ pub mod toolbin;
 pub mod tools;
 pub mod transcript_dump;
 pub mod update;
+pub mod worktree;
 
 pub(crate) use oak_browser::{browser, web};
 pub(crate) use oak_protocols::{mcp, skydive};

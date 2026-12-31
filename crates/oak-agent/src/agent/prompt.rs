@@ -51,6 +51,7 @@ pub const VARIABLES: &[(&str, &str)] = &[
     ("agents", "AGENT kit instructions in main sessions (empty until loaded)"),
     ("swarm", "SWARM kit instructions (empty until loaded)"),
     ("mcp", "Loaded MCP server instructions (empty when none)"),
+    ("skills", "Available Oak skills index from <oak-data>/skills and <folder>/.oak/skills (empty when none)"),
     ("mode", "Active mode instructions (Code Mode, Mix, Skydive, Allowed tools notice)"),
     ("memory", "Session memory (active goal, heartbeats, progress meters)"),
 ];
@@ -230,11 +231,13 @@ pub fn system_prompt_on(
         let agents = if !basic && agent.is_none() && has("AGENT") { kit_prompt("AGENT", agent) } else { String::new() };
         let swarm_text = if swarm { kit_prompt("SWARM", agent) } else { String::new() };
         let mcp = if basic { String::new() } else { crate::mcp::prompt_section(kits) };
+        let skills = if basic { String::new() } else { crate::skills::prompt_section(folder) };
         let out = filled
             .replace("{{window}}", window.trim())
             .replace("{{agents}}", agents.trim())
             .replace("{{swarm}}", swarm_text.trim())
             .replace("{{mcp}}", mcp.trim())
+            .replace("{{skills}}", skills.trim())
             .replace("{{mode}}", extras.mode.trim())
             .replace("{{memory}}", extras.memory.trim());
         return collapse_blanks(&out);

@@ -2520,8 +2520,21 @@ fn tool_input_view(ui: &mut Ui, t: &Theme, name: &str, input: &Value) {
             );
         }
         "EDIT" | "Edit" => {
-            let (old, new) = (cut("old_string"), cut("new_string"));
-            diff_view(ui, t, path, &diff_lines(&old, &new), &new);
+            if let Some(arr) = input["edits"].as_array() {
+                for (i, item) in arr.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(4.0);
+                    }
+                    let old = item["old_string"].as_str().unwrap_or("");
+                    let new = item["new_string"].as_str().unwrap_or("");
+                    let old = if old.len() > 20_000 { &old[..old.floor_char_boundary(20_000)] } else { old };
+                    let new = if new.len() > 20_000 { &new[..new.floor_char_boundary(20_000)] } else { new };
+                    ui.push_id(i, |ui| diff_view(ui, t, path, &diff_lines(old, new), new));
+                }
+            } else {
+                let (old, new) = (cut("old_string"), cut("new_string"));
+                diff_view(ui, t, path, &diff_lines(&old, &new), &new);
+            }
         }
         // Code Mode's script, as JavaScript.
         "REPL" => {
@@ -2611,7 +2624,7 @@ fn said(name: &str) -> &'static [&'static str] {
         "READ" => &["path", "offset", "limit"],
         "CD" | "LOAD" | "UNLOAD" => &["path", "name", "input"],
         "WRITE" | "Write" => &["path", "file_path", "content"],
-        "EDIT" | "Edit" => &["path", "file_path", "old_string", "new_string"],
+        "EDIT" | "Edit" => &["path", "file_path", "old_string", "new_string", "edits"],
         "EXECUTE" => &["command", "summary", "timeout"],
         "TASK_NEW" | "BASH" | "Bash" => &["command", "summary", "description"],
         "SEARCH" => &["queries"],
@@ -2830,8 +2843,13 @@ fn diff_window<'l, 'a>(lines: &'l [(Option<bool>, &'a str)], writing: bool) -> &
 /// Under an EDIT that is still streaming in: its change so far, the lines
 /// it removes in red and those it adds in green.
 fn edit_progress(ui: &mut Ui, t: &Theme, input: &Value) {
-    let Some(old) = input["old_string"].as_str() else { return };
-    let new = input["new_string"].as_str();
+    let (old, new) = if let Some(last) = input["edits"].as_array().and_then(|a| a.last()) {
+        let Some(old) = last["old_string"].as_str() else { return };
+        (old, last["new_string"].as_str())
+    } else {
+        let Some(old) = input["old_string"].as_str() else { return };
+        (old, input["new_string"].as_str())
+    };
     let lines = diff_lines(old, new.unwrap_or(""));
     if lines.is_empty() {
         return;

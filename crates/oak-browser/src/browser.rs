@@ -258,6 +258,9 @@ pub struct Instance {
     pub view: Mutex<View>,
     /// Open tabs and which one is active.
     tabs: Mutex<TabsState>,
+    /// Out-of-process cross-origin iframe sessions kept open so UA/Client-Hint
+    /// overrides persist on OOPIFs (e.g. embedded auth/verification widgets).
+    oopifs: Mutex<HashMap<String, Arc<Cdp>>>,
     /// Channel carrying `(tab_id, event)` from tabs and root (id 0) to `run`.
     ev_tx: Mutex<Option<Sender<(u64, Value)>>>,
     /// Serializes tab creation/attachment/closing.
@@ -402,6 +405,7 @@ fn open_on(
         ctx: ctx.clone(),
         view: Mutex::new(View::default()),
         tabs: Mutex::new(TabsState::default()),
+        oopifs: Mutex::new(HashMap::new()),
         ev_tx: Mutex::new(None),
         tab_op: Mutex::new(()),
         root: Mutex::new(None),
@@ -528,46 +532,59 @@ fn find_browser() -> Option<PathBuf> {
 
 const NO_BROWSER: &str = "No Chrome or Chromium found (looked for Chrome, Chromium, Brave, Edge and Playwright's Chromium). Install one, or set OAK_BROWSER to its path.";
 
-/// A plain Chrome's identity from the browser's own user agent (`raw`): that
-/// agent without "Headless", and the client hints (`sec-ch-ua` brands, the
-/// full version, the platform) that go with it. Chromium's headless build
-/// advertises "HeadlessChrome" in both, and sites that check (AWS's signup
-/// among them) refuse the request; the version stays the browser's own, so
-/// the agent and the hints agree with what it really is. None when `raw`
-/// names no version.
-fn chrome_identity(raw: &str) -> Option<(String, Value)> {
-    let ua = raw.replace("HeadlessChrome", "Chrome");
-    if ua.is_empty() {
-        return None;
-    }
-    // "... Chrome/158.0.8127.92 Safari/537.36" → "158.0.8127.92".
+/// A plain Chrome's identity from the browser's own user agent (`raw`): the
+/// reduced user agent without "Headless", the `navigator.platform` string,
+/// and the client hints (`sec-ch-ua` brands, full version, OS platform) that
+/// go with it. Chromium's headless build advertises "HeadlessChrome" in the
+/// User-Agent string, and setting `userAgent` alone via CDP drops high-entropy
+/// Client Hints; sending the full `userAgentMetadata` keeps UA and hints
+/// consistent with the real browser binary and host OS. None when `raw` names
+/// no Chrome version.
+pub(super) fn chrome_identity(raw: &str) -> Option<(String, &'static str, Value)> {
+    // "... HeadlessChrome/158.0.8127.92 Safari/537.36" → "158.0.8127.92".
     let full = raw
         .split_whitespace()
         .find_map(|w| w.strip_prefix("HeadlessChrome/").or_else(|| w.strip_prefix("Chrome/")))?
         .to_string();
     let major = full.split('.').next().filter(|m| !m.is_empty())?;
+    // Modern Chrome freezes the User-Agent string version to `<major>.0.0.0`
+    // while advertising the full version in `Sec-CH-UA-Full-Version-List`.
+    let ua = raw
+        .replace(&format!("HeadlessChrome/{full}"), &format!("Chrome/{major}.0.0.0"))
+        .replace("HeadlessChrome", "Chrome");
+    if ua.is_empty() {
+        return None;
+    }
+    let (ch_platform, ch_platform_version, nav_platform) = if raw.contains("Windows") {
+        ("Windows", "15.0.0", "Win32")
+    } else if raw.contains("Macintosh") || raw.contains("Mac OS X") {
+        ("macOS", "14.0.0", "MacIntel")
+    } else {
+        ("Linux", "6.6.0", "Linux x86_64")
+    };
+    let arch = if cfg!(target_arch = "aarch64") { "arm" } else { "x86" };
     // Chrome's own hint set, in its order and with its "Not A Brand" greasing.
     let meta = json!({
         "brands": [
-            {"brand": "Chromium", "version": major},
-            {"brand": "Not.A/Brand", "version": "24"},
             {"brand": "Google Chrome", "version": major},
+            {"brand": "Not/A)Brand", "version": "8"},
+            {"brand": "Chromium", "version": major},
         ],
         "fullVersionList": [
-            {"brand": "Chromium", "version": full},
-            {"brand": "Not.A/Brand", "version": "24.0.0.0"},
             {"brand": "Google Chrome", "version": full},
+            {"brand": "Not/A)Brand", "version": "8.0.0.0"},
+            {"brand": "Chromium", "version": full},
         ],
         "fullVersion": full,
-        "platform": "Windows",
-        "platformVersion": "10.0.0",
-        "architecture": "x86",
+        "platform": ch_platform,
+        "platformVersion": ch_platform_version,
+        "architecture": arch,
         "model": "",
         "mobile": false,
         "bitness": "64",
         "wow64": false,
     });
-    Some((ua, meta))
+    Some((ua, nav_platform, meta))
 }
 
 /// A browser left running on the profile (Oak killed, say) holds its lock,
@@ -741,6 +758,7 @@ impl Instance {
             "--disable-features=Translate,MediaRouter,OptimizationHints",
             "--hide-crash-restore-bubble",
         ])
+        .arg(format!("--screen-info={{{}x{} workAreaBottom=40}}", vp.w.max(1920), vp.h.max(1080)))
         .arg(format!("--window-size={},{}", vp.w, vp.h))
         .arg(format!("--user-data-dir={}", self.profile.display()))
         .arg("about:blank")
@@ -931,7 +949,7 @@ impl Instance {
     fn present_as_chrome(&self, cdp: &Arc<Cdp>) {
         let Ok(v) = cdp.call("Browser.getVersion", json!({})) else { return };
         let raw = v["userAgent"].as_str().unwrap_or("");
-        let Some((ua, meta)) = chrome_identity(raw) else { return };
+        let Some((ua, platform, meta)) = chrome_identity(raw) else { return };
         let _ = cdp.call(
             "Emulation.setUserAgentOverride",
             json!({
@@ -939,10 +957,37 @@ impl Instance {
                 // Chromium adds the quality itself: this sends
                 // "en-US,en;q=0.9", as a Chrome does, not a doubled ;q.
                 "acceptLanguage": "en-US,en",
-                "platform": "Win32",
+                "platform": platform,
                 "userAgentMetadata": meta,
             }),
         );
+    }
+
+    /// Mirrors the current UA/Client-Hint identity onto a cross-origin OOPIF
+    /// target so embedded widgets see the same Chrome identity as the top page.
+    fn attach_oopif(&self, target_id: &str) {
+        if self.is_closed() || self.oopifs.lock().unwrap().contains_key(target_id) {
+            return;
+        }
+        let port = self.port.load(Ordering::SeqCst);
+        if port == 0 {
+            return;
+        }
+        let ws = format!("ws://127.0.0.1:{port}/devtools/page/{target_id}");
+        let Ok(cdp) = Cdp::connect(&ws) else { return };
+        if self.is_private() {
+            self.present_as_chrome(&cdp);
+        } else {
+            let emu = self.emulation.lock().unwrap().clone();
+            let _ = self.apply_ua_override(&cdp, &emu);
+        }
+        self.oopifs.lock().unwrap().insert(target_id.to_string(), cdp);
+    }
+
+    fn detach_oopif(&self, target_id: &str) {
+        if let Some(cdp) = self.oopifs.lock().unwrap().remove(target_id) {
+            cdp.close();
+        }
     }
 
     /// Readies a page tab: its events and main frame, a plain Chrome's user
@@ -964,12 +1009,13 @@ impl Instance {
             let _ = call("Page.setDownloadBehavior", json!({"behavior": "deny"}));
             return Ok((main_frame, url));
         }
-        // A plain Chrome's user agent, not HeadlessChrome's.
+        // Keep the browser's raw UA string so `apply_ua_override` can build
+        // full matching Client Hints (`userAgentMetadata`) from the real version.
         let need_ua = self.user_agent.lock().unwrap().is_empty();
         if need_ua
             && let Ok(v) = call("Browser.getVersion", json!({}))
         {
-            *self.user_agent.lock().unwrap() = v["userAgent"].as_str().unwrap_or("").replace("HeadlessChrome", "Chrome");
+            *self.user_agent.lock().unwrap() = v["userAgent"].as_str().unwrap_or("").to_string();
         }
         // (Pages can't tell the Network domain is on, unlike Runtime's.)
         let _ = call("Network.enable", json!({"maxPostDataSize": state::POST_MAX}));
@@ -1234,6 +1280,9 @@ impl Instance {
             let _ = root.call_for("Browser.close", json!({}), Duration::from_secs(3));
             root.close();
         }
+        for (_, cdp) in self.oopifs.lock().unwrap().drain() {
+            cdp.close();
+        }
         for tab in std::mem::take(&mut self.tabs.lock().unwrap().list) {
             tab.cdp.close();
         }
@@ -1275,10 +1324,15 @@ fn http_json(port: u16, method: &str, path: &str) -> Result<Value, String> {
 }
 
 fn apply_viewport(cdp: &Cdp, vp: Viewport) {
-    cdp.send(
-        "Emulation.setDeviceMetricsOverride",
-        json!({"width": vp.w, "height": vp.h, "deviceScaleFactor": vp.scale, "mobile": vp.mobile, "screenWidth": vp.w, "screenHeight": vp.h}),
-    );
+    // Only force `screenWidth`/`screenHeight` for mobile emulation; on desktop
+    // leave the virtual desktop screen from `--screen-info` intact so
+    // `screen.availHeight` and `outerHeight` don't collapse to the viewport.
+    let params = if vp.mobile {
+        json!({"width": vp.w, "height": vp.h, "deviceScaleFactor": vp.scale, "mobile": true, "screenWidth": vp.w, "screenHeight": vp.h})
+    } else {
+        json!({"width": vp.w, "height": vp.h, "deviceScaleFactor": vp.scale, "mobile": false})
+    };
+    cdp.send("Emulation.setDeviceMetricsOverride", params);
     cdp.send("Emulation.setTouchEmulationEnabled", json!({"enabled": vp.mobile}));
 }
 
@@ -1295,7 +1349,8 @@ fn run(inst: Arc<Instance>) {
         return;
     }
     inst.update_view(|v| v.status = Status::Ready);
-    // The cursor reader: the newest pointer position, one at a time.
+    // The cursor reader: throttled to ~10 Hz so moving the mouse over
+    // interactive widgets does not spam `Runtime.evaluate` on every pixel.
     let (ptx, prx) = mpsc::channel::<(f32, f32)>();
     *inst.probe.lock().unwrap() = Some(ptx);
     let i = inst.clone();
@@ -1308,6 +1363,7 @@ fn run(inst: Arc<Instance>) {
                 break;
             }
             i.read_cursor(at);
+            std::thread::sleep(Duration::from_millis(90));
         }
     });
     if let Some((id, _)) = inst.active_tab() {
@@ -1365,6 +1421,9 @@ impl Instance {
     /// Ends the process without marking it closed (it shows why).
     fn shutdown_process(&self) {
         self.ev_tx.lock().unwrap().take();
+        for (_, cdp) in self.oopifs.lock().unwrap().drain() {
+            cdp.close();
+        }
         for tab in std::mem::take(&mut self.tabs.lock().unwrap().list) {
             tab.cdp.close();
         }
@@ -1421,11 +1480,18 @@ impl Instance {
                                 }
                             });
                         }
+                    } else if info["type"] == "iframe"
+                        && let Some(tid) = info["targetId"].as_str().filter(|s| !s.is_empty())
+                    {
+                        let i = self.clone();
+                        let tid = tid.to_string();
+                        std::thread::spawn(move || i.attach_oopif(&tid));
                     }
                 }
                 "Target.targetDestroyed" => {
                     if let Some(tid) = p["targetId"].as_str() {
                         self.remove_tab_by_target(tid);
+                        self.detach_oopif(tid);
                     }
                 }
                 _ => {}
@@ -3000,25 +3066,26 @@ mod tests {
     fn a_private_page_presents_as_plain_chrome() {
         // What a site sees: no "Headless" in the user agent, and the client
         // hints a real Chrome sends. Built from the browser's own version.
-        let (ua, meta) = chrome_identity("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.92 Safari/537.36").unwrap();
-        assert_eq!(ua, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.8127.92 Safari/537.36");
+        let (ua, plat, meta) = chrome_identity("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.92 Safari/537.36").unwrap();
+        assert_eq!(ua, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36");
         assert!(!ua.contains("Headless"));
+        assert_eq!(plat, "Win32");
         assert_eq!(meta["fullVersion"], "158.0.8127.92");
         let brands = meta["brands"].as_array().unwrap();
-        assert_eq!(brands[0]["brand"], "Chromium");
+        assert_eq!(brands[0]["brand"], "Google Chrome");
         assert_eq!(brands[0]["version"], "158");
-        // Chrome's greased slot, not a "Brave" or a "HeadlessChrome" one.
-        assert_eq!(brands[1]["brand"], "Not.A/Brand");
-        assert_eq!(brands[2]["brand"], "Google Chrome");
+        assert_eq!(brands[1]["brand"], "Not/A)Brand");
+        assert_eq!(brands[2]["brand"], "Chromium");
         assert_eq!(brands[2]["version"], "158");
         assert_eq!(meta["platform"], "Windows");
         assert_eq!(meta["mobile"], false);
         assert_eq!(meta["bitness"], "64");
-        // A browser that already says Chrome is left as it is, version and all.
-        let (ua2, meta2) = chrome_identity("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.1.2 Safari/537.36").unwrap();
+        let (ua2, plat2, meta2) = chrome_identity("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.1.2 Safari/537.36").unwrap();
         assert_eq!(ua2, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.1.2 Safari/537.36");
+        assert_eq!(plat2, "Linux x86_64");
+        assert_eq!(meta2["platform"], "Linux");
         assert_eq!(meta2["fullVersion"], "140.0.1.2");
-        assert_eq!(meta2["brands"][2]["version"], "140");
+        assert_eq!(meta2["brands"][0]["version"], "140");
     }
 
     #[test]

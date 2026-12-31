@@ -2355,6 +2355,7 @@ impl Default for Settings {
             custom_prompts: vec![],
             extra_instructions: String::new(),
             extra_instructions_on: false,
+            load_instructions: false,
             checker: Default::default(),
             tool_policy: Default::default(),
             freebuff_native_tools: false,

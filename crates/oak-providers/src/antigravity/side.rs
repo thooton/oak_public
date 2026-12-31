@@ -40,6 +40,88 @@ fn generate(conv: &str, model: &str, body: impl Fn(&str) -> Value) -> Result<Val
     Err(last)
 }
 
+/// One grounded web hit from Antigravity's Google Search grounding.
+#[derive(Debug, Clone)]
+pub struct GroundedHit {
+    pub url: String,
+    pub title: String,
+    pub summary: String,
+}
+
+/// Runs a one-shot Gemini `googleSearch` grounding query via any signed-in
+/// Antigravity account and returns its cited web sources with grounded
+/// snippets. This is AI-grounded Google search (not raw Google SERP output).
+pub fn search_hits(query: &str) -> Result<Vec<GroundedHit>, String> {
+    let ms = api::now_ms();
+    let traj = super::stable_uuid(&format!("antigravity:search:{ms}:{query}"));
+    let r = generate("oak-web-search", &format!("{}{SEARCH_MODEL}", super::PREFIX), |project| {
+        json!({
+            "project": project,
+            "requestId": format!("web_search/{ms}/{traj}/1"),
+            "request": {
+                "contents": [{"role": "user", "parts": [{"text": query}]}],
+                "systemInstruction": {"role": "user", "parts": [{"text": SEARCH_SYSTEM}]},
+                "tools": [{"googleSearch": {}}],
+                "generationConfig": {"candidateCount": 1},
+            },
+            "model": SEARCH_MODEL,
+            "userAgent": "antigravity",
+            "requestType": "web_search",
+        })
+    })?;
+    Ok(extract_hits(&r))
+}
+
+fn extract_hits(r: &Value) -> Vec<GroundedHit> {
+    let c = &r["candidates"][0];
+    let text: String = c["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["thought"] != true)
+        .filter_map(|p| p["text"].as_str())
+        .collect();
+    let g = &c["groundingMetadata"];
+    let chunks = g["groundingChunks"].as_array();
+    let Some(chunks) = chunks else { return vec![] };
+    let mut snippets: Vec<Vec<String>> = vec![vec![]; chunks.len()];
+    for s in g["groundingSupports"].as_array().into_iter().flatten() {
+        let seg_text = s["segment"]["text"]
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                let start = s["segment"]["startIndex"].as_u64().unwrap_or(0) as usize;
+                let end = s["segment"]["endIndex"].as_u64()? as usize;
+                let end = end.min(text.len());
+                let start = start.min(end);
+                let start = text.floor_char_boundary(start);
+                let end = text.floor_char_boundary(end);
+                let slice = text[start..end].trim();
+                (!slice.is_empty()).then(|| slice.to_string())
+            });
+        let Some(seg_text) = seg_text else { continue };
+        for idx in s["groundingChunkIndices"].as_array().into_iter().flatten().filter_map(|i| i.as_u64()) {
+            if let Some(bucket) = snippets.get_mut(idx as usize)
+                && !bucket.iter().any(|existing| existing == &seg_text)
+            {
+                bucket.push(seg_text.clone());
+            }
+        }
+    }
+    let mut out = vec![];
+    for (i, ch) in chunks.iter().enumerate() {
+        let Some(uri) = ch["web"]["uri"].as_str().map(str::trim).filter(|u| u.starts_with("http")) else {
+            continue;
+        };
+        let title = ch["web"]["title"].as_str().unwrap_or("").trim().to_string();
+        let summary = snippets.get(i).map(|s| s.join(" ")).unwrap_or_default();
+        out.push(GroundedHit { url: uri.to_string(), title, summary });
+    }
+    out
+}
+
 /// search_web: agy's summary of a web search for `query` (on `domain`).
 pub fn search(conv: &str, oak_model: &str, query: &str, domain: Option<&str>) -> Result<String, String> {
     let q = match domain.filter(|d| !d.trim().is_empty()) {
@@ -101,6 +183,61 @@ pub fn search_output(query: &str, r: &Value) -> String {
         out.push_str(&format!("\n\nSources:\n{}\nNote: Source URLs are HTTP redirects; check where they resolve if you need the direct link.", sources));
     }
     out
+}
+
+/// Describes an audio clip using Antigravity's multimodal `flash-lite` model:
+/// returns a timestamped log of both verbatim speech and notable non-speech
+/// sounds (music, ambience, sound effects, noises).
+pub fn describe_audio(mime: &str, bytes: &[u8], time_offset_sec: f64, note: Option<&str>) -> Result<String, String> {
+    use base64::Engine as _;
+    if !super::on() {
+        return Err("Reading audio requires a signed-in Antigravity account (add one on Home).".into());
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let offset_hint = if time_offset_sec > 0.5 {
+        format!(" This clip starts at {} in the original file; offset timestamps accordingly if helpful, or give clip-relative timestamps starting at 00:00.", format_mmss(time_offset_sec))
+    } else {
+        String::new()
+    };
+    let extra = note.map(|n| format!(" {n}")).unwrap_or_default();
+    let prompt = format!(
+        "Provide a clear, accurate, timestamped log ([MM:SS]) of everything heard in this audio clip: transcribe all speech verbatim (noting speaker changes if multiple speakers) AND briefly describe notable non-speech sounds (music, sound effects, ambient noises, UI clicks, silence, tone).{offset_hint}{extra}"
+    );
+    let ms = api::now_ms();
+    let traj = super::stable_uuid(&format!("antigravity:audio:{ms}:{}", bytes.len()));
+    let r = generate("oak-audio-read", &format!("{}{SEARCH_MODEL}", super::PREFIX), |project| {
+        json!({
+            "project": project,
+            "requestId": format!("audio_read/{ms}/{traj}/1"),
+            "request": {
+                "contents": [{"role": "user", "parts": [
+                    {"inlineData": {"mimeType": mime, "data": b64}},
+                    {"text": prompt},
+                ]}],
+                "generationConfig": {"candidateCount": 1},
+            },
+            "model": SEARCH_MODEL,
+            "userAgent": "antigravity",
+            "requestType": "agent",
+        })
+    })?;
+    let text: String = r["candidates"][0]["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["thought"] != true)
+        .filter_map(|p| p["text"].as_str())
+        .collect();
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("Antigravity returned no audio description.".into());
+    }
+    Ok(text)
+}
+
+fn format_mmss(sec: f64) -> String {
+    let s = sec.max(0.0).round() as u64;
+    format!("{:02}:{:02}", s / 60, s % 60)
 }
 
 /// generate_image: an image for `prompt` (with `images` to work from, as

@@ -52,12 +52,12 @@ pub fn run_definitions(agent: bool, spawner: bool, basic: bool, goal: bool) -> V
 /// them, and one of them in full), which a call can then ask for without
 /// an objective or queries.
 fn search_tool(images: bool) -> Value {
-    let mut description = "Search the web, like a search engine: returns a ranked list of pages, each with its title, link and a summary (not the page text). Call FETCH on every link you want to read in full. Give the objective in plain words and one or more keyword queries; the queries run in parallel and their results are merged. By default DuckDuckGo and Parallel are both asked and their rankings merged; `provider` asks only one. `recency` keeps results to the past day, week, month or year. A query may keep to one site with site:example.com.".to_string();
+    let mut description = "Search the web, like a search engine: returns a ranked list of pages, each with its title, link and a summary (not the page text). Call FETCH on every link you want to read in full. Give the objective in plain words and one or more keyword queries; the queries run in parallel and their results are merged. By default `auto` asks DuckDuckGo, Parallel, and (when an Antigravity account is signed in) Google (Antigravity) at once and merges their rankings; `provider` asks only one. Note: Google (Antigravity) is Gemini AI search grounding (synthesized snippets and cited sources), not raw Google SERP rankings. `recency` keeps results to the past day, week, month or year. A query may keep to one site with site:example.com.".to_string();
     let mut properties = json!({
         "objective": {"type": "string", "description": "What you are trying to find out"},
         "queries": {"type": "array", "items": {"type": "string"}, "description": "1-5 keyword queries"},
-        "provider": {"type": "string", "enum": ["auto", "ddg", "parallel"], "description": "auto (default) asks both"},
-        "recency": {"type": "string", "enum": ["day", "week", "month", "year"], "description": "Only results from the past day, week, month or year (optional; Parallel treats it as a preference)"},
+        "provider": {"type": "string", "enum": ["auto", "ddg", "parallel", "google"], "description": "auto (default) asks all active engines; google uses Antigravity AI search grounding (not raw Google SERP)"},
+        "recency": {"type": "string", "enum": ["day", "week", "month", "year"], "description": "Only results from the past day, week, month or year (optional; Parallel and Google (Antigravity) treat it as a preference)"},
         "max_results": {"type": "integer", "description": "How many results, 1-20 (default 10)"},
         "page": {"type": "integer", "description": format!("2 to {}: the results after those of the page before, for the same queries and max_results", search::MAX_PAGE)},
     });
@@ -132,9 +132,9 @@ pub fn kits_for(agent: bool) -> Vec<&'static str> {
         .map(|(k, _)| *k)
         .filter(|k| {
             if LEAN {
-                !agent || matches!(*k, "WEB" | "TIME" | "ACCOUNTS" | "WINDOW")
+                !agent || matches!(*k, "WEB" | "TIME" | "ACCOUNTS" | "WINDOW" | "TRANSCRIPT")
             } else {
-                !agent || *k == "WINDOW" || *k == "MONITOR"
+                !agent || *k == "WINDOW" || *k == "MONITOR" || *k == "TRANSCRIPT"
             }
         })
         .filter(|k| !NATIVE.contains(k) || crate::mcp::enabled(&k.to_lowercase()))
@@ -158,6 +158,7 @@ const KITS: &[(&str, &str)] = &[
     ("BROWSER", ""),
     ("WINDOW", ""),
     ("SWARM", "coordinating a swarm of agents on a shared board"),
+    ("TRANSCRIPT", "read and search conversation transcripts (yours, or a subagent's / swarm member's) via ephemeral text files in Oak's data folder"),
 ];
 
 /// Oak's kits that are protocols as well.
@@ -191,6 +192,9 @@ pub fn kit_of(tool: &str, agent: bool) -> Option<&'static str> {
     }
     if tool.starts_with("SWARM_") {
         return Some("SWARM");
+    }
+    if tool.starts_with("TRANSCRIPT_") {
+        return Some("TRANSCRIPT");
     }
     if tool.starts_with("BROWSER_") {
         return Some("BROWSER");
@@ -283,6 +287,7 @@ fn family_intro(family: &str, agent: bool) -> String {
         "WINDOW" => "GUI apps on Oak's hidden desktop, attached user windows (user:0x…), and full desktop monitors (desktop:0, …). You drive the current target with action=act: a fast plan in a compact command language, run immediately as you write it, with Windows UI Automation (UIA) control IDs/labels and pixel coordinates. On desktop:N, mouse actions use cursor-free UIA/background messages by default so the user's real mouse is not hijacked (`realclick`/`realdrag` available if an app ignores background clicks). Use action=start (or `apps`/`open` in action=act) to list and launch installed Windows Start Menu apps. Coordinates are pixels in the window's client area (or monitor pixels for desktop:N), as in screenshots.".into(),
         "MONITOR" => "Watches in the background, for you: a command's output or a task's, each new line (or matching line) sent to you as a <task-notification> as it appears, while your turns go on or you are idle. Nothing to wait or poll for.".into(),
         "SWARM" => "Your swarm (/swarm): its members, each an Oak agent in its own conversation in this folder, and the board they share. There are no private messages: everything goes on the board, and a post reaches at once (waking them) only the members it names: @name, @group for numbered members (fix for fix-1, fix-2...), @all".into(),
+        "TRANSCRIPT" => "Inspect conversation transcripts without bloating memory: generates an ephemeral readable text file in Oak's data folder (auto-deleted after ~30 minutes) and returns both its path and the raw conversation JSON path so you can also READ or rg directly. Omit `id` for your own earlier history (including parts summarized by smart context), or pass a subagent's numeric ID or swarm `@name`.".into(),
         "AGENT" if agent => "The main session (id 0) and its other subagents.".into(),
         "AGENT" => "Subagents: other agents with your tools (except ASK), working in this folder in the background. Their messages, and the final reply each sends when it ends its turn, come to you as <agent-message> blocks with your next request.".into(),
         _ => String::new(),
@@ -431,15 +436,28 @@ fn definitions_with(agent: bool) -> Value {
         )
     };
     let mut all = json!([
-        tool("READ", "Read a text file, with line numbers. Use offset/limit for large files (default: first 2000 lines). Images (PNG, JPEG, GIF, WebP) come back as the image, so you can look at them.",
+        tool("READ", "Read a file. Text files come back with line numbers (use offset/limit, default 2000 lines). PDFs return extracted text by page (offset/limit are 1-based page numbers, default 20 pages). Images (PNG, JPEG, GIF, WebP) come back as the image. Audio files (MP3, WAV, OGG, M4A, FLAC, OPUS, AAC) return a timestamped transcript and sound description via Antigravity (use start_sec/end_sec to window long files). Videos (MP4, MOV, WebM, MKV, etc.) return a timestamp-labeled frame contact sheet (use start_sec, end_sec, frames or fps; pass audio=true to also transcribe/describe the video's audio track).",
             json!({"path": {"type": "string", "description": "File path, absolute or relative to the working folder"},
-                   "offset": {"type": "integer", "description": "1-based line to start at"},
-                   "limit": {"type": "integer", "description": "Number of lines to read"}}), &["path"]),
+                   "offset": {"type": "integer", "description": "1-based line (text) or page (PDF) to start at"},
+                   "limit": {"type": "integer", "description": "Number of lines (text) or pages (PDF) to read"},
+                   "start_sec": {"type": "number", "description": "Audio/video: start time in seconds (default 0)"},
+                   "end_sec": {"type": "number", "description": "Audio/video: end time in seconds"},
+                   "frames": {"type": "integer", "description": "Video: number of frames on the contact sheet (1-24, default 12)"},
+                   "fps": {"type": "number", "description": "Video: sample rate in frames per second (overrides frames, capped at 24 frames)"},
+                   "audio": {"type": "boolean", "description": "Video: also include a timestamped speech & sound description of the audio track (default false)"}}), &["path"]),
         tool("WRITE", "Create or overwrite a file with the given content. Parent folders are created.",
             json!({"path": {"type": "string"}, "content": {"type": "string"}}), &["path", "content"]),
-        tool("EDIT", "Replace an exact string in a file. old_string must appear exactly once unless replace_all is true. Read the file first.",
-            json!({"path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"},
-                   "replace_all": {"type": "boolean"}}), &["path", "old_string", "new_string"]),
+        tool("EDIT", "Replace exact strings in a file. For one edit, pass old_string and new_string (old_string must appear exactly once unless replace_all is true). For several separate non-overlapping edits in the same file, pass `edits`: an array of `{old_string, new_string, replace_all?}` objects, all located against the pre-edit file and applied atomically in one pass. Read the file first.",
+            json!({"path": {"type": "string"},
+                   "old_string": {"type": "string"},
+                   "new_string": {"type": "string"},
+                   "replace_all": {"type": "boolean"},
+                   "edits": {"type": "array", "description": "Multiple non-overlapping edits to apply atomically to the same file",
+                             "items": {"type": "object", "properties": {
+                                 "old_string": {"type": "string"},
+                                 "new_string": {"type": "string"},
+                                 "replace_all": {"type": "boolean"}},
+                                 "required": ["old_string", "new_string"]}}}), &["path"]),
         if LEAN {
             tool("EXECUTE", &format!("Run a command in {} in the working folder ($SCRATCH is your scratchpad path). Without `action`, runs `command` and waits up to `timeout` seconds of inactivity ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}, default {EXECUTE_TIMEOUT_DEFAULT}) with a hard check-in at twice `timeout`, then lets you continue waiting (`action=\"continue\"`, `id`), stop it (`action=\"stop\"`, `id`), or proceed with anything else to leave it as a background TASK. Set `background: true` for servers, watchers and long-running jobs: pipes output to `$SCRATCH/task-output/task<id>.output`, returns task ID and log path immediately, and notifies you with output on exit.", SHELL.0),
                 json!({"action": {"type": "string", "enum": ["run", "continue", "stop"], "description": "Omit (or \"run\") to run a command; \"continue\" to wait another timeout cycle on task `id`; \"stop\" to kill and remove task `id`"},
@@ -454,7 +472,7 @@ fn definitions_with(agent: bool) -> Value {
                        "summary": {"type": "string", "description": SUMMARY},
                        "timeout": {"type": "integer", "description": "Seconds to wait; pick one that fits the command"}}), &["command", "summary", "timeout"])
         },
-        tool("CD", "Switch your working folder to `path`, an existing folder, for the rest of the session: relative paths, EXECUTE and new tasks use it from then on (running tasks keep theirs; your scratchpad stays where it is). Runs on its own, after the calls before it in the reply and before those after it. Returns the folder's project instructions (CLAUDE.md, AGENTS.md) if it has any.",
+        tool("CD", "Switch your working folder to `path`, an existing folder, for the rest of the session: relative paths, EXECUTE and new tasks use it from then on (running tasks keep theirs; your scratchpad stays where it is). Runs on its own, after the calls before it in the reply and before those after it.",
             json!({"path": {"type": "string", "description": "The folder: absolute, ~ for the home folder, or relative to the current working folder"}}), &["path"]),
         tool("TASK_LIST", if LEAN { "the tasks: ID, running time, status, log path, start of the command" } else { "the tasks: ID, running time, status, start of the command" }, json!({}), &[]),
         tool("TASK_STOP", "stop task `id` (SIGINT, then SIGKILL after 2 seconds) and remove it",
@@ -602,11 +620,12 @@ fn swarm_definitions() -> Value {
     json!([
         tool("SWARM_STATUS", "the swarm's title, the board's head, and each member: its state (working, waiting, stopped, killed), model and who added it", json!({}), &[]),
         tool("SWARM_MODELS", "the models members can run on, by provider", json!({}), &[]),
-        tool("SWARM_ADD", "add member `name` (or `n` copies, or one per item of `tasks`, named name-1, name-2...) to work on `brief`, its whole assignment: it is posted on the board as yours (\"@name brief\") and is the member's first message, and it starts at once in this folder", 
+        tool("SWARM_ADD", "add member `name` (or `n` copies, or one per item of `tasks`, named name-1, name-2...) to work on `brief`, its whole assignment: it is posted on the board as yours (\"@name brief\") and is the member's first message, and it starts at once in this folder (or in its own Git worktree when `worktree: true`)", 
             json!({"name": {"type": "string", "description": "A member's name, without the @; for add, short and lowercase, for its job (parser, verifier), never reused"},
                    "brief": {"type": "string", "description": "What it owns, what it must not touch, what it needs to know and what done looks like (with what to post then)"},
                    "n": {"type": "integer", "description": "For add: that many copies on the same brief (2 to 16)"},
                    "tasks": {"type": "array", "items": {"type": "string"}, "description": "For add: one slice per copy, each added to the shared brief"},
+                   "worktree": {"type": "boolean", "description": "Give each new member its own linked Git worktree and branch (default false)"},
                    "model": model.clone(), "effort": effort.clone()}), &["name", "brief"]),
         tool("SWARM_MODEL", "switch member `name` (default you) to another `model` and/or `effort` from its next request, keeping its conversation (without `model`, another member goes on yours); a member whose turn failed takes it up again", 
             json!({"name": name, "model": model, "effort": effort}), &[]),
@@ -616,6 +635,15 @@ fn swarm_definitions() -> Value {
         tool("SWARM_READ", "the board, oldest first, each post with its seq and author: those after `since`, or without it the latest 20", json!({"since": since}), &[]),
         tool("SWARM_WAIT", "sleep on the board until a post you are meant to see arrives, ending your turn (waiting costs nothing); returns at once instead with the posts after `since` that would wake you", 
             json!({"since": since, "mentions_only": {"type": "boolean", "description": "For wait: wake only for posts naming you or @all (default true); false wakes you for any post"}}), &[]),
+        tool("TRANSCRIPT_READ", "read formatted messages from a conversation transcript (defaults to the last 20 messages of your own conversation; pass `id` for a subagent or swarm member). Also returns the ephemeral readable text path (kept ~30 min) and raw JSON path",
+            json!({"id": {"type": "string", "description": "Optional target: omit (or \"0\"/\"self\") for your own transcript, a subagent's numeric ID (e.g. \"1\"), or a swarm member name (\"@worker\")"},
+                   "from": {"type": "integer", "description": "0-based starting message index (inclusive)"},
+                   "to": {"type": "integer", "description": "0-based ending message index (exclusive)"},
+                   "full": {"type": "boolean", "description": "Show full block contents without 3000-char clipping (default false)"}}), &[]),
+        tool("TRANSCRIPT_SEARCH", "search a conversation transcript (case-insensitive substring) on disk and return matching lines with message labels, plus the ephemeral readable text path (kept ~30 min) and raw JSON path",
+            json!({"query": {"type": "string", "description": "Text to search for across messages, thinking, and tool calls/results"},
+                   "id": {"type": "string", "description": "Optional target: omit for your own transcript, a subagent's numeric ID, or a swarm member name"},
+                   "max_matches": {"type": "integer", "description": "Maximum matching messages to return (1-50, default 20)"}}), &["query"]),
     ])
 }
 
@@ -699,6 +727,7 @@ fn agent_new_properties() -> Value {
         "prompt": {"type": "string"},
         "effort": {"type": "string", "enum": crate::agent::EFFORTS, "description": effort},
         "can_spawn": {"type": "boolean", "description": "Only from the main session: the agent may start, stop and delete agents of its own (a sub-orchestrator); theirs can't."},
+        "worktree": {"type": "boolean", "description": "Start this subagent in its own linked Git worktree and branch so its edits stay isolated from your working folder (default false)."},
     });
     // The computers connected to this one, each with what it can run.
     let computers = crate::peers::for_agents();

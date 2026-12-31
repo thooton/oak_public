@@ -11,6 +11,7 @@ mod defs;
 pub use defs::{definitions_with_kits, definitions_with_policy, chat_definitions_for, kit_help_for, kit_of, kits_for, models_text};
 pub use defs::available_kits;
 mod image_search;
+pub mod media;
 mod search;
 pub use image_search::{count as image_count, images, wanted as wants_images};
 pub use search::{Listed as SearchResults, ListedHit as SearchHit, parse_results as search_results, search};
@@ -91,6 +92,7 @@ const FAMILIES: &[(&str, &[(&str, &str)])] = &[
         ("status", "SWARM_STATUS"), ("models", "SWARM_MODELS"), ("add", "SWARM_ADD"), ("model", "SWARM_MODEL"), ("kill", "SWARM_KILL"), ("title", "SWARM_TITLE"),
         ("post", "SWARM_POST"), ("read", "SWARM_READ"), ("wait", "SWARM_WAIT"),
     ]),
+    ("TRANSCRIPT", &[("read", "TRANSCRIPT_READ"), ("search", "TRANSCRIPT_SEARCH")]),
     ("AGENT", &[("new", "AGENT_NEW"), ("send", "AGENT_SEND"), ("wait", "AGENT_WAIT"), ("list", "AGENT_LIST"), ("set", "AGENT_SET"), ("pause", "AGENT_PAUSE"), ("resume", "AGENT_RESUME"), ("stop", "AGENT_STOP"), ("delete", "AGENT_DELETE")]),
     ("BROWSER", &[
         ("open", "BROWSER_OPEN"), ("close", "BROWSER_CLOSE"), ("attach", "BROWSER_ATTACH"),
@@ -309,6 +311,8 @@ pub fn read_only(name: &str, input: &Value) -> bool {
             | "BROWSER_HELP"
             | "OAK_LOOK"
             | "OAK_READ"
+            | "TRANSCRIPT_READ"
+            | "TRANSCRIPT_SEARCH"
     )
 }
 
@@ -605,6 +609,23 @@ pub fn repair(name: &str, mut input: Value) -> Value {
                 *v = f;
             }
         }
+        // Normalize aliases inside `EDIT`'s `edits` array items too.
+        if name == "EDIT"
+            && let Some(arr) = obj.get_mut("edits").and_then(Value::as_array_mut)
+        {
+            for item in arr {
+                if let Some(eo) = item.as_object_mut() {
+                    for (tool, field, others) in ALIASES {
+                        if *tool == "EDIT"
+                            && !eo.contains_key(*field)
+                            && let Some(v) = others.iter().find_map(|k| eo.remove(*k))
+                        {
+                            eo.insert(field.to_string(), v);
+                        }
+                    }
+                }
+            }
+        }
     }
     // A kit's tool called through LOAD: its input repaired as that tool's,
     // as it would be called directly.
@@ -827,10 +848,22 @@ pub fn read_for_quick(folder: &Path, input: &Value) -> Result<String, String> {
 
 fn read_file(folder: &Path, input: &Value, page_bytes: Option<usize>) -> Result<String, String> {
     let path = resolve(folder, input["path"].as_str().unwrap());
+    if oak_sys::pdf::is_pdf_path(&path) {
+        return media::read_pdf(&path, input, page_bytes.unwrap_or(MAX_OUTPUT));
+    }
+    if media::is_audio_path(&path) {
+        return media::read_audio(&path, input);
+    }
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if oak_sys::pdf::is_pdf_bytes(&bytes) {
+        let pages = oak_sys::pdf::extract_pages(&bytes)?;
+        let offset = input["offset"].as_u64().unwrap_or(1).max(1) as usize;
+        let limit = input["limit"].as_u64().unwrap_or(20).max(1) as usize;
+        return oak_sys::pdf::format_pages(&pages, offset, limit, page_bytes.unwrap_or(MAX_OUTPUT));
+    }
     let len = bytes.len();
     let text = decode_owned(bytes)
-        .ok_or_else(|| format!("{} looks like a binary file ({len} bytes), so it isn't shown. Inspect it with EXECUTE (e.g. `xxd`, `file`).", path.display()))?;
+        .ok_or_else(|| format!("{} looks like a binary file ({len} bytes), so it isn't shown. Inspect it with EXECUTE (e.g. `oak-bin`, `xxd`, `file`).", path.display()))?;
     let offset = input["offset"].as_u64().unwrap_or(1).max(1) as usize;
     let limit = input["limit"].as_u64().unwrap_or(2000) as usize;
     read_text(&text, offset, limit, page_bytes)
@@ -924,50 +957,97 @@ pub fn edit(folder: &Path, input: &Value) -> Result<String, String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let enc = Encoding::sniff(&bytes);
     let text = enc.decode(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    let (old, new) = (input["old_string"].as_str().unwrap(), input["new_string"].as_str().unwrap());
-    if old.is_empty() {
-        return Err("old_string is empty".into());
-    }
-    if old == new {
-        return Err("old_string and new_string are the same".into());
-    }
-    let all = input["replace_all"].as_bool().unwrap_or(false);
-    let take = if all { usize::MAX } else { 1 };
-    // Files with CRLF endings: match the model's LF text against them too.
-    let crlf = !text.contains(old) && text.contains("\r\n") && text.contains(&old.replace('\n', "\r\n"));
-    let (exact_old, exact_new) = if crlf { (old.replace('\n', "\r\n"), new.replace('\n', "\r\n")) } else { (old.to_string(), new.to_string()) };
-    let count = text.matches(&exact_old).count();
-    let (spans, new, loose) = if count > 0 {
-        if count > 1 && !all {
-            return Err(format!("old_string appears {count} times; add context to make it unique or set replace_all"));
+
+    let specs: Vec<(&str, &str, bool)> = if let Some(arr) = input["edits"].as_array() {
+        if arr.is_empty() {
+            return Err("edits is empty".into());
         }
-        let spans: Vec<(usize, usize)> = text.match_indices(&exact_old).take(take).map(|(i, m)| (i, i + m.len())).collect();
-        (spans, exact_new, false)
+        let mut out = Vec::with_capacity(arr.len());
+        for (i, item) in arr.iter().enumerate() {
+            let old = item["old_string"].as_str().ok_or_else(|| format!("edit #{}: missing old_string", i + 1))?;
+            let new = item["new_string"].as_str().ok_or_else(|| format!("edit #{}: missing new_string", i + 1))?;
+            let all = item["replace_all"].as_bool().unwrap_or(false);
+            out.push((old, new, all));
+        }
+        out
     } else {
-        // Not there as it is: try again ignoring trailing whitespace and
-        // reading typographic quotes, dashes and spaces as ASCII ones.
-        let spans = loose_find(&text, old);
-        match spans.len() {
-            0 => return Err("old_string not found in the file".into()),
-            n if n > 1 && !all => {
-                return Err(format!(
-                    "old_string isn't in the file exactly, and appears {n} times when trailing whitespace is ignored and curly quotes, Unicode dashes and special spaces are read as ASCII; add context to make it unique or set replace_all"
-                ));
-            }
-            _ => {}
-        }
-        let lf = new.replace("\r\n", "\n");
-        let new = if text.contains("\r\n") { lf.replace('\n', "\r\n") } else { lf };
-        (spans.into_iter().take(take).collect(), new, true)
+        let old = input["old_string"].as_str().ok_or("Provide old_string and new_string, or an `edits` array.")?;
+        let new = input["new_string"].as_str().ok_or("Provide old_string and new_string, or an `edits` array.")?;
+        let all = input["replace_all"].as_bool().unwrap_or(false);
+        vec![(old, new, all)]
     };
-    let out = splice(&text, &spans, &new);
+
+    let multi = specs.len() > 1;
+    let mut ops: Vec<(usize, usize, String)> = vec![];
+    let mut any_loose = false;
+    let mut errors: Vec<String> = vec![];
+    for (idx, (old, new, all)) in specs.iter().enumerate() {
+        let prefix = |msg: String| if multi { format!("edit #{}: {msg}", idx + 1) } else { msg };
+        if old.is_empty() {
+            errors.push(prefix("old_string is empty".into()));
+            continue;
+        }
+        if old == new {
+            errors.push(prefix("old_string and new_string are the same".into()));
+            continue;
+        }
+        let take = if *all { usize::MAX } else { 1 };
+        // Files with CRLF endings: match the model's LF text against them too.
+        let crlf = !text.contains(old) && text.contains("\r\n") && text.contains(&old.replace('\n', "\r\n"));
+        let (exact_old, exact_new) = if crlf { (old.replace('\n', "\r\n"), new.replace('\n', "\r\n")) } else { (old.to_string(), new.to_string()) };
+        let count = text.matches(&exact_old).count();
+        let (spans, repl, loose) = if count > 0 {
+            if count > 1 && !*all {
+                errors.push(prefix(format!("old_string appears {count} times; add context to make it unique or set replace_all")));
+                continue;
+            }
+            let spans: Vec<(usize, usize)> = text.match_indices(&exact_old).take(take).map(|(i, m)| (i, i + m.len())).collect();
+            (spans, exact_new, false)
+        } else {
+            // Not there as it is: try again ignoring trailing whitespace and
+            // reading typographic quotes, dashes and spaces as ASCII ones.
+            let spans = loose_find(&text, old);
+            match spans.len() {
+                0 => {
+                    errors.push(prefix("old_string not found in the file".into()));
+                    continue;
+                }
+                n if n > 1 && !*all => {
+                    errors.push(prefix(format!(
+                        "old_string isn't in the file exactly, and appears {n} times when trailing whitespace is ignored and curly quotes, Unicode dashes and special spaces are read as ASCII; add context to make it unique or set replace_all"
+                    )));
+                    continue;
+                }
+                _ => {}
+            }
+            let lf = new.replace("\r\n", "\n");
+            let repl = if text.contains("\r\n") { lf.replace('\n', "\r\n") } else { lf };
+            (spans.into_iter().take(take).collect(), repl, true)
+        };
+        if loose {
+            any_loose = true;
+        }
+        for (a, b) in spans {
+            ops.push((a, b, repl.clone()));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    ops.sort_by_key(|(a, b, _)| (*a, *b));
+    for w in ops.windows(2) {
+        if w[0].1 > w[1].0 {
+            return Err("Two edits in `edits` overlap; combine them into one edit.".into());
+        }
+    }
+    let out = splice_many(&text, &ops);
     if out == text {
         return Err("The edit leaves the file unchanged.".into());
     }
     std::fs::write(&path, enc.encode(&out)).map_err(|e| e.to_string())?;
-    let n = spans.len();
-    let mut msg = format!("Edited {} ({n} replacement{}; {})", path.display(), crate::plural(n), line_ranges(&edited_lines(&text, &spans, &new)));
-    if loose {
+    let n = ops.len();
+    let mut msg = format!("Edited {} ({n} replacement{}; {})", path.display(), crate::plural(n), line_ranges(&edited_lines_many(&text, &ops)));
+    if any_loose {
         msg.push_str(
             "\nold_string matched only once trailing whitespace was ignored and curly quotes, Unicode dashes and special spaces were read as ASCII ones. \
              Only the matched text was replaced; the rest of the file is as it was.",
@@ -976,13 +1056,14 @@ pub fn edit(folder: &Path, input: &Value) -> Result<String, String> {
     Ok(msg)
 }
 
-/// `text` with each span (start, end, in order, apart) replaced by `new`.
-fn splice(text: &str, spans: &[(usize, usize)], new: &str) -> String {
+/// `text` with each `(start, end, replacement)` (in order, non-overlapping)
+/// spliced in one pass.
+fn splice_many(text: &str, ops: &[(usize, usize, String)]) -> String {
     let (mut out, mut last) = (String::with_capacity(text.len()), 0);
-    for &(a, b) in spans {
-        out.push_str(&text[last..a]);
+    for (a, b, new) in ops {
+        out.push_str(&text[last..*a]);
         out.push_str(new);
-        last = b;
+        last = *b;
     }
     out.push_str(&text[last..]);
     out
@@ -1041,19 +1122,16 @@ fn loose_find(text: &str, old: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Where replacing the spans of `text` with `new` puts each in the edited
+/// Where replacing each `(start, end, new)` of `text` puts it in the edited
 /// file: (first line, last line), from 1.
-fn edited_lines(text: &str, spans: &[(usize, usize)], new: &str) -> Vec<(usize, usize)> {
-    // Lines the new text spans (a deletion still marks the line it was on).
-    let span = new.trim_end_matches('\n').matches('\n').count();
+fn edited_lines_many(text: &str, ops: &[(usize, usize, String)]) -> Vec<(usize, usize)> {
     let (mut out, mut line, mut last) = (vec![], 1, 0);
-    for &(a, b) in spans {
-        // Lines before this match in the edited file: those before it in
-        // the original, plus what earlier replacements added or removed.
-        line += text[last..a].matches('\n').count();
+    for (a, b, new) in ops {
+        let span = new.trim_end_matches('\n').matches('\n').count();
+        line += text[last..*a].matches('\n').count();
         out.push((line, line + span));
         line += new.matches('\n').count();
-        last = b;
+        last = *b;
     }
     out
 }

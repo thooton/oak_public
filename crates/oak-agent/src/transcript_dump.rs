@@ -57,6 +57,144 @@ impl Default for Opts {
     }
 }
 
+const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Directory in Oak's data folder holding ephemeral rendered transcripts
+/// (auto-swept after 30 minutes of inactivity).
+fn cache_dir() -> PathBuf {
+    store::dir().join("transcript-cache")
+}
+
+/// Removes cached transcript files older than `CACHE_TTL`.
+pub fn sweep_cache() {
+    let Ok(entries) = std::fs::read_dir(cache_dir()) else { return };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().is_some_and(|e| e == "txt")
+            && let Ok(meta) = p.metadata()
+            && let Ok(modified) = meta.modified()
+            && modified.elapsed().is_ok_and(|age| age > CACHE_TTL)
+        {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
+/// Ensures an up-to-date, readable `--transcript --full` copy of conversation
+/// `conv_id` exists in `<oak-data>/transcript-cache/<conv_id>.txt` without
+/// loading old messages into the live `Session`'s memory. Returns
+/// `(cached_txt_path, raw_json_path)`.
+pub fn materialize(conv_id: &str) -> Result<(PathBuf, PathBuf), String> {
+    sweep_cache();
+    store::flush();
+    let json_path = find(conv_id)?;
+    let safe_id: String = conv_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let dir = cache_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    let txt_path = dir.join(format!("{safe_id}.txt"));
+
+    let json_mtime = std::fs::metadata(&json_path).and_then(|m| m.modified()).ok();
+    let txt_mtime = std::fs::metadata(&txt_path).and_then(|m| m.modified()).ok();
+    let fresh = matches!((json_mtime, txt_mtime), (Some(jm), Some(tm)) if tm >= jm);
+    if !fresh {
+        // Load into a short-lived temporary Conversation and drop immediately
+        // after writing so huge transcripts never stay resident in RAM.
+        let c = load(&json_path)?;
+        let text = stored(&c, Some(&json_path), &Opts { full: true, ..Opts::default() });
+        drop(c);
+        let tmp = dir.join(format!(".{safe_id}.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, text.as_bytes()).map_err(|e| format!("Couldn't write {}: {e}", txt_path.display()))?;
+        std::fs::rename(&tmp, &txt_path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("Couldn't rename {}: {e}", txt_path.display())
+        })?;
+    }
+    Ok((txt_path, json_path))
+}
+
+/// Reads a slice of `conv_id`'s cached transcript file by message indices
+/// (`from`..`to`, 0-based; defaults to the last 20 messages) without holding
+/// the full conversation in the live session's RAM.
+pub fn read_cached(conv_id: &str, from: Option<usize>, to: Option<usize>, full: bool) -> Result<String, String> {
+    let (txt_path, json_path) = materialize(conv_id)?;
+    // Re-read just the requested slice cleanly from the temporary on-disk copy
+    // when clipped or sliced by message index; return the cached file path so
+    // the model can also READ/rg it directly for the next ~30 minutes.
+    let c = load(&json_path)?;
+    let total = c.messages.len();
+    let default_window = 20usize;
+    let from_idx = from.unwrap_or_else(|| total.saturating_sub(default_window)).min(total);
+    let to_idx = to.unwrap_or(total).min(total).max(from_idx);
+    let opts = Opts { from: from_idx, to: to_idx, full, ..Opts::default() };
+    let text = stored(&c, Some(&json_path), &opts);
+    drop(c);
+
+    let txt_display = txt_path.to_string_lossy().replace('\\', "/");
+    let json_display = json_path.to_string_lossy().replace('\\', "/");
+    let mut out = format!(
+        "Transcript file (ephemeral, kept ~30 min; you can READ or rg it): {txt_display}\nRaw conversation JSON: {json_display}\nMessages {from_idx}..{to_idx} of {total} total.\n\n{text}"
+    );
+    if out.len() > crate::tools::MAX_OUTPUT {
+        let kept = &out[..out.floor_char_boundary(crate::tools::MAX_OUTPUT)];
+        out = format!("{kept}\n\n[truncated at {} bytes; narrow `from`/`to` or use READ/rg on {txt_display}]", crate::tools::MAX_OUTPUT);
+    }
+    Ok(out)
+}
+
+/// Streams a case-insensitive line search over `conv_id`'s cached `.txt`
+/// transcript file on disk (never loading the conversation into live RAM).
+pub fn search_cached(conv_id: &str, query: &str, max_matches: usize) -> Result<String, String> {
+    use std::io::BufRead;
+    let query = query.trim();
+    if query.is_empty() {
+        return Err("Give a non-empty `query` to search for.".into());
+    }
+    let (txt_path, json_path) = materialize(conv_id)?;
+    let txt_display = txt_path.to_string_lossy().replace('\\', "/");
+    let json_display = json_path.to_string_lossy().replace('\\', "/");
+    let needle = query.to_ascii_lowercase();
+    let limit = max_matches.clamp(1, 50);
+
+    let file = std::fs::File::open(&txt_path).map_err(|e| format!("{}: {e}", txt_path.display()))?;
+    let reader = std::io::BufReader::new(file);
+    let mut cur_msg = String::from("header");
+    let mut hits: Vec<String> = vec![];
+    for (idx, line) in reader.lines().enumerate() {
+        let Ok(line) = line else { break };
+        let line_no = idx + 1;
+        if line.starts_with("=== #") {
+            cur_msg = line.trim_matches('=').trim().to_string();
+        }
+        if line.to_ascii_lowercase().contains(&needle) {
+            let trimmed = line.trim();
+            let shown = if trimmed.chars().count() > 260 {
+                trimmed.chars().take(259).collect::<String>() + "…"
+            } else {
+                trimmed.to_string()
+            };
+            hits.push(format!("L{line_no} [{cur_msg}]: {shown}"));
+            if hits.len() >= limit {
+                break;
+            }
+        }
+    }
+    let head = format!(
+        "Transcript file (ephemeral, kept ~30 min; you can READ or rg it): {txt_display}\nRaw conversation JSON: {json_display}\n\n"
+    );
+    if hits.is_empty() {
+        return Ok(format!("{head}No matches for {query:?}."));
+    }
+    Ok(format!(
+        "{head}{} match{} for {query:?} (showing up to {limit}; use TRANSCRIPT action=read or READ on the file above for full context):\n\n{}",
+        hits.len(),
+        crate::plural(hits.len()),
+        hits.join("\n")
+    ))
+}
+
 /// The desktop export uses the same text as `oak --transcript <id> --full`.
 pub fn export_text(c: &Conversation, path: Option<&Path>) -> String {
     export_text_with_start_line(c, path).0

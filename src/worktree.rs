@@ -3,6 +3,7 @@
 
 use super::*;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::{Command as Process, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -85,27 +86,10 @@ impl App {
 }
 
 fn checkout(source: &Path, dest: &Path, branch: &str) -> Result<PathBuf, String> {
-    let dest = std::path::absolute(dest).map_err(|e| e.to_string())?;
-    let head = run(git(source).args(["rev-parse", "--verify", "HEAD^{commit}"]))?;
-    let prefix = run(git(source).args(["rev-parse", "--show-prefix"]))?;
-    let subfolder = prefix.trim_end_matches('/');
-    if !subfolder.is_empty() {
-        // Keep a selected subfolder, but never fall back to the repo root
-        // or to the original folder if it isn't in the committed tree.
-        let object = format!("{head}:{subfolder}");
-        if !run(git(source).args(["cat-file", "-t", &object])).is_ok_and(|kind| kind == "tree") {
-            return Err("The selected subfolder isn't in the current Git commit".into());
-        }
-    }
-    std::fs::create_dir_all(dest.parent().ok_or("No worktree parent folder")?).map_err(|e| e.to_string())?;
-    run(git(source).args(["worktree", "add", "--no-track", "-b", branch, "--"]).arg(&dest).arg(&head))?;
-    let folder = if subfolder.is_empty() { dest } else { dest.join(subfolder) };
-    if !folder.is_dir() {
-        return Err(format!("The checkout does not contain {}", folder.display()));
-    }
-    Ok(folder)
+    oak_agent::worktree::checkout(source, dest, branch)
 }
 
+#[cfg(test)]
 fn git(source: &Path) -> Process {
     #[cfg(windows)]
     let mut cmd = {
@@ -128,6 +112,7 @@ fn git(source: &Path) -> Process {
     cmd
 }
 
+#[cfg(test)]
 fn run(cmd: &mut Process) -> Result<String, String> {
     let out = cmd.output().map_err(|e| format!("Couldn't run Git: {e}"))?;
     if out.status.success() {

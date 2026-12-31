@@ -12,6 +12,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Names in each directory, in the order they load.
 #[cfg(windows)]
@@ -22,11 +23,20 @@ const AGENTS_FILES: [&str; 2] = ["AGENTS.md", ".claude\\AGENTS.md"];
 const CLAUDE_FILES: [&str; 3] = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
 #[cfg(not(windows))]
 const AGENTS_FILES: [&str; 2] = ["AGENTS.md", ".claude/AGENTS.md"];
-/// Whether instruction files (CLAUDE.md, AGENTS.md and the user's
-/// `~/.claude/CLAUDE.md`) are loaded. Off for now: sessions get none.
-const INSTRUCTION_FILES: bool = false;
-/// Whether project memory is on. Off for now: the context gets no memory
-/// index (the system prompt's paragraph about it is commented out too).
+/// Whether project instruction files (`CLAUDE.md`, `.claude/CLAUDE.md`,
+/// `CLAUDE.local.md`, `AGENTS.md`, `.claude/AGENTS.md`) are loaded from the
+/// working folder at session start. Off by default; controlled from Settings.
+static INSTRUCTION_FILES: AtomicBool = AtomicBool::new(false);
+
+pub fn enabled() -> bool {
+    INSTRUCTION_FILES.load(Ordering::Relaxed)
+}
+
+pub fn set_enabled(on: bool) {
+    INSTRUCTION_FILES.store(on, Ordering::Relaxed);
+}
+
+/// Whether project memory is on. Off: sessions get no memory index.
 const PROJECT_MEMORY: bool = false;
 /// Where project memory lives, in the working folder.
 #[cfg(windows)]
@@ -99,15 +109,16 @@ fn kind_of(name: &str) -> Kind {
 /// (Claude Code asks first for those in a project's files; OAK leaves them
 /// out); `skipped` gets them.
 pub fn load(folder: &Path, home: &Path, skipped: &mut Vec<PathBuf>) -> Vec<File> {
-    if !INSTRUCTION_FILES && !cfg!(test) {
+    if !enabled() && !cfg!(test) {
         return vec![];
     }
     let mut out = vec![];
     let mut seen = BTreeSet::new();
     let user = home.join(".claude").join("CLAUDE.md");
+    #[cfg(test)]
     add(&mut out, &mut seen, &user, Kind::User, folder, true, 0, skipped);
-    // The working folder's own files only. With the home folder as the
-    // working folder, its `.claude\CLAUDE.md` is the user's file: only that.
+    // Load strictly from the working folder (never global `~/.claude/CLAUDE.md`
+    // at runtime).
     let users = [user, user_home().join(".claude").join("CLAUDE.md")];
     let present = |names: &[&'static str]| -> Vec<&'static str> {
         names.iter().copied().filter(|n| folder.join(n).is_file() && !users.iter().any(|u| same(u, &folder.join(n)))).collect()

@@ -310,6 +310,7 @@ impl App {
 
     fn approve_row(&mut self, ui: &mut Ui, t: &Theme) {
         self.on_off_row(ui, t, "Auto-approve attachments", |s| &mut s.auto_approve_attachments, crate::approval::set_auto_approve, "Automatically approve WINDOW (windows and desktop monitors) and BROWSER tab attachment requests without asking each time, also for agents you start on connected computers.");
+        self.on_off_row(ui, t, "Project instructions", |s| &mut s.load_instructions, crate::instructions::set_enabled, "Load CLAUDE.md or AGENTS.md from the working folder at session start (working folder only; off by default).");
     }
 
     /// The small models Oak uses, OpenRouter, the connections and rotation.
