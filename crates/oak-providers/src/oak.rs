@@ -18,6 +18,8 @@
 //!   is the provider that wrote it (`Kind::id`); `sig` is that provider's own
 //!   proof or state for it (Claude's signature, Codex's encrypted reasoning
 //!   item), which only `by` can read. A redacted one has only its `sig`.
+//!   Claude also sends what it tells the user between calls this way
+//!   (`is_narration`)
 //! - `tool_call`: `{id, name, input}`
 //! - `tool_result`: `{call_id, content, is_error?}`, the content a string or
 //!   `text` and `image` blocks
@@ -56,6 +58,65 @@ pub fn is(b: &Value, kind: &str) -> bool {
 
 pub fn is_reasoning(b: &Value) -> bool {
     is(b, "reasoning")
+}
+
+/// Whether a `reasoning` block is not a thought but something Claude says
+/// to the user: the API sends the short updates it writes before its calls
+/// as `thinking` blocks of their own, told apart only by the kind named in
+/// their signature ("narration", where a thought's is "thinking"). Claude
+/// Code reads it there too, and shows such a block as a message. It stays a
+/// `reasoning` block here, since the API wants it back as it came.
+pub fn is_narration(b: &Value) -> bool {
+    is_reasoning(b)
+        && b["text"].as_str().is_some_and(|t| !t.trim().is_empty())
+        && b["sig"].as_str().is_some_and(|s| signature_kind(s).as_deref() == Some(&b"narration"[..]))
+}
+
+/// The kind a Claude signature names: field 8 of field 1 of field 2 of the
+/// protobuf message it is in base64. Only its start is read (the kind is
+/// among the first bytes, and signatures run to many kilobytes).
+fn signature_kind(sig: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let n = sig.len().min(128) & !3;
+    let head = base64::engine::general_purpose::STANDARD.decode(&sig.as_bytes()[..n]).ok()?;
+    [2, 1, 8].into_iter().try_fold(head.as_slice(), protobuf_field).map(<[u8]>::to_vec)
+}
+
+/// The first length-delimited field `want` of protobuf message `b`, which
+/// may be cut short.
+fn protobuf_field(mut b: &[u8], want: u64) -> Option<&[u8]> {
+    fn varint(b: &mut &[u8]) -> Option<u64> {
+        let mut v = 0;
+        for shift in (0..64).step_by(7) {
+            let (&c, rest) = b.split_first()?;
+            *b = rest;
+            v |= u64::from(c & 0x7f) << shift;
+            if c < 0x80 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    while !b.is_empty() {
+        let tag = varint(&mut b)?;
+        match tag & 7 {
+            0 => {
+                varint(&mut b)?;
+            }
+            1 => b = b.get(8..)?,
+            2 => {
+                let n = usize::try_from(varint(&mut b)?).ok()?;
+                let (field, rest) = b.split_at(n.min(b.len()));
+                if tag >> 3 == want {
+                    return Some(field);
+                }
+                b = rest;
+            }
+            5 => b = b.get(4..)?,
+            _ => return None,
+        }
+    }
+    None
 }
 
 pub fn is_call(b: &Value) -> bool {

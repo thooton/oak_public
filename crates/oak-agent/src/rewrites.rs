@@ -225,14 +225,22 @@ pub fn applies(conv: &Conversation) -> bool {
     on() && conv.parent.is_none()
 }
 
-/// Marks a finished reply's text blocks for rewriting. True if any were.
+/// Takes the rewriter's marks off block `b`.
+pub fn unmark(b: &mut Value) {
+    if let Some(o) = b.as_object_mut() {
+        o.remove(key());
+    }
+}
+
+/// Marks a finished reply's text blocks (and what else Claude told the
+/// user: `oak::is_narration`) for rewriting. True if any were.
 pub fn mark(blocks: &mut [Value]) -> bool {
     let k = key();
     if k.is_empty() {
         return false;
     }
     let mut any = false;
-    for b in blocks.iter_mut().filter(|b| b["type"] == "text" && b.get("_oak_file").is_none()) {
+    for b in blocks.iter_mut().filter(|b| (b["type"] == "text" && b.get("_oak_file").is_none()) || crate::oak::is_narration(b)) {
         if b["text"].as_str().is_some_and(|t| !t.trim().is_empty()) && b.get(k).is_none() {
             b[k] = json!({ "id": new_id() });
             any = true;

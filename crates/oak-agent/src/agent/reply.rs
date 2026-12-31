@@ -56,10 +56,11 @@ impl BenchReply {
 /// redacted block has no visible thinking (its `data` is encrypted, far
 /// longer than any summary), so it weighs as much as the visible ones do on
 /// average. A share of 0 is left off: the row then shows how long it
-/// thought instead.
+/// thought instead. What Claude told the user (`oak::is_narration`) isn't
+/// in the API's count, and gets no share.
 pub(super) fn spread_thinking_tokens(blocks: &mut [Value], n: u64) {
     let mut thinking: Vec<&mut Value> =
-        blocks.iter_mut().filter(|b| oak::is_reasoning(b)).collect();
+        blocks.iter_mut().filter(|b| oak::is_reasoning(b) && !oak::is_narration(b)).collect();
     if n == 0 || thinking.is_empty() {
         return;
     }
@@ -245,7 +246,11 @@ impl Streaming {
             && let Some(t) = self.started.get(i)
         {
             b["_oak_ms"] = json!(t.elapsed().as_millis() as u64);
-            if self.rewrite_thinking {
+            if oak::is_narration(b) {
+                // Known only now, with its signature: a message, which is
+                // rewritten as one (`rewrites::mark`).
+                crate::rewrites::unmark(b);
+            } else if self.rewrite_thinking {
                 self.rewrites
                     .extend(crate::rewrites::mark_thinking(b, true));
             }

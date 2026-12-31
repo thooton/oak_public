@@ -166,6 +166,7 @@ fn entry(b: &Value, yours: bool, summary: bool) -> Entry {
             (Part::Results, String::new(), if b["is_error"] == true { format!("(an error)\n{out}") } else { out })
         }
         "image" => (Part::Images, "An image".into(), "[image]".into()),
+        "reasoning" if crate::oak::is_narration(b) => (Part::Reply, String::new(), text(b)),
         "reasoning" | "thinking" => (Part::Thinking, String::new(), text(b)),
         "text" if summary => (Part::Summary, String::new(), text(b)),
         "text" if !yours => (Part::Reply, String::new(), text(b)),

@@ -566,6 +566,7 @@ fn abridged(messages: &[Value]) -> Vec<Part> {
 /// A block of the agent's.
 fn said(b: &Value, results: &HashMap<&str, &Value>) -> Option<Part> {
     let text = match b["type"].as_str()? {
+        "reasoning" if oak::is_narration(b) => format!("Model:\n{}", b["text"].as_str().unwrap_or("").trim()),
         "reasoning" => {
             // Send text, not the provider's signature or encrypted reasoning.
             let t = b["text"].as_str().filter(|t| b["redacted"] != true && !t.trim().is_empty());

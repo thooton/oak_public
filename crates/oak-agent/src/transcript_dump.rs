@@ -270,7 +270,8 @@ fn block_text(b: &Value, full: bool) -> String {
             let by = b["by"].as_str().map_or(String::new(), |by| format!(" by {by}"));
             let sig = if b["sig"].is_string() { ", signed" } else { "" };
             let red = if b["redacted"] == true { ", redacted" } else { "" };
-            format!("[reasoning{by}{sig}{red}]{extra}\n{}", indent(&cut(s("text"), full), "  "))
+            let kind = if crate::oak::is_narration(b) { ", narration" } else { "" };
+            format!("[reasoning{by}{sig}{red}{kind}]{extra}\n{}", indent(&cut(s("text"), full), "  "))
         }
         "tool_call" => format!("[call {} id={}]{extra}\n{}", s("name"), s("id"), indent(&input_text(&b["input"], full), "  ")),
         "tool_result" => {

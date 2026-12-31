@@ -4501,7 +4501,7 @@ fn mark_speed(blocks: &mut [Value], tps: f64) {
 /// Puts how many tokens a reply took to write on its first step
 /// (`_oak_out`), for the line its steps close into to show.
 fn mark_written(blocks: &mut [Value], tokens: u64) {
-    if let Some(b) = blocks.iter_mut().find(|b| b["type"] == "tool_call" || oak::is_reasoning(b)).filter(|_| tokens > 0) {
+    if let Some(b) = blocks.iter_mut().find(|b| b["type"] == "tool_call" || (oak::is_reasoning(b) && !oak::is_narration(b))).filter(|_| tokens > 0) {
         b["_oak_out"] = json!(tokens);
     }
 }

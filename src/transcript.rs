@@ -966,6 +966,22 @@ fn push_assistant<'a>(
                 ));
             }
         }
+        // What Claude told the user before its calls: shown as its message.
+        "reasoning" if crate::oak::is_narration(b) => {
+            // (One kept with its sections marked as thinking shows as it is.)
+            let rewrite = rewrite
+                .filter(|r| r.get("parts").is_none())
+                .map(rewrites::state_of)
+                .or(draft.then_some(rewrites::State::Drafting));
+            out.push(Item::Text(
+                text.unwrap_or("").trim_end(),
+                key,
+                at.and_then(Value::as_i64),
+                tps.and_then(Value::as_f64),
+                rewrite,
+                false,
+            ));
+        }
         "reasoning" => {
             // Thinking streaming in that will be rewritten shows none of
             // itself until its rewrite does.
