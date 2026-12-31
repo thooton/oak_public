@@ -16,8 +16,12 @@
 //!
 //! A phone on the same network is talked to directly once the command center
 //! has introduced it (`direct`).
+//!
+//! Notifications on the phones are sent by a command of their own, which
+//! needs no running Oak (`notify`).
 
 mod direct;
+pub(crate) mod notify;
 
 use super::*;
 use crate::peers::computer_name;
@@ -185,6 +189,10 @@ fn stream(url: &str, token: &str) -> Result<(), String> {
     let key = token.to_string();
     std::thread::spawn(move || send_out(&post, &key, queue));
     set_state(State::On);
+    {
+        let (url, token) = (url.to_string(), token.to_string());
+        std::thread::spawn(move || notify::keep(&url, &token, &id));
+    }
     let mut last = Instant::now();
     loop {
         if !ON.load(Ordering::SeqCst) || center().is_none_or(|c| c.0 != url || c.1 != token) {

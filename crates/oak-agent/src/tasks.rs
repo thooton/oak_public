@@ -310,6 +310,9 @@ pub struct Opts {
     pub stdin: bool,
 }
 
+/// Tells a conversation's commands its id (`oak-notify` opens it on a tap).
+pub const CONVERSATION_VAR: &str = "OAK_CONVERSATION";
+
 /// `spawn`, with `opts`.
 pub fn spawn_with(command: &str, cwd: &Path, opts: Opts) -> Result<Arc<Proc>, String> {
     // The command goes to bash as a script file, not as `bash -c <command>`:

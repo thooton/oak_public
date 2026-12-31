@@ -1361,6 +1361,10 @@ pub fn main() -> eframe::Result {
     if args.len() > 1 && args[1] == "--size" {
         std::process::exit(disksize::main(&args[2..]));
     }
+    // A notification on the user's phone (`toolbin`'s oak-notify).
+    if args.len() > 1 && args[1] == "--notify" {
+        std::process::exit(remote::notify::main(&args[2..]));
+    }
     // Not the app: `oak git`/`oak gh`, `--help`, or a word it doesn't know
     // (`cli.rs`), so an agent running this binary as a CLI never opens a
     // second window.

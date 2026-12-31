@@ -1746,7 +1746,10 @@ impl Worker {
             }
             crate::guard::check(command, folder)?;
             let (p, pre_id) = if tools::LEAN {
-                let scratch = scratchpad(&mut self.conv.lock().unwrap());
+                let (scratch, id) = {
+                    let mut conv = self.conv.lock().unwrap();
+                    (scratchpad(&mut conv), conv.id.clone())
+                };
                 let scratch_env = scratch.display().to_string().replace('\\', "/");
                 let (log_id, pre_id) = if background {
                     let id = self.alloc_task_id();
@@ -1757,13 +1760,14 @@ impl Worker {
                 let log = scratch.join("task-output").join(format!("task{log_id}.output"));
                 let _ = std::fs::remove_file(&log);
                 let opts = tasks::Opts {
-                    env: vec![("SCRATCH".into(), scratch_env)],
+                    env: vec![("SCRATCH".into(), scratch_env), (tasks::CONVERSATION_VAR.into(), id)],
                     log: Some(log),
                     stdin: false,
                 };
                 (tasks::spawn_with(command, folder, opts)?, pre_id)
             } else {
-                (tasks::spawn(command, folder)?, None)
+                let env = vec![(tasks::CONVERSATION_VAR.into(), self.conv.lock().unwrap().id.clone())];
+                (tasks::spawn_with(command, folder, tasks::Opts { env, ..Default::default() })?, None)
             };
             p.set_timeout(timeout);
             Ok((timeout, p, pre_id))

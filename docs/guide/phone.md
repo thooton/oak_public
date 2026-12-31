@@ -25,6 +25,12 @@ Turning Remote control off, or closing Oak, makes the page show "Oak is closed";
 - **New conversation** has the folder, model and effort. **Phone only** (on at first) makes it a phone conversation.
 - **Settings** has the choices of Oak's that make sense away from it, and the phone's own.
 
+## Notifications
+
+Agents and scripts on the computer can notify you on the phone, also while the app and Oak are closed. Turn them on in the app under Settings → **Notifications**; on an iPhone the app has to be on the Home Screen (iOS 16.4 or newer), and the phone asks once whether to allow them. A tap opens the conversation it came from, or the address it was sent with. **Off** there, signing out or removing the phone's token ends them.
+
+Ask an agent to tell you on your phone when something happens, or send one yourself: in a conversation's commands `oak-notify "The build is done"`, anywhere else `oak --notify "The build is done"`. `oak-notify --help` lists its options: a title (`-t`), what a tap opens (`-o`), a name by which a later one takes its place (`--tag`) and how long it is worth showing (`--expires`). It goes to every phone of this computer that has them on. Remote control has to have been on once with a command center connected, for Oak to get the key it sends with.
+
 ## Phone conversations
 
 A phone conversation runs on the computer like any other. With **Phone conversations** on **Listed apart** (the default) it is in none of Oak's lists on the computer; **Show them** beside that opens the Conversations page with only those. **With the others** lists them everywhere. Their right-click menu, and the menu on the phone, move a conversation either way.

@@ -16,7 +16,7 @@ pub use oak_sys::paths::{
 
 /// The files in `dir()` that hold logins, tokens or keys.
 #[cfg(unix)]
-pub const PRIVATE_FILES: [&str; 12] = [
+pub const PRIVATE_FILES: [&str; 13] = [
     "accounts.json",
     "codex.json",
     "antigravity.json",
@@ -29,6 +29,7 @@ pub const PRIVATE_FILES: [&str; 12] = [
     "freebuff-device-key.json",
     "local.json",
     "peers.json",
+    "notify.json",
 ];
 
 /// Makes the login files from before `write_private` private too.

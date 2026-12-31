@@ -4,7 +4,9 @@
 // bundled into the binary by build.rs; the prompt tells the model to use it
 // instead of grep. It also holds `oak-size` and `oakdu`, shell wrappers that
 // run the current Oak executable with `--size` (a parallel folder-size scan,
-// `disksize.rs`), so agents measure sizes without the slow `du`. They are
+// `disksize.rs`), so agents measure sizes without the slow `du`, and
+// `oak-notify`, one with `--notify` (a notification on the user's phone,
+// `src/remote/notify.rs`). They are
 // written there on the first command of each run that finds them missing or
 // different (another version of Oak wrote them, or none has yet): to a
 // temporary file, then renamed over it, so a command running the old one
@@ -17,10 +19,11 @@ use std::sync::OnceLock;
 
 use oak_sys::ripgrep::{RG, RG_VERSION};
 
-/// The wrapper names written into `bin/` beside `rg`.
-const WRAPPERS: [&str; 2] = ["oak-size", "oakdu"];
+/// The wrappers written into `bin/` beside `rg`, and the flag each runs Oak
+/// with.
+const WRAPPERS: [(&str, &str); 3] = [("oak-size", "--size"), ("oakdu", "--size"), ("oak-notify", "--notify")];
 
-/// The folder to put first on commands' PATH, with rg and the size wrappers
+/// The folder to put first on commands' PATH, with rg and the wrappers
 /// in it (written the first time it is asked for). None when it can't be
 /// made.
 pub fn dir() -> Option<&'static Path> {
@@ -33,7 +36,7 @@ pub fn dir() -> Option<&'static Path> {
         if !oak_sys::under_test() {
             match oak_exe() {
                 Some(exe) => install_wrappers(&dir, &exe),
-                None => eprintln!("oak: couldn't find this executable's path for the oak-size wrappers"),
+                None => eprintln!("oak: couldn't find this executable's path for the oak-size and oak-notify wrappers"),
             }
         }
         match rg {
@@ -107,17 +110,16 @@ fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// What `oak-size` and `oakdu` run: the current Oak executable with `--size`.
-fn wrapper_script(exe: &str) -> String {
-    format!("#!/bin/sh\nexec {} --size \"$@\"\n", sh_quote(exe))
+/// What a wrapper runs: the current Oak executable with its flag.
+fn wrapper_script(exe: &str, flag: &str) -> String {
+    format!("#!/bin/sh\nexec {} {flag} \"$@\"\n", sh_quote(exe))
 }
 
-/// Writes `oak-size` and `oakdu` into `dir` pointing at `exe`; an error is
-/// logged and leaves the other wrapper (and rg) alone.
+/// Writes the wrappers into `dir` pointing at `exe`; an error is logged and
+/// leaves the others (and rg) alone.
 fn install_wrappers(dir: &Path, exe: &str) {
-    let script = wrapper_script(exe);
-    for name in WRAPPERS {
-        if let Err(e) = put(dir, name, script.as_bytes()) {
+    for (name, flag) in WRAPPERS {
+        if let Err(e) = put(dir, name, wrapper_script(exe, flag).as_bytes()) {
             eprintln!("oak: couldn't put {name} in {}: {e}", dir.display());
         }
     }
