@@ -33,7 +33,7 @@ Below `look::NARROW` (600 points; `look::narrow()`, set each frame), and on Andr
 On Android (`src/android.rs`):
 
 - 100% zoom is 1.2 times a desktop's (`FULL_ZOOM` in `src/settings.rs`), and near misses of a button count (`interact_radius`).
-- `Phone::input_hook` gives egui the bars around the screen and the keyboard's height as safe-area insets, which `App::ui` draws inside of, and the keyboard's composing text as IME events. `Phone::output_hook` takes egui's IME request, copied text and links from winit, which can't serve them there.
+- `Phone::input_hook` gives egui the bars around the screen and the keyboard's height as safe-area insets, which `App::ui` draws inside of, and the keyboard's composing text as IME events; it also keeps a lifted finger's place for one more frame, so that `hover_pos` is there when `clicked` is. `Phone::output_hook` takes egui's IME request, copied text and links from winit, which can't serve them there.
 - `InputView.java` is what the keyboard types into: an unseen view that keeps the text since the field was entered, so suggestions and autocorrect work.
 - Enter makes a newline where Shift+Enter does elsewhere (`widgets::ENTER_SENDS`).
 - Back is Escape; when nothing takes it, `App::phone_back` goes back to the conversations, then leaves the app.

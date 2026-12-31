@@ -74,6 +74,8 @@ struct Phone {
     keyboard: f32,
     /// The finger was lifted this frame.
     tapped: bool,
+    /// It is still to be taken away from where it was lifted.
+    lifted: bool,
     /// Text for the next frame's paste.
     paste: Option<String>,
 }
@@ -122,6 +124,20 @@ impl egui::Plugin for Phone {
             }
         }
         self.tapped = raw.events.iter().any(|e| matches!(e, Event::PointerButton { pressed: false, .. }));
+        // A lifted finger is nowhere at once, but what was clicked (a link in
+        // a text) looks for the pointer there: it goes a frame later.
+        if std::mem::take(&mut self.lifted) {
+            raw.events.insert(0, Event::PointerGone);
+        }
+        let up = raw.events.iter().rposition(|e| matches!(e, Event::PointerButton { .. }));
+        if let Some(up) = up
+            && matches!(raw.events[up], Event::PointerButton { pressed: false, .. })
+            && let Some(gone) = raw.events[up..].iter().position(|e| matches!(e, Event::PointerGone))
+        {
+            raw.events.remove(up + gone);
+            self.lifted = true;
+            ctx.request_repaint();
+        }
         for said in java::take_events() {
             match said {
                 Said::Insets { bars, keyboard } => {

@@ -46,6 +46,9 @@ final class FileDialog {
         places.add(Environment.getExternalStorageDirectory());
         File start = new File(o.optString("dir"));
         dir = start.isDirectory() ? start : null;
+        // What is saved is for other apps too, which can't see into Oak's own folder.
+        File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        if (o.optString("mode").equals("save") && (dir == null || dir.equals(places.get(0))) && downloads.canWrite()) dir = downloads;
     }
 
     /** What was picked: a JSON list of paths. Null when the user picked nothing. */
