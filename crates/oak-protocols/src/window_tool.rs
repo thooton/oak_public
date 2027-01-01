@@ -759,6 +759,8 @@ struct WindowRun {
     focus_guard: Option<String>,
     /// Optional pacing between batched actions/keys (`pace MS`, up to 500 ms).
     pace_ms: u64,
+    /// Whether the last input was keys (else the pointer), and when.
+    last_input: Option<(bool, std::time::Instant)>,
     snap: Option<uia::Snapshot>,
     log: Vec<String>,
     skipped: Vec<String>,
@@ -775,6 +777,7 @@ impl WindowRun {
             last_desktop_hwnd,
             focus_guard: None,
             pace_ms: 0,
+            last_input: None,
             snap: None,
             log: vec![],
             skipped: vec![],
@@ -806,8 +809,23 @@ impl WindowRun {
         }
     }
 
+    /// Lets the app draw a frame between the pointer and the keys: one that
+    /// gets a click and the text for what it focuses in the same frame (egui,
+    /// games) gives the text to what had the focus before, or to nothing.
+    fn settle(&mut self, i: &Input) {
+        const FRAMES: Duration = Duration::from_millis(80);
+        let keys = matches!(i, Input::Type(_) | Input::Key(_));
+        if let Some((were_keys, at)) = self.last_input
+            && were_keys != keys
+        {
+            std::thread::sleep(FRAMES.saturating_sub(at.elapsed()));
+        }
+        self.last_input = Some((keys, std::time::Instant::now()));
+    }
+
     fn act(&mut self, i: Input) -> Result<(), String> {
         self.check_focus_guard()?;
+        self.settle(&i);
         let next = act_target(self.target, i, self.last_desktop_hwnd)?;
         self.remember_desktop_hwnd(next);
         if self.pace_ms > 0 {
@@ -820,6 +838,7 @@ impl WindowRun {
         self.check_focus_guard()?;
         match self.target {
             Target::Desktop(m) => {
+                self.settle(&i);
                 winctl::desktop_input_real(m, i)?;
                 if self.pace_ms > 0 {
                     std::thread::sleep(Duration::from_millis(self.pace_ms));
@@ -1796,5 +1815,42 @@ mod tests {
         println!("{}", run("t", &folder, &scratch, "WINDOW_LIST", &json!({})).unwrap()[0]["text"]);
         assert!(current("t").is_some());
         end("t");
+    }
+
+    /// What is typed right after a click lands whole in the field clicked,
+    /// in an app that draws in frames: Oak, on an empty folder of its own.
+    #[test]
+    #[ignore]
+    fn types_in_what_it_clicked() {
+        let scratch = crate::temp_dir().join("oak-window-typing-test");
+        let folder = std::path::absolute("../../").unwrap();
+        let oak = folder.join("target/debug/oak.exe");
+        assert!(oak.exists(), "cargo build first");
+        std::fs::create_dir_all(scratch.join("home")).unwrap();
+        let start = scratch.join("start.cmd");
+        let home: String = ["USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA"].iter().map(|v| format!("set {v}=%~dp0home\r\n")).collect();
+        std::fs::write(&start, format!("@echo off\r\nset OAK_DIR=%~dp0oak\r\n{home}set OAK_NO_UPDATE=1\r\n\"{}\"\r\n", oak.display())).unwrap();
+        launch_with(&oak, "typing", &folder, &scratch, &json!({"program": "cmd.exe", "args": ["/c", start], "width": 1280, "height": 900})).unwrap();
+        let act = |commands: &str| {
+            let r = run("typing", &folder, &scratch, "WINDOW_ACT", &json!({"commands": commands})).unwrap();
+            r[0]["text"].as_str().unwrap().to_string()
+        };
+        // Oak's two search boxes: in the sidebar and over the recents.
+        let (one, two) = ("120,209", "774,451");
+        let mut wrong = vec![];
+        for n in 0..10 {
+            let said = act(&format!(
+                "click {one}\nkey ctrl+a backspace\ntype_keys \"Fox {n} (é€) 🙂\"\nclick {two}\nkey ctrl+a\ntype_here \"AIza {n} {{Yes}}\"\nwait 1\nlook"
+            ));
+            if !said.contains(&format!("\"Fox {n} (é€) 🙂\"")) || !said.contains(&format!("\"AIza {n} {{Yes}}\"")) {
+                wrong.push(said);
+            }
+            let said = act(&format!("type {one} \"Both {n}\"\ntype {two} \"Steps {n}\"\nwait 1\nlook"));
+            if !said.contains(&format!("\"Both {n}\"")) || !said.contains(&format!("\"Steps {n}\"")) {
+                wrong.push(said);
+            }
+        }
+        end("typing");
+        assert!(wrong.is_empty(), "{} of 20 wrong:\n{}", wrong.len(), wrong.join("\n----\n"));
     }
 }
