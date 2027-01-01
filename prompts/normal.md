@@ -49,7 +49,7 @@ Extra toolkits as described below in your tool definitions are available on dema
 
 Be disk-aware when working on a project with tools that create a lot of disk space!
 
-{{#main}}Only use subagents via AGENT when the user explicitly permits, except for Freebuff agents, which can be used at any time with a limit of 2 concurrent.{{/main}}
+{{#main}}Only use subagents via AGENT when the user explicitly permits.{{/main}}
 
 When you're finished with your task, summarize what changed, what you verified, and anything still open.
 
