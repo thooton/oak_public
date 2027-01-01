@@ -2486,8 +2486,9 @@ fn copy_native_owner(
         Foundation::LocalFree,
         Security::{
             Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT},
-            DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-            SetFileSecurityW,
+            DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetSecurityDescriptorControl,
+            OWNER_SECURITY_INFORMATION, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED,
+            SetFileSecurityW, SetSecurityDescriptorControl,
         },
     };
 
@@ -2520,7 +2521,20 @@ fn copy_native_owner(
     if status != 0 {
         return Err(std::io::Error::from_raw_os_error(status as i32));
     }
+    // SetFileSecurityW drops the mark that the entries are inherited, which
+    // files normally have, unless the descriptor asks to keep it.
+    let (mut control, mut revision) = (0, 0);
     let result = if unsafe {
+        GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) == 0
+            || control & SE_DACL_AUTO_INHERITED != 0
+                && SetSecurityDescriptorControl(
+                    descriptor,
+                    SE_DACL_AUTO_INHERIT_REQ,
+                    SE_DACL_AUTO_INHERIT_REQ,
+                ) == 0
+    } {
+        Err(std::io::Error::last_os_error())
+    } else if unsafe {
         SetFileSecurityW(
             destination_wide.as_mut_ptr(),
             DACL_SECURITY_INFORMATION,

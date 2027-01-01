@@ -17,6 +17,8 @@
 //!   pyright or clangd has loaded the project (`start_held`), and before each
 //!   the server is told of files changed since the last (`outside_changes`),
 //!   open Documents included.
+//! - Edits apply to Windows files with inherited permissions: their backup
+//!   failed its check (`copy_native_owner`).
 //! - `references` includes the declaration unless told otherwise, and `help`
 //!   for a command leaves out the exit codes and the enums it doesn't use.
 //! - Rename and code actions may edit files besides the one asked about:

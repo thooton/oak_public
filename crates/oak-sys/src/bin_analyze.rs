@@ -846,8 +846,8 @@ public class OakQuery extends GhidraScript {
         Function partial = null;
         String low = norm.toLowerCase();
         for (Function f : fm.getFunctions(true)) {
-            if (f.getName().equals(norm)) return f;
-            if (partial == null && f.getName().toLowerCase().contains(low)) partial = f;
+            if (f.getName().equals(norm) || f.getName(true).equals(norm)) return f;
+            if (partial == null && f.getName(true).toLowerCase().contains(low)) partial = f;
         }
         return partial;
     }
@@ -865,10 +865,10 @@ public class OakQuery extends GhidraScript {
             String low = target.toLowerCase();
             int shown = 0, total = 0;
             for (Function f : fm.getFunctions(true)) {
-                if (!low.isEmpty() && !f.getName().toLowerCase().contains(low)) continue;
+                if (!low.isEmpty() && !f.getName(true).toLowerCase().contains(low)) continue;
                 total++;
                 if (shown < 300) {
-                    sb.append(String.format("0x%s  size=%-8d %s\n", f.getEntryPoint().toString(), f.getBody().getNumAddresses(), f.getName()));
+                    sb.append(String.format("0x%s  size=%-8d %s\n", f.getEntryPoint().toString(), f.getBody().getNumAddresses(), f.getName(true)));
                     shown++;
                 }
             }
@@ -881,7 +881,7 @@ public class OakQuery extends GhidraScript {
                 DecompInterface ifc = new DecompInterface();
                 ifc.openProgram(currentProgram);
                 DecompileResults res = ifc.decompileFunction(f, 60, monitor);
-                sb.append("// ").append(f.getName()).append(" @ 0x").append(f.getEntryPoint()).append("\n");
+                sb.append("// ").append(f.getName(true)).append(" @ 0x").append(f.getEntryPoint()).append("\n");
                 if (res.decompileCompleted() && res.getDecompiledFunction() != null) {
                     sb.append(res.getDecompiledFunction().getC());
                 } else {
@@ -894,13 +894,13 @@ public class OakQuery extends GhidraScript {
             if (f == null) {
                 sb.append("Function not found: ").append(target).append("\n");
             } else {
-                sb.append("Function: ").append(f.getName()).append(" @ 0x").append(f.getEntryPoint()).append("\n\nCallers:\n");
+                sb.append("Function: ").append(f.getName(true)).append(" @ 0x").append(f.getEntryPoint()).append("\n\nCallers:\n");
                 for (Function c : f.getCallingFunctions(monitor)) {
-                    sb.append("  0x").append(c.getEntryPoint()).append("  ").append(c.getName()).append("\n");
+                    sb.append("  0x").append(c.getEntryPoint()).append("  ").append(c.getName(true)).append("\n");
                 }
                 sb.append("\nCallees:\n");
                 for (Function c : f.getCalledFunctions(monitor)) {
-                    sb.append("  0x").append(c.getEntryPoint()).append("  ").append(c.getName()).append("\n");
+                    sb.append("  0x").append(c.getEntryPoint()).append("  ").append(c.getName(true)).append("\n");
                 }
             }
         } else if (cmd.equals("xrefs")) {
@@ -930,7 +930,7 @@ public class OakQuery extends GhidraScript {
                     while (it.hasNext() && n < 100) {
                         Reference r = it.next();
                         Function fn = fm.getFunctionContaining(r.getFromAddress());
-                        String fnName = fn != null ? fn.getName() : "<no-func>";
+                        String fnName = fn != null ? fn.getName(true) : "<no-func>";
                         sb.append("  from 0x").append(r.getFromAddress()).append("  (").append(fnName).append(")  ").append(r.getReferenceType()).append("\n");
                         n++;
                     }
