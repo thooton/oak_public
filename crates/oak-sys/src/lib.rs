@@ -30,10 +30,6 @@ pub mod ripgrep {
     include!(concat!(env!("OUT_DIR"), "/ripgrep.rs"));
 }
 
-pub mod lspctl {
-    include!(concat!(env!("OUT_DIR"), "/lspctl.rs"));
-}
-
 pub(crate) use oak_sdk::plural;
 pub use paths::Policy;
 

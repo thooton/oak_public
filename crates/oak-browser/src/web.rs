@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 
 /// How much text one FETCH returns; `start` reads on.
 pub const PAGE_CHARS: usize = 30_000;
+/// How many pages that send the browser on FETCH follows, and the longest
+/// wait (seconds) that still counts as sending it on.
+const MAX_REFRESHES: usize = 5;
+const MAX_REFRESH_DELAY: f64 = 5.0;
 
 #[cfg(windows)]
 const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
@@ -36,11 +40,31 @@ pub fn fetch(input: &Value) -> Result<String, String> {
         static CLIENT: std::sync::LazyLock<Result<reqwest::blocking::Client, String>> =
             std::sync::LazyLock::new(|| crate::api::client_builder().timeout(Duration::from_secs(30)).user_agent(AGENT).build().map_err(|e| e.to_string()));
         let client = CLIENT.clone()?;
-        let resp = client.get(url).send().map_err(|e| format!("Couldn't fetch {url}: {e}"))?;
-        let status = resp.status();
-        let final_url = resp.url().to_string();
-        let kind = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-        let bytes = resp.bytes().map_err(|e| format!("Couldn't read {url}: {e}"))?;
+        let get = |url: &str| client.get(url).send().map_err(|e| format!("Couldn't fetch {url}: {e}"));
+        let mut resp = get(url)?;
+        // Pages that only send a browser on to another one (`refresh_to`).
+        let mut hops = 0;
+        let read = |resp: reqwest::blocking::Response| {
+            let at = resp.url().to_string();
+            resp.bytes().map_err(|e| format!("Couldn't read {at}: {e}"))
+        };
+        let (status, final_url, kind, bytes) = loop {
+            let status = resp.status();
+            let final_url = resp.url().to_string();
+            let kind = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            let bytes = read(resp)?;
+            if !raw
+                && hops < MAX_REFRESHES
+                && status.is_success()
+                && kind.contains("html")
+                && let Some(next) = refresh_to(&String::from_utf8_lossy(&bytes), &final_url)
+            {
+                hops += 1;
+                resp = get(&next)?;
+                continue;
+            }
+            break (status, final_url, kind, bytes);
+        };
         if !status.is_success() {
             let text = String::from_utf8_lossy(&bytes);
             return Err(format!("HTTP {status} from {final_url}\n{}", page_text(&text, &final_url).head(2000)));
@@ -66,6 +90,47 @@ pub fn fetch(input: &Value) -> Result<String, String> {
     let text = if html && !raw { page_text(&body, &final_url) } else { body };
     let head = if final_url != url { format!("URL: {final_url} (redirected)\n") } else { String::new() };
     Ok(head + &window(&text, start))
+}
+
+/// Where a page sends a browser on to by itself within a few seconds
+/// (`<meta http-equiv="refresh" content="0; url=...">`), as static sites do
+/// for moved pages. None for one that reloads itself, and for one meant only
+/// for browsers without scripts (in a <noscript>).
+fn refresh_to(html: &str, base: &str) -> Option<String> {
+    let mut rest = html;
+    while let Some(lt) = rest.find('<') {
+        rest = &rest[lt..];
+        if rest.starts_with("<!--") {
+            rest = &rest[rest.find("-->")? + 3..];
+            continue;
+        }
+        let end = tag_end(rest)?;
+        let tag = &rest[1..end];
+        rest = &rest[end + 1..];
+        let name = tag.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("").to_ascii_lowercase();
+        match name.as_str() {
+            "script" | "style" | "noscript" | "template" => {
+                rest = &rest[find_ci(rest.as_bytes(), format!("</{name}").as_bytes())?..];
+            }
+            "meta" if attr(tag, "http-equiv").is_some_and(|v| v.trim().eq_ignore_ascii_case("refresh")) => {
+                let content = attr(tag, "content")?;
+                let (delay, to) = content.split_once([';', ','])?;
+                if delay.trim().parse::<f64>().ok()? > MAX_REFRESH_DELAY {
+                    return None;
+                }
+                let to = to.trim();
+                let to = match to.get(..3) {
+                    Some(u) if u.eq_ignore_ascii_case("url") => to[3..].trim_start().strip_prefix('=').unwrap_or(to),
+                    _ => to,
+                };
+                let to = link(to.trim().trim_matches(['"', '\'']), base)?;
+                let page = |u: &str| u.split('#').next().unwrap_or(u).to_string();
+                return (to.starts_with("http") && page(&to) != page(base)).then_some(to);
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// `PAGE_CHARS` of `text` from character `start`, saying how to read on.

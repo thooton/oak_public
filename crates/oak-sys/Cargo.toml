@@ -16,6 +16,7 @@ oak-core = { path = "../../core", features = ["net"] }
 oak-sdk = { path = "../../sdk" }
 oak-version = { path = "../oak-version" }
 object = "0.41"
+pdb2 = "0.11"
 pdf-extract = "0.12"
 rand = "0.10.3"
 rustc-demangle = "0.1"

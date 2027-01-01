@@ -73,7 +73,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `browser/`, `browser-profiles/` | Chromium profiles: one folder per conversation and named shared profiles (`src/browser/state.rs`). |
 | `browser-private/`, `browser-extension/` | Isolated profiles for plugin pages, discarded when the page closes (`src/browser.rs`), and the extension files written from Home's Protocols tab. |
 | `notify.json` | The key `oak --notify` sends notifications to this computer's phones with, and the command center it is for (`src/remote/notify.rs`). Owner-only. |
-| `bin/` | The bundled ripgrep (`rg` or `rg.exe`), the `oak-size`/`oakdu` wrappers around `oak --size` and `oak-notify` around `oak --notify` (`src/toolbin.rs`), first on the `PATH` of agent commands. |
+| `bin/` | The bundled ripgrep (`rg` or `rg.exe`), the `oak-size`/`oakdu` wrappers around `oak --size`, `oak-notify` around `oak --notify`, `oak-bin` around `oak --bin` and `lspctl` around `oak --lspctl` (`src/toolbin.rs`), first on the `PATH` of agent commands. |
 | `tasks/` | Task records, the taskbar widget manifest and legacy holder file. |
 | `task-output/` | Logs and exit-code files of commands and background tasks. |
 | `tray/` | The widget's copy of the executable (`Oak tasks.exe`), feature font files and `promoted` marker. |

@@ -176,15 +176,15 @@ fn ffmpeg_audio_slice(path: &Path, start: f64, dur: f64) -> Result<Vec<u8>, Stri
 }
 
 fn fmt_time(sec: f64) -> String {
-    let sec = sec.max(0.0);
-    let total = sec.floor() as u64;
-    let frac = ((sec - total as f64) * 10.0).round() as u64;
+    // (Rounded first: 1.97 is 0:02, not 0:01.)
+    let tenths = (sec.max(0.0) * 10.0).round() as u64;
+    let (total, frac) = (tenths / 10, tenths % 10);
     let h = total / 3600;
     let m = (total % 3600) / 60;
     let s = total % 60;
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")
-    } else if frac > 0 && frac < 10 && total < 600 {
+    } else if frac > 0 && total < 600 {
         format!("{m}:{s:02}.{frac}")
     } else {
         format!("{m}:{s:02}")

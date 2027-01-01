@@ -101,6 +101,7 @@ Oak is split into a Cargo workspace of layered crates so edits in one subsystem 
 | `.github/` | Release and CI workflow `.github/workflows/client.yml` and startup profiling helper |
 | `Cargo.toml`, `.cargo/config.toml`, `clippy.toml` | Workspace manifest, profiles, linker and lints |
 | `docs/` | `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/guide/`, `docs/development/` and `docs/PLUGINS.md` |
+| `crates/lspctl/` | Oak's fork of lspctl, the command line for language servers (`oak --lspctl`); what it changed is listed in `src/lib.rs` |
 
 ## Core invariants and design decisions
 

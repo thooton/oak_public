@@ -13,7 +13,7 @@ use object::{ExportTarget, NameOrOrdinal, Object, ObjectSection, ObjectSymbol};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "\
@@ -21,7 +21,7 @@ oak-bin (custom Oak binary analysis CLI)
 
 Usage:
   oak-bin info <file>                              Format, arch, entry point, sections (VA/offset/size), debug/PDB info
-  oak-bin symbols <file> [filter] [-n LIMIT]       Demangled symbols (Rust/C++) with VAs and sizes (default limit 200)
+  oak-bin symbols <file> [filter] [-n LIMIT]       Demangled symbols (Rust/C++; also from a PDB beside the file) with VAs and sizes (default limit 200)
   oak-bin imports <file> [filter] [-n LIMIT]       Demangled imported functions and libraries
   oak-bin exports <file> [filter] [-n LIMIT]       Demangled exported functions with VAs
   oak-bin strings <file> [filter] [-m MIN] [-n N]  UTF-8 and UTF-16LE strings mapped to section + virtual address
@@ -151,40 +151,128 @@ fn cmd_info(args: &[String]) -> Result<String, String> {
     Ok(out)
 }
 
-fn cmd_symbols(args: &[String]) -> Result<String, String> {
-    let (_, data) = load_bytes(args)?;
-    let (filter, limit, _) = parse_filter_and_opts(&args[1..], 200, 4)?;
-    let obj = object::File::parse(&*data).map_err(|e| format!("Couldn't parse binary: {e}"))?;
-    let mut rows: Vec<(u64, u64, String, String)> = vec![];
+/// A symbol of a binary, from its own tables or its PDB.
+struct Sym {
+    va: u64,
+    size: u64,
+    section: String,
+    /// As stored (mangled), and as read by people.
+    raw: String,
+    name: String,
+}
+
+/// The symbols of the binary at `path`, by address: those in the file, and
+/// those of the PDB beside it, where Windows' linkers put them. The note says
+/// why a PDB wasn't read.
+fn all_symbols(path: &Path, obj: &object::File<'_>) -> (Vec<Sym>, Option<String>) {
+    let mut syms: Vec<Sym> = vec![];
     for sym in obj.symbols().chain(obj.dynamic_symbols()) {
         let Ok(raw) = sym.name() else { continue };
         if raw.is_empty() {
             continue;
         }
-        let dem = demangle(raw);
-        if let Some(f) = &filter
-            && !dem.to_ascii_lowercase().contains(f)
-            && !raw.to_ascii_lowercase().contains(f)
-        {
-            continue;
-        }
-        let sec = sym
-            .section_index()
-            .and_then(|i| obj.section_by_index(i).ok())
-            .and_then(|s| s.name().ok())
-            .unwrap_or("-")
-            .to_string();
-        rows.push((sym.address(), sym.size(), sec, dem));
+        let section = sym.section_index().and_then(|i| obj.section_by_index(i).ok()).and_then(|s| s.name().ok().map(str::to_string));
+        syms.push(Sym { va: sym.address(), size: sym.size(), section: section.unwrap_or_else(|| "-".into()), raw: raw.to_string(), name: demangle(raw) });
     }
-    rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.3.cmp(&b.3)));
-    rows.dedup_by(|a, b| a.0 == b.0 && a.3 == b.3);
-    let total = rows.len();
+    let note = match pdb_symbols(path, obj) {
+        Ok(more) => {
+            syms.extend(more);
+            None
+        }
+        Err(e) => Some(e),
+    };
+    syms.sort_by(|a, b| a.va.cmp(&b.va).then_with(|| a.name.cmp(&b.name)));
+    syms.dedup_by(|a, b| a.va == b.va && a.name == b.name);
+    (syms, note)
+}
+
+/// The functions and data named in the PDB of `obj`, one name for each
+/// address; empty for a binary without one. Only the file's own folder is
+/// searched: the path in the binary is whatever its maker wrote there, and
+/// opening one on a network share would sign in to it.
+fn pdb_symbols(path: &Path, obj: &object::File<'_>) -> Result<Vec<Sym>, String> {
+    use pdb2::FallibleIterator;
+    let Ok(Some(info)) = obj.pdb_info() else { return Ok(vec![]) };
+    let stored = String::from_utf8_lossy(info.path()).into_owned();
+    let name = stored.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+    let candidates = [path.with_file_name(&name), path.with_extension("pdb")];
+    let Some(file) = candidates.iter().find(|p| p.is_file()) else {
+        return Err(format!("its PDB, {name}, isn't beside it"));
+    };
+    let read = || -> pdb2::Result<Option<Vec<Sym>>> {
+        let mut pdb = pdb2::PDB::open(std::fs::File::open(file)?)?;
+        if pdb.pdb_information()?.guid.to_bytes_le() != info.guid() {
+            return Ok(None);
+        }
+        let map = pdb.address_map()?;
+        // By address: the size, the readable name of a function or variable
+        // and the linker's (mangled) one.
+        let mut found: std::collections::BTreeMap<u32, (u64, Option<String>, Option<String>)> = Default::default();
+        let mut add = |symbol: pdb2::Symbol<'_>| {
+            // (A kind of symbol the parser doesn't know isn't worth failing for.)
+            let (offset, size, name, public) = match symbol.parse() {
+                Ok(pdb2::SymbolData::Procedure(p)) => (p.offset, p.len as u64, p.name, false),
+                Ok(pdb2::SymbolData::Data(d)) => (d.offset, 0, d.name, false),
+                Ok(pdb2::SymbolData::Public(p)) => (p.offset, 0, p.name, true),
+                _ => return,
+            };
+            let Some(rva) = offset.to_rva(&map) else { return };
+            let entry = found.entry(rva.0).or_default();
+            entry.0 = entry.0.max(size);
+            let slot = if public { &mut entry.2 } else { &mut entry.1 };
+            slot.get_or_insert_with(|| name.to_string().into_owned());
+        };
+        let globals = pdb.global_symbols()?;
+        let mut symbols = globals.iter();
+        while let Some(s) = symbols.next()? {
+            add(s);
+        }
+        let dbi = pdb.debug_information()?;
+        let mut modules = dbi.modules()?;
+        while let Some(module) = modules.next()? {
+            let Some(module) = pdb.module_info(&module)? else { continue };
+            let mut symbols = module.symbols()?;
+            while let Some(s) = symbols.next()? {
+                add(s);
+            }
+        }
+        let sections: Vec<(u64, u64, String)> = obj.sections().map(|s| (s.address(), s.address() + s.size(), s.name().unwrap_or("?").to_string())).collect();
+        let syms = found.into_iter().map(|(rva, (size, plain, public))| {
+            let va = obj.relative_address_base() + rva as u64;
+            let section = sections.iter().find(|(from, to, _)| (*from..*to).contains(&va)).map_or("-", |s| &s.2).to_string();
+            // The linker's name has the whole path, when it can be read.
+            let read = public.as_deref().map(demangle).filter(|d| Some(d) != public.as_ref());
+            let raw = public.or_else(|| plain.clone()).unwrap_or_default();
+            let name = read.or(plain).unwrap_or_else(|| raw.clone());
+            Sym { va, size, section, raw, name }
+        });
+        Ok(Some(syms.collect()))
+    };
+    match read() {
+        Ok(Some(syms)) => Ok(syms),
+        Ok(None) => Err(format!("{} is of another build of it", file.display())),
+        Err(e) => Err(format!("{} couldn't be read: {e}", file.display())),
+    }
+}
+
+fn cmd_symbols(args: &[String]) -> Result<String, String> {
+    let (path, data) = load_bytes(args)?;
+    let (filter, limit, _) = parse_filter_and_opts(&args[1..], 200, 4)?;
+    let obj = object::File::parse(&*data).map_err(|e| format!("Couldn't parse binary: {e}"))?;
+    let (mut syms, note) = all_symbols(&path, &obj);
+    if let Some(f) = &filter {
+        syms.retain(|s| s.name.to_ascii_lowercase().contains(f) || s.raw.to_ascii_lowercase().contains(f));
+    }
+    let total = syms.len();
     let mut out = format!("{total} matching symbol{} (showing up to {limit}):\n", crate::plural(total));
-    for (va, sz, sec, name) in rows.into_iter().take(limit) {
-        let _ = writeln!(out, "0x{va:016x}  size={:<8} {:<16} {name}", sz, sec);
+    for Sym { va, size, section, name, .. } in syms.into_iter().take(limit) {
+        let _ = writeln!(out, "0x{va:016x}  size={size:<8} {section:<16} {name}");
     }
     if total > limit {
         let _ = writeln!(out, "\n[... {} more; pass a filter or -n {total}]", total - limit);
+    }
+    if let Some(note) = note {
+        let _ = writeln!(out, "\n[Without debug symbols: {note}]");
     }
     Ok(out)
 }
@@ -327,15 +415,10 @@ fn cmd_strings(args: &[String]) -> Result<String, String> {
     Ok(out)
 }
 
-fn build_sym_map(obj: &object::File<'_>) -> HashMap<u64, String> {
+fn build_sym_map(syms: &[Sym], obj: &object::File<'_>) -> HashMap<u64, String> {
     let mut map = HashMap::new();
-    for sym in obj.symbols().chain(obj.dynamic_symbols()) {
-        if let Ok(raw) = sym.name()
-            && !raw.is_empty()
-            && sym.address() != 0
-        {
-            map.entry(sym.address()).or_insert_with(|| demangle(raw));
-        }
+    for sym in syms.iter().filter(|s| s.va != 0) {
+        map.entry(sym.va).or_insert_with(|| sym.name.clone());
     }
     if let Ok(exps) = obj.exports() {
         for exp in exps.into_iter().flatten() {
@@ -348,23 +431,18 @@ fn build_sym_map(obj: &object::File<'_>) -> HashMap<u64, String> {
     map
 }
 
-fn resolve_target_va(obj: &object::File<'_>, target: &str) -> Result<(u64, Option<String>), String> {
+fn resolve_target_va(syms: &[Sym], obj: &object::File<'_>, target: &str) -> Result<(u64, Option<String>), String> {
     if let Some(va) = parse_va(target) {
         return Ok((va, None));
     }
     let want = target.to_ascii_lowercase();
     let mut partial = None;
-    for sym in obj.symbols().chain(obj.dynamic_symbols()) {
-        let Ok(raw) = sym.name() else { continue };
-        if sym.address() == 0 {
-            continue;
+    for sym in syms.iter().filter(|s| s.va != 0) {
+        if sym.raw == target || sym.name == target {
+            return Ok((sym.va, Some(sym.name.clone())));
         }
-        let dem = demangle(raw);
-        if raw == target || dem == target {
-            return Ok((sym.address(), Some(dem)));
-        }
-        if partial.is_none() && (dem.to_ascii_lowercase().contains(&want) || raw.to_ascii_lowercase().contains(&want)) {
-            partial = Some((sym.address(), Some(dem)));
+        if partial.is_none() && (sym.name.to_ascii_lowercase().contains(&want) || sym.raw.to_ascii_lowercase().contains(&want)) {
+            partial = Some((sym.va, Some(sym.name.clone())));
         }
     }
     if let Ok(exps) = obj.exports() {
@@ -402,7 +480,7 @@ fn slice_at_va<'a>(obj: &'a object::File<'a>, va: u64) -> Result<(&'a str, &'a [
 }
 
 fn cmd_disasm(args: &[String]) -> Result<String, String> {
-    let (_, data) = load_bytes(args)?;
+    let (path, data) = load_bytes(args)?;
     let target = args.get(1).ok_or("Usage: oak-bin disasm <file> <symbol|0xVA> [-n INSNS]")?;
     let (_, max_insns, _) = parse_filter_and_opts(&args[2..], 60, 4)?;
     let obj = object::File::parse(&*data).map_err(|e| format!("Couldn't parse binary: {e}"))?;
@@ -416,9 +494,10 @@ fn cmd_disasm(args: &[String]) -> Result<String, String> {
             ));
         }
     };
-    let (va, label) = resolve_target_va(&obj, target)?;
+    let (syms, note) = all_symbols(&path, &obj);
+    let (va, label) = resolve_target_va(&syms, &obj, target).map_err(|e| note.map_or(e.clone(), |n| format!("{e} (Without debug symbols: {n}.)")))?;
     let (sec_name, code) = slice_at_va(&obj, va)?;
-    let sym_map = build_sym_map(&obj);
+    let sym_map = build_sym_map(&syms, &obj);
     let mut decoder = Decoder::with_ip(bitness, code, va, DecoderOptions::NONE);
     let mut fmt = IntelFormatter::new();
     let mut out = String::new();

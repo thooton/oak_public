@@ -1331,6 +1331,12 @@ pub(crate) fn init_crate_hooks() {
 
 /// Oak, from its command line to its last save: what the binary runs.
 pub fn main() -> eframe::Result {
+    // Language servers from the command line (`toolbin`'s lspctl), and the
+    // process it leaves in the background with one: never a window.
+    #[cfg(not(target_os = "android"))]
+    if std::env::args_os().nth(1).is_some_and(|a| a == lspctl::FLAG) {
+        std::process::exit(lspctl::main(std::env::args_os().skip(2).collect()));
+    }
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 && args[1] == "--version" {
         println!("oak {} ({})", update::version(), update::commit());

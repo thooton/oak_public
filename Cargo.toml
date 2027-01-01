@@ -6,7 +6,7 @@ edition = "2024"
 [workspace]
 # (`cargo build` here builds the binaries too: `crates/oak-app`.)
 default-members = [".", "crates/oak-app"]
-members = ["sdk", "core", "core/ffi", "plugins/hello", "crates/oak-app", "crates/oak-android", "crates/oak-macros", "crates/oak-version", "crates/oak-sys", "crates/oak-visuals", "crates/oak-render", "crates/oak-browser", "crates/oak-protocols", "crates/oak-providers", "crates/oak-agent"]
+members = ["sdk", "core", "core/ffi", "plugins/hello", "crates/oak-app", "crates/oak-android", "crates/oak-macros", "crates/oak-version", "crates/oak-sys", "crates/oak-visuals", "crates/oak-render", "crates/oak-browser", "crates/oak-protocols", "crates/oak-providers", "crates/oak-agent", "crates/lspctl"]
 
 [dependencies]
 anyhow = "1"
@@ -51,6 +51,7 @@ if-addrs = "0.16.0"
 # Android: a `NativeActivity` (`android/`), which AccessKit does not work with.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 eframe = "0.37"
+lspctl = { path = "crates/lspctl" }
 rfd = "0.17"
 
 [target.'cfg(target_os = "android")'.dependencies]

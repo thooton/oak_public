@@ -6,7 +6,8 @@
 // run the current Oak executable with `--size` (a parallel folder-size scan,
 // `disksize.rs`), so agents measure sizes without the slow `du`, and
 // `oak-notify`, one with `--notify` (a notification on the user's phone,
-// `src/remote/notify.rs`). They are
+// `src/remote/notify.rs`), `oak-bin` (`--bin`) and `lspctl` (`--lspctl`, Oak's
+// fork of it in `crates/lspctl`). They are
 // written there on the first command of each run that finds them missing or
 // different (another version of Oak wrote them, or none has yet): to a
 // temporary file, then renamed over it, so a command running the old one
@@ -17,12 +18,18 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use oak_sys::lspctl::{LSPCTL, LSPCTL_VERSION};
 use oak_sys::ripgrep::{RG, RG_VERSION};
 
 /// The wrappers written into `bin/` beside `rg`, and the flag each runs Oak
 /// with.
-const WRAPPERS: [(&str, &str); 4] = [("oak-size", "--size"), ("oakdu", "--size"), ("oak-notify", "--notify"), ("oak-bin", "--bin")];
+const WRAPPERS: &[(&str, &str)] = &[
+    ("oak-size", "--size"),
+    ("oakdu", "--size"),
+    ("oak-notify", "--notify"),
+    ("oak-bin", "--bin"),
+    #[cfg(not(target_os = "android"))]
+    ("lspctl", "--lspctl"),
+];
 
 /// The folder to put first on commands' PATH, with rg and the wrappers
 /// in it (written the first time it is asked for). None when it can't be
@@ -32,14 +39,14 @@ pub fn dir() -> Option<&'static Path> {
     DIR.get_or_init(|| {
         let dir = crate::store::dir().join("bin");
         let rg = install_bin(&dir, exe_name("rg"), RG);
-        if let Err(e) = install_bin(&dir, exe_name("lspctl"), LSPCTL) {
-            eprintln!("oak: couldn't put lspctl {LSPCTL_VERSION} in {}: {e}", dir.display());
-        }
         // Wrappers never stop rg from installing, and rg errors don't stop them.
         // (Not under test: the test binary isn't Oak.)
         if !oak_sys::under_test() {
             match oak_exe() {
-                Some(exe) => install_wrappers(&dir, &exe),
+                Some(exe) => {
+                    remove_bundled_lspctl(&dir);
+                    install_wrappers(&dir, &exe);
+                }
                 None => eprintln!("oak: couldn't find this executable's path for the oak-size and oak-notify wrappers"),
             }
         }
@@ -53,6 +60,19 @@ pub fn dir() -> Option<&'static Path> {
         }
     })
     .as_deref()
+}
+
+/// Oaks before the fork put lspctl's own executable here, which Windows
+/// would still run before the wrapper. (While it runs it can't be deleted,
+/// only renamed; the next run deletes it.)
+fn remove_bundled_lspctl(dir: &Path) {
+    if cfg!(windows) {
+        let (exe, old) = (dir.join("lspctl.exe"), dir.join(".lspctl-old.exe"));
+        let _ = std::fs::remove_file(&old);
+        if exe.is_file() && std::fs::remove_file(&exe).is_err() {
+            let _ = std::fs::rename(&exe, &old);
+        }
+    }
 }
 
 fn exe_name(stem: &str) -> String {
@@ -124,7 +144,7 @@ fn wrapper_script(exe: &str, flag: &str) -> String {
 /// leaves the others (and rg) alone. On Windows, `.cmd` wrappers are written
 /// alongside the POSIX shell scripts so PowerShell and cmd can run them too.
 fn install_wrappers(dir: &Path, exe: &str) {
-    for (name, flag) in WRAPPERS {
+    for &(name, flag) in WRAPPERS {
         if let Err(e) = put(dir, name, wrapper_script(exe, flag).as_bytes()) {
             eprintln!("oak: couldn't put {name} in {}: {e}", dir.display());
         }

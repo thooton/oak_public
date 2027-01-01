@@ -194,14 +194,9 @@ pub fn describe_audio(mime: &str, bytes: &[u8], time_offset_sec: f64, note: Opti
         return Err("Reading audio requires a signed-in Antigravity account (add one on Home).".into());
     }
     let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let offset_hint = if time_offset_sec > 0.5 {
-        format!(" This clip starts at {} in the original file; offset timestamps accordingly if helpful, or give clip-relative timestamps starting at 00:00.", format_mmss(time_offset_sec))
-    } else {
-        String::new()
-    };
     let extra = note.map(|n| format!(" {n}")).unwrap_or_default();
     let prompt = format!(
-        "Provide a clear, accurate, timestamped log ([MM:SS]) of everything heard in this audio clip: transcribe all speech verbatim (noting speaker changes if multiple speakers) AND briefly describe notable non-speech sounds (music, sound effects, ambient noises, UI clicks, silence, tone).{offset_hint}{extra}"
+        "Provide a clear, accurate, timestamped log of everything heard in this audio clip, one entry per line, each starting with its [MM:SS] from the start of the clip (the clip starts at [00:00]): transcribe all speech AND all sung or rapped lyrics verbatim, also when music plays over them (noting speaker changes if multiple speakers), and briefly describe notable non-speech sounds (the music's style and instruments, sound effects, ambient noises, UI clicks, silence, tone). Never log a stretch as just music when words can be heard in it.{extra}"
     );
     let ms = api::now_ms();
     let traj = super::stable_uuid(&format!("antigravity:audio:{ms}:{}", bytes.len()));
@@ -232,12 +227,42 @@ pub fn describe_audio(mime: &str, bytes: &[u8], time_offset_sec: f64, note: Opti
     if text.is_empty() {
         return Err("Antigravity returned no audio description.".into());
     }
-    Ok(text)
+    Ok(shift_stamps(&text, time_offset_sec))
 }
 
-fn format_mmss(sec: f64) -> String {
-    let s = sec.max(0.0).round() as u64;
-    format!("{:02}:{:02}", s / 60, s % 60)
+/// `text` with the times in its `[MM:SS]` stamps (also `[ 00:01 ]` and
+/// `[00:01 - 00:07]`) moved on by `offset` seconds: the model times a clip
+/// from its own start, the reader wants the file's times.
+fn shift_stamps(text: &str, offset: f64) -> String {
+    let time = |t: &str| -> Option<String> {
+        let parts: Vec<f64> = t.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+        if !(2..=3).contains(&parts.len()) {
+            return None;
+        }
+        let s = (parts.iter().fold(0.0, |sum, p| sum * 60.0 + p) + offset.max(0.0)).round() as u64;
+        Some(if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) })
+    };
+    let stamp = |inside: &str| -> Option<String> {
+        let times = inside.split(['-', '\u{2013}']).map(|t| time(t.trim())).collect::<Option<Vec<_>>>()?;
+        Some(format!("[{}]", times.join(" - ")))
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        rest = &rest[open..];
+        match rest.find(']').and_then(|close| Some((stamp(&rest[1..close])?, close))) {
+            Some((shifted, close)) => {
+                out.push_str(&shifted);
+                rest = &rest[close + 1..];
+            }
+            None => {
+                out.push('[');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out + rest
 }
 
 /// generate_image: an image for `prompt` (with `images` to work from, as

@@ -188,9 +188,9 @@ pub fn search_cached(conv_id: &str, query: &str, max_matches: usize) -> Result<S
         return Ok(format!("{head}No matches for {query:?}."));
     }
     Ok(format!(
-        "{head}{} match{} for {query:?} (showing up to {limit}; use TRANSCRIPT action=read or READ on the file above for full context):\n\n{}",
+        "{head}{} {} for {query:?} (showing up to {limit}; use TRANSCRIPT action=read or READ on the file above for full context):\n\n{}",
         hits.len(),
-        crate::plural(hits.len()),
+        if hits.len() == 1 { "match" } else { "matches" },
         hits.join("\n")
     ))
 }

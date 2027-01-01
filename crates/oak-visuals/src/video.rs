@@ -147,6 +147,9 @@ pub fn sample_frames(
         let info = decoder.info();
         let start = start_sec.max(0.0);
         let duration = if info.length > 0.0 { info.length } else { 0.0 };
+        if duration > 0.0 && start >= duration {
+            return Err(format!("The video is {duration:.1} seconds long: there is nothing at {start:.1}."));
+        }
         let end = match end_sec {
             Some(e) if duration > 0.0 => e.min(duration).max(start),
             Some(e) => e.max(start),
@@ -181,21 +184,26 @@ pub fn sample_frames(
                 frames.push((f.at.max(0.0), to_dyn(f.image)));
                 continue;
             }
-            let _ = decoder.seek(target);
-            let min_from = (target - 0.25).max(0.0);
-            match decoder.picture(min_from) {
+            // A seek lands on the keyframe before `target`, often seconds
+            // early: read on from there to the picture that is due. (From
+            // just before it, reading on is quicker than going back.)
+            if frames.last().is_none_or(|(at, _)| target - at > 1.0) {
+                let _ = decoder.seek(target);
+            }
+            let got = loop {
+                match decoder.picture(target) {
+                    Ok(Got::Skipped) => {}
+                    got => break got,
+                }
+            };
+            match got {
                 Ok(Got::Picture(f)) => {
                     if frames.last().is_some_and(|(prev, _)| (f.at - *prev).abs() < 0.02) {
                         continue;
                     }
                     frames.push((f.at.max(0.0), to_dyn(f.image)));
                 }
-                Ok(Got::Skipped) => {
-                    if let Ok(Got::Picture(f)) = decoder.picture(f64::NEG_INFINITY) {
-                        frames.push((f.at.max(0.0), to_dyn(f.image)));
-                    }
-                }
-                Ok(Got::End) | Err(_) => break,
+                _ => break,
             }
         }
         if frames.is_empty()
