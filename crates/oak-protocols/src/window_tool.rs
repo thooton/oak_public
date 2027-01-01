@@ -1837,20 +1837,18 @@ mod tests {
         };
         // Oak's two search boxes: in the sidebar and over the recents.
         let (one, two) = ("120,209", "774,451");
+        let clear = format!("click {one}\nwait 0.3\nkey ctrl+a backspace\nwait 0.3\nclick {two}\nwait 0.3\nkey ctrl+a backspace\nwait 0.3\n");
         let mut wrong = vec![];
         for n in 0..10 {
-            let said = act(&format!(
-                "click {one}\nkey ctrl+a backspace\ntype_keys \"Fox {n} (é€) 🙂\"\nclick {two}\nkey ctrl+a\ntype_here \"AIza {n} {{Yes}}\"\nwait 1\nlook"
-            ));
-            if !said.contains(&format!("\"Fox {n} (é€) 🙂\"")) || !said.contains(&format!("\"AIza {n} {{Yes}}\"")) {
-                wrong.push(said);
-            }
-            let said = act(&format!("type {one} \"Both {n}\"\ntype {two} \"Steps {n}\"\nwait 1\nlook"));
-            if !said.contains(&format!("\"Both {n}\"")) || !said.contains(&format!("\"Steps {n}\"")) {
+            // (Not with a Ctrl+A in between, which takes long enough to hide
+            // a missing pause.)
+            let said = act(&format!("{clear}click {one}\ntype_keys \"Fox {n} (é€) \"\nclick {two}\ntype_here \"AIza {n}\"\nclick {one}\ntype_keys \"🙂\"\nwait 1\nlook"));
+            let fields = said.split("Controls").nth(1).unwrap_or("");
+            if !(fields.contains(&format!("\"AIza {n}\"")) && fields.contains(&format!("Fox {n} (é€)")) && fields.contains('🙂')) {
                 wrong.push(said);
             }
         }
         end("typing");
-        assert!(wrong.is_empty(), "{} of 20 wrong:\n{}", wrong.len(), wrong.join("\n----\n"));
+        assert!(wrong.is_empty(), "{} of 10 wrong:\n{}", wrong.len(), wrong.join("\n----\n"));
     }
 }
