@@ -151,7 +151,7 @@ fn search(input: &Value, dir: &Path) -> Result<Vec<Value>, String> {
         text.push_str(&listing(first + i as u64, f));
         text.push('\n');
     }
-    text.push_str("\nThumbnails only. SEARCH with `image` set to one's number shows that image in full, with its links.");
+    text.push_str("\nThumbnails only. WEB action=search with `image` set to one's number shows that image in full, with its links.");
     if let Some(page) = more {
         text.push_str(&format!(" For more images, search again with page={page}."));
     }
@@ -578,7 +578,7 @@ fn recall(dir: &Path, id: u64) -> Option<Found> {
 /// `image`: an image's number on a sheet, or an image's link.
 fn view(image: &str, dir: &Path) -> Result<Vec<Value>, String> {
     let (found, id) = match image.parse::<u64>() {
-        Ok(id) => (recall(dir, id).ok_or(format!("No image {id}: the numbers are those on the sheet of a SEARCH with `images`."))?, Some(id)),
+        Ok(id) => (recall(dir, id).ok_or(format!("No image {id}: the numbers are those on the sheet of a WEB action=search with `images`."))?, Some(id)),
         Err(_) if image.starts_with("http://") || image.starts_with("https://") => (Found { image: image.to_string(), ..Found::default() }, None),
         Err(_) => return Err("`image` is the number of an image on a sheet, or an image's link starting with http:// or https://".into()),
     };

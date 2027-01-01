@@ -181,9 +181,48 @@ fn all_symbols(path: &Path, obj: &object::File<'_>) -> (Vec<Sym>, Option<String>
         }
         Err(e) => Some(e),
     };
+    let sizes = unwind_sizes(obj);
+    for sym in syms.iter_mut().filter(|s| s.size == 0) {
+        sym.size = sizes.get(&sym.va).copied().unwrap_or(0);
+    }
     syms.sort_by(|a, b| a.va.cmp(&b.va).then_with(|| a.name.cmp(&b.name)));
     syms.dedup_by(|a, b| a.va == b.va && a.name == b.name);
     (syms, note)
+}
+
+/// The size of each function (by address) of a 64-bit Windows program, from
+/// its exception table (`.pdata`), which has all but those that call nothing
+/// and keep nothing on the stack. A function the compiler split has only its
+/// first part counted, with the parts that follow right on.
+fn unwind_sizes(obj: &object::File<'_>) -> HashMap<u64, u64> {
+    let mut sizes = HashMap::new();
+    if obj.format() != object::BinaryFormat::Pe || obj.architecture() != object::Architecture::X86_64 {
+        return sizes;
+    }
+    let base = obj.relative_address_base();
+    let Some(table) = obj.section_by_name(".pdata").and_then(|s| s.data().ok()) else { return sizes };
+    let sections: Vec<(u64, &[u8])> = obj.sections().filter_map(|s| Some((s.address(), s.data().ok()?))).collect();
+    // UNW_FLAG_CHAININFO, in the first byte of the unwind info: the entry
+    // carries on the function of another.
+    let chained = |rva: u32| {
+        let va = base + rva as u64;
+        sections.iter().find_map(|(from, data)| data.get(usize::try_from(va.checked_sub(*from)?).ok()?)).is_some_and(|b| (b >> 3) & 4 != 0)
+    };
+    let mut last: Option<(u64, u64)> = None;
+    for entry in table.chunks_exact(12) {
+        let at = |i: usize| u32::from_le_bytes([entry[i], entry[i + 1], entry[i + 2], entry[i + 3]]);
+        let (from, to) = (base + at(0) as u64, base + at(4) as u64);
+        if at(0) == 0 || to <= from {
+            continue;
+        }
+        let start = match last {
+            Some((start, end)) if end == from && chained(at(8)) => start,
+            _ => from,
+        };
+        sizes.insert(start, to - start);
+        last = Some((start, to));
+    }
+    sizes
 }
 
 /// The functions and data named in the PDB of `obj`, one name for each
@@ -677,6 +716,37 @@ fn cmd_tools() -> Result<String, String> {
     Ok(out)
 }
 
+/// The most the analyses of earlier binaries may take up. Each is about ten
+/// times its binary, and every build of one is another.
+const GHIDRA_CACHE_MAX: u64 = 2 << 30;
+const LAST_USED: &str = "last-used";
+
+/// Deletes the analyses used longest ago until the others fit, but not
+/// `current`, nor one that may be in use.
+fn prune_ghidra_cache(current: &Path) {
+    let Some(entries) = current.parent().and_then(|dir| std::fs::read_dir(dir).ok()) else { return };
+    let mut kept = vec![];
+    for dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir() && p != current) {
+        let size = folder_size(&dir);
+        let used = std::fs::metadata(dir.join(LAST_USED)).or_else(|_| std::fs::metadata(&dir)).and_then(|m| m.modified()).ok();
+        let age = used.and_then(|t| t.elapsed().ok()).unwrap_or_default();
+        kept.push((age, size, dir));
+    }
+    kept.sort();
+    let mut total = 0;
+    for (age, size, dir) in kept {
+        total += size;
+        if total > GHIDRA_CACHE_MAX && age > std::time::Duration::from_secs(3600) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+fn folder_size(dir: &Path) -> u64 {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.filter_map(|e| Some((e.metadata().ok()?, e.path()))).map(|(m, path)| if m.is_dir() { folder_size(&path) } else { m.len() }).sum()
+}
+
 fn cmd_ghidra(args: &[String]) -> Result<String, String> {
     let sub = args.first().map(String::as_str).ok_or("Usage: oak-bin ghidra <functions|decompile|xrefs|callgraph> <file> [target]")?;
     if !matches!(sub, "functions" | "decompile" | "xrefs" | "callgraph") {
@@ -694,6 +764,9 @@ fn cmd_ghidra(args: &[String]) -> Result<String, String> {
     let digest: String = Sha256::digest(&bytes).iter().take(8).map(|b| format!("{b:02x}")).collect();
     let cache_dir = crate::paths::dir().join("ghidra-cache").join(&digest);
     std::fs::create_dir_all(&cache_dir).map_err(|e| format!("Couldn't create Ghidra cache dir: {e}"))?;
+    // (Its age is its last use, for `prune_ghidra_cache`.)
+    let _ = std::fs::write(cache_dir.join(LAST_USED), b"");
+    prune_ghidra_cache(&cache_dir);
     let proj_name = "oak_proj";
     let gpr = cache_dir.join(format!("{proj_name}.gpr"));
     let prog_name = bin_path.file_name().and_then(|n| n.to_str()).unwrap_or("target.bin");
@@ -722,8 +795,9 @@ fn cmd_ghidra(args: &[String]) -> Result<String, String> {
         .arg("-postScript")
         .arg("OakQuery.java")
         .arg(sub)
-        .arg(target)
         .arg(&out_file)
+        // (Last: Ghidra's launcher drops an empty one.)
+        .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -782,8 +856,8 @@ public class OakQuery extends GhidraScript {
     public void run() throws Exception {
         String[] a = getScriptArgs();
         String cmd = a.length > 0 ? a[0] : "functions";
-        String target = a.length > 1 ? a[1] : "";
-        String outPath = a.length > 2 ? a[2] : "";
+        String outPath = a.length > 1 ? a[1] : "";
+        String target = a.length > 2 ? a[2] : "";
         StringBuilder sb = new StringBuilder();
         FunctionManager fm = currentProgram.getFunctionManager();
 

@@ -70,7 +70,7 @@ pub fn fetch(input: &Value) -> Result<String, String> {
             return Err(format!("HTTP {status} from {final_url}\n{}", page_text(&text, &final_url).head(2000)));
         }
         if kind.starts_with("image/") || image::guess_format(&bytes).is_ok() {
-            return Err(format!("{final_url} is an image, not text: SEARCH with `image` set to this url shows it."));
+            return Err(format!("{final_url} is an image, not text: WEB action=search with `image` set to this url shows it."));
         }
         if kind.contains("pdf") || oak_sys::pdf::is_pdf_bytes(&bytes) {
             let pdf_text = oak_sys::pdf::extract_all_text(&bytes)?;
@@ -147,7 +147,7 @@ fn window(text: &str, start: usize) -> String {
     }
     out += &part;
     if end < total {
-        out += &format!("\n\n[{} more characters; call FETCH again with start={end}]", total - end);
+        out += &format!("\n\n[{} more characters; use WEB action=fetch again with start={end}]", total - end);
     }
     out
 }

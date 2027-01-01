@@ -4,6 +4,7 @@ mod diagnostics;
 
 pub(crate) use diagnostics::DiagnosticCache;
 
+use crate::configuration::built_in;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{File, Metadata},
@@ -337,9 +338,27 @@ pub(crate) fn select_workspace(
             .map(|path| canonical_search_start(path, &current_directory))
             .collect::<Result<Vec<_>, _>>()?
     };
+    // Without a configuration file, the project of the target itself (the last
+    // of them), not of each: the others are only kept in step with it.
+    let found = match target_files.last() {
+        Some(file) => {
+            let file = dunce::canonicalize(current_directory.join(file))
+                .unwrap_or_else(|_| current_directory.join(file));
+            built_in::project_of_file(&file).unwrap_or_else(|| {
+                let folder = file.parent().unwrap_or(&file);
+                if folder.starts_with(&current_directory) {
+                    current_directory.clone()
+                } else {
+                    folder.to_path_buf()
+                }
+            })
+        }
+        None => built_in::project_of_folder(&current_directory)
+            .unwrap_or_else(|| current_directory.clone()),
+    };
     let candidates = starts
         .iter()
-        .map(|start| nearest_project_root(start).unwrap_or_else(|| current_directory.clone()))
+        .map(|start| nearest_project_root(start).unwrap_or_else(|| found.clone()))
         .collect::<BTreeSet<_>>();
     if candidates.len() > 1 {
         return Err(workspace_failure(

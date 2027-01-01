@@ -638,7 +638,8 @@ pub(crate) fn compose(
             let document = required_document(document)?;
             let mut params = position_params(invocation, document, encoding)?;
             params["context"] =
-                json!({"includeDeclaration": required_bool(invocation, "--include-declaration")?});
+                json!({"includeDeclaration": !invocation.has_option("--include-declaration")
+                    || required_bool(invocation, "--include-declaration")?});
             Some(document_request(
                 command.method().unwrap(),
                 document,

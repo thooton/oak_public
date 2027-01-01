@@ -174,7 +174,8 @@ the user's screen, mouse, keyboard or focus.
   launch [--desktop D] [--size WxH] -- PROGRAM [ARGS...]
       Starts PROGRAM on the hidden desktop and prints its window once it
       appears. Keeps running while the app does, passing on its output:
-      start it with TASK action=new, and TASK action=delete closes the app.
+      start it with EXECUTE `background: true`; stopping that task closes
+      the app.
       Arguments are literal, except cmd.exe /c or /k: pass the whole command
       as one argument, quoted for cmd (not C backslash-escaped quotes).
       Oak adds /s and an outer quote pair for cmd to strip.

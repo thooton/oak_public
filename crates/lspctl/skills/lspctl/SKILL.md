@@ -9,7 +9,9 @@ Use `lspctl` for semantic code navigation and language-server-proposed changes.
 
 ## Run routine Queries directly
 
-Keep one canonical Workspace root and named server across related calls. Named
+Rust, Go, Python, C/C++ and TypeScript need no configuration, `--workspace` or
+`--server`: the server and the project are found from `--file`. Otherwise, keep
+one canonical Workspace root and named server across related calls. Named
 source positions are zero-based Unicode-scalar coordinates. Point at the first
 character of the identifier, rather than indentation or punctuation. Returned
 LSP positions use `context.resultPositionEncoding` (often UTF-16); never copy a

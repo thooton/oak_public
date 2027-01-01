@@ -354,7 +354,7 @@ dialog accept|dismiss ["text"] (answers the open alert, confirm or prompt; befor
 upload T "file" ... (relative to the working folder) | wait S (up to 10) | waitfor "text" [gone] [timeout=S]
 peek T T ... [then COMMAND] (opens each in turn and returns what appeared for each, e.g. then press Escape)
 eval "script" (JavaScript in the page: its value, promises awaited; keep on its own line)
-look (stops here: the result lists the page) | screenshot (stops here, with an image of the viewport)
+look (stops here: the result lists the page) | screenshot (stops here, with an image of the viewport instead of the list)
 resize W H [mobile] | emulate key=value ... (user_agent, locale, timezone, latitude, longitude, color_scheme, offline, headers, permissions, reset) | cookies [all] [url=U] [path=FILE] | setcookies path=FILE or cookies=[...] | deletecookies [name=N] [url=U] [domain=D] [all] | cleardata [what=all|cookies|storage|cache] [origin=O] | console | network [filter=F] [id=N] [path=FILE] | profiles [delete=NAME]
 # text (a note to yourself; nothing runs)
 Write the whole plan you can already see, not one step: plan through page changes with quoted-text targets for what will be there (dialog buttons, the next form's fields, menu entries), e.g. click "Contacts" / click "Edit" near "Theo Patel" / type "Phone" "+1 555 0100" / click "Save". End with look only when what follows depends on something you must read first. To read several items' details, peek them all at once rather than opening them one by one. Canvas apps: screenshot for coordinates, then clickxy and stroke."#;

@@ -9,6 +9,16 @@
 //! - Language servers open no window on Windows (`process_supervision`).
 //! - A request has 180 seconds by default, not 30: one that runs out ends the
 //!   server, so a project that loads slowly never got loaded.
+//! - It works without configuration or Trust for Rust, Go, Python, C/C++ and
+//!   TypeScript: the servers are built in, and the project is found from the
+//!   file (`configuration::built_in`). A project's own `.lspctl.toml` still
+//!   needs Trust, as it can name any program to run.
+//! - Answers are complete and current: a Query waits until rust-analyzer,
+//!   pyright or clangd has loaded the project (`start_held`), and before each
+//!   the server is told of files changed since the last (`outside_changes`),
+//!   open Documents included.
+//! - `references` includes the declaration unless told otherwise, and `help`
+//!   for a command leaves out the exit codes and the enums it doesn't use.
 //! - Rename and code actions may edit files besides the one asked about:
 //!   versions are checked against every document the session has open, and
 //!   version 0 is taken as "not open" (gopls), like null (`query`, `planner`).

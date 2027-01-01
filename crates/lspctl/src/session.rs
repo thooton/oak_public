@@ -4,6 +4,7 @@ pub(crate) mod json_rpc_transport;
 
 mod capabilities;
 mod owner_protocol;
+mod outside_changes;
 mod owner_runtime;
 mod process_supervision;
 mod session_log;
@@ -511,6 +512,12 @@ pub(crate) async fn connect_or_start_owner(
         server: authorized.server.name.clone(),
         declaration_digest: authorized.declaration_digest.clone(),
         server_args: authorized.server.args.value.clone(),
+        extensions: configuration
+            .routes
+            .iter()
+            .filter(|route| route.server == authorized.server.name)
+            .flat_map(|route| route.extensions.iter().cloned())
+            .collect(),
         initialization_options: authorized
             .server
             .initialization_options

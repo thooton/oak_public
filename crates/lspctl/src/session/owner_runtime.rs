@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::outside_changes::OutsideChanges;
 use ::time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use async_lsp::{AnyRequest, ErrorCode, ResponseError, router::Router};
 use atomic_write_file::AtomicWriteFile;
@@ -72,6 +73,17 @@ struct PendingOwnerRequest {
     dispatched: oneshot::Sender<()>,
     delivered: oneshot::Receiver<()>,
     cancelled: watch::Receiver<bool>,
+}
+
+/// A Query that waits for the server to have loaded the project.
+struct HeldDispatch {
+    request: OwnerRequest,
+    response: oneshot::Sender<OwnerResponse>,
+    delivered: oneshot::Receiver<()>,
+    cancelled: watch::Receiver<bool>,
+    since: TokioInstant,
+    /// When the server will have read the files it was just told of.
+    settled: TokioInstant,
 }
 
 struct PendingOwnerStop {
@@ -244,6 +256,13 @@ struct LspRuntime {
     session_identity: String,
     owner_generation: String,
     declaration_digest: Option<String>,
+    /// What the server said last on whether it has loaded the project
+    /// (`experimental/serverStatus`, rust-analyzer's).
+    quiescent: Option<bool>,
+    started: Instant,
+    /// clangd has been given a Document (`start_held`).
+    index_started: bool,
+    outside: OutsideChanges,
     workspace_folder: Value,
     cancellation_grace: Duration,
     shutdown_timeout: Duration,
@@ -327,6 +346,7 @@ pub(crate) async fn run_owner(bootstrap: OwnerBootstrap) -> io::Result<()> {
     let mut should_stop = false;
     let mut active_queries = BTreeMap::new();
     let mut pending_stop: Option<PendingOwnerStop> = None;
+    let mut held: Option<HeldDispatch> = None;
     status_tx.send_replace(status_result(
         &bootstrap,
         &lsp,
@@ -352,9 +372,20 @@ pub(crate) async fn run_owner(bootstrap: OwnerBootstrap) -> io::Result<()> {
             &active_queries,
             idle_deadline,
         ));
+        if let Some(query) = held.take() {
+            held = lsp
+                .start_held(&bootstrap.owner_generation, query, &mut active_queries)
+                .await;
+        }
         if active_queries.is_empty()
             && let Some(pending) = pending_stop.take()
         {
+            fail_held(
+                &bootstrap.owner_generation,
+                &mut held,
+                request_cancelled("owner_stopped"),
+            )
+            .await;
             lsp.graceful_shutdown().await;
             retire_owner_endpoint(&bootstrap.endpoint_path, &mut owner_lock);
             let result = stop_result(&bootstrap.owner_generation, false);
@@ -380,6 +411,7 @@ pub(crate) async fn run_owner(bootstrap: OwnerBootstrap) -> io::Result<()> {
                     lsp.log.push("lifecycle", "error", format!("Language server exited: {status}"));
                     lsp.finish_server_stderr().await;
                     let failure = server_exited_failure(Some(status), &lsp.server_stderr_tail());
+                    fail_held(&bootstrap.owner_generation, &mut held, failure.clone()).await;
                     fail_active_queries(
                         &bootstrap.owner_generation,
                         &mut active_queries,
@@ -447,7 +479,7 @@ pub(crate) async fn run_owner(bootstrap: OwnerBootstrap) -> io::Result<()> {
                     _ => unreachable!("only stop uses the Owner control queue"),
                 }
             }
-            pending = requests_rx.recv(), if active_queries.is_empty() => {
+            pending = requests_rx.recv(), if active_queries.is_empty() && held.is_none() => {
                 let Some(pending) = pending else { break };
                 if *pending.cancelled.borrow() {
                     continue;
@@ -475,6 +507,10 @@ pub(crate) async fn run_owner(bootstrap: OwnerBootstrap) -> io::Result<()> {
                     }
                     OwnerRequest::Diagnostics { documents } => {
                         let deadline = TokioInstant::now() + lsp.shutdown_timeout;
+                        // (Without documents it only asks again.)
+                        if !documents.is_empty() {
+                            lsp.report_outside_changes(deadline).await;
+                        }
                         let response = match lsp.synchronize_documents(&documents, deadline).await {
                             Ok(()) => {
                                 let versions = documents.iter().filter_map(|document| {
@@ -537,22 +573,28 @@ pub(crate) async fn run_owner(bootstrap: OwnerBootstrap) -> io::Result<()> {
                     OwnerRequest::Stop { force } => {
                         unreachable!("stop requests use the Owner control queue: force={force}");
                     }
-                    OwnerRequest::Dispatch { method, params, documents, refresh_open_documents, raw_request, request_timeout_ms, trace_protocol, apply_edits } => {
-                        lsp.start_dispatch(
-                            &bootstrap.owner_generation,
-                            method,
-                            params,
-                            documents,
-                            refresh_open_documents,
-                            raw_request,
-                            Duration::from_millis(request_timeout_ms),
-                            trace_protocol,
-                            apply_edits,
-                            pending.response,
-                            pending.delivered,
-                            pending.cancelled,
-                            &mut active_queries,
-                        ).await;
+                    request @ OwnerRequest::Dispatch { .. } => {
+                        let now = TokioInstant::now();
+                        let mut settled = lsp.report_outside_changes(now + lsp.shutdown_timeout).await;
+                        // clangd indexes the project once a Document of it is
+                        // open, and only then says that it is at it.
+                        if let OwnerRequest::Dispatch { documents, .. } = &request
+                            && !documents.is_empty()
+                            && lsp.server == "clangd"
+                            && !std::mem::replace(&mut lsp.index_started, true)
+                        {
+                            // (A failure comes again when the Query starts.)
+                            let _ = lsp.synchronize_documents(documents, now + lsp.shutdown_timeout).await;
+                            settled = TokioInstant::now() + Duration::from_secs(1);
+                        }
+                        held = Some(HeldDispatch {
+                            request,
+                            response: pending.response,
+                            delivered: pending.delivered,
+                            cancelled: pending.cancelled,
+                            since: now,
+                            settled,
+                        });
                     }
                 }
             }
@@ -596,6 +638,7 @@ pub(crate) async fn run_owner(bootstrap: OwnerBootstrap) -> io::Result<()> {
                             status,
                             &lsp.server_stderr_tail(),
                         );
+                        fail_held(&bootstrap.owner_generation, &mut held, failure.clone()).await;
                         fail_active_queries(&bootstrap.owner_generation, &mut active_queries, failure.clone()).await;
                         fail_queued_requests(&bootstrap.owner_generation, &mut requests_rx, failure).await;
                         should_stop = true;
@@ -629,7 +672,7 @@ pub(crate) async fn run_owner(bootstrap: OwnerBootstrap) -> io::Result<()> {
                     should_stop = true;
                 }
             }
-            _ = &mut idle_sleep, if active_queries.is_empty() => {
+            _ = &mut idle_sleep, if active_queries.is_empty() && held.is_none() => {
                 lsp.log.push("lifecycle", "info", "Owner idle timeout reached");
                 lsp.graceful_shutdown().await;
                 should_stop = true;
@@ -681,6 +724,12 @@ pub(crate) async fn run_owner(bootstrap: OwnerBootstrap) -> io::Result<()> {
     }
 
     listener_task.abort();
+    fail_held(
+        &bootstrap.owner_generation,
+        &mut held,
+        request_cancelled("owner_stopped"),
+    )
+    .await;
     fail_active_queries(
         &bootstrap.owner_generation,
         &mut active_queries,
@@ -715,6 +764,7 @@ impl LspRuntime {
         bootstrap: &OwnerBootstrap,
         settings: &OwnerLaunchSettings,
     ) -> Result<Self, OwnerStartupFailure> {
+        let outside = OutsideChanges::new(&bootstrap.workspace_path, &settings.extensions);
         let (process, stdin, stdout, mut stderr) =
             SupervisedServerProcess::spawn(&bootstrap.executable, &settings.server_args).map_err(
                 |source| OwnerStartupFailure {
@@ -790,6 +840,10 @@ impl LspRuntime {
             session_identity: bootstrap.session_identity.clone(),
             owner_generation: bootstrap.owner_generation.clone(),
             declaration_digest: settings.declaration_digest.clone(),
+            quiescent: None,
+            started: Instant::now(),
+            index_started: false,
+            outside,
             workspace_folder,
             cancellation_grace: Duration::from_millis(settings.cancellation_grace_ms),
             shutdown_timeout: Duration::from_millis(settings.shutdown_timeout_ms),
@@ -804,6 +858,13 @@ impl LspRuntime {
         runtime
             .log
             .push("lifecycle", "info", "Language server process started");
+        if !runtime.outside.watching() {
+            runtime.log.push(
+                "lifecycle",
+                "warning",
+                "The Workspace is too large to compare before each request: files changed outside may be missed",
+            );
+        }
         if let Err(source) = runtime
             .initialize(
                 settings.initialization_options.clone(),
@@ -974,6 +1035,121 @@ impl LspRuntime {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Starts `held` once the server is ready for it; gives it back until then.
+    async fn start_held(
+        &mut self,
+        owner_generation: &str,
+        held: HeldDispatch,
+        active: &mut BTreeMap<i64, ActiveQuery>,
+    ) -> Option<HeldDispatch> {
+        if *held.cancelled.borrow() {
+            return None;
+        }
+        let OwnerRequest::Dispatch {
+            request_timeout_ms, ..
+        } = &held.request
+        else {
+            unreachable!("only Queries are held");
+        };
+        let timeout = Duration::from_millis(*request_timeout_ms);
+        let now = TokioInstant::now();
+        if self.loading() || now < held.settled {
+            if now < held.since + timeout {
+                return Some(held);
+            }
+            let _ = held.response.send(OwnerResponse::failure(
+                owner_generation,
+                json!({
+                    "category": "query",
+                    "code": "request_timeout",
+                    "message": "The language server is still loading the project, so it can't answer yet. It goes on loading: ask again.",
+                    "stage": "queue",
+                    "delivery": "not_sent",
+                    "retry": "safe",
+                    "data": {"timeout": format_duration(timeout)}
+                }),
+            ));
+            return None;
+        }
+        let OwnerRequest::Dispatch {
+            method,
+            params,
+            documents,
+            refresh_open_documents,
+            raw_request,
+            trace_protocol,
+            apply_edits,
+            ..
+        } = held.request
+        else {
+            unreachable!("only Queries are held");
+        };
+        self.start_dispatch(
+            owner_generation,
+            method,
+            params,
+            documents,
+            refresh_open_documents,
+            raw_request,
+            timeout,
+            trace_protocol,
+            apply_edits,
+            held.response,
+            held.delivered,
+            held.cancelled,
+            active,
+        )
+        .await;
+        None
+    }
+
+    /// Whether the server is still loading the project. These answer
+    /// meanwhile, from what they have: some of the references, or none, as if
+    /// there were no more. (gopls makes a request wait itself.)
+    fn loading(&self) -> bool {
+        match self.quiescent {
+            Some(quiescent) => !quiescent,
+            None => {
+                self.progress.contains_key(&token_key(&json!("backgroundIndexProgress")))
+                    || self.is_rust_analyzer()
+                    // (It only says so in its log, which settings can silence.)
+                    || self.server == "pyright" && self.started.elapsed() < Duration::from_secs(20)
+            }
+        }
+    }
+
+    fn is_rust_analyzer(&self) -> bool {
+        self.negotiated.initialize_result["serverInfo"]["name"] == "rust-analyzer"
+    }
+
+    /// Tells the server which files changed since the last Query; when it
+    /// will have taken that in.
+    async fn report_outside_changes(&mut self, deadline: TokioInstant) -> TokioInstant {
+        let changes = self.outside.take();
+        let now = TokioInstant::now();
+        if changes.is_empty() {
+            return now;
+        }
+        // (A failure to write shows in `fatal_transport_failure`.)
+        let _ = self
+            .write_lsp_message(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "workspace/didChangeWatchedFiles",
+                    "params": {"changes": changes}
+                }),
+                false,
+                deadline,
+            )
+            .await;
+        // rust-analyzer reads them in the background, and says nothing of it.
+        if self.is_rust_analyzer() {
+            now + Duration::from_millis(400)
+        } else {
+            now
+        }
+    }
+
     async fn start_dispatch(
         &mut self,
         owner_generation: &str,
@@ -1006,9 +1182,11 @@ impl LspRuntime {
             ));
             return;
         }
-        let mut refresh_failures = Vec::new();
-        if refresh_open_documents {
-            refresh_failures = self.refresh_open_documents_best_effort(deadline).await;
+        // (Always: the server answers from an open Document's text, not from
+        // the file, which may have changed since another Query opened it.)
+        let mut refresh_failures = self.refresh_open_documents_best_effort(deadline).await;
+        if !refresh_open_documents {
+            refresh_failures.clear();
         }
         if let Some(failure) = &self.fatal_transport_failure {
             let _ = response.send(OwnerResponse::failure(owner_generation, failure.clone()));
@@ -2112,6 +2290,9 @@ impl LspRuntime {
     fn handle_notification(&mut self, message: &Value, partial_token: Option<&Value>) {
         let method = message["method"].as_str().unwrap_or_default();
         match method {
+            "experimental/serverStatus" => {
+                self.quiescent = message.pointer("/params/quiescent").and_then(Value::as_bool);
+            }
             "textDocument/publishDiagnostics" => {
                 let uri = message.pointer("/params/uri").and_then(Value::as_str);
                 let diagnostics = message.pointer("/params/diagnostics").cloned();
@@ -2132,6 +2313,12 @@ impl LspRuntime {
                     .pointer("/params/message")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                if self.server == "pyright"
+                    && (text.starts_with("Found ") && text.contains(" source file")
+                        || text.starts_with("No source files found"))
+                {
+                    self.quiescent = Some(true);
+                }
                 self.log.push(
                     "window_log_message",
                     lsp_log_level(message.pointer("/params/type")),
@@ -3014,6 +3201,15 @@ async fn fail_active_queries(
         }
     }
     wait_for_owner_response_flushes(deliveries).await;
+}
+
+async fn fail_held(owner_generation: &str, held: &mut Option<HeldDispatch>, failure: Value) {
+    if let Some(query) = held.take() {
+        let _ = query
+            .response
+            .send(OwnerResponse::failure(owner_generation, failure));
+        wait_for_owner_response_flush(query.delivered).await;
+    }
 }
 
 async fn fail_queued_requests(

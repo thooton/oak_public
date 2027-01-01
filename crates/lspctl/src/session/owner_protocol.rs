@@ -123,6 +123,7 @@ pub(crate) struct OwnerLaunchSettings {
     pub(crate) server: String,
     pub(crate) declaration_digest: Option<String>,
     pub(crate) server_args: Vec<String>,
+    pub(crate) extensions: Vec<String>,
     pub(crate) initialization_options: Option<Value>,
     pub(crate) settings: Value,
     pub(crate) initialization_timeout_ms: u64,

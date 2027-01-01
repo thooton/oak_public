@@ -261,12 +261,16 @@ fn focused_catalog(subject: &[String]) -> Value {
 
     let mut catalog = Map::new();
     catalog.insert("commands".to_owned(), Value::Array(matching_commands));
+    // (Only the enums these options take; `--full` has all, and the exit codes.)
+    let enums = options
+        .values()
+        .filter_map(|option| option["enum"].as_str())
+        .map(|name| (name.to_owned(), contract_catalog()["enums"][name].clone()))
+        .collect::<Map<_, _>>();
     catalog.insert("options".to_owned(), Value::Object(options));
-    catalog.insert("enums".to_owned(), contract_catalog()["enums"].clone());
-    catalog.insert(
-        "exitCodes".to_owned(),
-        contract_catalog()["exitCodes"].clone(),
-    );
+    if !enums.is_empty() {
+        catalog.insert("enums".to_owned(), Value::Object(enums));
+    }
     if subject.first().is_some_and(|segment| segment == "config") {
         catalog.insert("config".to_owned(), contract_catalog()["config"].clone());
     }

@@ -8,6 +8,12 @@ use serde_json::{Value, json};
 
 /// The model search_web asks.
 const SEARCH_MODEL: &str = "gemini-3.5-flash-lite";
+/// The models that read audio, each asked when the one before refuses. On a
+/// song, 3.8 Flash got 3 to 7% of the words wrong and flash-lite 11 to 13%,
+/// in 14 seconds instead of 3 for two minutes of it. (The plain
+/// `gemini-3.8-flash-low` and `-high` answer 429 on accounts that are only
+/// offered the tiered one.)
+const AUDIO_MODELS: [&str; 2] = ["gemini-3.8-flash-tiered", SEARCH_MODEL];
 /// The model generate_image asks.
 const IMAGE_MODEL: &str = "gemini-3.1-flash-image";
 
@@ -185,7 +191,7 @@ pub fn search_output(query: &str, r: &Value) -> String {
     out
 }
 
-/// Describes an audio clip using Antigravity's multimodal `flash-lite` model:
+/// Describes an audio clip using Antigravity's multimodal models (`AUDIO_MODELS`):
 /// returns a timestamped log of both verbatim speech and notable non-speech
 /// sounds (music, ambience, sound effects, noises).
 pub fn describe_audio(mime: &str, bytes: &[u8], time_offset_sec: f64, note: Option<&str>) -> Result<String, String> {
@@ -196,11 +202,22 @@ pub fn describe_audio(mime: &str, bytes: &[u8], time_offset_sec: f64, note: Opti
     let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
     let extra = note.map(|n| format!(" {n}")).unwrap_or_default();
     let prompt = format!(
-        "Provide a clear, accurate, timestamped log of everything heard in this audio clip, one entry per line, each starting with its [MM:SS] from the start of the clip (the clip starts at [00:00]): transcribe all speech AND all sung or rapped lyrics verbatim, also when music plays over them (noting speaker changes if multiple speakers), and briefly describe notable non-speech sounds (the music's style and instruments, sound effects, ambient noises, UI clicks, silence, tone). Never log a stretch as just music when words can be heard in it.{extra}"
+        "Provide a clear, accurate, timestamped log of everything heard in this audio clip, one entry per line, each starting with its [MM:SS] from the start of the clip (the clip starts at [00:00]): transcribe all speech AND all sung or rapped lyrics verbatim, also when music plays over them (noting speaker changes if multiple speakers), and briefly describe notable non-speech sounds (the music's style and instruments, sound effects, ambient noises, UI clicks, silence, tone). Never log a stretch as just music when words can be heard in it. Reply with the log only: no introduction, headings or Markdown.{extra}"
     );
+    let mut last = String::new();
+    for model in AUDIO_MODELS {
+        match ask_audio(model, mime, &b64, &prompt) {
+            Ok(text) => return Ok(shift_stamps(&text, time_offset_sec)),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn ask_audio(model: &str, mime: &str, b64: &str, prompt: &str) -> Result<String, String> {
     let ms = api::now_ms();
-    let traj = super::stable_uuid(&format!("antigravity:audio:{ms}:{}", bytes.len()));
-    let r = generate("oak-audio-read", &format!("{}{SEARCH_MODEL}", super::PREFIX), |project| {
+    let traj = super::stable_uuid(&format!("antigravity:audio:{ms}:{}", b64.len()));
+    let r = generate("oak-audio-read", &format!("{}{model}", super::PREFIX), |project| {
         json!({
             "project": project,
             "requestId": format!("audio_read/{ms}/{traj}/1"),
@@ -211,7 +228,7 @@ pub fn describe_audio(mime: &str, bytes: &[u8], time_offset_sec: f64, note: Opti
                 ]}],
                 "generationConfig": {"candidateCount": 1},
             },
-            "model": SEARCH_MODEL,
+            "model": model,
             "userAgent": "antigravity",
             "requestType": "agent",
         })
@@ -227,7 +244,7 @@ pub fn describe_audio(mime: &str, bytes: &[u8], time_offset_sec: f64, note: Opti
     if text.is_empty() {
         return Err("Antigravity returned no audio description.".into());
     }
-    Ok(shift_stamps(&text, time_offset_sec))
+    Ok(text)
 }
 
 /// `text` with the times in its `[MM:SS]` stamps (also `[ 00:01 ]` and

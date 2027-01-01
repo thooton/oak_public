@@ -2491,7 +2491,9 @@
       "requiredFlags": [
         "--file",
         "--line",
-        "--column",
+        "--column"
+      ],
+      "optionalFlags": [
         "--include-declaration"
       ],
       "resultType": "array<lsp:Location>",

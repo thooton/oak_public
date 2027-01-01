@@ -157,6 +157,9 @@
   "window": {
     "workDoneProgress": true
   },
+  "experimental": {
+    "serverStatusNotification": true
+  },
   "general": {
     "positionEncodings": [
       "utf-8",

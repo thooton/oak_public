@@ -1,5 +1,6 @@
 #![allow(clippy::result_large_err)]
 
+pub(crate) mod built_in;
 mod trust;
 
 use std::{
@@ -280,7 +281,7 @@ pub(crate) fn load_configuration(
                 project.as_ref().map_or(&user_path, |_| &project_path),
             )
         })?;
-    let routes = project
+    let mut routes = project
         .as_ref()
         .and_then(|config| config.routes.clone())
         .or_else(|| user.as_ref().and_then(|config| config.routes.clone()))
@@ -290,6 +291,7 @@ pub(crate) fn load_configuration(
         &servers,
         project.as_ref().map_or(&user_path, |_| &project_path),
     )?;
+    add_built_in_routes(&mut routes);
     let default_server = project
         .as_ref()
         .and_then(|config| config.default_server.clone())
@@ -340,11 +342,17 @@ pub(crate) fn select_server(
     } else if let Some(file) = invocation.option_path("--file") {
         longest_extension_server(&configuration.routes, &file)?
     } else {
-        configuration.default_server.clone().ok_or_else(|| {
-            server_selection_failure(
-                "A Workspace-wide command requires --server or default_server.",
-            )
-        })?
+        configuration
+            .default_server
+            .clone()
+            .or_else(|| {
+                built_in::of_folder(&configuration.workspace).map(|server| server.name.to_owned())
+            })
+            .ok_or_else(|| {
+                server_selection_failure(
+                    "The Workspace isn't a project of exactly one known language: say which with --server (rust-analyzer, gopls, pyright, clangd, typescript).",
+                )
+            })?
     };
     select_named_server(configuration, &name, invocation)
 }
@@ -466,7 +474,13 @@ pub(crate) fn resolve_server_executable(
         exit_code: 4,
         category: "unavailable",
         code: "server_executable_unavailable",
-        message: "The configured language-server executable is unavailable.".to_owned(),
+        message: match built_in::named(&server.name) {
+            Some(known) if known.executable == declared => format!(
+                "{declared} isn't installed or isn't on the PATH. To get it: {}",
+                known.install
+            ),
+            _ => "The configured language-server executable is unavailable.".to_owned(),
+        },
         stage: "resolve_executable",
         delivery: "not_sent",
         retry: "after_change",
@@ -676,6 +690,7 @@ fn merge_servers(
         .flat_map(|config| config.servers.keys())
         .chain(project.into_iter().flat_map(|config| config.servers.keys()))
         .cloned()
+        .chain(built_in::SERVERS.iter().map(|server| server.name.to_owned()))
         .collect::<BTreeSet<_>>();
     let mut servers = BTreeMap::new();
     for name in names {
@@ -700,13 +715,22 @@ fn merge_servers(
             user_directory,
             workspace,
         );
+        // (Its arguments go with its executable: another one has its own.)
+        let known = built_in::named(&name).filter(|_| executable.is_none());
+        let executable = executable.or_else(|| {
+            known.map(|known| sourced(known.executable.to_owned(), ConfigSource::BuiltIn, workspace))
+        });
         let args = sourced_field(
             user_server.and_then(|server| server.args.clone()),
             project_server.and_then(|server| server.args.clone()),
             user_directory,
             workspace,
         )
-        .unwrap_or_else(|| sourced(Vec::new(), ConfigSource::BuiltIn, workspace));
+        .unwrap_or_else(|| {
+            let args = known.map_or(&[][..], |known| known.args);
+            let args = args.iter().map(|arg| (*arg).to_owned()).collect();
+            sourced(args, ConfigSource::BuiltIn, workspace)
+        });
         let cwd = sourced_field(
             user_server.and_then(|server| server.cwd.clone()),
             project_server.and_then(|server| server.cwd.clone()),
@@ -810,6 +834,31 @@ fn merge_servers(
         );
     }
     Ok(servers)
+}
+
+/// Adds the built-in routes for the extensions the configured ones leave.
+fn add_built_in_routes(routes: &mut Vec<RouteConfig>) {
+    let taken = routes
+        .iter()
+        .flat_map(|route| &route.extensions)
+        .map(|extension| extension.to_ascii_lowercase())
+        .collect::<BTreeSet<_>>();
+    for server in built_in::SERVERS {
+        for (language_id, extensions) in server.routes {
+            let extensions = extensions
+                .iter()
+                .filter(|extension| !taken.contains(**extension))
+                .map(|extension| (*extension).to_owned())
+                .collect::<Vec<_>>();
+            if !extensions.is_empty() {
+                routes.push(RouteConfig {
+                    server: server.name.to_owned(),
+                    language_id: (*language_id).to_owned(),
+                    extensions,
+                });
+            }
+        }
+    }
 }
 
 fn sourced_field<T>(
@@ -1213,7 +1262,12 @@ fn longest_extension_server(
         .filter(|(_, extension)| file.ends_with(&extension.to_ascii_lowercase()))
         .map(|(_, extension)| extension.len())
         .max()
-        .ok_or_else(|| server_selection_failure("No route matches the target file."))?;
+        .ok_or_else(|| {
+            server_selection_failure(&format!(
+                "No language server is known for this file. Built in: {}. Others are configured in lspctl's config.toml or the project's .lspctl.toml.",
+                built_in::extensions()
+            ))
+        })?;
     unique_route_server(routes, |route| {
         route.extensions.iter().any(|extension| {
             extension.len() == longest && file.ends_with(&extension.to_ascii_lowercase())

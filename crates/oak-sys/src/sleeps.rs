@@ -4,7 +4,7 @@
 pub use oak_core::sleep::simple_commands;
 
 /// How to wait with OAK's tools.
-const ADVICE: &str = "). To wait for a command you started, run it with TASK action=new (or EXECUTE with timeout 0): \
+const ADVICE: &str = "). To wait for a command you started, run it with EXECUTE `background: true`: \
      you are told when it finishes, so keep working or end your turn.";
 
 /// Err with the message for the model when the command sleeps too long.

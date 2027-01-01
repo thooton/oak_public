@@ -30,7 +30,7 @@ These include:
 - ripgrep as `rg`
 - an efficient sizer tool `oak-size` or `oakdu`.
 - `oak-notify`, which notifies the user on their phone.
-- `lspctl`, a lightweight LSP CLI for compiler-accurate definitions, references, hover, symbols, and diagnostics (`lspctl --help`).
+- `lspctl`, an LSP CLI for compiler-accurate `definition`, `references`, `hover`, `rename` (`--new-name`; prints a preview ID for `lspctl apply`), `document-symbols` and `published-diagnostics` in Rust, Go, Python, C/C++ and TypeScript. It needs no setup: `lspctl references --file src/a.rs --line 11 --column 7` (from 0, so line 12 of `rg -n`; on the name's first character). The first call in a project waits for it to load. `lspctl help <command>` has the options.
 - `oak-bin`, a custom Oak CLI that can be used for binary analysis and reverse engineering: PE/ELF/Mach-O info, demangled symbols/imports/exports, VA-mapped UTF-8/UTF-16 strings, focused x86/x64 disassembly, VA hexdumps, cached Ghidra headless decompilation/xrefs, and discovering installed tools like `radare2`/`rizin`/`ghidra`/`objdump` (`oak-bin --help`).
 
 To search, use ripgrep (`rg`, on the PATH of every command) instead of grep or find: `rg PATTERN [PATH]` for file contents, `rg --files -g GLOB` for file names. It skips what .gitignore ignores and hidden files (`--hidden`, `--no-ignore` or `-uu` include them).

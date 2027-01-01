@@ -36,7 +36,9 @@ const SUMMARY_CHARS: usize = 1000;
 /// One engine's request, at most.
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// The line closing a result list, which also tells the model what next.
-pub const FOOTER: &str = "Summaries only, not the pages: call FETCH on any link you want to read in full before relying on details from it.";
+pub const FOOTER: &str = "Summaries only, not the pages: use WEB action=fetch on any link you want to read in full before relying on details from it.";
+/// How it ended before the web tools were one, in older conversations.
+const OLD_FOOTER: &str = "Summaries only, not the pages: call FETCH on any link you want to read in full before relying on details from it.";
 /// The most results asked of one engine for one query: two DuckDuckGo
 /// pages' worth.
 const PER_ENGINE: usize = 20;
@@ -359,7 +361,7 @@ fn format_results(objective: &str, via: &str, failed: &[String], hits: &[Hit], s
     }
     out.push('\n');
     if let Some(page) = more {
-        out.push_str(&format!("For more results, call SEARCH again with page={page}. "));
+        out.push_str(&format!("For more results, use WEB action=search again with page={page}. "));
     }
     out.push_str(FOOTER);
     out
@@ -367,7 +369,7 @@ fn format_results(objective: &str, via: &str, failed: &[String], hits: &[Hit], s
 
 /// A result list read back (for the transcript).
 pub fn parse_results(text: &str) -> Option<Listed> {
-    if !text.trim_end().ends_with(FOOTER) {
+    if ![FOOTER, OLD_FOOTER].iter().any(|f| text.trim_end().ends_with(f)) {
         return None;
     }
     let mut blocks = text.split("\n\n");

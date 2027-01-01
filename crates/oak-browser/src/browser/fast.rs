@@ -320,8 +320,9 @@ impl Run {
         }
     }
 
-    /// The result: what each line did, where the page is, and the page now
-    /// (with an image when the plan asked for one or the page has a canvas).
+    /// The result: what each line did, where the page is, and the page now:
+    /// its controls, or its image when the plan asked for that (both when it
+    /// has a canvas, which the controls don't show).
     fn finish(mut self) -> Vec<Value> {
         let page = self.inst.ready();
         if let Ok(p) = &page {
@@ -352,7 +353,9 @@ impl Run {
             match self.js(p, "window.__oakFast.list()") {
                 Ok(l) => {
                     canvas = l["canvas"] == true;
-                    out += &format!("\n\nThe page now:\n{}", l["text"].as_str().unwrap_or(""));
+                    if !matches!(self.stop, Some(Stop::Shot)) {
+                        out += &format!("\n\nThe page now:\n{}", l["text"].as_str().unwrap_or(""));
+                    }
                 }
                 Err(e) => out += &format!("\n\n(The page couldn't be listed: {e}. look again in a moment.)"),
             }
