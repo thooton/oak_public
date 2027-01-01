@@ -88,6 +88,7 @@ unsafe extern "system" {
     fn EnumWindows(f: unsafe extern "system" fn(Hwnd, isize) -> i32, l: isize) -> i32;
     fn GetWindow(h: Hwnd, cmd: u32) -> Hwnd;
     fn GetWindowLongPtrW(h: Hwnd, index: i32) -> isize;
+    fn GetClassNameW(h: Hwnd, buf: *mut u16, n: i32) -> i32;
 }
 
 #[link(name = "dwmapi")]
@@ -629,6 +630,16 @@ fn scroll(w: Hwnd, x: i32, y: i32, delta: i32) {
 }
 
 fn type_text(w: Hwnd, text: &str) {
+    if is_winit(key_target(w)) {
+        for c in text.chars() {
+            if c < ' ' {
+                type_unit(w, c as u16); // (Enter and Tab are keys.)
+            } else {
+                type_winit(key_target(w), c);
+            }
+        }
+        return;
+    }
     for unit in text.encode_utf16() {
         type_unit(w, unit);
     }
@@ -718,6 +729,36 @@ impl Held {
 /// would come twice).
 fn is_child(w: Hwnd) -> bool {
     unsafe { GetAncestor(w, 2) != w } // GA_ROOT
+}
+
+/// Whether `w` is a winit window (Oak itself, and most Rust GUIs), by
+/// winit's default class.
+fn is_winit(w: Hwnd) -> bool {
+    let mut buf = [0u16; 32];
+    let n = unsafe { GetClassNameW(w, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize]) == "Window Class"
+}
+
+/// Types `c` in a winit window. winit takes a character only from right
+/// behind its key-down, but the one Windows makes of a posted key-down comes
+/// after everything posted by then (the key-up, the next keys), so most
+/// were lost. So the character is posted here, behind a key that Windows
+/// makes none of (an unassigned one) with the real key's scan code,
+/// which is what winit tells the key by.
+fn type_winit(w: Hwnd, c: char) {
+    const NO_KEY: usize = 0xE8;
+    let mut units = [0u16; 2];
+    let units = c.encode_utf16(&mut units);
+    let vk = unsafe { VkKeyScanW(units[0]) };
+    let scan = if vk == -1 { 1 } else { key_lparam((vk & 0xFF) as u8, false) };
+    // An idle app wakes at the first message: not at the key-down, whose
+    // character it would look for before it is there.
+    post(w, 0, 0, 0); // WM_NULL
+    post(w, WM_KEYDOWN, NO_KEY, scan);
+    for unit in units {
+        post(w, WM_CHAR, *unit as usize, scan);
+    }
+    post(w, WM_KEYUP, NO_KEY, scan | 0xC000_0000u32 as isize);
 }
 
 /// A key's down and up. No character with them: the app's message loop
@@ -1284,7 +1325,10 @@ pub fn live(w: usize, l: Live) {
             mouse(w, msg, buttons, x, y);
         }
         Live::Wheel { x, y, delta } => scroll(w, x, y, delta),
-        Live::Char(unit) => type_unit(w, unit),
+        Live::Char(unit) => match char::from_u32(unit as u32).filter(|c| *c >= ' ' && is_winit(key_target(w))) {
+            Some(c) => type_winit(key_target(w), c),
+            None => type_unit(w, unit),
+        },
         Live::Key(spec) => {
             let _ = key(w, &spec);
         }
