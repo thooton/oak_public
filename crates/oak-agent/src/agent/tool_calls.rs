@@ -220,7 +220,17 @@ impl Worker {
         l.reported.insert(id);
         l.notes.retain(|(n, _)| *n != id);
         drop(l);
+        self.told_of(id);
         self.conv.lock().unwrap().quiet.retain(|(n, _)| *n != id);
+    }
+
+    /// The model knows that task `id` ended, so EXECUTE without an `id` no
+    /// longer means it (`running_task`).
+    pub(super) fn told_of(&self, id: u64) {
+        let mut waited_for = self.checked_in.lock().unwrap();
+        if *waited_for == Some(id) {
+            *waited_for = None;
+        }
     }
 
     /// Task `id` as `TASK_GET_NEW_OUTPUT` and `TASK_WAIT` see it, or why
@@ -243,8 +253,9 @@ impl Worker {
 
     /// The command EXECUTE's `continue` or `stop` (`stop`) means: its `id`,
     /// or without one the only command running. One that was being waited for
-    /// and has ended since is still the one meant, not another that happens
-    /// to be running: a server mustn't be stopped in its place.
+    /// and has ended without the model knowing is still the one meant, not
+    /// another that happens to be running: a server mustn't be stopped in its
+    /// place.
     fn running_task(&self, input: &Value, stop: bool) -> Result<u64, String> {
         if input.get("id").is_some() {
             return self.task_id(input);

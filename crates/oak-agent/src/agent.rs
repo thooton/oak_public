@@ -1445,6 +1445,7 @@ impl Worker {
                     std::mem::take(&mut l.goal_resume),
                 )
             };
+            notes.iter().for_each(|(id, _)| self.told_of(*id));
             // A turn cut off by closing OAK while paused, now resumed.
             let (inbox, resume) = {
                 let mut c = self.conv.lock().unwrap();
@@ -1826,6 +1827,7 @@ impl Worker {
             rest
         };
         let notes = std::mem::take(&mut self.live.lock().unwrap().notes);
+        notes.iter().for_each(|(id, _)| self.told_of(*id));
         let came: Vec<String> = notes.into_iter().map(|(_, t)| t).chain(inbox).collect();
         if came.is_empty() {
             return r;
@@ -1867,6 +1869,7 @@ impl Worker {
             let taken: Vec<String> = taken.into_iter().map(|(_, t, _)| t).collect();
             (std::mem::take(&mut l.notes), taken)
         };
+        quiet.iter().chain(&notes).for_each(|(id, _)| self.told_of(*id));
         let mut content: Vec<Value> = quiet.iter().chain(&notes).map(|(_, t)| oak::text(t)).collect();
         content.extend(inbox.iter().map(|t| oak::text(t)));
         // Answers Quick's turn took in mid-turn: where it read them.

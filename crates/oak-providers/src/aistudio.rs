@@ -171,8 +171,9 @@ struct Word {
 
 /// The words spoken or sung in a clip, a line per sentence or so, each with
 /// its `[MM:SS]` in the file (the clip starts `offset` seconds into it).
+/// Only those that start `within` these seconds of the file, when given.
 /// Empty: there are none.
-pub fn transcribe(mime: &str, bytes: &[u8], offset: f64) -> Result<String, String> {
+pub fn transcribe(mime: &str, bytes: &[u8], offset: f64, within: Option<(f64, f64)>) -> Result<String, String> {
     use base64::Engine as _;
     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
     let mime = if mime == "audio/mp4" { "audio/m4a" } else { mime };
@@ -200,7 +201,11 @@ pub fn transcribe(mime: &str, bytes: &[u8], offset: f64) -> Result<String, Strin
     if v["status"].as_str().is_some_and(|s| s != "completed") {
         return Err(format!("the transcription ended as {}", v["status"]));
     }
-    Ok(lines(&words(&v), offset))
+    let mut words = words(&v);
+    if let Some(range) = within {
+        keep_within(&mut words, offset, range);
+    }
+    Ok(lines(&words, offset))
 }
 
 fn words(v: &Value) -> Vec<Word> {
@@ -229,6 +234,14 @@ fn words(v: &Value) -> Vec<Word> {
         }
     }
     out
+}
+
+/// Drops the words that start outside `from..to` (seconds of the file), if
+/// the words have times at all.
+fn keep_within(words: &mut Vec<Word>, offset: f64, (from, to): (f64, f64)) {
+    if words.iter().any(|w| w.at > 0.0) {
+        words.retain(|w| (from..to).contains(&(w.at + offset)));
+    }
 }
 
 /// A line ends with a sentence once it has lasted this long (seconds)...
@@ -318,6 +331,16 @@ mod tests {
         assert_eq!(lines(&words(&v), 0.0), "[00:00] 今日は。");
         assert_eq!(lines(&words(&heard("Just text.", &[])), 0.0), "[00:00] Just text.");
         assert_eq!(lines(&words(&heard("", &[])), 0.0), "");
+    }
+
+    #[test]
+    fn words_around_the_part_asked_for_are_dropped() {
+        let mut w = words(&heard("a b c", &[("a", "1s", ""), ("b", "5s", ""), ("c", "9s", "")]));
+        keep_within(&mut w, 55.0, (60.0, 64.0));
+        assert_eq!(lines(&w, 55.0), "[01:00] b");
+        let mut w = words(&heard("No times.", &[]));
+        keep_within(&mut w, 55.0, (60.0, 64.0));
+        assert_eq!(w.len(), 1);
     }
 
     #[test]

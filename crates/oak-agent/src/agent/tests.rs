@@ -453,6 +453,11 @@ fn execute_finds_the_running_command() {
     std::thread::sleep(Duration::from_secs(4));
     assert!(run(json!({"action": "stop"})).unwrap_err().contains("already ended"));
     assert_eq!(w.tasks.running_ids(), [ids[1]]);
+    // Once its end was told, the one running is meant.
+    run(json!({"command": "sleep 2", "summary": "x", "timeout": 1})).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    let told = w.checked_in.lock().unwrap().unwrap();
+    w.told_of(told);
     assert!(run(json!({"action": "stop"})).is_ok());
     assert!(w.tasks.running_ids().is_empty());
 }

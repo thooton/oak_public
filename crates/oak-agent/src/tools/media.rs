@@ -58,19 +58,34 @@ fn silent(path: &Path, start: f64, dur: f64) -> bool {
     String::from_utf8_lossy(&out.stderr).lines().find_map(|l| l.split_once("max_volume:")?.1.trim().trim_end_matches("dB").trim().parse::<f64>().ok()).is_some_and(|peak| peak < -70.0)
 }
 
+/// How much of a file (seconds) is listened to before and after a part of it.
+const LEAD_IN: f64 = 5.0;
+const LEAD_OUT: f64 = 2.0;
+
 const SILENT: &str = "(silence: nothing is heard in it)";
 
 /// What is heard in a clip that starts `start` seconds into its file, and
 /// who heard it: the words from AI Studio and the sounds from Antigravity,
 /// at the same time; all of it from Antigravity without an AI Studio key, or
-/// when AI Studio fails.
-fn hear(mime: &str, bytes: &[u8], start: f64, note: Option<&str>) -> Result<(String, String), String> {
+/// when AI Studio fails. `cut`: the file, and how long a part of it the clip
+/// is, when it isn't all of it.
+fn hear(mime: &str, bytes: &[u8], start: f64, cut: Option<(&Path, f64)>, note: Option<&str>) -> Result<(String, String), String> {
     use crate::antigravity::side;
     let mut failed = None;
     if crate::aistudio::on() {
         let (words, sounds) = std::thread::scope(|s| {
             let sounds = s.spawn(|| side::describe_sounds(mime, bytes, start));
-            let words = crate::aistudio::transcribe(mime, bytes, start);
+            // What a cut runs through is misheard, so the words are taken
+            // from a clip with some more on both sides.
+            let wider = cut.and_then(|(path, len)| {
+                let from = (start - LEAD_IN).max(0.0);
+                let clip = ffmpeg_audio_slice(path, from, start - from + len + LEAD_OUT).ok()?;
+                Some((clip, from, (start, start + len)))
+            });
+            let words = match &wider {
+                Some((clip, from, within)) => crate::aistudio::transcribe("audio/mpeg", clip, *from, Some(*within)),
+                None => crate::aistudio::transcribe(mime, bytes, start, None),
+            };
             (words, sounds.join().unwrap_or_else(|_| Err("it failed".into())))
         });
         match words {
@@ -127,10 +142,11 @@ pub fn read_audio(path: &Path, input: &Value) -> Result<String, String> {
         (audio_mime(path), b, "Full clip".to_string())
     };
 
-    if silent(path, start, if want_slice || meta_len > MAX_RAW_AUDIO { window_len } else { 1e6 }) {
+    let cut = (want_slice || meta_len > MAX_RAW_AUDIO).then_some((path, window_len));
+    if silent(path, start, cut.map_or(1e6, |(_, len)| len)) {
         return Ok(format!("Audio: {} ({sliced_note})\n\n{SILENT}", path.display()));
     }
-    let (desc, by) = hear(mime, &bytes, start, None)?;
+    let (desc, by) = hear(mime, &bytes, start, cut, None)?;
     Ok(format!("Audio: {} ({sliced_note}, via {by})\n\n{desc}", path.display()))
 }
 
@@ -186,7 +202,7 @@ pub fn read_video(path: &Path, input: &Value) -> Result<Vec<Value>, String> {
                 return Ok(vec![json!({"type": "text", "text": text}), encoded.block()]);
             }
             match ffmpeg_audio_slice(path, start, audio_len)
-                .and_then(|bytes| hear("audio/mpeg", &bytes, start, Some("Extracted from a video file.")))
+                .and_then(|bytes| hear("audio/mpeg", &bytes, start, Some((path, audio_len)), Some("Extracted from a video file.")))
             {
                 Ok((desc, by)) => {
                     text.push_str(&format!("\n\nAudio track ({} to {}, via {by}):\n{desc}", fmt_time(start), fmt_time(start + audio_len)));

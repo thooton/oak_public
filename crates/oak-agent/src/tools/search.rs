@@ -444,14 +444,18 @@ fn bare_title(h: &Hit) -> bool {
 /// A title for a page known only by its address: its site, and the words of
 /// the address's last part that has any ("github.com: gfx-rs wgpu issues 5374").
 fn title_of_url(url: &str) -> Option<String> {
-    let rest = url.split_once("://")?.1.split(['?', '#']).next()?;
+    let rest = url.split_once("://")?.1;
+    let asks = rest.contains('?');
+    let rest = rest.split(['?', '#']).next()?;
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let words = |s: &str| one_line(&s.replace(['-', '_', '+'], " ").replace("%20", " "));
     let parts: Vec<String> = path.split('/').map(|p| words(p.trim_end_matches(".html").trim_end_matches(".htm"))).filter(|p| !p.is_empty()).collect();
     // A slug says what the page is; otherwise the whole path does.
     let about = parts.iter().rev().find(|p| p.split(' ').count() >= 3).cloned().unwrap_or_else(|| parts.join(" "));
+    // ("watch?v=…" and "item?id=…" say nothing.)
+    let nothing = about.is_empty() || about.contains('%') || (asks && !about.contains(' '));
     let host = host.trim_start_matches("www.");
-    Some(if about.is_empty() || about.contains('%') { host.to_string() } else { cut(&format!("{host}: {about}"), 120) })
+    Some(if nothing { host.to_string() } else { cut(&format!("{host}: {about}"), 120) })
 }
 
 /// A URL as one page: no scheme, `www.`, fragment, trailing slash or
@@ -1017,6 +1021,7 @@ mod tests {
         assert_eq!(title_of_url(&bare.url).unwrap(), "github.com: a b issues 5");
         assert_eq!(title_of_url("https://www.x.org/q/53/how-to-smooth-ugly-jitter?a=1").unwrap(), "x.org: how to smooth ugly jitter");
         assert_eq!(title_of_url("https://x.org/").unwrap(), "x.org");
+        assert_eq!(title_of_url("https://www.youtube.com/watch?v=jSQ").unwrap(), "youtube.com");
         assert_eq!(one_line(&without_tags("Free </th> <th> 30 a Vec<u8> <br/>b")), "Free 30 a Vec<u8> b");
     }
 
