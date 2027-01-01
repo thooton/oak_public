@@ -87,8 +87,12 @@ pub fn fetch(input: &Value) -> Result<String, String> {
         (String::from_utf8_lossy(&bytes).into_owned(), final_url, kind)
     };
     let html = kind.contains("html") || (kind.is_empty() && body.trim_start().starts_with('<'));
+    let scripted = html && !raw && input["render"] != true && body.contains("<script");
     let text = if html && !raw { page_text(&body, &final_url) } else { body };
-    let head = if final_url != url { format!("URL: {final_url} (redirected)\n") } else { String::new() };
+    let mut head = if final_url != url { format!("URL: {final_url} (redirected)\n") } else { String::new() };
+    if scripted && start == 0 && text.lines().filter(|l| !l.starts_with("Title:")).all(|l| l.trim().is_empty()) {
+        head += "This page is empty until its scripts run: WEB action=fetch with render=true shows it.\n";
+    }
     Ok(head + &window(&text, start))
 }
 

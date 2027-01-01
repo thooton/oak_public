@@ -110,6 +110,7 @@ pub fn forget_vault() {
     crate::nodeclub::KEYS.forget_remote();
     crate::refuseless::KEYS.forget_remote();
     crate::musecode::KEYS.forget_remote();
+    crate::aistudio::KEYS.forget_remote();
     crate::freebuff::forget_remote();
     crate::quick::login::forget_remote();
 }

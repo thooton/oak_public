@@ -52,7 +52,7 @@ pub(crate) use oak_protocols::{mcp, skydive};
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) use oak_protocols::window_tool;
 pub(crate) use oak_providers::{
-    antigravity, api, cache_ttl, codex, freebuff, freebuff_tools, local, musecode, nodeclub, oak,
+    aistudio, antigravity, api, cache_ttl, codex, freebuff, freebuff_tools, local, musecode, nodeclub, oak,
     openrouter, provided, provider, providers, quick, refuseless, rotation, route, token_rate,
     usage, wire_anthropic,
 };

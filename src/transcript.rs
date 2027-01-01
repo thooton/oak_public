@@ -143,11 +143,14 @@ pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
         "EXECUTE" | "TASK_NEW" | "BASH" | "Bash" => {
             if name == "EXECUTE"
                 && let Some(action) = input["action"].as_str().map(|a| a.trim().to_ascii_lowercase())
-                && matches!(action.as_str(), "continue" | "stop")
+                && matches!(action.as_str(), "continue" | "stop" | "list")
             {
-                return input["id"]
-                    .as_u64()
-                    .map_or(action.clone(), |id| format!("{action} task {id}"));
+                return match (action.as_str(), input["id"].as_u64()) {
+                    ("list", _) => "list the commands".into(),
+                    (_, Some(id)) => format!("{action} task {id}"),
+                    ("continue", None) => "continue waiting".into(),
+                    _ => "stop the running command".into(),
+                };
             }
             let summary = if name == "Bash" {
                 s("description")

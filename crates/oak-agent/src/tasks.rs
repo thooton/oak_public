@@ -1544,7 +1544,12 @@ impl Tasks {
 
     /// How many tasks are still running.
     pub fn running(&self) -> usize {
-        self.map.lock().unwrap().values().filter(|p| p.exit().is_none()).count()
+        self.running_ids().len()
+    }
+
+    /// The tasks still running, oldest first.
+    pub fn running_ids(&self) -> Vec<u64> {
+        self.map.lock().unwrap().iter().filter(|(_, p)| p.exit().is_none()).map(|(id, _)| *id).collect()
     }
 
     /// The user stops task `id`, as `Proc::stop` does, on a thread of its

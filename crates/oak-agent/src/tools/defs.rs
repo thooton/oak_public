@@ -52,7 +52,7 @@ pub fn run_definitions(agent: bool, spawner: bool, basic: bool, goal: bool) -> V
 /// them, and one of them in full), which a call can then ask for without
 /// an objective or queries.
 fn search_tool(images: bool) -> Value {
-    let mut description = "Search the web, like a search engine: returns a ranked list of pages, each with its title, link and a summary (not the page text). Call FETCH on every link you want to read in full. Give the objective in plain words and one or more keyword queries; the queries run in parallel and their results are merged. By default `auto` asks DuckDuckGo, Parallel, and (when an Antigravity account is signed in) Google (Antigravity) at once and merges their rankings; `provider` asks only one. Note: Google (Antigravity) is Gemini AI search grounding (synthesized snippets and cited sources), not raw Google SERP rankings. `recency` keeps results to the past day, week, month or year. A query may keep to one site with site:example.com.".to_string();
+    let mut description = "Search the web, like a search engine: returns a ranked list of pages, each with its title, link and a summary (not the page text). Use action=fetch on every link you want to read in full. Give the objective in plain words and one or more keyword queries; the queries run in parallel and their results are merged. By default `auto` asks DuckDuckGo, Parallel, and (when an Antigravity account is signed in) Google (Antigravity) at once and merges their rankings; `provider` asks only one. Note: Google (Antigravity) is Gemini AI search grounding (synthesized snippets and cited sources), not raw Google SERP rankings. `recency` keeps results to the past day, week, month or year. A query may keep to one site with site:example.com.".to_string();
     let mut properties = json!({
         "objective": {"type": "string", "description": "What you are trying to find out"},
         "queries": {"type": "array", "items": {"type": "string"}, "description": "1-5 keyword queries"},
@@ -270,7 +270,6 @@ pub fn kit_help_for(kit: &str, agent: bool, policy: &Policy) -> String {
 /// What each family is, before its actions.
 fn family_intro(family: &str, agent: bool) -> String {
     match family {
-        "TASK" if LEAN => format!("Background commands ({}, working folder). Start background jobs with EXECUTE (`background: true`), or continue/stop a timed-out EXECUTE with EXECUTE (`action=\"continue\"`/`\"stop\"`).", SHELL.1),
         "TASK" => format!("Background commands ({}, working folder).", SHELL.1),
         "WEB" => "Web tools.".into(),
         "NOTE" => "Your notes, which stay in your system prompt.".into(),
@@ -301,6 +300,10 @@ fn families(tools: Vec<Value>, agent: bool) -> Vec<Value> {
     let mut out: Vec<Value> = vec![];
     for t in tools {
         let name = t["name"].as_str().unwrap_or("").to_string();
+        // EXECUTE does all of it.
+        if LEAN && name.starts_with("TASK_") {
+            continue;
+        }
         let Some((family, action)) = family_of(&name) else {
             out.push(t);
             continue;
@@ -436,7 +439,7 @@ fn definitions_with(agent: bool) -> Value {
         )
     };
     let mut all = json!([
-        tool("READ", "Read a file. Text files come back with line numbers (use offset/limit, default 2000 lines). PDFs return extracted text by page (offset/limit are 1-based page numbers, default 20 pages). Images (PNG, JPEG, GIF, WebP) come back as the image. Audio files (MP3, WAV, OGG, M4A, FLAC, OPUS, AAC) return a timestamped transcript and sound description via Antigravity (use start_sec/end_sec to window long files). Videos (MP4, MOV, WebM, MKV, etc.) return a timestamp-labeled frame contact sheet (use start_sec, end_sec, frames or fps; pass audio=true to also transcribe/describe the video's audio track).",
+        tool("READ", "Read a file. Text files come back with line numbers (use offset/limit, default 2000 lines). PDFs return extracted text by page (offset/limit are 1-based page numbers, default 20 pages). Images (PNG, JPEG, GIF, WebP) come back as the image. Audio files (MP3, WAV, OGG, M4A, FLAC, OPUS, AAC) return a timestamped transcript and a description of the other sounds (use start_sec/end_sec to window long files). Videos (MP4, MOV, WebM, MKV, etc.) return a timestamp-labeled frame contact sheet (use start_sec, end_sec, frames or fps; pass audio=true to also transcribe/describe the video's audio track).",
             json!({"path": {"type": "string", "description": "File path, absolute or relative to the working folder"},
                    "offset": {"type": "integer", "description": "1-based line (text) or page (PDF) to start at"},
                    "limit": {"type": "integer", "description": "Number of lines (text) or pages (PDF) to read"},
@@ -459,13 +462,13 @@ fn definitions_with(agent: bool) -> Value {
                                  "replace_all": {"type": "boolean"}},
                                  "required": ["old_string", "new_string"]}}}), &["path"]),
         if LEAN {
-            tool("EXECUTE", &format!("Run a command in {} in the working folder ($SCRATCH is your scratchpad path). Without `action`, runs `command` and waits up to `timeout` seconds of inactivity ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}, default {EXECUTE_TIMEOUT_DEFAULT}) with a hard check-in at twice `timeout`, then lets you continue waiting (`action=\"continue\"`, `id`), stop it (`action=\"stop\"`, `id`), or proceed with anything else to leave it as a background TASK. Set `background: true` for servers, watchers and long-running jobs: pipes output to `$SCRATCH/task-output/task<id>.output`, returns task ID and log path immediately, and notifies you with output on exit.", SHELL.0),
-                json!({"action": {"type": "string", "enum": ["run", "continue", "stop"], "description": "Omit (or \"run\") to run a command; \"continue\" to wait another timeout cycle on task `id`; \"stop\" to kill and remove task `id`"},
+            tool("EXECUTE", &format!("Run a command in {} in the working folder ($SCRATCH is your scratchpad path). Without `action`, runs `command` and waits up to `timeout` seconds of inactivity ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}, default {EXECUTE_TIMEOUT_DEFAULT}) with a hard check-in at twice `timeout`. A command still running then keeps running: wait for it again with `action=\"continue\"`, end it with `action=\"stop\"`, or go on with anything else, and you are told when it ends, with its output. Set `background: true` for servers, watchers and long-running jobs: it returns at once with a task ID and a log path (`$SCRATCH/task-output/task<id>.output`), and you are told when it ends in the same way. `action=\"list\"` shows the commands still running and those that ended.", SHELL.0),
+                json!({"action": {"type": "string", "enum": ["run", "continue", "stop", "list"], "description": "Omit (or \"run\") to run `command`; continue: wait again, with the same timeout; stop: SIGINT, then SIGKILL after 2 seconds; list: ID, running time, status, log path and start of each command"},
                        "command": {"type": "string", "description": "Shell command to run (required when running a command)"},
                        "summary": {"type": "string", "description": SUMMARY},
                        "timeout": {"type": "integer", "description": format!("Optional inactivity timeout in seconds ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}, default {EXECUTE_TIMEOUT_DEFAULT}); hard check-in at 2x timeout")},
-                       "background": {"type": "boolean", "description": "Start in the background immediately as a TASK (logs to $SCRATCH/task-output/task<id>.output; notifies with output on exit)"},
-                       "id": {"type": "integer", "description": "Task ID (required for action=\"continue\" or \"stop\")"}}), &[])
+                       "background": {"type": "boolean", "description": "Start it in the background and return at once"},
+                       "id": {"type": "integer", "description": "Which command to continue or stop, by its task ID; only needed when several are running"}}), &[])
         } else {
             tool("EXECUTE", &format!("Run a command in {} in the working folder and wait up to `timeout` seconds ({EXECUTE_TIMEOUT_MIN} to {EXECUTE_TIMEOUT_MAX}). If it is still running then, or the user sends a message, it keeps running as a background task and you get its task ID.", SHELL.0),
                 json!({"command": {"type": "string"},
@@ -822,6 +825,7 @@ fn model_list(models: &[crate::api::Model]) -> String {
                 Provider::NodeClub => "NodeClub, an OpenAI-compatible API",
                 Provider::Refuseless => "Refuseless, abliterated (refusal-removed) open models, paid per token",
                 Provider::MuseCode => "Meta's Muse models (Muse Code's), paid per token",
+                Provider::AiStudio => "reads audio only",
                 Provider::Quick => "AWS Quick, which runs its own agent, with Oak's tools in the conversation's folder",
                 Provider::Plugin => crate::provided::name(),
                 Provider::Claude => "Claude",

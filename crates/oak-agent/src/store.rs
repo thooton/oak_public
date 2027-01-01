@@ -16,7 +16,7 @@ pub use oak_sys::paths::{
 
 /// The files in `dir()` that hold logins, tokens or keys.
 #[cfg(unix)]
-pub const PRIVATE_FILES: [&str; 13] = [
+pub const PRIVATE_FILES: [&str; 14] = [
     "accounts.json",
     "codex.json",
     "antigravity.json",
@@ -24,6 +24,7 @@ pub const PRIVATE_FILES: [&str; 13] = [
     "nodeclub.json",
     "refuseless.json",
     "musecode.json",
+    "aistudio.json",
     "freebuff.json",
     "freebuff-device.json",
     "freebuff-device-key.json",

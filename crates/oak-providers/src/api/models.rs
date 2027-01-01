@@ -110,6 +110,7 @@ fn provider_models(provider: Provider) -> Vec<Model> {
         Provider::Plugin => crate::provided::models().into_iter().map(|m| Model { name: m.name, id: m.id, provider }).collect(),
         Provider::Refuseless => crate::refuseless::MODELS.iter().map(|m| listed(m.id, m.name)).collect(),
         Provider::MuseCode => crate::musecode::MODELS.iter().map(|m| listed(m.id, m.name)).collect(),
+        Provider::AiStudio => vec![],
         Provider::Quick => crate::quick::MODELS.iter().map(|m| listed(m.id, m.name)).collect(),
         _ => crate::nodeclub::MODELS.iter().map(|m| listed(m.id, m.name)).collect(),
     }

@@ -1227,6 +1227,23 @@ impl App {
         )
     }
 
+    /// Adding an AI Studio key from Home, as the NodeClub one. True once
+    /// added.
+    pub(crate) fn aistudio_add_box(&mut self, ui: &mut Ui, t: &Theme, w: f32) -> bool {
+        key_add_box(
+            ui,
+            t,
+            w,
+            ("Add AI Studio key", "add-aistudio-key", "AIza…"),
+            || {
+                let to = if api::signing_in_remotely() { format!("kept on {}", api::vault_name()) } else { "kept on this machine".to_string() };
+                format!("aistudio.google.com/api-keys, free without billing on its project, {to}")
+            },
+            &mut self.adding_aistudio,
+            crate::aistudio::set_key,
+        )
+    }
+
     /// Adding a Refuseless key from Home, as the NodeClub one: checked with
     /// Refuseless (its credits), then kept on the vault when connected to
     /// one (for every OAK), else on this machine. True once added.

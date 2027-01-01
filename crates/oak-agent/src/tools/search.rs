@@ -413,6 +413,9 @@ fn merge_ranked(lists: Vec<Vec<Hit>>) -> Vec<Hit> {
             if let Some(&i) = at.get(&key) {
                 let e = &mut order[i];
                 e.score += weight;
+                if bare_title(&e.hit) && !bare_title(h) {
+                    e.hit.title = h.title.clone();
+                }
                 if h.summary.len() > e.hit.summary.len() {
                     e.hit.summary = h.summary.clone();
                 }
@@ -430,6 +433,25 @@ fn merge_ranked(lists: Vec<Vec<Hit>>) -> Vec<Hit> {
     }
     order.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     order.into_iter().map(|e| e.hit).collect()
+}
+
+/// Whether a result's title is only its site ("github.com"), which is all
+/// Google's grounding gives.
+fn bare_title(h: &Hit) -> bool {
+    !h.title.is_empty() && !h.title.contains(char::is_whitespace) && h.url.split('/').nth(2).is_some_and(|host| host.ends_with(h.title.as_str()))
+}
+
+/// A title for a page known only by its address: its site, and the words of
+/// the address's last part that has any ("github.com: gfx-rs wgpu issues 5374").
+fn title_of_url(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1.split(['?', '#']).next()?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let words = |s: &str| one_line(&s.replace(['-', '_', '+'], " ").replace("%20", " "));
+    let parts: Vec<String> = path.split('/').map(|p| words(p.trim_end_matches(".html").trim_end_matches(".htm"))).filter(|p| !p.is_empty()).collect();
+    // A slug says what the page is; otherwise the whole path does.
+    let about = parts.iter().rev().find(|p| p.split(' ').count() >= 3).cloned().unwrap_or_else(|| parts.join(" "));
+    let host = host.trim_start_matches("www.");
+    Some(if about.is_empty() || about.contains('%') { host.to_string() } else { cut(&format!("{host}: {about}"), 120) })
 }
 
 /// A URL as one page: no scheme, `www.`, fragment, trailing slash or
@@ -891,21 +913,55 @@ fn agy_google(query: &str, want: usize, recency: Option<Recency>) -> Result<Vec<
         Some(r) => format!("{query} (prefer results from the past {})", r.name()),
         None => query.to_string(),
     };
-    let raw = crate::antigravity::side::search_hits(&q)?;
+    let mut raw = crate::antigravity::side::search_hits(&q)?;
+    // Some sources come as "https://a.com/page;2026-09-23".
+    for h in &mut raw {
+        if let Some((url, date)) = h.url.rsplit_once(';')
+            && date.len() == 10
+            && day(date).is_some()
+        {
+            h.url = url.to_string();
+        }
+    }
     let resolved: Vec<String> = std::thread::scope(|s| {
         let jobs: Vec<_> = raw.iter().map(|h| s.spawn(move || resolve_grounding_redirect(&h.url))).collect();
         jobs.into_iter().zip(raw.iter()).map(|(j, h)| j.join().ok().flatten().unwrap_or_else(|| h.url.clone())).collect()
     });
     let mut out = vec![];
     for (h, url) in raw.into_iter().zip(resolved) {
-        if let Some(entry) = hit(&url, Some(&h.title), &h.summary, None)
+        if let Some(mut entry) = hit(&url, Some(&h.title), &without_tags(&h.summary), None)
             && !out.iter().any(|o: &Hit| page_key(&o.url) == page_key(&entry.url))
         {
+            if bare_title(&entry) {
+                entry.title = title_of_url(&entry.url).unwrap_or(entry.title);
+            }
             out.push(entry);
         }
     }
     out.truncate(want);
     Ok(out)
+}
+
+/// `s` without the HTML table tags Gemini copies from a page into what it
+/// says of it (other `<...>` may be code: `Vec<u8>`).
+fn without_tags(s: &str) -> String {
+    const TAGS: [&str; 11] = ["table", "thead", "tbody", "tr", "td", "th", "br", "p", "ul", "li", "div"];
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(lt) = rest.find('<') {
+        out.push_str(&rest[..lt]);
+        let tail = &rest[lt..];
+        let inner = tail.find('>').map(|gt| &tail[1..gt]);
+        let name = inner.map(|t| t.trim_matches('/').split_whitespace().next().unwrap_or("").to_ascii_lowercase());
+        if name.is_some_and(|n| TAGS.contains(&n.as_str())) {
+            out.push(' ');
+            rest = &tail[inner.unwrap().len() + 2..];
+        } else {
+            out.push('<');
+            rest = &tail[1..];
+        }
+    }
+    out + rest
 }
 
 /// Follows one hop of a Vertex grounding redirect URL to recover the
@@ -950,6 +1006,19 @@ mod tests {
         assert_eq!(got[0].summary, "a longer summary of the same page");
     }
 
+
+    /// Google's grounding names only a page's site: another engine's title
+    /// replaces that, else the address gives one.
+    #[test]
+    fn bare_titles_are_filled_in() {
+        let bare = Hit { title: "github.com".into(), ..h("https://github.com/a/b/issues/5") };
+        let named = Hit { title: "Resize flickers".into(), ..h("https://github.com/a/b/issues/5") };
+        assert_eq!(merge_ranked(vec![vec![bare.clone()], vec![named]])[0].title, "Resize flickers");
+        assert_eq!(title_of_url(&bare.url).unwrap(), "github.com: a b issues 5");
+        assert_eq!(title_of_url("https://www.x.org/q/53/how-to-smooth-ugly-jitter?a=1").unwrap(), "x.org: how to smooth ugly jitter");
+        assert_eq!(title_of_url("https://x.org/").unwrap(), "x.org");
+        assert_eq!(one_line(&without_tags("Free </th> <th> 30 a Vec<u8> <br/>b")), "Free 30 a Vec<u8> b");
+    }
 
     #[test]
     fn engines_parse() {

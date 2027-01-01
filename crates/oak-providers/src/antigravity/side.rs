@@ -191,27 +191,49 @@ pub fn search_output(query: &str, r: &Value) -> String {
     out
 }
 
+/// What to ask for the sounds of a clip whose words are written down apart
+/// (`aistudio::transcribe`).
+const SOUNDS: &str = "List the non-speech sounds in this audio clip, one entry per line, each starting with its [MM:SS] from the start of the clip (the clip starts at [00:00]): the music (style, instruments, where it starts, changes and stops), sound effects, ambient noise, silence, and the tone and manner of any voices. Do not write down the words that are spoken or sung: they are transcribed separately. Reply with the list only: no introduction, headings or Markdown.";
+
+/// What else than words is heard in a clip, each with its time in the file,
+/// and who said so: Antigravity, or AI Studio's free models without it.
+pub fn describe_sounds(mime: &str, bytes: &[u8], time_offset_sec: f64) -> Result<(String, &'static str), String> {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let agy = if super::on() { ask_models(mime, &b64, SOUNDS) } else { Err("no Antigravity account".into()) };
+    let (text, by) = match agy {
+        Ok(text) => (text, "Antigravity"),
+        Err(e) => (crate::aistudio::ask(mime, &b64, SOUNDS).map_err(|other| format!("{e}; AI Studio: {other}"))?, "AI Studio"),
+    };
+    Ok((shift_stamps(&bracketed(&text), time_offset_sec), by))
+}
+
+/// The first answer of `AUDIO_MODELS` to `prompt` about a clip.
+fn ask_models(mime: &str, b64: &str, prompt: &str) -> Result<String, String> {
+    let mut last = String::new();
+    for model in AUDIO_MODELS {
+        match ask_audio(model, mime, b64, prompt) {
+            Ok(text) => return Ok(text),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 /// Describes an audio clip using Antigravity's multimodal models (`AUDIO_MODELS`):
 /// returns a timestamped log of both verbatim speech and notable non-speech
 /// sounds (music, ambience, sound effects, noises).
 pub fn describe_audio(mime: &str, bytes: &[u8], time_offset_sec: f64, note: Option<&str>) -> Result<String, String> {
     use base64::Engine as _;
     if !super::on() {
-        return Err("Reading audio requires a signed-in Antigravity account (add one on Home).".into());
+        return Err("Reading audio needs an AI Studio key (free) or an Antigravity account: add one on Home.".into());
     }
     let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
     let extra = note.map(|n| format!(" {n}")).unwrap_or_default();
     let prompt = format!(
         "Provide a clear, accurate, timestamped log of everything heard in this audio clip, one entry per line, each starting with its [MM:SS] from the start of the clip (the clip starts at [00:00]): transcribe all speech AND all sung or rapped lyrics verbatim, also when music plays over them (noting speaker changes if multiple speakers), and briefly describe notable non-speech sounds (the music's style and instruments, sound effects, ambient noises, UI clicks, silence, tone). Never log a stretch as just music when words can be heard in it. Reply with the log only: no introduction, headings or Markdown.{extra}"
     );
-    let mut last = String::new();
-    for model in AUDIO_MODELS {
-        match ask_audio(model, mime, &b64, &prompt) {
-            Ok(text) => return Ok(shift_stamps(&text, time_offset_sec)),
-            Err(e) => last = e,
-        }
-    }
-    Err(last)
+    Ok(shift_stamps(&bracketed(&ask_models(mime, &b64, &prompt)?), time_offset_sec))
 }
 
 fn ask_audio(model: &str, mime: &str, b64: &str, prompt: &str) -> Result<String, String> {
@@ -245,6 +267,26 @@ fn ask_audio(model: &str, mime: &str, b64: &str, prompt: &str) -> Result<String,
         return Err("Antigravity returned no audio description.".into());
     }
     Ok(text)
+}
+
+/// `text` with brackets around the times its lines start with ("00:07 -
+/// 00:09 Chime"), which the models sometimes leave out.
+fn bracketed(text: &str) -> String {
+    let stamp = |s: &str| s.split(':').count() >= 2 && s.split(':').all(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
+    let line = |l: &str| -> Option<String> {
+        let (first, rest) = l.trim_start().split_once(char::is_whitespace)?;
+        let first = first.trim_end_matches(':');
+        if !stamp(first) {
+            return None;
+        }
+        let rest = rest.trim_start();
+        let second = rest.strip_prefix(['-', '–']).map(str::trim_start).and_then(|r| r.split_once(char::is_whitespace)).filter(|(s, _)| stamp(s.trim_end_matches(':')));
+        Some(match second {
+            Some((s, rest)) => format!("[{first} - {}] {}", s.trim_end_matches(':'), rest.trim_start()),
+            None => format!("[{first}] {rest}"),
+        })
+    };
+    text.lines().map(|l| line(l).unwrap_or_else(|| l.to_string())).collect::<Vec<_>>().join("\n")
 }
 
 /// `text` with the times in its `[MM:SS]` stamps (also `[ 00:01 ]` and
@@ -340,4 +382,14 @@ pub fn swarm_models(conv: &str, oak_model: &str) -> Result<Value, String> {
         quotas.insert(id.to_string(), Value::Object(o));
     }
     Ok(json!({"models": ids, "display_names": names, "quotas": quotas}))
+}
+
+#[cfg(test)]
+mod bare_times {
+    use super::*;
+
+    #[test]
+    fn get_brackets() {
+        assert_eq!(shift_stamps(&bracketed("00:07 - 00:09 Chime\n0:10: Music\n[00:12] Hum\n12 bars of it"), 60.0), "[01:07 - 01:09] Chime\n[01:10] Music\n[01:12] Hum\n12 bars of it");
+    }
 }

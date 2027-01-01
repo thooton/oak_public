@@ -811,6 +811,7 @@ impl Session {
             files: Mutex::default(),
             open_waits: Mutex::default(),
             newest_task: Mutex::default(),
+            checked_in: Mutex::default(),
         };
         (s, w)
     }
@@ -1273,6 +1274,10 @@ struct Worker {
     /// the one TASK wait and output mean without an `id`, which a call made
     /// in the same reply as the TASK new can't know.
     newest_task: Mutex<Option<u64>>,
+    /// The command whose wait ended last with it still running: what
+    /// EXECUTE's `continue` and `stop` mean without an `id`
+    /// (`running_task`).
+    checked_in: Mutex<Option<u64>>,
 }
 
 enum Reply {
@@ -3106,7 +3111,10 @@ fn waits_on_known_task(call: &Value, tasks: &Tasks) -> bool {
                     && input["action"]
                         .as_str()
                         .is_some_and(|a| a.trim().eq_ignore_ascii_case("continue"))))
-                && input["id"].as_u64().is_some_and(|id| tasks.get(id).is_some())
+                && match input["id"].as_u64() {
+                    Some(id) => tasks.get(id).is_some(),
+                    None => name == "EXECUTE" && tasks.running() == 1,
+                }
     )
 }
 

@@ -27,7 +27,8 @@ fn audio_mime(path: &Path) -> &'static str {
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "ogg" | "opus" => "audio/ogg",
-        "m4a" | "aac" => "audio/mp4",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
         "flac" => "audio/flac",
         "wma" => "audio/x-ms-wma",
         _ => "audio/mpeg",
@@ -40,6 +41,56 @@ pub fn read_pdf(path: &Path, input: &Value, max_bytes: usize) -> Result<String, 
     let offset = input["offset"].as_u64().unwrap_or(1).max(1) as usize;
     let limit = input["limit"].as_u64().unwrap_or(20).max(1) as usize;
     oak_sys::pdf::format_pages(&pages, offset, limit, max_bytes)
+}
+
+/// Whether nothing at all is heard in `[start, start + dur]` of a file
+/// (false when ffmpeg can't say): the models make up sounds, and even
+/// lyrics, for a silent clip.
+fn silent(path: &Path, start: f64, dur: f64) -> bool {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-nostdin", "-ss", &format!("{start:.3}"), "-t", &format!("{dur:.3}"), "-i"]).arg(path).args(["-vn", "-af", "volumedetect", "-f", "null", "-"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let Ok(out) = cmd.output() else { return false };
+    String::from_utf8_lossy(&out.stderr).lines().find_map(|l| l.split_once("max_volume:")?.1.trim().trim_end_matches("dB").trim().parse::<f64>().ok()).is_some_and(|peak| peak < -70.0)
+}
+
+const SILENT: &str = "(silence: nothing is heard in it)";
+
+/// What is heard in a clip that starts `start` seconds into its file, and
+/// who heard it: the words from AI Studio and the sounds from Antigravity,
+/// at the same time; all of it from Antigravity without an AI Studio key, or
+/// when AI Studio fails.
+fn hear(mime: &str, bytes: &[u8], start: f64, note: Option<&str>) -> Result<(String, String), String> {
+    use crate::antigravity::side;
+    let mut failed = None;
+    if crate::aistudio::on() {
+        let (words, sounds) = std::thread::scope(|s| {
+            let sounds = s.spawn(|| side::describe_sounds(mime, bytes, start));
+            let words = crate::aistudio::transcribe(mime, bytes, start);
+            (words, sounds.join().unwrap_or_else(|_| Err("it failed".into())))
+        });
+        match words {
+            Ok(words) => {
+                let words = if words.is_empty() { "(none heard)" } else { &words };
+                let (sounds, by) = match sounds {
+                    Ok((text, by)) => (text, if by == "AI Studio" { by.to_string() } else { format!("AI Studio and {by}") }),
+                    Err(e) => (format!("(unavailable: {e})"), "AI Studio".into()),
+                };
+                return Ok((format!("Words spoken or sung:\n{words}\n\nOther sounds:\n{sounds}"), by));
+            }
+            Err(e) => failed = Some(e),
+        }
+    }
+    match (side::describe_audio(mime, bytes, start, note), failed) {
+        (Ok(text), None) => Ok((text, "Antigravity".into())),
+        (Ok(text), Some(e)) => Ok((text, format!("Antigravity, as AI Studio failed: {e}"))),
+        (Err(e), None) => Err(e),
+        (Err(e), Some(first)) => Err(format!("AI Studio: {first}; Antigravity: {e}")),
+    }
 }
 
 pub fn read_audio(path: &Path, input: &Value) -> Result<String, String> {
@@ -76,8 +127,11 @@ pub fn read_audio(path: &Path, input: &Value) -> Result<String, String> {
         (audio_mime(path), b, "Full clip".to_string())
     };
 
-    let desc = crate::antigravity::side::describe_audio(mime, &bytes, start, None)?;
-    Ok(format!("Audio: {} ({sliced_note}, via Antigravity)\n\n{desc}", path.display()))
+    if silent(path, start, if want_slice || meta_len > MAX_RAW_AUDIO { window_len } else { 1e6 }) {
+        return Ok(format!("Audio: {} ({sliced_note})\n\n{SILENT}", path.display()));
+    }
+    let (desc, by) = hear(mime, &bytes, start, None)?;
+    Ok(format!("Audio: {} ({sliced_note}, via {by})\n\n{desc}", path.display()))
 }
 
 pub fn read_video(path: &Path, input: &Value) -> Result<Vec<Value>, String> {
@@ -127,11 +181,15 @@ pub fn read_video(path: &Path, input: &Value) -> Result<Vec<Value>, String> {
             text.push_str("\n\nAudio: this video has no audio track.");
         } else {
             let audio_len = if span > 0.0 { span.min(MAX_AUDIO_WINDOW) } else { DEFAULT_AUDIO_WINDOW };
+            if silent(path, start, audio_len) {
+                text.push_str(&format!("\n\nAudio track ({} to {}): {SILENT}", fmt_time(start), fmt_time(start + audio_len)));
+                return Ok(vec![json!({"type": "text", "text": text}), encoded.block()]);
+            }
             match ffmpeg_audio_slice(path, start, audio_len)
-                .and_then(|bytes| crate::antigravity::side::describe_audio("audio/mpeg", &bytes, start, Some("Extracted from a video file.")))
+                .and_then(|bytes| hear("audio/mpeg", &bytes, start, Some("Extracted from a video file.")))
             {
-                Ok(desc) => {
-                    text.push_str(&format!("\n\nAudio track ({} to {}, via Antigravity):\n{desc}", fmt_time(start), fmt_time(start + audio_len)));
+                Ok((desc, by)) => {
+                    text.push_str(&format!("\n\nAudio track ({} to {}, via {by}):\n{desc}", fmt_time(start), fmt_time(start + audio_len)));
                 }
                 Err(e) => {
                     text.push_str(&format!("\n\nAudio track unavailable: {e}"));

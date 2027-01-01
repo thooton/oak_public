@@ -245,6 +245,7 @@ fn sync_other_logins() {
     crate::nodeclub::KEYS.sync();
     crate::refuseless::KEYS.sync();
     crate::musecode::KEYS.sync();
+    crate::aistudio::KEYS.sync();
     crate::freebuff::sync();
     crate::quick::login::sync();
 }
@@ -313,6 +314,7 @@ pub fn load_auth() -> bool {
     let nodeclub = crate::nodeclub::KEYS.load();
     let refuseless = crate::refuseless::KEYS.load();
     let musecode = crate::musecode::KEYS.load();
+    crate::aistudio::KEYS.load();
     // Quick's login (quick.json): its refresh token is what lasts.
     crate::quick::login::load();
     let codex = crate::codex::load();
@@ -931,7 +933,7 @@ pub fn preamble(model: &str, system: &str, tools: &Value) -> Preamble {
     let oak_tools = || tools.as_array().cloned().unwrap_or_default();
     match Provider::of(model) {
         // OpenRouter is asked first: it also serves the session-title models.
-        Provider::OpenRouter | Provider::Local | Provider::MuseCode | Provider::Plugin => plain(system.into(), oak_tools()),
+        Provider::OpenRouter | Provider::Local | Provider::MuseCode | Provider::AiStudio | Provider::Plugin => plain(system.into(), oak_tools()),
         Provider::Codex => plain(crate::codex::instructions(system), crate::codex::wire_tools(&oak_tools())),
         Provider::Antigravity => {
             let (s, t) = crate::antigravity::preamble(model, system, &oak_tools());
@@ -1329,6 +1331,7 @@ pub fn refresh_accounts() {
     crate::nodeclub::refresh();
     crate::refuseless::refresh();
     crate::musecode::refresh();
+    crate::aistudio::refresh();
     crate::codex::refresh();
     crate::antigravity::refresh();
     crate::quick::usage::refresh();
@@ -1577,6 +1580,7 @@ fn stream(mut req: crate::oak::Request, cont: Option<(String, usize)>, thread: b
         Provider::NodeClub => return crate::nodeclub::stream(req, tx),
         Provider::Refuseless => return crate::refuseless::stream(req, tx),
         Provider::MuseCode => return crate::musecode::stream(req, tx),
+        Provider::AiStudio => return drop(tx.send(Sse::Err("AI Studio only reads audio: pick another model.".into()))),
         Provider::Quick => return crate::quick::turn::stream(req, tx),
         Provider::Local => return crate::local::stream(req, tx),
         Provider::Plugin => return crate::provided::stream(req, tx),

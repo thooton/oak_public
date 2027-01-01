@@ -431,6 +431,32 @@ fn revert_into_a_reply_keeps_what_came_before() {
 }
 
 
+/// EXECUTE's `continue` and `stop` mean the only command running; with
+/// several they ask which, and one that has ended is never swapped for
+/// another.
+#[test]
+fn execute_finds_the_running_command() {
+    let (w, _deleting) = idle_worker("execute-finds", Conversation::default());
+    let run = |input: Value| w.tool("EXECUTE", &input).0;
+    let start = |cmd: &str| run(json!({"command": cmd, "summary": "x", "background": true})).unwrap();
+    assert!(run(json!({"action": "continue"})).unwrap_err().contains("No command is running"));
+    start("sleep 30");
+    assert!(run(json!({"action": "list"})).unwrap().contains("sleep 30"));
+    start("sleep 31");
+    let e = run(json!({"action": "stop"})).unwrap_err();
+    assert!(e.contains("sleep 30") && e.contains("sleep 31"), "{e}");
+    let ids = w.tasks.running_ids();
+    assert!(run(json!({"action": "stop", "id": ids[0]})).is_ok());
+    // The one waited for ended: the other, a server say, isn't stopped for it.
+    let quick = run(json!({"command": "sleep 3; echo done", "summary": "x", "timeout": 1})).unwrap();
+    assert!(quick.contains("keeps running"), "{quick}");
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(run(json!({"action": "stop"})).unwrap_err().contains("already ended"));
+    assert_eq!(w.tasks.running_ids(), [ids[1]]);
+    assert!(run(json!({"action": "stop"})).is_ok());
+    assert!(w.tasks.running_ids().is_empty());
+}
+
 /// A chat runs only the web, ASK and notes: every other tool is refused
 /// at run time (whether or not the model was given it, called directly,
 /// as a family, through LOAD or the browser), and nothing touches the

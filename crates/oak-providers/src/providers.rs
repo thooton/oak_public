@@ -39,6 +39,10 @@ pub enum Kind {
     /// paid per token.
     #[serde(alias = "MuseCode")]
     MuseCode,
+    /// Google AI Studio, which only hears audio for READ
+    /// (`crate::aistudio`): it has no models to pick.
+    #[serde(alias = "AiStudio")]
+    AiStudio,
     /// Amazon Quick's own agent (`crate::quick`): it runs its own system
     /// prompt, agent loop and model, and Oak runs the tools it asks for.
     #[serde(alias = "Quick")]
@@ -65,7 +69,7 @@ pub enum Metered {
 
 impl Kind {
     /// Every provider, in the order pickers and Home list them.
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Claude,
         Kind::Codex,
         Kind::Antigravity,
@@ -75,6 +79,7 @@ impl Kind {
         Kind::Freebuff,
         Kind::Refuseless,
         Kind::Quick,
+        Kind::AiStudio,
         Kind::Local,
         Kind::Plugin,
     ];
@@ -92,6 +97,8 @@ impl Kind {
             Kind::NodeClub => crate::nodeclub::on(),
             Kind::Refuseless => crate::refuseless::on(),
             Kind::MuseCode => crate::musecode::on(),
+            // Nothing to converse with (`crate::aistudio::on` has its keys).
+            Kind::AiStudio => false,
             Kind::Quick => crate::quick::on(),
             Kind::Plugin => crate::provided::on(),
         }
@@ -124,6 +131,7 @@ impl Kind {
             Kind::NodeClub => "nodeclub",
             Kind::Refuseless => "refuseless",
             Kind::MuseCode => "musecode",
+            Kind::AiStudio => "aistudio",
             Kind::Quick => "quick",
             Kind::Plugin => "plugin",
         }
@@ -146,6 +154,7 @@ impl Kind {
             Kind::NodeClub => "NodeClub",
             Kind::Refuseless => "Refuseless",
             Kind::MuseCode => "Muse Code",
+            Kind::AiStudio => "AI Studio",
             Kind::Quick => "AWS Quick",
             Kind::Plugin => crate::provided::name(),
         }
@@ -156,7 +165,7 @@ impl Kind {
             Kind::Claude | Kind::Codex | Kind::Antigravity | Kind::Quick => Metered::Limits,
             Kind::OpenRouter | Kind::Refuseless => Metered::Credits,
             Kind::MuseCode => Metered::Spent,
-            Kind::NodeClub | Kind::Freebuff | Kind::Local | Kind::Plugin => Metered::Free,
+            Kind::NodeClub | Kind::Freebuff | Kind::AiStudio | Kind::Local | Kind::Plugin => Metered::Free,
         }
     }
 

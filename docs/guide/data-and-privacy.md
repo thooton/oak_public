@@ -56,7 +56,7 @@ New tabs started with [**Work in a worktree**](conversations.md#local-folder) pu
 
 Login and key files in the data folder:
 
-- `accounts.json` (Claude), `codex.json`, `antigravity.json`, `openrouter.json`, `nodeclub.json`, `refuseless.json`, `musecode.json`, `freebuff.json`, `freebuff-device.json`, `freebuff-device-key.json`, `local.json`, `quick.json` and `peers.json` (this computer's key for [other computers](computers.md)).
+- `accounts.json` (Claude), `codex.json`, `antigravity.json`, `openrouter.json`, `nodeclub.json`, `refuseless.json`, `musecode.json`, `aistudio.json`, `freebuff.json`, `freebuff-device.json`, `freebuff-device-key.json`, `local.json`, `quick.json` and `peers.json` (this computer's key for [other computers](computers.md)).
 
 On Linux these files are written readable by the owner only (mode `0600`; `src/store.rs`). Access tokens and passwords are not encrypted by Oak itself: the folder's file permissions are what protect them. Oak renews Claude and Codex logins itself when their access tokens near expiry.
 
@@ -113,6 +113,7 @@ A model request includes the conversation's messages from the current summary cu
 
 - **Claude, Codex and Antigravity:** requests go to Anthropic, OpenAI's Codex backend and Google's Cloud Code Assist endpoints with the account's login or key.
 - **OpenRouter:** the request goes to OpenRouter, which routes it to a model provider. OpenRouter chooses the provider under Oak's price ceiling and routing setting; OpenRouter sees the conversation and keeps its own logs under its policies.
+- **AI Studio:** the audio of files a model reads goes to Google with the key. On the free tier Google may use it to improve its products.
 - **Muse Code, NodeClub, Refuseless, Freebuff:** requests go to Meta's API, NodeClub, Refuseless and Codebuff's service with the account's key or login. Muse Code Contributor explicitly allows Meta to train on what is sent.
 - **AWS Quick:** the message goes to Amazon Quick's service over its WebSocket. Quick keeps its own thread history and runs its own agent; Oak runs Quick's requested tools locally and returns their results. Long messages are uploaded to Quick's thread workspace by handoff.
 - **Dictation** (Oak look) is written down on this machine by Hex, unless **Claude** is picked in the microphone's menu: then what you say goes to Anthropic on your Claude login. [On a phone](phone.md#what-it-does) it is Claude unless a Hex model is picked in Oak or the phone's Settings say otherwise; the sound reaches this computer through the command center, which keeps none of it, or directly when both are on one network.

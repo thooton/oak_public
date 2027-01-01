@@ -59,7 +59,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `quick-plain-threads.json` | Thread keys (`account|thread`) of Quick threads that started before Oak used incognito threads and cannot switch to it. |
 | `accounts.json` | Claude accounts and sign-ins. |
 | `codex.json`, `antigravity.json` | Codex and Google Antigravity logins. |
-| `openrouter.json`, `nodeclub.json`, `refuseless.json`, `musecode.json`, `local.json` | Provider API keys and local-provider configuration (`src/provider.rs` keys and `src/local.rs`). |
+| `openrouter.json`, `nodeclub.json`, `refuseless.json`, `musecode.json`, `aistudio.json`, `local.json` | Provider API keys and local-provider configuration (`src/provider.rs` keys and `src/local.rs`). |
 | `freebuff.json`, `freebuff-device.json`, `freebuff-device-key.json`, `freebuff-instance.json` | Freebuff login, device authorization, device key and the stable `cli:<uuid>` instance id reused across runs. |
 | `peers.json` | This computer's key for [other computers](computers.md), and what the connected ones said of themselves last. Owner-only. |
 | `gateway.json` | Model gateway configuration: `port` (default 47801), bearer `token` and `in_app`. Written with private permissions when created or repaired. |

@@ -31,6 +31,11 @@ impl Worker {
         id
     }
 
+    fn task_list(&self) -> String {
+        let log = if tools::LEAN { "log\t" } else { "" };
+        format!("id\ttime\tstatus\t{log}command\n{}", self.tasks.list())
+    }
+
     /// Stops task `id` (SIGINT, then SIGKILL after 2s) and removes it.
     fn stop_task(&self, id: u64) -> Result<String, String> {
         match self.tasks.remove(id) {
@@ -233,6 +238,28 @@ impl Worker {
             None => self.newest_task.lock().unwrap().ok_or(
                 "No task was started before this call in the same reply, so give the task's `id` (TASK action=list shows them).".into(),
             ),
+        }
+    }
+
+    /// The command EXECUTE's `continue` or `stop` (`stop`) means: its `id`,
+    /// or without one the only command running. One that was being waited for
+    /// and has ended since is still the one meant, not another that happens
+    /// to be running: a server mustn't be stopped in its place.
+    fn running_task(&self, input: &Value, stop: bool) -> Result<u64, String> {
+        if input.get("id").is_some() {
+            return self.task_id(input);
+        }
+        let waited_for = *self.checked_in.lock().unwrap();
+        if let Some(id) = waited_for
+            && self.task(id).is_ok_and(|p| p.exit().is_some())
+        {
+            *self.checked_in.lock().unwrap() = None;
+            return if stop { Err(format!("Task {id} had already ended, so nothing was stopped.")) } else { Ok(id) };
+        }
+        match self.tasks.running_ids()[..] {
+            [id] => Ok(id),
+            [] => Err("No command is running. One that ended in the background is reported to you with its output.".into()),
+            _ => Err(format!("Several commands are running, so give the `id` of the one you mean:\n{}", self.tasks.list())),
         }
     }
 
@@ -1295,11 +1322,7 @@ impl Worker {
             "READ" => tools::read(&folder, input),
             "WRITE" => tools::write(&folder, input),
             "EDIT" => tools::edit(&folder, input),
-            "TASK_LIST" => Ok(if tools::LEAN {
-                format!("id\ttime\tstatus\tlog\tcommand\n{}", self.tasks.list())
-            } else {
-                format!("id\ttime\tstatus\tcommand\n{}", self.tasks.list())
-            }),
+            "TASK_LIST" => Ok(self.task_list()),
             "TASK_NEW" => {
                 // If it doesn't start, a wait after it mustn't take the
                 // task before it for this one.
@@ -1724,6 +1747,7 @@ impl Worker {
             return (Ok(body), interrupted);
         }
         let (out, more) = p.take_new(MAX_OUTPUT);
+        *self.checked_in.lock().unwrap() = Some(id);
         if let Some(reason) = check_in {
             let msg = format_checkin(
                 &out,
@@ -1733,6 +1757,7 @@ impl Worker {
                 p.log_path(),
                 reason,
                 &after,
+                self.tasks.running() > 1,
             );
             return (Ok(msg), false);
         }
@@ -1742,10 +1767,11 @@ impl Worker {
             String::new()
         };
         let msg = format!(
-            "Output so far:\n{}\n\nTask {id} is still running ({} so far{why}; log: {}).{more_note}{after} Call EXECUTE action=continue (id: {id}) to resume waiting, EXECUTE action=stop (id: {id}) to kill it, or proceed with anything else to leave it as a background TASK.",
+            "Output so far:\n{}\n\nTask {id} is still running ({} so far{why}; log: {}).{more_note}{after} It keeps running whatever you do next, and you will be told when it ends, with its output. {}",
             if out.trim().is_empty() { "(none)" } else { out.trim_end() },
             tasks::fmt_took(p.elapsed()),
-            p.log_path().display()
+            p.log_path().display(),
+            how_to_go_on(id, self.tasks.running() > 1)
         );
         (Ok(msg), interrupted)
     }
@@ -1792,18 +1818,18 @@ impl Worker {
         {
             match action.as_str() {
                 "continue" => {
-                    let id = input["id"].as_u64().unwrap_or(0);
-                    return self.task_continue(call_id, id);
+                    return match self.running_task(input, false) {
+                        Ok(id) => self.task_continue(call_id, id),
+                        Err(e) => (Err(e), false),
+                    };
                 }
-                "stop" => {
-                    let id = input["id"].as_u64().unwrap_or(0);
-                    return (self.stop_task(id), false);
-                }
+                "stop" => return (self.running_task(input, true).and_then(|id| self.stop_task(id)), false),
+                "list" => return (Ok(self.task_list()), false),
                 "run" => {}
                 other => {
                     return (
                         Err(format!(
-                            "Unknown EXECUTE action `{other}` (use \"run\", \"continue\", or \"stop\")."
+                            "Unknown EXECUTE action `{other}` (use \"run\", \"continue\", \"stop\" or \"list\")."
                         )),
                         false,
                     );
@@ -1898,6 +1924,8 @@ impl Worker {
                 why,
             } => {
                 if tools::LEAN {
+                    *self.checked_in.lock().unwrap() = Some(id);
+                    let others = self.tasks.running() > 1;
                     let msg = if interrupted {
                         let more_note = if more {
                             format!(" More output is in {}.", p.log_path().display())
@@ -1905,13 +1933,14 @@ impl Worker {
                             String::new()
                         };
                         format!(
-                            "Output so far:\n{}\n\nThe user sent a message after the command had run for {}, so it was moved to the background as task {id} (log: {}).{more_note} You will be notified with its output when it finishes, or call EXECUTE action=continue (id: {id}) to resume waiting.",
+                            "Output so far:\n{}\n\nThe user sent a message after the command had run for {}, so the wait ended. It is still running (task {id}, log: {}).{more_note} It keeps running whatever you do next, and you will be told when it ends, with its output. {}",
                             if out.is_empty() { "(none)" } else { out.trim_end() },
                             tasks::fmt_took(took),
-                            p.log_path().display()
+                            p.log_path().display(),
+                            how_to_go_on(id, others)
                         )
                     } else {
-                        format_checkin(&out, more, id, took, p.log_path(), why, "")
+                        format_checkin(&out, more, id, took, p.log_path(), why, "", others)
                     };
                     return (Ok(msg), interrupted);
                 }
@@ -2049,8 +2078,16 @@ pub(super) enum MovedWhy {
     WallClock(Duration),
 }
 
-/// Compact check-in prompt when a foreground EXECUTE or TASK continue
-/// hits its inactivity timeout or 2x wall-clock check-in.
+/// What can be done about a command that runs on. `others`: it isn't the
+/// only one, so a call must say which.
+fn how_to_go_on(id: u64, others: bool) -> String {
+    let id = if others { format!(" id={id}") } else { String::new() };
+    format!("To wait for it again: EXECUTE action=continue{id}. To end it: EXECUTE action=stop{id}.")
+}
+
+/// What EXECUTE says when its wait for a command ends at the inactivity
+/// timeout or the 2x wall-clock check-in.
+#[allow(clippy::too_many_arguments)]
 fn format_checkin(
     out: &str,
     more: bool,
@@ -2059,6 +2096,7 @@ fn format_checkin(
     log: &Path,
     why: MovedWhy,
     after: &str,
+    others: bool,
 ) -> String {
     let reason = match why {
         MovedWhy::Inactive(d) => format!("no output for {}s", d.as_secs()),
@@ -2072,10 +2110,11 @@ fn format_checkin(
         ""
     };
     format!(
-        "Output so far:\n{}\n\nStill running after {} ({reason}; task {id}, log: {}).{more_note}{after}\nContinue waiting: EXECUTE action=continue (id: {id}) | Stop: EXECUTE action=stop (id: {id}) | Background: proceed or end your turn (becomes a background TASK; notified with output on exit).",
+        "Output so far:\n{}\n\nStill running after {} ({reason}; task {id}, log: {}).{more_note}{after}\nIt keeps running whatever you do next, and you will be told when it ends, with its output. {}",
         if out.is_empty() { "(none)" } else { out.trim_end() },
         tasks::fmt_took(took),
-        log.display()
+        log.display(),
+        how_to_go_on(id, others)
     )
 }
 

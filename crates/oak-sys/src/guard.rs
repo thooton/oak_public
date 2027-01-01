@@ -41,7 +41,7 @@ const REFLOG: &str = "leave the reflog alone: it is what lets lost commits be re
 const DISK: &str = "work on files, not on disks or partitions: anything at the device level is for the user to do.";
 const POWER: &str = "leave the computer running: the user stops it.";
 const FORK: &str = "leave it out.";
-const KILL: &str = "stop only the processes you started, by their PIDs (a background task with TASK delete). Oak itself runs as oak.exe: killing processes by that name closes the user's Oak too.";
+const KILL: &str = "stop only the processes you started, by their PIDs (a background command with EXECUTE action=stop). Oak itself runs as oak.exe: killing processes by that name closes the user's Oak too.";
 
 /// Err with the message for the model when the command looks destructive.
 pub fn check(command: &str, folder: &Path) -> Result<(), String> {

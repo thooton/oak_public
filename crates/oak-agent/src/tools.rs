@@ -22,7 +22,9 @@ const MAX_READ_OUTPUT: usize = 100_000;
 /// The lean toolset, on every system: NOTE and MONITOR are disabled,
 /// WEB/TIME/PROGRESS/ACCOUNTS are kits, EXECUTE uses an optional
 /// inactivity timeout (default 240s, hard check-in at 2x) and
-/// `background: true`, and TASK offers `list`, `stop`, and `continue`.
+/// `background: true`, and its `action` continues, stops and lists the
+/// commands that run on. TASK, which did some of that, is no longer offered
+/// (`defs::families`) but still works, for conversations that have it.
 /// (`false` is the classic toolset.)
 pub const LEAN: bool = true;
 
@@ -177,6 +179,7 @@ pub fn catalog(chat: bool, code: bool, basic: bool, agy: Option<&crate::antigrav
     for d in defs::run_definitions(false, false, basic, true) {
         let Some(name) = d["name"].as_str() else { continue };
         // (The Oak agent's own kit isn't one to pick.)
+        if LEAN && name.starts_with("TASK_") { continue; } // EXECUTE's
         if (chat && !chat_allows(name)) || defs::kit_of(name, false) == Some(crate::overseer::kit::KIT) { continue; }
         if let Some((family, action)) = family_of(name) {
             add(family, name, action);
@@ -506,15 +509,11 @@ pub fn validate(name: &str, input: &Value) -> Result<(), String> {
         let action = match obj.get("action") {
             None => None,
             Some(v) => match v.as_str().map(|s| s.trim().to_ascii_lowercase()) {
-                Some(a) if matches!(a.as_str(), "run" | "continue" | "stop") => Some(a),
-                _ => return Err("Field `action` must be \"run\", \"continue\", or \"stop\"".into()),
+                Some(a) if matches!(a.as_str(), "run" | "continue" | "stop" | "list") => Some(a),
+                _ => return Err("Field `action` must be \"run\", \"continue\", \"stop\" or \"list\"".into()),
             },
         };
-        if matches!(action.as_deref(), Some("continue" | "stop")) {
-            if !obj.contains_key("id") {
-                return Err("Missing required field `id`".into());
-            }
-        } else {
+        if !matches!(action.as_deref(), Some("continue" | "stop" | "list")) {
             for r in ["command", "summary"] {
                 if !obj.contains_key(r) {
                     return Err(format!("Missing required field `{r}`"));
@@ -1196,7 +1195,7 @@ mod tests {
         if LEAN {
             assert_eq!(
                 main,
-                ["READ", "WRITE", "EDIT", "EXECUTE", "CD", "TASK", "GOAL", "ASK", "DISPLAY", "LOAD", "UNLOAD"]
+                ["READ", "WRITE", "EDIT", "EXECUTE", "CD", "GOAL", "ASK", "DISPLAY", "LOAD", "UNLOAD"]
             );
             assert!(!kits_for(false).iter().any(|k| *k == "NOTE" || *k == "MONITOR"));
         }

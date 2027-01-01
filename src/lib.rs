@@ -32,6 +32,7 @@ pub(crate) use oak_render::look;
 pub(crate) use oak_protocols::mcp;
 pub(crate) use oak_agent::measure;
 pub(crate) use oak_agent::mix;
+pub(crate) use oak_providers::aistudio;
 pub(crate) use oak_providers::musecode;
 pub(crate) use oak_providers::nodeclub;
 pub(crate) use oak_providers::oak;
@@ -291,6 +292,7 @@ struct App {
     adding_nodeclub: settings::KeyForm,
     adding_refuseless: settings::KeyForm,
     adding_musecode: settings::KeyForm,
+    adding_aistudio: settings::KeyForm,
     adding_local: bool,
     local_form: settings::LocalForm,
     /// A Codex sign-in under way from Home; the address pasted for it; why

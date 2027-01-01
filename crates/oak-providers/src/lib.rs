@@ -15,6 +15,7 @@ macro_rules! switch {
     };
 }
 
+pub mod aistudio;
 pub mod antigravity;
 pub mod api;
 pub mod cache_ttl;

@@ -209,7 +209,7 @@ impl Worker {
                             Some("Interrupted: the user sent a message.".to_string())
                         } else if counted >= code_mode::SCRIPT_LIMIT {
                             Some(format!(
-                                "Timed out after {}, not counting time waiting for the user. What the script set before that is kept; split long work into several calls, or run a long command in the background (TASK).",
+                                "Timed out after {}, not counting time waiting for the user. What the script set before that is kept; split long work into several calls, or run a long command in the background (EXECUTE with background: true).",
                                 fmt_duration(code_mode::SCRIPT_LIMIT)
                             ))
                         } else {

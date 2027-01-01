@@ -1111,6 +1111,8 @@ pub(crate) fn account_box(ui: &mut Ui, t: &Theme, session: Option<&Session>, set
         // Muse Code: its key, and what this session spent.
         api::Provider::MuseCode => musecode_panel(ui, t, crate::musecode::account_of_conv(&conv_id).as_ref(), ("This session", spent), None, w)
             .on_hover_text("Meta's Muse models through the Meta Model API, paid per token"),
+        // (Never a conversation's.)
+        api::Provider::AiStudio => aistudio_panel(ui, t, None, None, w),
         // Quick: the account it runs on, and that Quick runs its own agent.
         api::Provider::Quick => quick_panel(ui, t, crate::quick::account_of_conv(&conv_id).as_ref(), None, w)
             .on_hover_text("AWS Quick, runs its own agent and model; Oak runs the tools it asks for"),
@@ -1427,6 +1429,23 @@ pub(crate) fn musecode_panel(ui: &mut Ui, t: &Theme, a: Option<&crate::musecode:
         };
         drop(r);
         kv(ui, t, spent.0, &openrouter::dollars(spent.1), t.ink).on_hover_text("At Meta's listed rates, from each reply's tokens");
+    })
+    .response
+}
+/// An AI Studio key, which has nothing to count.
+pub(crate) fn aistudio_panel(ui: &mut Ui, t: &Theme, a: Option<&crate::aistudio::Account>, note: Option<&str>, w: f32) -> egui::Response {
+    side_box(ui, t, w, |ui| {
+        head_row(ui, t, "AI Studio", note.filter(|v| !v.is_empty()));
+        let Some(a) = a else {
+            caption(ui, "No API key", t.ink3);
+            return;
+        };
+        let key = keys_label(&a.label);
+        key_line(ui, &key, t.ink3);
+        match &a.error {
+            Some(e) => drop(ui.label(RichText::new(if a.rejected { "Key rejected: remove it" } else { "Key not checked" }).small().color(t.error)).on_hover_text(e)),
+            None => drop(caption(ui, "Writes down the words in audio files", t.ink3)),
+        }
     })
     .response
 }

@@ -6,7 +6,7 @@ Oak can use models from several providers, each through one or more accounts. Th
 
 A provider serves models through accounts. An account is a subscription login (Claude, Codex, Google Antigravity, Freebuff, AWS Quick) or an API key (Claude, OpenRouter, Muse Code, NodeClub, Refuseless). A conversation keeps its provider, model and account (its seat) in its saved state.
 
-Providers appear in this order in pickers and on Home (`src/providers.rs`): Claude, Codex, Antigravity, OpenRouter, Muse Code, NodeClub, Freebuff, Refuseless, AWS Quick, Local and Plugin. Each has an icon from `assets/`.
+Providers appear in this order in pickers and on Home (`src/providers.rs`): Claude, Codex, Antigravity, OpenRouter, Muse Code, NodeClub, Freebuff, Refuseless, AWS Quick, AI Studio (on Home only: it has no models to pick), Local and Plugin. Each has an icon from `assets/`.
 
 Home's right cell, headed `Providers`, groups the accounts of the signed-in providers. Each provider box shows its name, account count and a summary (`src/providers_view.rs`):
 
@@ -60,6 +60,12 @@ Settings also has:
 
 An OpenRouter account card shows the key label, `Credits left`, `Credits spent` and any key or credits error. A rejected key says `Key rejected: remove it`.
 
+### AI Studio
+
+A Google AI Studio key writes down the words in audio and video files for `READ`, whichever model a conversation is on (`src/aistudio.rs`). It serves no models itself. Oak only asks models that have a free tier, so with a key whose Google project has no billing every request is free, and one over the limits is refused instead of charged. Oak can't see whether a project has billing. On the free tier Google may use the audio to improve its products.
+
+`gemini-transcribe-1` gives the words with their times and speakers (free limits: 30 requests a minute, 300 a day, per Google project). Antigravity describes the music and other sounds at the same time, or `gemini-3.6-flash` and `gemini-3.5-flash-lite` on the key without an Antigravity account. Without a key, or when it fails, Antigravity does all of it.
+
 ### Muse Code
 
 Muse Code serves Meta's Muse models through the Meta Model API with a Meta Model API key (`LLM_…`, from `dev.meta.ai`), paid per token (`src/musecode.rs`). Models are Muse Spark 1.3, Muse Wonder 1.0, Muse Ember 1.0 and Muse Spark 1.3 Contributor, each with effort levels low, medium, high and xhigh, and always-on adaptive thinking. `Muse Spark 1.3 Contributor` is a contributor mode: Meta may train on what is sent to it. A Muse Code subscription works only in Meta's own `muse` CLI; Oak does not use it.
@@ -110,7 +116,7 @@ Plugin models are free and have no accounts. They get reduced treatment: the bas
 
 ## Adding accounts and signing in
 
-Open Home's `Providers` column and click `+ Add account`. The menu offers `Claude account`, `Codex account`, `Antigravity account`, `OpenRouter API key`, `Muse Code API key`, `NodeClub API key`, `Freebuff account`, `Refuseless API key`, `AWS Quick account` and `Local llama.cpp server` (disabled once a server is added).
+Open Home's `Providers` column and click `+ Add account`. The menu offers `Claude account`, `Codex account`, `Antigravity account`, `OpenRouter API key`, `Muse Code API key`, `NodeClub API key`, `Freebuff account`, `Refuseless API key`, `AWS Quick account`, `AI Studio API key` and `Local llama.cpp server` (disabled once a server is added).
 
 Browser sign-ins copy the sign-in link to the clipboard and show a form while waiting:
 
@@ -119,7 +125,7 @@ Browser sign-ins copy the sign-in link to the clipboard and show a form while wa
 - **Antigravity:** Oak listens on `localhost:51121`; if that port is unavailable, paste the callback URL.
 - **Freebuff and Quick:** browser approval finishes in the background. Quick's column shows `Waiting for the browser to approve Oak…` while it waits.
 
-API-key forms validate the key before saving: OpenRouter uses `sk-or-v1-…` (`openrouter.ai/keys`), Muse Code uses `LLM_…` (`dev.meta.ai`), NodeClub uses `sk-…` (`api.nodeclub.ai`) and Refuseless uses `abl_…` (`refuseless.com`). Oak also reads `OPENROUTER_API_KEY`, `META_API_KEY`, `NODECLUB_API_KEY` and `REFUSELESS_API_KEY` when set. Keys are stored in Oak's data folder or on a connected vault, which shows where each key is kept in the add form.
+API-key forms validate the key before saving: OpenRouter uses `sk-or-v1-…` (`openrouter.ai/keys`), Muse Code uses `LLM_…` (`dev.meta.ai`), NodeClub uses `sk-…` (`api.nodeclub.ai`), Refuseless uses `abl_…` (`refuseless.com`) and AI Studio uses a key from `aistudio.google.com/api-keys`. Oak also reads `OPENROUTER_API_KEY`, `META_API_KEY`, `NODECLUB_API_KEY`, `REFUSELESS_API_KEY` and `OAK_AISTUDIO_KEY` when set (not `GEMINI_API_KEY`, which may be a paid key). Keys are stored in Oak's data folder or on a connected vault, which shows where each key is kept in the add form.
 
 The local server form takes its URL, name and context cap. Empty fields use what the server reports when it runs.
 

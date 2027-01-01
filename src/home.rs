@@ -11,7 +11,7 @@ pub(crate) use crate::look::{BAR_ROOM, HOME_HEAD, list_rows, row_title_color};
 use crate::widgets::{LINK_COPIED, add_field, clip_width, lead_mark, sign_in_heading, state_mark, Mark};
 
 use crate::composer::{
-    BOX_W, musecode_panel, nodeclub_panel, openrouter_panel, refuseless_panel, side_box,
+    BOX_W, aistudio_panel, musecode_panel, nodeclub_panel, openrouter_panel, refuseless_panel, side_box,
     usage_panel,
 };
 
@@ -709,6 +709,7 @@ impl App {
                         crate::nodeclub::KEYS.note(),
                         crate::refuseless::KEYS.note(),
                         crate::musecode::KEYS.note(),
+                        crate::aistudio::KEYS.note(),
                         freebuff::note(),
                         crate::quick::login::note(),
                     ]
@@ -801,6 +802,7 @@ impl App {
             || self.adding_nodeclub.open
             || self.adding_refuseless.open
             || self.adding_musecode.open
+            || self.adding_aistudio.open
             || self.adding.is_some()
     }
 
@@ -865,6 +867,8 @@ impl App {
             Some(self.refuseless_add_box(ui, t, w))
         } else if self.adding_musecode.open {
             Some(self.musecode_add_box(ui, t, w))
+        } else if self.adding_aistudio.open {
+            Some(self.aistudio_add_box(ui, t, w))
         } else {
             None
         };
@@ -916,6 +920,7 @@ impl App {
             Add::NodeClub => return self.adding_nodeclub.open = true,
             Add::Refuseless => return self.adding_refuseless.open = true,
             Add::MuseCode => return self.adding_musecode.open = true,
+            Add::AiStudio => return self.adding_aistudio.open = true,
             Add::Local => return self.adding_local = true,
         };
         match self.start_sign_in(ctx, provider) {
@@ -1014,6 +1019,7 @@ enum Add {
     NodeClub,
     Refuseless,
     MuseCode,
+    AiStudio,
     Local,
 }
 
@@ -1097,6 +1103,12 @@ fn add_menu(ui: &mut Ui) -> Option<Add> {
             "AWS Quick account",
             "Amazon Quick, sign in in the browser. Its models run Quick's own agent, with the tools Oak runs in your folder.",
             Add::Browser(Provider::Quick),
+        ),
+        (
+            Provider::AiStudio,
+            "AI Studio API key",
+            "Google AI Studio writes down what is said and sung in audio files for every model. Free with a key whose project has no billing; Google may then use the audio to improve its products.",
+            Add::AiStudio,
         ),
     ] {
         if item(ui, provider, label)
@@ -1356,6 +1368,7 @@ fn run_account_act(act: AccountAct) -> Result<(), String> {
         AccountAct::Remove(Provider::NodeClub, id) => crate::nodeclub::KEYS.remove(&id),
         AccountAct::Remove(Provider::Refuseless, id) => crate::refuseless::KEYS.remove(&id),
         AccountAct::Remove(Provider::MuseCode, id) => crate::musecode::KEYS.remove(&id),
+        AccountAct::Remove(Provider::AiStudio, id) => crate::aistudio::KEYS.remove(&id),
         AccountAct::Remove(Provider::Quick, id) => crate::quick::login::sign_out(&id),
         AccountAct::Remove(Provider::Freebuff, id) => freebuff::sign_out(&id),
         AccountAct::Remove(Provider::Local, _) => {
@@ -1373,6 +1386,7 @@ fn run_account_act(act: AccountAct) -> Result<(), String> {
             Provider::NodeClub => crate::nodeclub::KEYS.move_to_vault(id),
             Provider::Refuseless => crate::refuseless::KEYS.move_to_vault(id),
             Provider::MuseCode => crate::musecode::KEYS.move_to_vault(id),
+            Provider::AiStudio => crate::aistudio::KEYS.move_to_vault(id),
             Provider::Freebuff => freebuff::move_to_vault(id),
             Provider::Quick => crate::quick::login::move_to_vault(id),
             Provider::Local | Provider::Plugin => Ok(()),
@@ -1673,6 +1687,14 @@ fn account_cards(
                         refuseless_panel(ui, t, Some(&a), ("Spent", a.spent), status.as_deref(), w)
                     },
                 );
+            }
+        }
+        Provider::AiStudio => {
+            for a in crate::aistudio::accounts() {
+                let movable = crate::aistudio::KEYS.movable(&a.id);
+                let status = status(&a.id, movable);
+                let remove = format!("Remove AI Studio key {}{}", a.label, if a.remote { " (all clients)" } else { "" });
+                account_card(ui, t, w, (p, &a.id), movable, &remove, busy, act, |ui, t, w| aistudio_panel(ui, t, Some(&a), status.as_deref(), w));
             }
         }
         Provider::MuseCode => {
