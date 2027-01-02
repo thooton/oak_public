@@ -78,21 +78,13 @@ pub fn chat_column(area: Rangef) -> Rangef {
     }
     let col = transcript_x(area);
     let x = area.min + GAP + INFO_MIN_W + 8.0;
-    // (Workbench: with its sidebar, session info is a panel of its own, not
+    // (With the sidebar, session info is a panel of its own, not
     // a box here.)
-    if col.min >= x || (crate::workbench::on() && !BOXED.get()) {
+    if col.min >= x || !BOXED.get() {
         return col;
     }
     let w = (col.max - col.min).min(area.max - 16.0 - x);
     if w >= MIN_CHAT_W { Rangef::new(x, x + w) } else { col }
-}
-
-/// The ordinary centered column, symmetrically narrowed only if the card
-/// would cover it. The composer and transcript use the same geometry.
-pub fn centered_before(area: Rangef, right: f32) -> Rangef {
-    let col = transcript_x(area);
-    let half = (right - area.center()).clamp(0.0, col.span() / 2.0);
-    Rangef::new(area.center() - half, area.center() + half)
 }
 
 /// For the main Max conversation only. A card beside it can limit its width,
@@ -118,8 +110,8 @@ thread_local! {
     static MAX_CHAT: std::cell::Cell<Option<MaxChat>> = const { std::cell::Cell::new(None) };
 }
 
-/// Whether the conversation drawn next has a session box in the Workbench
-/// look (`App::has_bench_box`), which its column then makes room for.
+/// Whether the conversation drawn next has a session box
+/// (`App::has_bench_box`), which its column then makes room for.
 pub fn set_boxed(on: bool) {
     BOXED.set(on);
 }
@@ -143,27 +135,11 @@ pub fn corner_area(ctx: &egui::Context, name: &str, area: Rect, f: impl FnOnce(&
 /// A box in the session column, `w` wide: `pad_y` above and below what
 /// `f` adds, `gap` between its rows.
 pub fn panel_box(ui: &mut Ui, t: &Theme, w: f32, pad_y: i8, gap: f32, f: impl FnOnce(&mut Ui)) {
-    let r = egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.0, t.line)).corner_radius(crate::gravity::radius(t, 12.0)).inner_margin(Margin::symmetric(12, pad_y)).show(ui, |ui| {
+    egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.0, t.line)).corner_radius(crate::workbench::radius(12.0)).inner_margin(Margin::symmetric(12, pad_y)).show(ui, |ui| {
         ui.set_width(w - 26.0);
         ui.spacing_mut().item_spacing.y = gap;
         f(ui);
     });
-    BOXES.with_borrow_mut(|b| {
-        if let Some(b) = b {
-            b.push(r.response.rect);
-        }
-    });
-}
-
-thread_local! {
-    static BOXES: std::cell::RefCell<Option<Vec<Rect>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Runs `f`, and gives the rects of the `panel_box`es it drew.
-pub fn panel_boxes(f: impl FnOnce()) -> Vec<Rect> {
-    BOXES.set(Some(vec![]));
-    f();
-    BOXES.take().unwrap_or_default()
 }
 
 /// A caption and its value, at the row's two ends.
@@ -221,7 +197,7 @@ pub fn list_rows(ui: &mut Ui, t: &Theme, salt: &str, n: usize, empty: &str, mut 
         for i in shown {
             let (rect, resp) = ui.allocate_exact_size(vec2(w, 58.0), Sense::click());
             if resp.hovered() {
-                ui.painter().rect_filled(rect, crate::gravity::round(t, 8.0), t.tool_hover);
+                ui.painter().rect_filled(rect, crate::workbench::round(8.0), t.tool_hover);
             }
             if i + 1 < n {
                 ui.painter().hline(rect.left() + 12.0..=rect.right() - 12.0, rect.bottom() - 0.5, Stroke::new(1.0, soft));

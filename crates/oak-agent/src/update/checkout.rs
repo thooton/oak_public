@@ -2,7 +2,7 @@
 //! Fetching never touches the worktree. Only choosing a specific version
 //! fast-forwards the branch and builds it, leaving restart to the user.
 
-use super::{CHECK_EVERY, Phase, RETRY_AFTER, STATUS, newer, quiet};
+use super::{CHECK_EVERY, Installed, Phase, RETRY_AFTER, STATUS, newer, quiet};
 use eframe::egui;
 use std::fs;
 use std::os::windows::process::CommandExt;
@@ -208,10 +208,13 @@ pub fn rebuild(ctx: &egui::Context, selected: &Candidate) {
         let result = super::exe()
             .ok_or("Couldn't locate Oak's executable.".to_string())
             .and_then(|exe| build(&selected, exe));
+        let notes = notes(&selected.root, &selected.commit);
         let mut s = STATUS.lock().unwrap();
         s.checkout.building = None;
         match result {
-            Ok(()) => s.phase = Phase::Ready(format!("{}-dev", selected.version)),
+            Ok(()) => {
+                s.phase = Phase::Ready(Installed { version: format!("{}-dev", selected.version), notes });
+            }
             Err(error) => s.checkout.error = Some(error),
         }
         ctx.request_repaint();
@@ -363,6 +366,21 @@ fn exe_version(exe: &Path) -> Option<(String, String)> {
     Some((version.into(), commit.into()))
 }
 
+/// What a build of `commit` brings over this one, as a release's notes say
+/// it (`.github/workflows/client.yml`): the first lines of the commits in
+/// between, newest first. Only the build's own commit when this build's
+/// isn't an earlier one of the same history; empty when `root` doesn't have
+/// the commit.
+fn notes(root: &Path, commit: &str) -> String {
+    let log = |range: &[&str]| git(root, &[&["log", "--no-merges", "--max-count=40", "--format=- %h %s"], range, &["--"]].concat());
+    let ours = super::commit();
+    let since = git(root, &["merge-base", "--is-ancestor", ours, commit]).and_then(|_| log(&[&format!("{ours}..{commit}")]));
+    match since {
+        Ok(list) if !list.is_empty() => format!("Since v{}:\n{list}", super::version()),
+        _ => log(&["--max-count=1", commit]).unwrap_or_default(),
+    }
+}
+
 fn watch_executable(ctx: &egui::Context, exe: &Path) {
     let mut seen = None;
     loop {
@@ -386,14 +404,15 @@ fn watch_executable(ctx: &egui::Context, exe: &Path) {
         let Some((version, commit)) = exe_version(exe) else {
             continue;
         };
+        let ready = !commit.starts_with(super::commit())
+            && !super::commit().starts_with(&commit)
+            && newer(&version, super::version());
+        let notes = checkout_root(exe).filter(|_| ready).map(|root| notes(root, &commit)).unwrap_or_default();
         let mut s = STATUS.lock().unwrap();
         if stamp() == Some(now) && s.checkout.building.is_none() && s.phase == phase {
             seen = Some(now);
-            if !commit.starts_with(super::commit())
-                && !super::commit().starts_with(&commit)
-                && newer(&version, super::version())
-            {
-                s.phase = Phase::Ready(version);
+            if ready {
+                s.phase = Phase::Ready(Installed { version, notes });
                 ctx.request_repaint();
             } else if matches!(s.phase, Phase::Ready(_)) {
                 s.phase = Phase::None;

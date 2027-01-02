@@ -1,23 +1,29 @@
-//! Pure Workbench look constants, colors, active-flag, and egui visuals.
+//! Oak's look: its constants, colors and egui visuals.
 //! Re-exported by `oak::workbench`.
 
 use eframe::egui::{self, Color32};
-use oak_sdk::theme::{Palette, Theme, hex};
-use std::sync::atomic::{AtomicBool, Ordering};
+use oak_sdk::theme::{Theme, hex};
 
-/// The theme's id in the settings, and its name.
-pub const ID: &str = "workbench";
-pub const NAME: &str = "Oak";
 /// The font it starts with (`markdown::NIPHRA`).
 pub const FONT: &str = "niphra";
 
-const BG: u32 = 0x1b1b1b;
 pub const ACCENT: u32 = 0xb9d49e;
 /// Dark ink on the accent: the logo's oak.
 pub const ACCENT_INK: u32 = 0x20281a;
 
 /// Its corners.
 pub const R: f32 = 6.0;
+
+/// The corners of a box that would have `r`: small, and all alike.
+pub fn round(r: f32) -> f32 {
+    r.min(R)
+}
+
+/// `round` as egui's corner radius.
+pub fn radius(r: f32) -> egui::CornerRadius {
+    egui::CornerRadius::same(round(r).round() as u8)
+}
+
 /// The title bar's height.
 pub const TITLE_H: f32 = 44.0;
 /// Default session-info panel width (`workbench_info`).
@@ -101,37 +107,6 @@ impl HomePins {
         }
         true
     }
-}
-
-pub fn theme() -> Theme {
-    Theme::from_palette(Palette {
-        bg: BG,
-        panel: 0x2e2e2e,
-        panel2: 0x3d3d3d,
-        ink: 0xf6f6f6,
-        ink2: 0xc6c6c6,
-        ink3: 0xa0a0a0,
-        ink4: 0x757575,
-        accent: ACCENT,
-        error: 0xe89089,
-        line_alpha: 0x32,
-    })
-}
-
-/// `t` is this look (a scope's look may have changed its other colors).
-pub fn is(t: &Theme) -> bool {
-    t.bg == hex(BG) && t.accent == hex(ACCENT)
-}
-
-static ON: AtomicBool = AtomicBool::new(false);
-
-/// The window is drawn in this look, for what has no theme at hand.
-pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
-}
-
-pub fn set_on(on: bool) {
-    ON.store(on, Ordering::Relaxed);
 }
 
 /// The title bar and the tab strip, darker than the page.

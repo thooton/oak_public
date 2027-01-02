@@ -487,7 +487,7 @@ pub(crate) fn reload() -> Changes {
 }
 
 /// Whether plugins were reloaded since this was last asked: the window
-/// applies its theme and font again (a plugin's may have changed).
+/// applies its font again (a plugin's may have changed).
 pub(crate) fn take_reloaded() -> bool {
     RELOADED.swap(false, Ordering::Relaxed)
 }
@@ -844,13 +844,12 @@ pub fn report() -> i32 {
     }
     let p = parts();
     println!(
-        "Registered: {} Home tab{}, {} tab kind{}, {} New kind{}, {} cloud backend{}, {} session kit{}, {} theme{}, {} font{}, {} role{}, {} settings section{}, {} gate{}, {} hook set{}, {} rewriter{}, {} composer box{}, {} provider{}, {} slash command{}, {}.",
+        "Registered: {} Home tab{}, {} tab kind{}, {} New kind{}, {} cloud backend{}, {} session kit{}, {} font{}, {} role{}, {} settings section{}, {} gate{}, {} hook set{}, {} rewriter{}, {} composer box{}, {} provider{}, {} slash command{}, {}.",
         p.home_tabs.len(), oak_sdk::plural(p.home_tabs.len()),
         p.tab_kinds.len(), oak_sdk::plural(p.tab_kinds.len()),
         p.new_kinds.len(), oak_sdk::plural(p.new_kinds.len()),
         p.cloud_backends.len(), oak_sdk::plural(p.cloud_backends.len()),
         p.session_kits.len(), oak_sdk::plural(p.session_kits.len()),
-        p.themes.len(), oak_sdk::plural(p.themes.len()),
         p.fonts.len(), oak_sdk::plural(p.fonts.len()),
         p.roles.len(), oak_sdk::plural(p.roles.len()),
         p.settings.len(), oak_sdk::plural(p.settings.len()),
@@ -946,7 +945,7 @@ pub(crate) fn composer_buttons(ui: &mut eframe::egui::Ui, app: &mut App, id: efr
     let mut width = 0.0;
     let layer = ui.layer_id();
     INPUT_BOX.with(|b| b.set(Some(id)));
-    for (i, hook) in parts().hooks.iter().enumerate().filter(|(_, h)| h.has_composer_button() && !(h.dictation && crate::workbench::on())) {
+    for (i, hook) in parts().hooks.iter().enumerate().filter(|(_, h)| h.has_composer_button() && !h.dictation) {
         let x = right - width - BOX_BUTTON;
         let area = Rect::from_min_size(pos2(x, top), vec2(BOX_BUTTON, BOX_BUTTON));
         let mut cell = ui.new_child(UiBuilder::new().id_salt(("composer-button", id, i)).max_rect(area).layout(Layout::centered_and_justified(eframe::egui::Direction::LeftToRight)));
@@ -973,7 +972,7 @@ pub(crate) fn composer_corner(ui: &mut eframe::egui::Ui, app: &mut App, hooks: &
     const ROW_GAP: f32 = 6.0;
     let mut height = 0.0;
     let layer = ui.layer_id();
-    let up_top = (crate::workbench::on() && app.settings.top_bar).then_some(app.bench.title_widget).flatten();
+    let up_top = app.settings.top_bar.then_some(app.bench.title_widget).flatten();
     for (i, hook) in hooks.iter().enumerate().filter(|(_, h)| h.has_composer_corner()) {
         if up_top == Some(i) {
             continue;
@@ -984,9 +983,9 @@ pub(crate) fn composer_corner(ui: &mut eframe::egui::Ui, app: &mut App, hooks: &
         // into the parent: otherwise it can move the panel's top edge.
         let mut row = ui.new_child(UiBuilder::new().id_salt(("composer-corner", i))
             .max_rect(area).layout(Layout::bottom_up(Align::LEFT)));
-        // (The new look's sidebar lights its rows past their words: a
-        // plugin's row can be lit as wide.)
-        row.shrink_clip_rect(if crate::workbench::on() { area.expand2(eframe::egui::vec2(12.0, ROW_GAP / 2.0 + 2.0)) } else { area });
+        // (The sidebar lights its rows past their words: a plugin's row can
+        // be lit as wide.)
+        row.shrink_clip_rect(area.expand2(eframe::egui::vec2(12.0, ROW_GAP / 2.0 + 2.0)));
         let before = row.ctx().graphics(|g| g.get(layer).map_or(0, |p| p.next_idx().0));
         hook.composer_corner(&mut row, app);
         // The Rust SDK registers a callback even for the default no-op.
@@ -1230,7 +1229,7 @@ mod tests {
     }
 
     /// The example plugins, loaded into the whole app, headless: the Rust
-    /// one's tab on Home draws and takes clicks, its theme is on Settings,
+    /// one's tab on Home draws and takes clicks, nothing of it is on Settings,
     /// its row on its own settings page (from its gear on Home's Plugins
     /// tab), its role on the New screen; the C one (built here from
     /// the header alone) draws its tab, counts clicks and takes typing;
@@ -1255,7 +1254,6 @@ mod tests {
         assert_eq!(crate::agent::prompt::role("haiku").name, "Haiku");
 
         let (dir, mut h, mut app) = Headless::start("plugin", &[]);
-        let ctx = h.ctx.clone();
         let mut frames = |app: &mut crate::App, events: Vec<eframe::egui::Event>| {
             let mut out = h.events(app, events);
             for _ in 0..2 {
@@ -1280,18 +1278,11 @@ mod tests {
         assert!(matches!(app.screen, Screen::New) && app.page == Page::Chats);
         assert!(texts(&shown).contains("Haiku"), "its role is offered: {}", texts(&shown));
 
-        // Settings: its theme, and not its row (that is on its own page).
+        // Settings: not its row (that is on its own page).
         app.page = Page::Settings;
         let shown = frames(&mut app, vec![]);
         let all = texts(&shown);
-        assert!(all.contains("Moss"), "Moss isn't on Settings: {all}");
         assert!(!all.contains("A row the example plugin adds."), "a plugin's row is on Settings: {all}");
-        let before = ctx.global_style().visuals.panel_fill;
-        frames(&mut app, click(rect_of(&shown, "Moss").center(), Primary));
-        assert_eq!(app.settings.theme, "moss");
-        let after = ctx.global_style().visuals.panel_fill;
-        assert_ne!(before, after, "the theme is applied");
-
         // Its settings page: the gear on its row on Home's Plugins tab
         // opens it, under its name; Esc goes back to the tab.
         let gear_of = |shown: &[(String, eframe::egui::Rect)], name: &str| {
@@ -1358,7 +1349,7 @@ mod tests {
 
     /// Whatever plugins `OAK_PLUGINS` holds, loaded into the whole app,
     /// headless: each loads, and each part that draws does so without
-    /// panicking (every Home tab, every theme, Settings, each plugin's settings page, Home's Plugins tab, every choice on
+    /// panicking (every Home tab, Settings, each plugin's settings page, Home's Plugins tab, every choice on
     /// the New screen, and the tabs `OAK_PLUGIN_TABS` names, separated by
     /// commas), in a scratch Oak folder (`scratch_folder`). For a plugin's
     /// own repository to run against its build:
@@ -1376,7 +1367,6 @@ mod tests {
         assert_eq!(troubles(), Vec::<String>::new());
 
         let (dir, mut h, mut app) = Headless::start("plugins", &[]);
-        let ctx = h.ctx.clone();
         // `OAK_PLUGIN_WAIT_MS`: how long each view is given to fetch what it
         // shows (plugins that talk to a server); `OAK_PLUGIN_SHOW=1` prints
         // the text each view drew.
@@ -1400,19 +1390,15 @@ mod tests {
         };
         let p = parts();
         frames(&mut app, "the first screen");
-        for theme in std::iter::once(crate::theme::OAK.to_string()).chain(p.themes.iter().map(|t| t.id())).rev() {
-            app.settings.theme = theme.clone();
-            crate::theme::apply_theme(&ctx, &crate::theme::theme(&theme));
-            for tab in p.home_tabs.iter().filter(|tab| !tab.link()) {
-                app.page = Page::Home;
-                app.home_menu = true;
-                app.home_list = tab.id();
-                frames(&mut app, &format!("Home's {} tab in the {theme} theme", tab.id()));
-            }
-            for tab in p.home_tabs.iter().filter(|tab| tab.page()) {
-                app.plugin_go_page(&tab.id());
-                frames(&mut app, &format!("the page {} in the {theme} theme", tab.id()));
-            }
+        for tab in p.home_tabs.iter().filter(|tab| !tab.link()) {
+            app.page = Page::Home;
+            app.home_menu = true;
+            app.home_list = tab.id();
+            frames(&mut app, &format!("Home's {} tab", tab.id()));
+        }
+        for tab in p.home_tabs.iter().filter(|tab| tab.page()) {
+            app.plugin_go_page(&tab.id());
+            frames(&mut app, &format!("the page {}", tab.id()));
         }
         app.page = Page::Settings;
         frames(&mut app, "Settings");

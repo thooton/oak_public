@@ -628,7 +628,7 @@ c_structs! {
         pub call: Option<OakCall>,
     }
 
-    /// A theme for Settings to offer: nine colors as `0xRRGGBB`.
+    /// A theme, from when Oak had more than one: it is ignored.
     pub struct OakThemeDef {
         pub size: u32,
         /// `line` is the ink at this opacity, 0 to 255.
@@ -1392,8 +1392,8 @@ c_consts! {
     pub const OAK_INPUT_FOCUSED = 5;
     /// Whether files are being dragged over the window (version 5).
     pub const OAK_INPUT_FILES_HOVERED = 6;
-    /// Workbench's sidebar inbox slot, in points. False in other looks;
-    /// true with a zero rectangle if Workbench's sidebar is hidden.
+    /// The sidebar's inbox slot, in points: true with a zero rectangle if the
+    /// sidebar is hidden.
     pub const OAK_INPUT_SIDEBAR_INBOX = 7;
 
     pub const OAK_HTTP_NO_REDIRECTS = 1 << 0;

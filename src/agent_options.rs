@@ -436,7 +436,7 @@ fn prompt_variables(
     egui::Frame::new()
         .fill(t.panel2)
         .stroke(Stroke::new(1.0, t.line))
-        .corner_radius(crate::gravity::radius(t, 8.0))
+        .corner_radius(crate::workbench::radius(8.0))
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_width((width - 20.0).max(100.0));

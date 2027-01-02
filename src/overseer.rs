@@ -433,12 +433,6 @@ impl App {
     /// it is in sight. (`App::ui`, before the page: the keys are the
     /// board's first.)
     pub(crate) fn overseer_board(&mut self, ctx: &egui::Context) {
-        if !wb::on() {
-            if self.overseer.open {
-                self.overseer_hang_up(ctx);
-            }
-            return;
-        }
         self.overseer_keys(ctx);
         self.overseer_hear(ctx);
         self.overseer_answer(ctx);

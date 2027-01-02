@@ -1,5 +1,4 @@
-//! A theme: colors only. Oak's own is built in; a plugin adds others
-//! (`plugin::ThemeDef`), and reads the one in use from `App::theme`.
+//! Oak's colors, which a plugin reads from `App::theme`.
 
 use crate::abi::OakTheme;
 use crate::egui::{Color32, color_out};
@@ -90,19 +89,19 @@ impl Theme {
         }
     }
 
-    /// Oak: jet black, white, oak green.
+    /// Oak's colors: greys with a green accent.
     pub fn oak() -> Theme {
         Theme::from_palette(Palette {
-            bg: 0x000000,
-            panel: 0x0c0c0c,
-            panel2: 0x161616,
-            ink: 0xffffff,
-            ink2: 0xc8c8c8,
-            ink3: 0x7c7c7c,
-            ink4: 0x505050,
-            accent: 0x6aa84f,
-            error: 0xe06c5a,
-            line_alpha: 0x24,
+            bg: 0x1b1b1b,
+            panel: 0x2e2e2e,
+            panel2: 0x3d3d3d,
+            ink: 0xf6f6f6,
+            ink2: 0xc6c6c6,
+            ink3: 0xa0a0a0,
+            ink4: 0x757575,
+            accent: 0xb9d49e,
+            error: 0xe89089,
+            line_alpha: 0x32,
         })
     }
 }

@@ -9,9 +9,6 @@
 
 use super::*;
 
-/// How long "all subagents paused" shows, then how long it fades.
-const FLASH_SHOW: Duration = Duration::from_secs(15);
-const FLASH_FADE: Duration = Duration::from_millis(1500);
 /// Exit now waits at most this long for the ultrapaused sessions to record
 /// what they stopped, then closes anyway.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
@@ -170,22 +167,6 @@ impl App {
         }
     }
 
-    /// How visible "all subagents paused" is for session `id` (0 to 1),
-    /// while it shows.
-    pub(crate) fn agents_paused_flash(&self, ctx: &egui::Context, id: &str) -> Option<f32> {
-        let done = self.group_pauses.get(id).copied().flatten()?;
-        let shown = done.elapsed();
-        if shown >= FLASH_SHOW + FLASH_FADE {
-            return None;
-        }
-        if shown < FLASH_SHOW {
-            ctx.request_repaint_after(FLASH_SHOW - shown);
-            return Some(1.0);
-        }
-        ctx.request_repaint();
-        Some(1.0 - (shown - FLASH_SHOW).as_secs_f32() / FLASH_FADE.as_secs_f32())
-    }
-
     /// The conversations at work (`Session::active`): main sessions and
     /// subagents, by id.
     fn active_sessions(&self) -> (Vec<String>, Vec<String>) {
@@ -263,7 +244,7 @@ impl App {
                     (id.clone(), if c.parent.is_some() { format!("{title} (subagent)") } else { title })
                 })
                 .collect(),
-            &crate::theme::theme(&self.settings.theme),
+            &crate::theme::Theme::oak(),
             &self.settings.font,
         );
         self.closing = Some(Closing::Done);

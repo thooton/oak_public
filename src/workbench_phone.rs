@@ -58,7 +58,7 @@ impl App {
     /// Session info or the side chat, in the conversation's place. False:
     /// neither is open.
     pub(crate) fn phone_sheet(&mut self, ui: &mut Ui, t: &Theme) -> bool {
-        if wb::is(t) && self.settings.session_info && self.info_key().is_some() {
+        if self.settings.session_info && self.info_key().is_some() {
             self.bench_info(ui, t);
             if !egui::Popup::is_any_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.settings.session_info = false;

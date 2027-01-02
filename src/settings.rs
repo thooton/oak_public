@@ -5,74 +5,17 @@
 //! NodeClub key, or a local server.
 
 use super::*;
-use crate::widgets::{add_field, clip_width, page_card, sign_in_heading};
+use crate::widgets::{add_field, clip_width, sign_in_heading};
 
-use crate::composer::{GEAR_ICON, side_box};
+use crate::composer::side_box;
 use crate::theme::hex;
 
 #[oak_macros::by_module]
 impl App {
-    /// Settings, opened from the gear in a conversation's bottom left
-    /// corner or in Home's bottom right one: one box in the conversation's own colors, under a heading
-    /// with an X (or Escape) that goes back to where it was opened.
-    pub(crate) fn settings_page(&mut self, ui: &mut Ui, t: &Theme) {
-        if crate::workbench::is(t) {
-            return self.bench_settings(ui, t);
-        }
-        let (card, head, closed) = page_card(ui, t, 780.0, None, "settings-close");
-        let p = ui.painter();
-        p.text(
-            egui::pos2(head.left() + 14.0, head.center().y),
-            Align2::LEFT_CENTER,
-            GEAR_ICON,
-            markdown::icon_font(13.0),
-            t.ink3,
-        );
-        p.text(
-            egui::pos2(head.left() + 34.0, head.center().y),
-            Align2::LEFT_CENTER,
-            "Settings",
-            FontId::proportional(13.0),
-            t.ink,
-        );
-        // Esc with a picker open closes only the picker.
-        if closed && (self.wallpaper_picker || self.or_picker.is_some()) {
-            self.wallpaper_picker = false;
-            self.wallpaper_hover = None;
-            self.or_picker = None;
-        } else if closed {
-            self.page = self
-                .settings_from
-                .take()
-                .filter(|p| *p != Page::Settings)
-                .unwrap_or(Page::Chats);
-        }
-        let body = Rect::from_min_max(
-            egui::pos2(card.left() + 1.0, head.bottom() + 1.0),
-            card.max - vec2(1.0, 1.0),
-        );
-        ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-            ScrollArea::vertical()
-                .id_salt("settings-scroll")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    egui::Frame::new()
-                        .inner_margin(Margin::symmetric(16, 16))
-                        .show(ui, |ui| {
-                            egui::Grid::new("settings-grid")
-                                .num_columns(2)
-                                .spacing(vec2(28.0, 14.0))
-                                .min_col_width(70.0)
-                                .show(ui, |ui| self.settings_rows(ui, t));
-                        });
-                });
-        });
-    }
-
     /// Settings as a page of its own, like Conversations and Plugins: its
     /// name, then the groups down the page, with no box round them. Esc
     /// closes a picker, else goes back to where it was opened.
-    fn bench_settings(&mut self, ui: &mut Ui, t: &Theme) {
+    pub(crate) fn settings_page(&mut self, ui: &mut Ui, t: &Theme) {
         let area = ui.max_rect();
         let (body, _) = crate::workbench::page_head(ui, t, area, 1240.0, None, "Settings");
         if ui.memory(|m| m.focused().is_none()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -113,9 +56,9 @@ impl App {
         self.page = Page::PluginSettings;
     }
 
-    /// A plugin's settings page: Settings' box, under a heading with its
-    /// name and an X (or Escape) back to where it was opened (Home's
-    /// Plugins tab), its sections down the box (each under its title when
+    /// A plugin's settings page, under Plugins: a heading with its name and
+    /// the way back to where it was opened (or Escape), its sections down the
+    /// page (each under its title when
     /// it has several, or one named other than the plugin).
     pub(crate) fn plugin_settings_page(&mut self, ui: &mut Ui, t: &Theme) {
         let id = self.plugin_settings.clone();
@@ -125,16 +68,9 @@ impl App {
             .filter_map(|f| f.info.as_ref())
             .find(|i| i.id == id)
             .map(crate::plugins::name_of);
-        // (Workbench: a page under Plugins, with no box round it.)
-        let bench = crate::workbench::is(t);
-        let (card, head, closed) = if bench {
-            let shown = name.clone().unwrap_or_else(|| id.clone());
-            let area = ui.max_rect();
-            let (body, back) = crate::workbench::page_head(ui, t, area, 760.0, Some("Plugins"), &shown);
-            (body, Rect::from_min_size(body.min, vec2(body.width(), 0.0)), back)
-        } else {
-            page_card(ui, t, 640.0, None, "plugin-settings-close")
-        };
+        let shown = name.clone().unwrap_or_else(|| id.clone());
+        let area = ui.max_rect();
+        let (card, closed) = crate::workbench::page_head(ui, t, area, 760.0, Some("Plugins"), &shown);
         // (Its plugin stopped, or never had any.)
         if closed || sections.is_empty() {
             self.page = self
@@ -145,26 +81,8 @@ impl App {
             return;
         }
         let name = name.unwrap_or_else(|| id.clone());
-        if !bench {
-            let p = ui.painter();
-            p.text(
-                egui::pos2(head.left() + 14.0, head.center().y),
-                Align2::LEFT_CENTER,
-                crate::plugins_view::ICON,
-                markdown::icon_font(13.0),
-                t.ink3,
-            );
-            let title = clip_width(ui, &name, &FontId::proportional(13.0), head.width() - 80.0);
-            p.text(
-                egui::pos2(head.left() + 34.0, head.center().y),
-                Align2::LEFT_CENTER,
-                title,
-                FontId::proportional(13.0),
-                t.ink,
-            );
-        }
         let body = Rect::from_min_max(
-            egui::pos2(card.left() + 1.0, head.bottom() + 1.0),
+            card.min + vec2(1.0, 1.0),
             card.max - vec2(1.0, 1.0),
         );
         let titled = sections.len() > 1 || sections[0].title() != name;
@@ -174,9 +92,9 @@ impl App {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     egui::Frame::new()
-                        .inner_margin(Margin::symmetric(if bench { 0 } else { 16 }, 16))
+                        .inner_margin(Margin::symmetric(0, 16))
                         .show(ui, |ui| {
-                            ui.set_max_width(ui.available_width().min(if bench { 740.0 } else { 560.0 }));
+                            ui.set_max_width(ui.available_width().min(740.0));
                             for (i, section) in sections.iter().enumerate() {
                                 if i > 0 {
                                     ui.add_space(18.0);
@@ -192,20 +110,8 @@ impl App {
         });
     }
 
-    /// The settings grid's rows, top to bottom: in the Workbench look in
-    /// groups, each under its name.
+    /// The settings grid's rows, top to bottom, in groups, each under its name.
     fn settings_rows(&mut self, ui: &mut Ui, t: &Theme) {
-        if !crate::workbench::is(t) {
-            self.look_rows(ui, t);
-            self.cache_rows(ui, t);
-            self.approve_row(ui, t);
-            self.remote_settings(ui, t);
-            self.peers_settings(ui, t);
-            self.model_settings(ui, t);
-            self.memory_rows(ui, t);
-            self.pointer_rows(ui, t);
-            return;
-        }
         let group = |ui: &mut Ui, name: &str, first: bool| {
             ui.vertical(|ui| {
                 ui.add_space(if first { 0.0 } else { 12.0 });
@@ -224,7 +130,7 @@ impl App {
             store::save_settings(&self.settings);
         }
         if self.settings.top_bar {
-            let spots = [("right".to_string(), "Right"), ("center".to_string(), "Center"), ("grove".to_string(), "Right, with the grove")];
+            let spots = [("right".to_string(), "Right"), ("center".to_string(), "Center")];
             if option_row(ui, t, "Music in the top bar", &mut self.settings.title_spot, spots, Some("Being tried out. Right moves aside while dictation shows in the title bar.")) {
                 store::save_settings(&self.settings);
             }
@@ -249,9 +155,8 @@ impl App {
         self.cache_rows(ui, t);
     }
 
-    /// Theme, font, wallpaper and zoom.
+    /// Font, wallpaper and zoom.
     fn look_rows(&mut self, ui: &mut Ui, t: &Theme) {
-        self.theme_row(ui, t);
         self.font_row(ui, t);
         self.wallpaper_row(ui, t);
 
@@ -520,31 +425,6 @@ impl App {
             apply(*field(&mut self.settings));
             store::save_settings(&self.settings);
         }
-    }
-
-    /// The Theme row: the built-in themes and those plugins add.
-    fn theme_row(&mut self, ui: &mut Ui, t: &Theme) {
-        let themes = crate::theme::themes();
-        // One whose plugin isn't loaded stays the setting; Oak's shows.
-        let now = if themes.iter().any(|(id, _)| *id == self.settings.theme) {
-            self.settings.theme.clone()
-        } else {
-            crate::theme::OAK.to_string()
-        };
-        if themes.len() < 2 {
-            return;
-        }
-        caption(ui, "Theme", t.ink3);
-        ui.horizontal_wrapped(|ui| {
-            for (id, name) in &themes {
-                if ui.selectable_label(now == *id, name).clicked() && now != *id {
-                    self.settings.theme = id.clone();
-                    apply_theme(ui.ctx(), &crate::theme::theme(id));
-                    store::save_settings(&self.settings);
-                }
-            }
-        });
-        ui.end_row();
     }
 
     /// The Wallpaper row: Home's background, Oak's forest or a picture from

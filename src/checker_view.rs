@@ -125,22 +125,20 @@ pub(crate) fn menu_items(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut B
 // ------------------------------------------------------------- session box
 
 /// The checker's row in a session box: `name`, then its two dropdowns, at
-/// the right end in the Workbench look. A right click lists its recent
+/// the right end. A right click lists its recent
 /// checks. Under it, why the last check gave no verdict.
 pub(crate) fn row(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions, size: f32) {
     if info.new || info.external || info.elsewhere {
         return;
     }
-    let bench = crate::workbench::is(t);
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), if bench { 25.0 } else { 18.0 }), Sense::hover());
-    let label = if bench { "Checker" } else { "checker" };
-    let g = ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(size), if bench { t.ink2 } else { t.ink3 });
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 25.0), Sense::hover());
+    let g = ui.painter().text(r.left_center(), Align2::LEFT_CENTER, "Checker", FontId::proportional(size), t.ink2);
     let whole = ui.interact(r, ui.scope_id().with("checker-row"), Sense::click()).on_hover_text("Right-click for recent checks");
     let room = Rect::from_min_max(egui::pos2((r.left() + 44.0).max(g.right() + 8.0), r.top()), r.max);
-    let name = if info.checker.on { info.checker_model.as_str() } else if bench { "Off" } else { "off" };
+    let name = if info.checker.on { info.checker_model.as_str() } else { "Off" };
     // (By conversation, as the box of another may show beside it.)
     let tip = format!("{TIP}\n\nRight-click for recent checks.");
-    let (k, drops) = dropdowns(ui, t, ui.scope_id().with("checker"), room, bench, &info.checker, name, size, &tip, true);
+    let (k, drops) = dropdowns(ui, t, ui.scope_id().with("checker"), room, true, &info.checker, name, size, &tip, true);
     if k.is_some() {
         act.checker = k;
     }
@@ -439,7 +437,6 @@ mod tests {
         }
         assert!(painted(&out).iter().any(|(s, _)| s.starts_with("Honesty:")));
         // The Oak look, whose Top bar (Max) says it once.
-        app.settings.theme = crate::workbench::ID.into();
         app.settings.set_navigation(store::Navigation::TopBarMax);
         for _ in 0..4 {
             out = h.events(&mut app, vec![]);

@@ -52,36 +52,25 @@ impl App {
         self.side_active = true;
     }
 
-    /// In the title bar, left of the window's buttons. Right-click also offers
-    /// deletion when the retained chat's pane is closed.
-    pub(crate) fn side_chat_toggle(&mut self, ui: &mut Ui, t: &Theme) {
-        let r = ui.max_rect();
-        let rect = Rect::from_min_size(egui::pos2(r.right() - 3.0 * 36.0 - 40.0, r.top()), vec2(36.0, r.height()));
-        self.side_chat_button(ui, t, rect);
-    }
-
-    /// The same button in `rect` (the Workbench look has it at the tab
-    /// strip's right end, beside split view's and session info's).
+    /// The side chat's button in `rect`, at the tab strip's right end beside
+    /// split view's and session info's. Right-click also offers deletion when
+    /// the retained chat's pane is closed.
     pub(crate) fn side_chat_button(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) {
         let Some(source) = self.browser_conv() else {
             return;
         };
-        let bench = crate::workbench::is(t);
         let resp = ui.interact(rect, Id::unique("side-chat-toggle"), Sense::click());
         let side = self.side_chat_for(&source);
         let open = side.is_some() && self.side_chat == side;
         if resp.hovered() {
-            let (r, fill) = if bench { (crate::workbench::R, crate::workbench::hover()) } else { (0.0, t.panel) };
-            ui.painter().rect_filled(rect, r, fill);
+            ui.painter().rect_filled(rect, crate::workbench::R, crate::workbench::hover());
         }
         let color = if open {
             t.accent
         } else if resp.hovered() {
             t.ink
-        } else if bench {
-            t.ink2
         } else {
-            t.ink3
+            t.ink2
         };
         let bubble = Rect::from_center_size(rect.center() - vec2(0.0, 1.0), vec2(16.0, 12.0));
         let p = ui.painter();
@@ -273,56 +262,9 @@ impl App {
             }
         }
         composer::dock(ui, Id::unique(("side-dock", id)), t, |ui| {
-            if crate::workbench::is(t) {
-                self.bench.pane = true;
-                self.bench_composer(ui, t);
-                self.bench.pane = false;
-                return;
-            }
-            if self.side_active {
-                composer::take_drops(ui.ctx(), &mut self.attachments, &mut self.hint);
-            }
-            if let Some(hint) = &self.hint {
-                ui.colored_label(t.ink2, hint);
-            }
-            if !self.attachments.is_empty() {
-                composer::attachment_strip(ui, t, &mut self.attachments, "side-attachments", true);
-            }
-            let rect = ui.available_rect_before_wrap();
-            let top = rect.top() + composer::GAP;
-            let input_id = Id::unique(("side-composer", id));
-            self.recall(ui, input_id);
-            let later = widgets::later_pressed(ui, input_id);
-            let enter = widgets::enter_pressed(ui, input_id) || later;
-            let (response, box_rect) = self.message_box(
-                ui,
-                t,
-                Rangef::new(
-                    rect.left() + composer::GAP + composer::BTN + 8.0,
-                    rect.right() - composer::GAP,
-                ),
-                top,
-                composer::COMPOSER_H,
-                input_id,
-            );
-            if std::mem::take(&mut self.side_focus) {
-                response.request_focus();
-            }
-            if response.has_focus() {
-                self.side_active = true;
-            }
-            let bottom = box_rect.bottom();
-            let buttons = Rect::from_min_size(
-                egui::pos2(rect.left() + composer::GAP, bottom - composer::COMPOSER_H),
-                vec2(composer::BTN, composer::COMPOSER_H),
-            );
-            if self.composer_buttons(ui, t, buttons) {
-                self.pick_files();
-            }
-            ui.expand_to_include_rect(box_rect.expand(composer::GAP));
-            if enter && (!self.input.trim().is_empty() || !self.attachments.is_empty()) {
-                self.send_composed(ui.ctx(), later);
-            }
+            self.bench.pane = true;
+            self.bench_composer(ui, t);
+            self.bench.pane = false;
         });
         let action = egui::CentralPanel::default()
             .frame(plain)

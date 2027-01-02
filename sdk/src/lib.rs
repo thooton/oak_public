@@ -9,7 +9,7 @@
 //!
 //! The rest of this crate is that interface made comfortable in Rust: a
 //! plugin implements `Plugin`, hands Oak its parts through the `Registrar`
-//! (tabs on Home, kinds of tab, cloud backends, themes, fonts, roles, a
+//! (tabs on Home, kinds of tab, cloud backends, fonts, roles, a
 //! vault for logins, sections of Settings, hooks), draws with `egui` (the
 //! names of the egui crate, over Oak's functions: Oak does the drawing),
 //! and reaches Oak's services through `host()` and the `App` it is given

@@ -163,7 +163,6 @@ pub(crate) fn ask(ctx: &egui::Context, name: &str, input: &Value) -> Result<Stri
 /// The settings the kit changes: each one's name and what it takes. (What
 /// guards the user or their accounts isn't among them.)
 const SETTINGS: &[(&str, &str)] = &[
-    ("theme", ""),
     ("wallpaper", ""),
     ("zoom", "a percentage, 50 to 300"),
     ("snow", "on or off (on New tabs)"),
@@ -495,7 +494,6 @@ impl App {
     /// What a setting can be set to, where that is a list: ids and names.
     pub(crate) fn choices(name: &str) -> Vec<(String, String)> {
         match name {
-            "theme" => crate::theme::themes(),
             "wallpaper" => [(String::new(), "Forest".to_string())].into_iter().chain(crate::wallpaper::list().into_iter().map(|w| (w.file.clone(), w.name.clone()))).collect(),
             "spinner" => crate::workbench_work::Spinner::ALL.iter().map(|(_, id, name)| (id.to_string(), name.to_string())).collect(),
             _ => vec![],
@@ -510,7 +508,6 @@ impl App {
             let all = App::choices(name);
             let called = |id: &str| all.iter().find(|c| c.0 == id).map_or(id.to_string(), |c| c.1.clone());
             let now = match *name {
-                "theme" => called(&s.theme),
                 "wallpaper" => called(&s.wallpaper),
                 "spinner" => called(&s.spinner),
                 "zoom" => format!("{}%", (s.zoom * 100.0).round()),
@@ -533,10 +530,6 @@ impl App {
     pub(crate) fn oak_set(&mut self, ctx: &egui::Context, name: &str, value: &str) -> Result<String, String> {
         let all = App::choices(name);
         match name {
-            "theme" => {
-                self.settings.theme = pick("theme", value, &all)?;
-                crate::theme::apply_theme(ctx, &crate::theme::theme(&self.settings.theme));
-            }
             "wallpaper" => self.settings.wallpaper = pick("wallpaper", value, &all)?,
             "spinner" => self.settings.spinner = pick("spinner", value, &all)?,
             "zoom" => {

@@ -23,8 +23,6 @@ use std::time::{Duration, Instant};
 /// Home's tab id for the manager (not a plugin id, so no plugin's tab
 /// takes its place).
 pub(crate) const TAB: &str = "plugin-manager";
-/// Nerd Font: a puzzle piece.
-pub(crate) const ICON: &str = "\u{f12e}";
 
 const HEAD_H: f32 = 28.0;
 const SWITCH: egui::Vec2 = vec2(34.0, 18.0);
@@ -229,11 +227,10 @@ fn row(ui: &mut Ui, t: &Theme, f: &Found, changed: bool, icons: &BTreeMap<String
     let id = id_of(f).map(str::to_string);
     let on = id.as_deref().map(plugins::enabled);
     let lit = running(f) || on == Some(true);
-    let bench = crate::workbench::is(t);
     let picked = id.as_ref().and_then(|id| icons.get(id)).map(String::as_str);
 
     // Its picture, dimmed while it is off.
-    if bench {
+    {
         let (name, about) = f.info.as_ref().map_or((file.clone(), ""), |i| (plugins::name_of(i), i.about.as_str()));
         let s = crate::workbench_icons::of_plugin(id.as_deref().unwrap_or_default(), &name, about, picked);
         let pic = Rect::from_center_size(egui::pos2(x + 10.0, y), vec2(18.0, 18.0));
@@ -318,8 +315,7 @@ fn row(ui: &mut Ui, t: &Theme, f: &Found, changed: bool, icons: &BTreeMap<String
             configure = true;
             ui.close();
         }
-        if bench
-            && let Some(id) = &id
+        if let Some(id) = &id
             && let Some(name) = crate::workbench::icon_menu(ui, picked.is_some(), "Automatic")
         {
             asked.icon = Some((id.clone(), name));

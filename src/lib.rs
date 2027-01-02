@@ -90,11 +90,7 @@ pub(crate) use oak_visuals::copy_menu;
 pub(crate) use oak_render::find;
 mod fork;
 mod geometry;
-pub(crate) use oak_render::glass;
 mod gpu;
-pub(crate) use oak_render::gravity;
-mod gravity_home;
-mod gravity_side;
 pub(crate) use oak_visuals::highlight;
 mod home;
 pub(crate) use oak_render::markdown;
@@ -151,7 +147,7 @@ mod worktree;
 use crate::tools::Head;
 use agent::{BEAT_TAG, Command, Live, NOTE_TAG, Session};
 use chat_view::chat_view;
-use cloud_view::{cloud_chat_view, cloud_list_view, cloud_new_info, provider_icon};
+use cloud_view::{cloud_chat_view, cloud_list_view, provider_icon};
 use composer::{SizeInputs, chat_column};
 use conversations::{Editing, QueueAction};
 use eframe::egui::{
@@ -159,7 +155,7 @@ use eframe::egui::{
     Margin, Modifiers, Rangef, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder,
     vec2,
 };
-use home::{AccountState, AddAccount, paint_cover, picture};
+use home::{AccountState, AddAccount};
 pub(crate) use oak_sdk::{hash_of, plural};
 use serde_json::Value;
 use settings::{FontJob, download_font};
@@ -175,7 +171,7 @@ use transcript::{
     items_at, queue_view, size_text, tail_sig, tool_summary, transcript_status, transcript_unit,
     unit_sig, units, user_messages,
 };
-use widgets::{caption, column};
+use widgets::caption;
 #[cfg(target_os = "linux")]
 use window::install_desktop_entry;
 #[cfg(not(windows))]
@@ -383,9 +379,6 @@ struct App {
     /// (`home::LOCAL_TAB`, also when empty), the cloud sessions
     /// (`home::CLOUD_TAB`), or a plugin's tab, by its id.
     home_list: String,
-    /// The Home plugin tab named by `home_list` is open full screen under
-    /// the title bar (`home::App::plugin_maximized`).
-    home_max: bool,
     /// The sidebar is out, in a narrow window (`workbench_phone.rs`).
     pub(crate) drawer_open: bool,
     /// The Home tab whose page `Page::Plugin` shows, by its id.
@@ -395,13 +388,9 @@ struct App {
     background_browser: Option<browser::automation::Lease>,
     /// What Home's conversation search narrows the list to (not kept).
     chat_filter: String,
-    /// Home's menu (the box with the conversations and the accounts) is
-    /// open; at start it isn't, and Home is the wallpaper alone.
+    /// One of Home's lists (`home_list`) was asked for: the page that has it
+    /// is shown next (`App::bench_page`).
     home_menu: bool,
-    /// Where the menu and the corner buttons were last drawn (for plugins,
-    /// `App::activity`).
-    home_menu_rect: Option<egui::Rect>,
-    home_buttons_rect: Option<egui::Rect>,
     /// The session box's boxes (session, notes, tasks) as last drawn:
     /// solids for a plugin drawing over the transcript (`chat_scene`).
     session_boxes: Vec<egui::Rect>,
@@ -507,7 +496,7 @@ impl App {
         settings::set_zoom(&cc.egui_ctx, settings.zoom);
         copy_menu::install(&cc.egui_ctx);
         autoscroll::install(&cc.egui_ctx);
-        apply_theme(&cc.egui_ctx, &theme::theme(&settings.theme));
+        apply_theme(&cc.egui_ctx, &Theme::oak());
         startup::step("settings, fonts and theme");
         // Before the sessions start: one resuming at once (after a usage
         // limit) sends its request through these accounts.
@@ -745,54 +734,42 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "android")]
         {
             // Inside the status bar, the notch, the navigation bar and the
             // keyboard, which are over the window's edges.
             self.phone_tick();
-            let t = theme::theme(&self.settings.theme);
-            ui.painter().rect_filled(ui.max_rect(), 0.0, if workbench::is(&t) { workbench::band() } else { t.bg });
+            let t = Theme::oak();
+            ui.painter().rect_filled(ui.max_rect(), 0.0, workbench::band());
             let safe = ui.ctx().content_rect();
-            ui.scope_builder(UiBuilder::new().max_rect(safe), |ui| self.window(ui, frame));
+            ui.scope_builder(UiBuilder::new().max_rect(safe), |ui| self.window(ui));
             self.phone_back(ui.ctx());
         }
         #[cfg(not(target_os = "android"))]
-        self.window(ui, frame);
+        self.window(ui);
     }
 }
 
 impl App {
     /// The whole window, each frame.
-    fn window(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+    fn window(&mut self, ui: &mut Ui) {
         startup::frame(ui.ctx());
         // (The height without the keyboard, which would change the layout.)
         look::set_window_size(vec2(ui.max_rect().width(), ui.ctx().viewport_rect().height()));
         self.sync_zoom(ui.ctx());
-        // Plugins were reloaded: their themes and fonts may have changed.
+        // Plugins were reloaded: their fonts may have changed.
         if plugins::take_reloaded() {
-            apply_theme(ui.ctx(), &theme::theme(&self.settings.theme));
             self.font_job.lock().unwrap().reinstall = true;
         }
-        let t = theme::theme(&self.settings.theme);
-        // In Liquid Glass, what this frame paints turns to glass as it ends.
-        let _glass = glass::Frame::begin(ui.ctx(), &t, frame.wgpu_render_state());
+        let t = Theme::oak();
         plugins::begin_frame(ui.ctx(), &t);
-        let bench = workbench::is(&t);
-        workbench::set_on(bench);
         workbench_work::Spinner::named(&self.settings.spinner).set();
         let title_h = window::title_h();
         view::show_toasts(ui.ctx(), &t, title_h + TABS_H + 10.0);
         view::begin_frame();
         let plain = egui::Frame::new().fill(t.bg);
-        // Antigravity: the title bar and the sidebar are the shell the
-        // page's pane sits in.
-        let round = gravity::is(&t);
-        let chrome = egui::Frame::new().fill(match () {
-            _ if round => gravity::shell(),
-            _ if bench => workbench::band(),
-            _ => t.bg,
-        });
+        let chrome = egui::Frame::new().fill(workbench::band());
         // A clicked image, over everything but the title bar.
         let style = images::ViewerStyle {
             ink: t.ink,
@@ -831,12 +808,7 @@ impl App {
             .show_separator_line(false)
             .show(ui, |ui| {
                 title_bar(ui, &t);
-                if bench {
-                    self.bench_title(ui, &t);
-                }
-                if !bench {
-                    self.side_chat_toggle(ui, &t);
-                }
+                self.bench_title(ui, &t);
             });
         // (On Android the window is the screen.)
         if !cfg!(target_os = "android") {
@@ -855,9 +827,7 @@ impl App {
         }
         self.note_new_sign_in(ui.ctx());
         let ctx = ui.ctx().clone();
-        if bench {
-            plugins::set_sidebar_inbox(self.bench_inbox_slot(ui.available_rect_before_wrap()));
-        }
+        plugins::set_sidebar_inbox(self.bench_inbox_slot(ui.available_rect_before_wrap()));
         for h in &plugins::parts().hooks {
             h.frame(&ctx, self);
         }
@@ -872,25 +842,7 @@ impl App {
         for id in agent::take_deleted() {
             self.forget(&id);
         }
-        // Antigravity has the tabs down a sidebar, the others in a strip.
-        if round && look::narrow() {
-            self.drawer(ui, &t, gravity::shell(), App::side_bar);
-        } else if round {
-            let side_w = (ui.available_width() * 0.21).clamp(178.0, gravity::SIDE_W);
-            egui::Panel::left("antigravity-tabs")
-                .exact_size(side_w)
-                .resizable(false)
-                .frame(chrome)
-                .show_separator_line(false)
-                .show(ui, |ui| self.side_bar(ui, &t));
-        } else if bench {
-            self.bench_shell(ui, &t);
-        } else {
-            egui::Panel::top("tabs")
-                .exact_size(TABS_H)
-                .frame(plain)
-                .show(ui, |ui| self.tab_bar(ui, &t));
-        }
+        self.bench_shell(ui, &t);
         // Subagents the models started since the last frame.
         for (id, s) in agent::take_spawned() {
             self.sessions.insert(id, s);
@@ -911,20 +863,7 @@ impl App {
         }
         // Keeps the usage countdowns current.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
-        if round {
-            // The page in its pane, inset from the window's edges, its
-            // corners cut round over whatever it paints.
-            let area = ui.available_rect_before_wrap();
-            let pane = gravity::pane(area);
-            ui.painter().rect_filled(area, 0.0, gravity::shell());
-            ui.scope_builder(UiBuilder::new().max_rect(pane), |ui| {
-                ui.shrink_clip_rect(pane);
-                self.show_page(ui, &t, plain);
-            });
-            gravity::mask_pane(ui.ctx(), &t, pane);
-        } else {
-            self.show_page(ui, &t, plain);
-        }
+        self.show_page(ui, &t, plain);
         self.carry_end(ui.ctx(), &t);
     }
 }
@@ -932,20 +871,14 @@ impl App {
 impl App {
     /// The page shown under the tabs.
     fn show_page(&mut self, ui: &mut Ui, t: &Theme, plain: egui::Frame) {
-        if self.page != Page::Home {
-            self.home_max = false;
-        }
         let mut central = |f: &mut dyn FnMut(&mut Ui)| {
             egui::CentralPanel::default()
                 .frame(plain)
                 .show(ui, |ui| f(ui))
         };
         match self.page {
-            Page::Home if workbench::is(t) => {
-                central(&mut |ui| self.bench_page(ui, t));
-            }
             Page::Home => {
-                central(&mut |ui| self.home(ui, t));
+                central(&mut |ui| self.bench_page(ui, t));
             }
             Page::Settings => {
                 central(&mut |ui| self.settings_page(ui, t));
@@ -986,17 +919,13 @@ impl App {
     }
     /// The conversation shown over its message box.
     fn chat_main(&mut self, ui: &mut Ui, t: &Theme, plain: egui::Frame) -> egui::InnerResponse<Option<QueueAction>> {
-        // A plugin's tab may be a dashboard: no message box. (The new
-        // look's New tab has it in the page's middle.)
-        if !(workbench::is(t) && matches!(self.screen, Screen::New))
+        // A plugin's tab may be a dashboard: no message box. (A New
+        // tab has it in the page's middle.)
+        if !matches!(self.screen, Screen::New)
             && !matches!(&self.screen, Screen::Chat(id) if plugins::tab_kind(id).is_some_and(|k| !k.composer(id)))
         {
             composer::dock(ui, "composer", t, |ui| {
-                if workbench::is(t) {
-                    self.bench_composer(ui, t);
-                } else {
-                    self.composer(ui, t, &plugins::parts().hooks);
-                }
+                self.bench_composer(ui, t);
             });
         }
         egui::CentralPanel::default().frame(plain).show(ui, |ui| self.screen_view(ui, t))
@@ -1014,8 +943,7 @@ impl App {
         if look::narrow() && self.phone_sheet(ui, t) {
             return;
         }
-        let bench = workbench::is(t);
-        let max = bench && self.settings.navigation() == store::Navigation::TopBarMax;
+        let max = self.settings.navigation() == store::Navigation::TopBarMax;
         if max {
             // The closed card floats; only the expanded inspector is a dock.
             if !self.bench_info(ui, t) {
@@ -1023,13 +951,9 @@ impl App {
             }
         } else {
             self.conversation_pane(ui, t);
-            if bench {
-                self.bench_info(ui, t);
-            }
+            self.bench_info(ui, t);
         }
-        if bench {
-            self.temporary_bar(ui, t);
-        }
+        self.temporary_bar(ui, t);
         // Split view: the panes beside the one worked in, which gets the
         // room left for it (`workbench_split.rs`).
         let area = ui.available_rect_before_wrap();

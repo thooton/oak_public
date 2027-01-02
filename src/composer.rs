@@ -5,8 +5,7 @@
 
 use super::*;
 pub(crate) use crate::look::{GAP, chat_column, kv, meter, paint_spinner, transcript_x};
-use crate::widgets::{chevron_v, clip_width, draw_x, enter_pressed, icon_button, paint_pause, sending_edit, switch};
-use crate::theme::mix;
+use crate::widgets::{clip_width, draw_x, icon_button, sending_edit};
 
 /// A slash command that operates on an agent session, also used by phone chat.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,12 +46,10 @@ pub(crate) fn dock(ui: &mut Ui, id: impl egui::AsIdSalt, t: &Theme, contents: im
     let room = ui.available_rect_before_wrap();
     let visible_top = room.top().max(ui.clip_rect().top());
     let mut clip_top = visible_top;
-    let rect = egui::Panel::bottom(id).frame(egui::Frame::new().fill(t.bg)).show_separator_line(!crate::workbench::is(t)).show(ui, |ui| {
+    let rect = egui::Panel::bottom(id).frame(egui::Frame::new().fill(t.bg)).show_separator_line(false).show(ui, |ui| {
         clip_top = ui.clip_rect().top();
         contents(ui);
     }).response.rect;
-    // Liquid Glass: the row's boxes are glass, as a toolbar's are.
-    crate::glass::chrome(rect);
     // A bottom Panel starts at the previous height, but measures the new
     // height and clips at the old one. Without another pass, shrinking
     // leaves a gap below the controls and growing cuts them off.
@@ -66,88 +63,6 @@ pub(crate) fn dock(ui: &mut Ui, id: impl egui::AsIdSalt, t: &Theme, contents: im
 
 #[oak_macros::by_module]
 impl App {
-    pub(crate) fn composer(&mut self, ui: &mut Ui, t: &Theme, hooks: &[Arc<plugins::Hooks>]) {
-        let area = ui.max_rect();
-        let rolling = rolling::applies(row_provider(chat_session(&self.screen, &self.sessions), &self.settings));
-        let lay = ComposerLayout::new(area.x_range(), matches!(self.screen, Screen::Chat(_)), rolling);
-        // Notices and attachments above the row, as wide as the message
-        // box; without any, the row sits GAP below the panel's top line.
-        let mut y = area.top() + GAP;
-        let notices = |y: f32| Rect::from_x_y_ranges(lay.chat, y..=area.bottom());
-        let session = chat_session(&self.screen, &self.sessions);
-        let r = ui.scope_builder(UiBuilder::new().max_rect(notices(y)), |ui| composer_notices(ui, t, session, self.hint.as_deref()));
-        if r.response.rect.height() > 0.5 {
-            y = r.response.rect.bottom() + 6.0;
-        }
-
-        let id = Id::unique("composer");
-        let later = crate::widgets::later_pressed(ui, id);
-        let enter = enter_pressed(ui, id) || later;
-        self.recall(ui, id);
-        if !self.side_chat_focused() {
-            take_drops(ui.ctx(), &mut self.attachments, &mut self.hint);
-        }
-        if !self.attachments.is_empty() {
-            y = ui.scope_builder(UiBuilder::new().max_rect(notices(y)), |ui| {
-                attachment_strip(ui, t, &mut self.attachments, "attachment-x", true);
-                ui.add_space(4.0);
-            }).response.rect.bottom() + 2.0;
-        }
-
-        // The row: the buttons left of the transcript's column, the message
-        // box across it, and smart context and the account filling the
-        // rest, flush with the window's edge. The message box grows with
-        // its text, upwards (the panel is pinned to the window's bottom),
-        // up to `composer_max_h`; past that it scrolls. The buttons, boxes
-        // and Settings link stay level with its bottom. The plugins' rows
-        // sit right above the Settings link, in the row's height; when they
-        // need more, the message box is that much taller (from the rows the
-        // last pass drew; a change is laid out again), never higher than
-        // the rest.
-        let top = y;
-        // (Height in use, height last drawn, and in which frame: what a
-        // pass measures counts from the next frame, so a second pass of
-        // this one lays out as the first did.)
-        let corner_id = Id::unique("composer-corner-h");
-        let frame_nr = ui.ctx().cumulative_frame_nr();
-        let (corner_h, _, _) = ui.data(|d| d.get_temp::<(f32, f32, u64)>(corner_id))
-            .map_or((0.0, 0.0, 0), |(used, drawn, at)| if at < frame_nr { (drawn, drawn, at) } else { (used, drawn, at) });
-        let min_h = COMPOSER_H.max(SETTINGS_H + corner_h);
-        let (resp, box_rect) = self.message_box(ui, t, lay.chat, top, min_h, id);
-        if resp.has_focus() { self.side_active = false; }
-        let level = box_rect.bottom().max(top + min_h);
-        let link_end = lay.plugin_box.map_or(lay.buttons, |u| u.min) - 8.0;
-        let left = area.left() + GAP;
-        let drawn = plugins::composer_corner(ui, self, hooks, Rangef::new(left, link_end), level - SETTINGS_H - corner_h);
-        // (Rows added this frame push the rest down for this frame alone,
-        // as `dock` handles any change in height; the next one is level.)
-        let bottom = level + (drawn - corner_h).max(0.0);
-        ui.data_mut(|d| d.insert_temp(corner_id, (corner_h, drawn, frame_nr)));
-        if (drawn - corner_h).abs() > 0.5 {
-            ui.ctx().request_repaint();
-        }
-        let row = |x: Rangef| Rect::from_x_y_ranges(x, bottom - COMPOSER_H..=bottom);
-        let pick = self.composer_buttons(ui, t, row(Rangef::new(lay.buttons, lay.buttons + BTN)));
-        self.corner_links(ui, t, left, link_end, bottom);
-        // (A cloud session or a plugin's tab runs elsewhere: none of these are its.)
-        let cloudy = self.cloud_screen() || self.plugin_screen();
-        if !cloudy {
-            self.side_boxes(ui, t, &lay, row);
-        }
-        ui.expand_to_include_rect(Rect::from_x_y_ranges(area.x_range(), area.top()..=bottom + GAP));
-        if pick {
-            self.pick_files();
-        }
-        // (Only when nothing else has the keyboard: the rolling sizes, the
-        // folder or a key being typed keep it.)
-        if matches!(self.screen, Screen::New) && ui.memory(|m| m.focused().is_none()) && self.input.is_empty() && self.goal_edit.is_none() {
-            resp.request_focus();
-        }
-        if enter && (!self.input.trim().is_empty() || !self.attachments.is_empty()) {
-            self.send_composed(ui.ctx(), later);
-        }
-        drop_overlay(ui, t, Rect::from_x_y_ranges(area.x_range(), area.top()..=ui.min_rect().bottom()), "Drop files to attach them");
-    }
 
     /// The message box (`id`) across `x` from `top`, at least `min_h`
     /// tall, growing with its text up to `composer_max_h` and scrolling past
@@ -168,22 +83,11 @@ impl App {
                 }
             });
         }
-        // Plugins' buttons sit inside the box's top right corner, and its
-        // text keeps clear of them (as wide as they were last drawn; a
-        // change is laid out again).
-        let buttons_id = Id::unique(("composer-buttons", id));
-        // (Workbench: along its foot, under the text.)
-        let bench = crate::workbench::is(t);
-        let dictating = bench && self.dictating_here();
-        let foot = match bench {
-            true if dictating => crate::workbench_voice::FOOT_H,
-            true => crate::workbench_composer::FOOT_H,
-            false => 0.0,
-        };
-        let buttons_w = if bench { 0.0 } else { ui.data(|d| d.get_temp::<f32>(buttons_id)).unwrap_or(0.0) };
-        let margin = if bench { Margin { left: 15, right: 15, top: 13, bottom: 4 } } else { Margin { right: (10.0 + buttons_w).min(127.0) as i8, ..Margin::same(10) } };
+        // Plugins' buttons sit along the box's foot, under its text.
+        let dictating = self.dictating_here();
+        let foot = if dictating { crate::workbench_voice::FOOT_H } else { crate::workbench_composer::FOOT_H };
+        let margin = Margin { left: 15, right: 15, top: 13, bottom: 4 };
         let r = ui.scope_builder(UiBuilder::new().max_rect(Rect::from_x_y_ranges(x, top..=top + max_h)), |ui| {
-            let v = ui.visuals();
             // A slash command at the box's start colors its border: /goal
             // green, /swarm yellow, /export the theme accent, plugin slash
             // commands their own color or the theme accent.
@@ -194,14 +98,10 @@ impl App {
                     let color = plugins::slash_command(&self.input).and_then(|(c, _)| c.color).unwrap_or(t.accent);
                     Stroke::new(1.5, color)
                 }
-                None if focused && crate::gravity::is(t) => Stroke::new(1.0, t.accent.gamma_multiply(0.7)),
                 // (Its caret says it has the keyboard.)
-                None if bench => Stroke::new(1.0, if focused { t.ink4 } else { t.line }),
-                None if focused => v.selection.stroke,
-                None if crate::gravity::is(t) => Stroke::new(1.0, t.line),
-                None => v.widgets.inactive.bg_stroke,
+                None => Stroke::new(1.0, if focused { t.ink4 } else { t.line }),
             };
-            egui::Frame::new().fill(t.panel).stroke(stroke).corner_radius(crate::gravity::radius(t, 16.0)).show(ui, |ui| {
+            egui::Frame::new().fill(t.panel).stroke(stroke).corner_radius(crate::workbench::radius(16.0)).show(ui, |ui| {
                 let w = ui.available_width();
                 let resp = ScrollArea::vertical()
                     .id_salt("composer-scroll")
@@ -218,15 +118,13 @@ impl App {
                                 .frame(egui::Frame::NONE.inner_margin(margin))
                                 .min_size(vec2(w, min_h - 2.0 - foot))
                                 .desired_width(w)
-                                .desired_rows(if bench { 2 } else { 4 })
-                                .hint_text(if bench { "Message Oak…" } else { "Type message" }),
+                                .desired_rows(2)
+                                .hint_text("Message Oak…"),
                         )
                     })
                     .inner;
-                if foot > 0.0 {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.allocate_exact_size(vec2(w, foot - 4.0), Sense::hover());
-                }
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.allocate_exact_size(vec2(w, foot - 4.0), Sense::hover());
                 resp
             })
         });
@@ -235,110 +133,8 @@ impl App {
             return (r.inner.inner, rect);
         }
         // (Left of its microphone and send.)
-        let (right, top) = if bench { (rect.right() - 70.0, rect.bottom() - foot + 5.0) } else { (rect.right() - 6.0, rect.top() + 6.0) };
-        let drawn = plugins::composer_buttons(ui, self, id, right, top);
-        if !bench && (drawn - buttons_w).abs() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(buttons_id, drawn));
-            ui.ctx().request_repaint();
-        }
+        plugins::composer_buttons(ui, self, id, rect.right() - 70.0, rect.bottom() - foot + 5.0);
         (r.inner.inner, rect)
-    }
-
-    /// The buttons left of the message box, in `rect`: attach, and for a
-    /// conversation pause and ultrapause (each takes the session's
-    /// subagents along; `pausing.rs`), which are done here. True when attach
-    /// was clicked.
-    pub(crate) fn composer_buttons(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) -> bool {
-        let session = chat_session(&self.screen, &self.sessions);
-        let mut pick = false;
-        let mut pause_action = None;
-        let spinning = session.is_some_and(|s| s.pause_on() && (s.pausing() || self.agents_pausing(s)));
-        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            // Three buttons fit the message box's height a little smaller.
-            let small = session.is_some();
-            pick = attach_button(ui, t, small);
-            let Some(s) = session else { return };
-            let paused = s.conv.lock().unwrap().paused;
-            // One button, one thing: pause waits, ultrapause doesn't. A
-            // pause spins until it (and its subagents' pauses) take
-            // hold; a click meanwhile resumes.
-            let on = s.pause_on();
-            if pause_button(ui, t, on, spinning, small) {
-                pause_action = Some(if on { PauseAction::Resume } else { PauseAction::Pause });
-            }
-            if ultrapause_button(ui, t, !paused, small) {
-                pause_action = Some(PauseAction::Ultra);
-            }
-        });
-        if let (Some(a), Screen::Chat(id)) = (pause_action, &self.screen) {
-            let id = id.clone();
-            match a {
-                PauseAction::Pause => self.pause_group(&id),
-                PauseAction::Resume => self.resume_group(&id),
-                PauseAction::Ultra => self.ultrapause_group(&id),
-            }
-        }
-        pick
-    }
-
-    /// Settings, in the bottom left corner from `left` to `link_end` (where
-    /// the buttons, or the Unslop box beside them, begin); and right after a
-    /// pause took a session's subagents along, all of them paused: a line
-    /// right of the Settings link, its bottom on the ultrapause button's.
-    fn corner_links(&mut self, ui: &mut Ui, t: &Theme, left: f32, link_end: f32, bottom: f32) {
-        let flash = match &self.screen {
-            Screen::Chat(id) => self.agents_paused_flash(ui.ctx(), id),
-            Screen::New => None,
-        };
-        let mut links_right = left;
-        let room = Rect::from_min_max(egui::pos2(left, bottom - SETTINGS_H), egui::pos2(link_end, bottom));
-        if room.width() >= GEAR_W - 0.5 {
-            let (link, clicked) = settings_link(ui, t, room);
-            links_right = link.right();
-            if clicked {
-                self.settings_from = Some(self.page);
-                self.page = Page::Settings;
-            }
-        }
-        let Some(alpha) = flash else { return };
-        let font = FontId::proportional(12.0);
-        // (It grows left from the buttons, or from the Unslop box beside
-        // them, and shows only when it clears the Settings link.)
-        let right = link_end;
-        let galley = ui.painter().layout_no_wrap("all subagents paused".into(), font, t.ink3.gamma_multiply(alpha));
-        if right - galley.size().x >= links_right + 10.0 {
-            // (+1: the descenders' last pixel row on the button's.)
-            let at = egui::pos2(right - galley.size().x, bottom - galley.size().y + 1.0);
-            ui.painter().galley(at, galley, t.ink3);
-        }
-    }
-
-    /// The boxes along the row, each in `row` of its span: a plugin's
-    /// (Unslop's) left of the buttons, and smart context (where it
-    /// applies, `rolling::applies`) and the account right of the message
-    /// box.
-    fn side_boxes(&mut self, ui: &mut Ui, t: &Theme, lay: &ComposerLayout, row: impl Fn(Rangef) -> Rect) {
-        if let (Some(x), Some(b)) = (lay.plugin_box, plugins::parts().composer_boxes.first()) {
-            ui.scope_builder(UiBuilder::new().max_rect(row(x)), |ui| {
-                side_box(ui, t, x.span(), |ui| b.show(ui, self));
-            });
-        }
-        let session = chat_session(&self.screen, &self.sessions);
-        let mut boxes = lay.boxes.iter().copied();
-        if lay.rolling
-            && let Some(x) = boxes.next()
-        {
-            ui.scope_builder(UiBuilder::new().max_rect(row(x)), |ui| {
-                rolling_panel(ui, t, session, &mut self.settings, &mut self.size_inputs, x.span());
-            });
-        }
-        if let Some(x) = boxes.next() {
-            ui.scope_builder(UiBuilder::new().max_rect(row(x)), |ui| account_box(ui, t, session, &self.settings, x.span()));
-            if ui.ctx().data_mut(|d| d.remove_temp::<bool>(Id::unique(GO_HOME))).is_some() {
-                self.page = Page::Home;
-            }
-        }
     }
 
     /// Sends what is in the message box to where it goes: a new
@@ -729,22 +525,11 @@ pub(crate) fn chat_session<'a>(screen: &Screen, sessions: &'a HashMap<String, Se
 
 /// The composer row's height: the message box at four lines.
 pub(crate) const COMPOSER_H: f32 = 96.0;
-/// The Settings link and its hit area at the bottom of the composer.
-const SETTINGS_H: f32 = 24.0;
 /// The tallest the message box grows (it scrolls past that): 300 points,
 /// or less in a short window, so the transcript keeps most of it.
 pub(crate) fn composer_max_h(ctx: &egui::Context) -> f32 {
     (ctx.content_rect().height() * 0.4).clamp(COMPOSER_H, 300.0)
 }
-/// The message box gets at least this before side sections are dropped.
-const MIN_INPUT_W: f32 = 220.0;
-/// The narrowest the composer row's boxes get before one is dropped.
-const MIN_BOX_W: f32 = 180.0;
-/// The narrowest a box right of it (smart context, usage) gets; the
-/// width account boxes are made at on their own.
-pub(crate) const BOX_W: f32 = 200.0;
-/// The buttons left of the message box.
-pub(crate) const BTN: f32 = 30.0;
 
 /// Over the message box: the messages queued (with Interrupt), the
 /// session's error, and why the last message couldn't go.
@@ -839,196 +624,8 @@ pub(crate) fn chat_scroll(ui: &mut Ui, t: &Theme, salt: impl std::hash::Hash + s
     }
 }
 
-/// The Settings gear's width, when there is no room for its label.
-pub(crate) const GEAR_W: f32 = 18.0;
-
-/// The Settings link's width with its label (about; `settings_link`
-/// measures it).
-const SETTINGS_W: f32 = 86.0;
-
-/// Where the composer row's parts go across the panel.
-pub(crate) struct ComposerLayout {
-    /// The button column's left edge.
-    pub(crate) buttons: f32,
-    /// The message box: the transcript's column, unless the boxes need
-    /// some of it.
-    pub(crate) chat: Rangef,
-    /// A plugin's box (`ComposerBox`: Unslop's), left of the buttons (up
-    /// to `BOX_W` wide, against them), when there is one and room for it.
-    pub(crate) plugin_box: Option<Rangef>,
-    /// Smart context, then the account (dropped in that order from the
-    /// right when the window gets narrow); only the account where smart
-    /// context doesn't apply.
-    boxes: Vec<Rangef>,
-    /// Smart context has the first of `boxes` (if it has any).
-    rolling: bool,
-}
-
-impl ComposerLayout {
-    /// `boxed`: a conversation, whose session box takes the room left of
-    /// the transcript (`chat_column`). `rolling`: smart context applies,
-    /// and gets a box.
-    pub(crate) fn new(area: Rangef, boxed: bool, rolling: bool) -> ComposerLayout {
-        let most = if rolling { 2 } else { 1 };
-        let col = if boxed { chat_column(area) } else { transcript_x(area) };
-        let (left, right) = (area.min + GAP, area.max - GAP);
-        // What goes when the window gets narrow, in order: Settings' label,
-        // the account box, a plugin's box, smart context. However narrow,
-        // the corner keeps room for the Settings gear: it is the only way
-        // to Settings.
-        let boxed_plugin = !plugins::parts().composer_boxes.is_empty();
-        let tries = [(boxed_plugin, SETTINGS_W, 2usize), (boxed_plugin, GEAR_W, 2), (boxed_plugin, GEAR_W, 1), (false, GEAR_W, 1)];
-        for (plugin_box, link, n) in tries {
-            let n = n.min(most);
-            let lead = left + link + 8.0 + if plugin_box { MIN_BOX_W + 8.0 } else { 0.0 } + BTN + 8.0;
-            let chat_left = col.min.max(lead);
-            let chat_right = col.max.min(right - n as f32 * (MIN_BOX_W + 8.0));
-            if chat_right - chat_left < MIN_INPUT_W {
-                continue;
-            }
-            let buttons = chat_left - 8.0 - BTN;
-            let x0 = chat_right + 8.0;
-            let w = (right - x0 - 8.0 * (n - 1) as f32) / n as f32;
-            let boxes = (0..n).map(|i| Rangef::new(x0 + i as f32 * (w + 8.0), x0 + i as f32 * (w + 8.0) + w)).collect();
-            let plugin_box = plugin_box.then(|| Rangef::new((buttons - 8.0 - BOX_W).max(left + link + 8.0), buttons - 8.0));
-            return ComposerLayout { buttons, chat: Rangef::new(chat_left, chat_right), plugin_box, boxes, rolling };
-        }
-        let chat_left = col.min.max(left + GEAR_W + 8.0 + BTN + 8.0);
-        let chat = Rangef::new(chat_left, col.max.min(right).max(chat_left + 40.0));
-        ComposerLayout { buttons: chat_left - 8.0 - BTN, chat, plugin_box: None, boxes: vec![], rolling }
-    }
-}
-
-/// The square "+" left of the message box. True when clicked.
-pub(crate) fn attach_button(ui: &mut Ui, t: &Theme, small: bool) -> bool {
-    square_button(ui, t, small, "Attach files", |p, r, color| {
-        let c = r.center();
-        p.line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], Stroke::new(1.5, color));
-        p.line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], Stroke::new(1.5, color));
-    })
-}
-
-/// What the pause and ultrapause buttons were clicked for.
-enum PauseAction {
-    Pause,
-    Resume,
-    Ultra,
-}
-
-/// Pause (or, paused, resume) the session; under the attach button. While
-/// the pause is taking hold (`spinning`), a spinner; a click resumes.
-fn pause_button(ui: &mut Ui, t: &Theme, paused: bool, spinning: bool, small: bool) -> bool {
-    if spinning {
-        square_button(ui, t, small, "Resume", |p, r, _| paint_spinner(p, Rect::from_center_size(r.center(), vec2(14.0, 14.0)), t.accent))
-    } else if paused {
-        square_button(ui, t, small, "Resume", |p, r, _| {
-            let c = r.center();
-            p.add(egui::Shape::convex_polygon(
-                vec![c + vec2(-4.0, -6.0), c + vec2(6.0, 0.0), c + vec2(-4.0, 6.0)],
-                t.accent,
-                Stroke::NONE,
-            ));
-        })
-    } else {
-        square_button(
-            ui,
-            t,
-            small,
-            "Pause after the current request and running commands finish. Keeps the reply.",
-            |p, r, color| paint_pause(p, r.shrink(8.0), color),
-        )
-    }
-}
-
-/// Ultrapause: under the pause button, it stops everything at once. The
-/// reply streaming in is dropped (and asked for again on resume), running
-/// commands and background tasks are killed, and the session pauses.
-/// Greyed out while paused; red under the pointer (it kills things).
-fn ultrapause_button(ui: &mut Ui, t: &Theme, active: bool, small: bool) -> bool {
-    let tip = if active {
-        "Stop: ends running commands and tasks, drops the reply being written, and pauses. Resume asks for it again."
-    } else {
-        "Stopped or paused already"
-    };
-    let look = if active { Look::Danger } else { Look::Off };
-    square_button_as(ui, t, small, look, tip, |p, r, color| paint_ultrapause(p, r.shrink(8.0), color))
-}
-
-/// The ultrapause sign: three bars as tall as the pause sign's
-/// (`paint_pause`), thinner, spanning the plus sign's 12 points.
-fn paint_ultrapause(p: &egui::Painter, r: Rect, color: Color32) {
-    let (w, gap, h) = (2.0, 3.0, r.height() * 0.7);
-    let (left, top) = (r.center().x - (3.0 * w + 2.0 * gap) / 2.0, r.center().y - h / 2.0);
-    for i in 0..3 {
-        let x = left + i as f32 * (w + gap);
-        p.rect_filled(Rect::from_min_size(egui::pos2(x, top), vec2(w, h)), 1.0, color);
-    }
-}
-
 /// Nerd Font: a gear.
 pub(crate) const GEAR_ICON: &str = "\u{f013}";
-
-/// The gear and "Settings" in the composer's bottom left corner, in the
-/// style of the old terminal link (a plain link: icon, label and a "^",
-/// ink3, brighter under the pointer). `room` is the space it may take,
-/// its bottom left corner where it goes; with too little room for the
-/// label, just the gear. Returns the link's rect when drawn and whether it
-/// was clicked.
-pub(crate) fn settings_link(ui: &mut Ui, t: &Theme, room: Rect) -> (Rect, bool) {
-    let font = FontId::proportional(12.5);
-    let icons = markdown::icon_font(13.0);
-    let full = crate::widgets::text_width(ui, "Settings", &font) + 34.0;
-    let label = room.width() >= full;
-    let w = if label { full } else { GEAR_W };
-    let rect = Rect::from_min_size(egui::pos2(room.left(), room.bottom() - SETTINGS_H), vec2(w, SETTINGS_H));
-    let resp = ui.interact(rect, Id::unique("settings-link"), Sense::click());
-    let color = if resp.hovered() { t.ink } else { t.ink3 };
-    let p = ui.painter();
-    p.text(egui::pos2(rect.left() + 7.0, rect.center().y), Align2::CENTER_CENTER, GEAR_ICON, icons, color);
-    if label {
-        let g = p.text(egui::pos2(rect.left() + 18.0, rect.center().y), Align2::LEFT_CENTER, "Settings", font, color);
-        chevron_v(p, egui::pos2(g.right() + 9.0, rect.center().y), true, color);
-    }
-    (rect, resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Settings").clicked())
-}
-
-/// A square button (30 px, or 28 `small`) with a painted icon, beside the
-/// message box.
-pub(crate) fn square_button(ui: &mut Ui, t: &Theme, small: bool, tip: &str, draw: impl FnOnce(&egui::Painter, Rect, Color32)) -> bool {
-    square_button_as(ui, t, small, Look::Plain, tip, draw)
-}
-
-/// How a square button looks: plain, red under the pointer, or greyed out
-/// (it can't be clicked).
-#[derive(PartialEq)]
-enum Look {
-    Plain,
-    Danger,
-    Off,
-}
-
-fn square_button_as(ui: &mut Ui, t: &Theme, small: bool, look: Look, tip: &str, draw: impl FnOnce(&egui::Painter, Rect, Color32)) -> bool {
-    let side = if small { 28.0 } else { BTN };
-    let on = look != Look::Off;
-    let (rect, resp) = ui.allocate_exact_size(vec2(BTN, side), if on { Sense::click() } else { Sense::hover() });
-    let hovered = on && resp.hovered();
-    // Its fill, border and icon.
-    let (fill, border, ink) = match look {
-        Look::Off => (t.bg, t.line, t.ink4),
-        Look::Danger if hovered => (mix(t.panel, t.error, 0.18), t.error, t.ink),
-        Look::Plain if hovered => (t.panel2, t.ink3, t.ink),
-        _ => (t.panel, t.line, t.ink2),
-    };
-    let p = ui.painter();
-    let round = crate::gravity::round(t, 8.0);
-    p.rect_filled(rect, round, fill);
-    p.rect_stroke(rect, round, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-    draw(p, rect, ink);
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.on_hover_text(tip).clicked()
-}
 
 /// The account box, right of smart context: the account the model goes
 /// through (the conversation's own, `crate::rotation`, else the one the
@@ -1131,7 +728,7 @@ pub(crate) fn side_box<R>(ui: &mut Ui, t: &Theme, w: f32, f: impl FnOnce(&mut Ui
 
 /// `side_box` with its border in `stroke`.
 pub(crate) fn framed_box<R>(ui: &mut Ui, t: &Theme, stroke: Color32, w: f32, f: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
-    egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.0, stroke)).corner_radius(crate::gravity::radius(t, 12.0)).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
+    egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.0, stroke)).corner_radius(crate::workbench::radius(12.0)).inner_margin(Margin::symmetric(10, 7)).show(ui, |ui| {
         // The box sits in the composer's row: lay its own rows out top to bottom.
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             ui.set_width(w - 22.0);
@@ -1746,7 +1343,6 @@ fn compaction_rows(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: 
         } else if let Some(e) = &error {
             failure_mark(ui, t, e);
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| rolling_switch(ui, t, session, settings, on));
     });
     let value = match context {
         Some(n) if on => format!("{} / {}", rolling::fmt_tokens(n), rolling::fmt_tokens(trigger)),
@@ -1803,7 +1399,6 @@ fn rolling_rows(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: &mu
         } else if let Some(e) = &error {
             failure_mark(ui, t, e);
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| rolling_switch(ui, t, session, settings, on));
     });
     let value = match context {
         Some(n) if on => format!("{} / {}", rolling::fmt_tokens(n), rolling::fmt_tokens(cfg.trigger)),
@@ -1870,36 +1465,6 @@ fn failure_mark(ui: &mut Ui, t: &Theme, e: &str) {
         ui.set_max_width(320.0);
         caption(ui, &why, t.ink);
     });
-}
-
-/// Smart context's switch: this conversation's, or before one starts the
-/// default for new ones.
-fn rolling_switch(ui: &mut Ui, t: &Theme, session: Option<&Session>, settings: &mut Settings, on: bool) {
-    // (Workbench: picked above the box, `App::context_menu`.)
-    if crate::workbench::is(t) {
-        return;
-    }
-    let quick = session.map_or_else(|| crate::quick::serves(&settings.model), |s| crate::quick::serves(&s.conv.lock().unwrap().model));
-    let tip = match (on, quick) {
-        (true, true) => "Turn compaction off",
-        (false, true) => "Turn compaction on",
-        (true, false) => "Turn smart context off",
-        (false, false) => "Turn smart context on",
-    };
-    if !switch(ui, t, on, vec2(30.0, 15.0)).on_hover_text(tip).clicked() {
-        return;
-    }
-    match session {
-        Some(s) => {
-            let mut c = s.conv.lock().unwrap();
-            c.rolling.off = on;
-            c.save();
-        }
-        None => {
-            settings.rolling = !on;
-            store::save_settings(settings);
-        }
-    }
 }
 
 /// The sizes, for every conversation: the trigger and the kept context,

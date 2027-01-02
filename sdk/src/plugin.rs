@@ -11,7 +11,7 @@
 //! - `NewKind`: something else the New screen can start;
 //! - `CloudBackend`: another service cloud sessions run through, and
 //!   `SessionKit`, what a backend's sessions are given (a CLI, files);
-//! - `ThemeDef`, `FontDef`: a theme, a font, for Settings to offer;
+//! - `FontDef`: a font, for Settings to offer;
 //! - `Role`: a system prompt;
 //! - `Vault`: somewhere else logins and keys are kept;
 //! - `SettingsSection`: rows on the plugin's own settings page;
@@ -37,7 +37,6 @@ use crate::cloud::{Account, Call};
 use crate::egui::{self, Rect, Ui};
 use crate::host::{App, Response, Window};
 use crate::rt::{api, bytes_of, give, outer, s, str_of};
-use crate::theme::Palette;
 use serde_json::{Value, json};
 use std::ffi::c_void;
 use std::time::Duration;
@@ -252,15 +251,6 @@ pub trait CloudBackend: Send + Sync {
     /// What to say about an answer with error status `status`
     /// (None: Oak's own words, which quote the answer).
     fn problem(&self, _status: u16) -> Option<String> { None }
-}
-
-/// A theme for Settings to offer beside Oak's.
-pub trait ThemeDef: Send + Sync {
-    /// Its id, kept in the settings.
-    fn id(&self) -> String;
-    fn name(&self) -> String;
-    /// The nine colors it is made from.
-    fn palette(&self) -> Palette;
 }
 
 /// A font for the interface's text, for Settings to offer beside IBM
@@ -1004,27 +994,6 @@ impl Registrar {
     pub fn session_kit(&mut self, backend: &str, kit: impl SessionKit + 'static) {
         let d = OakSessionKit { size: size_of::<OakSessionKit>(), flags: 0, user: keep::<Kit>(Box::new(kit)), backend: s(backend), call: Some(kit_call) };
         unsafe { (api().add_session_kit)(&d) };
-    }
-
-    /// A theme.
-    pub fn theme(&mut self, theme: impl ThemeDef + 'static) {
-        let (id, name, p) = (theme.id(), theme.name(), theme.palette());
-        let d = OakThemeDef {
-            size: size_of::<OakThemeDef>(),
-            line_alpha: p.line_alpha as u32,
-            id: s(&id),
-            name: s(&name),
-            bg: p.bg,
-            panel: p.panel,
-            panel2: p.panel2,
-            ink: p.ink,
-            ink2: p.ink2,
-            ink3: p.ink3,
-            ink4: p.ink4,
-            accent: p.accent,
-            error: p.error,
-        };
-        unsafe { (api().add_theme)(&d) };
     }
 
     /// A font.

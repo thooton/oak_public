@@ -98,7 +98,7 @@ impl App {
     /// Whether `id` can have a tab: its conversation or cloud session is
     /// still there, or the plugin whose tab it is says so.
     fn tab_exists(&self, id: &str) -> bool {
-        (crate::workbench_new::is_new(id) && crate::workbench::on()) || self.sessions.get(id).is_some_and(|s| s.conv.lock().unwrap().side_chat_of.is_none()) || cloud::is_key(id) || crate::plugins::tab_kind(id).is_some_and(|k| k.exists(id))
+        crate::workbench_new::is_new(id) || self.sessions.get(id).is_some_and(|s| s.conv.lock().unwrap().side_chat_of.is_none()) || cloud::is_key(id) || crate::plugins::tab_kind(id).is_some_and(|k| k.exists(id))
     }
 
     /// Takes this frame's tab shortcuts out of the input (so the text boxes
@@ -263,12 +263,11 @@ impl App {
             // (A chat's tab has speech bubbles: Font Awesome's comments.)
             let icon = if c.chat { CHAT_ICON } else { crate::agent::prompt::role(&c.role).icon };
             let icon = match () {
-                _ if !crate::workbench::on() => icon,
                 _ if self.is_temporary(id) => crate::workbench::glyph::CHAT_DASHED,
                 _ if c.chat => crate::workbench::glyph::CHAT_BUBBLE,
                 _ => icon,
             };
-            let icon = Some(icon).filter(|i| !i.is_empty()).map(|i| (i.to_string(), crate::workbench::icon_font(i, 12.0 + !crate::workbench::on() as u8 as f32)));
+            let icon = Some(icon).filter(|i| !i.is_empty()).map(|i| (i.to_string(), crate::workbench::icon_font(i, 12.0)));
             let g = s.glance(&c);
             let mark = if g.flagged { Mark::Flagged } else { Mark::of(g.busy, g.paused, g.tasks) };
             return (title, mark, icon);
@@ -294,32 +293,27 @@ impl App {
         let p = ui.painter().clone();
         p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, t.line));
         let current = self.current_tab().filter(|_| self.page == Page::Chats).map(str::to_string);
-        // (Workbench: Home is in the sidebar, and session info's button is
-        // at the strip's right end.)
-        let bench = crate::workbench::is(t);
-        let (forest, room) = if bench {
-            let mut x = r.right() - 22.0;
-            let mut cell = || {
-                let b = Rect::from_center_size(egui::pos2(x, r.center().y), vec2(28.0, 28.0));
-                x -= 32.0;
-                b
-            };
-            if self.settings.navigation() != store::Navigation::TopBarMax && self.info_key().is_some() {
-                let on = self.settings.session_info;
-                if crate::workbench::panel_btn(ui, t, cell(), "info", true, on, if on { "Hide session info" } else { "Show session info" }) {
-                    self.settings.session_info = !on;
-                    store::save_settings(&self.settings);
-                }
-            }
-            if self.browser_conv().is_some() {
-                self.side_chat_button(ui, t, cell());
-            }
-            let end = if x < r.right() - 23.0 { x + 12.0 } else { r.right() };
-            (Rect::from_min_size(r.min, vec2(0.0, r.height())), Rect::from_min_max(r.min, egui::pos2(end, r.bottom())))
-        } else {
-            (self.forest_tab(ui, &p, t, r), r)
+        // (Home is in the sidebar, and session info's button is at the strip's
+        // right end.)
+        let mut x = r.right() - 22.0;
+        let mut cell = || {
+            let b = Rect::from_center_size(egui::pos2(x, r.center().y), vec2(28.0, 28.0));
+            x -= 32.0;
+            b
         };
-        let s = Strip::new(room, forest, self.settings.tabs.len());
+        if self.settings.navigation() != store::Navigation::TopBarMax && self.info_key().is_some() {
+            let on = self.settings.session_info;
+            if crate::workbench::panel_btn(ui, t, cell(), "info", true, on, if on { "Hide session info" } else { "Show session info" }) {
+                self.settings.session_info = !on;
+                store::save_settings(&self.settings);
+            }
+        }
+        if self.browser_conv().is_some() {
+            self.side_chat_button(ui, t, cell());
+        }
+        let end = if x < r.right() - 23.0 { x + 12.0 } else { r.right() };
+        let room = Rect::from_min_max(r.min, egui::pos2(end, r.bottom()));
+        let s = Strip::new(room, self.settings.tabs.len());
         let pointer = ui.input(|i| if i.pointer.primary_down() { i.pointer.interact_pos() } else { None });
         self.scroll_tabs(ui, &s, pointer, &current);
         let dragged = self.drag_tab(ui, &s, pointer);
@@ -337,27 +331,16 @@ impl App {
         }
     }
 
-    /// Shows Home; on Home already, opens or closes its menu.
-    pub(crate) fn go_home_or_toggle_menu(&mut self) {
-        if crate::workbench::on() {
-            self.go(crate::workbench::Place::Home);
-        } else if self.page == Page::Home {
-            if self.home_max {
-                self.home_max = false;
-            } else {
-                self.home_menu = !self.home_menu;
-            }
-        } else {
-            self.page = Page::Home;
-        }
+    /// Shows Home.
+    pub(crate) fn go_home(&mut self) {
+        self.go(crate::workbench::Place::Home);
     }
 
     /// Alt+H, the browsers' tab shortcuts and Ctrl+T; and the tabs whose
     /// conversation, session, bot or agent has gone are dropped.
     pub(crate) fn tab_bar_keys(&mut self, ui: &mut Ui) {
-        // (On Home already, it opens or closes Home's menu.)
         if ui.input_mut(|i| i.consume_key(Modifiers::ALT, Key::H)) {
-            self.go_home_or_toggle_menu();
+            self.go_home();
         }
         self.widget_takes_its_tab();
         let tabs = std::mem::take(&mut self.settings.tabs);
@@ -366,30 +349,11 @@ impl App {
         self.tab_keys(ui);
         // Ctrl+T: a new conversation, as + does, with the message box focused.
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::T)) {
-            if crate::workbench::on() {
-                self.add_new_tab();
-            }
+            self.add_new_tab();
             self.screen = Screen::New;
             self.page = Page::Chats;
             ui.memory_mut(|m| m.request_focus(Id::unique("composer")));
         }
-    }
-
-    /// The forest: Home, as the first tab at the left of the strip `r`.
-    fn forest_tab(&mut self, ui: &Ui, p: &Painter, t: &Theme, r: Rect) -> Rect {
-        let forest = Rect::from_min_size(r.min, vec2(TAB_W.min(r.width() / 3.0), r.height() - 1.0));
-        let resp = ui.interact(forest, Id::unique("tab-forest"), Sense::click());
-        let home = self.page == Page::Home;
-        let tex = picture(ui.ctx(), &mut self.pictures, "forest-header");
-        paint_cover(p, forest, &tex, if home || resp.hovered() { Color32::WHITE } else { Color32::from_gray(190) });
-        if home {
-            p.hline(forest.x_range(), forest.bottom() - 1.0, Stroke::new(2.0, t.accent));
-        }
-        p.vline(forest.right(), forest.y_range(), Stroke::new(1.0, t.line));
-        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Home (Alt+H)").clicked() {
-            self.go_home_or_toggle_menu();
-        }
-        forest
     }
 
     /// Scrolls the tabs: by the wheel or the touchpad over them, near an end
@@ -450,13 +414,11 @@ impl App {
                     self.settings.tabs.insert(to, id);
                 }
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                // (Workbench: pulled off the strip, it is carried, as from
-                // the sidebar: `workbench_split.rs`.)
-                if crate::workbench::on() {
-                    self.bench.panes.carry = None;
-                    if (pointer.y - s.r.center().y).abs() > s.r.height() + 6.0 {
-                        self.carry(&id, &self.tab_look(&id).0);
-                    }
+                // (Pulled off the strip, it is carried, as from the sidebar:
+                // `workbench_split.rs`.)
+                self.bench.panes.carry = None;
+                if (pointer.y - s.r.center().y).abs() > s.r.height() + 6.0 {
+                    self.carry(&id, &self.tab_look(&id).0);
                 }
                 Some((to, Rect::from_min_size(egui::pos2(left, s.r.top()), vec2(w, s.r.height() - 1.0))))
             }
@@ -475,8 +437,8 @@ impl App {
     #[allow(clippy::type_complexity)]
     fn tabs(&mut self, ui: &Ui, p: &Painter, t: &Theme, s: &Strip, dragged: Option<(usize, Rect)>, current: &Option<String>) -> (Option<String>, Option<(usize, TabClose)>, bool) {
         let (area, n) = (s.area, s.n);
-        let font = FontId::proportional(if crate::workbench::is(t) { 13.5 } else { 12.0 });
-        let strip = if crate::workbench::is(t) { crate::workbench::band() } else { t.bg };
+        let font = FontId::proportional(13.5);
+        let strip = crate::workbench::band();
         let (mut show, mut close) = (None, None);
         // The tabs in view; the dragged one is drawn last, over the others.
         let order: Vec<usize> = (0..n)
@@ -485,7 +447,6 @@ impl App {
             .collect();
         let mut grabbed = None;
         let (can_reopen, mut reopen) = (!self.closed_tabs.is_empty(), false);
-        let bench = crate::workbench::is(t);
         for i in order {
             // (A tab's menu may have opened or closed others.)
             let Some(id) = self.settings.tabs.get(i).cloned() else { continue };
@@ -518,16 +479,13 @@ impl App {
                 // Solid, so the tabs under it don't show through.
                 p.rect_filled(tab, 0.0, t.bg);
                 p.vline(tab.left(), tab.y_range(), Stroke::new(1.0, t.line));
-            } else if (on || beside) && crate::workbench::is(t) {
+            } else if on || beside {
                 // One with the page under it, an accent line along its top.
                 p.rect_filled(Rect::from_min_max(tab.min, tab.max + vec2(0.0, 1.0)), 0.0, t.bg);
                 p.hline(tab.x_range(), tab.top() + 1.0, Stroke::new(2.0, if on { t.accent } else { t.accent.gamma_multiply(0.45) }));
                 if i > 0 {
                     p.vline(tab.left(), tab.y_range(), Stroke::new(1.0, t.line));
                 }
-            } else if on {
-                p.rect_filled(tab, 0.0, t.panel);
-                p.hline(tab.x_range(), tab.bottom() - 1.0, Stroke::new(2.0, t.accent));
             } else if resp.hovered() || x_resp.hovered() {
                 p.rect_filled(tab, 0.0, t.tool_hover);
             }
@@ -536,7 +494,7 @@ impl App {
             tx += lead_mark(p, t, tx, tab.center().y, mark);
             if let Some((icon, font)) = icon {
                 p.text(egui::pos2(tx, tab.center().y), Align2::LEFT_CENTER, icon, font, if on { t.accent } else { t.ink3 });
-                tx += if bench { 21.0 } else { 18.0 };
+                tx += 21.0;
             }
             let color = if on || resp.hovered() { t.ink } else if beside { t.ink2 } else { t.ink3 };
             p.text(egui::pos2(tx, tab.center().y), Align2::LEFT_CENTER, clip_width(ui, &title, &font, xr.left() - tx - 6.0), font.clone(), color);
@@ -572,43 +530,23 @@ impl App {
     }
 
     /// The + tab: a new conversation, after the tabs (at the right end when
-    /// they scroll). In the new look it is only a button: each click makes
-    /// a New tab.
+    /// they scroll). Each click makes a New tab.
     fn plus_tab(&mut self, ui: &Ui, p: &Painter, t: &Theme, s: &Strip) {
         let (r, area) = (s.r, s.area);
         let plus = Rect::from_min_size(egui::pos2((area.left() + s.n as f32 * s.w).min(area.right()), r.top()), vec2(PLUS_W, r.height() - 1.0));
-        if crate::workbench::is(t) {
-            let resp = ui.interact(plus, Id::unique("tab-new"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("New tab (Ctrl+T)");
-            // (Square, and as far from the strip's top as from its foot.)
-            let b = Rect::from_center_size(plus.center(), vec2(26.0, 26.0));
-            if resp.hovered() {
-                p.rect_filled(b, crate::workbench::R, crate::workbench::hover());
-            }
-            crate::workbench::icon(p, b.center(), crate::workbench::glyph::ADD, 14.0, if resp.hovered() { t.ink } else { t.ink2 });
-            if s.max_scroll > 0.0 {
-                p.vline(plus.left(), plus.y_range(), Stroke::new(1.0, t.line));
-            }
-            if resp.clicked() {
-                self.add_new_tab();
-                ui.memory_mut(|m| m.request_focus(Id::unique("composer")));
-            }
-            return;
+        let resp = ui.interact(plus, Id::unique("tab-new"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("New tab (Ctrl+T)");
+        // (Square, and as far from the strip's top as from its foot.)
+        let b = Rect::from_center_size(plus.center(), vec2(26.0, 26.0));
+        if resp.hovered() {
+            p.rect_filled(b, crate::workbench::R, crate::workbench::hover());
         }
-        let resp = ui.interact(plus, Id::unique("tab-new"), Sense::click()).on_hover_text("New conversation (Ctrl+T)");
-        let on = self.page == Page::Chats && matches!(self.screen, Screen::New);
-        if on || resp.hovered() {
-            p.rect_filled(plus, 0.0, if on { t.panel } else { t.tool_hover });
-        }
-        if on {
-            p.hline(plus.x_range(), plus.bottom() - 1.0, Stroke::new(2.0, t.accent));
-        }
-        p.text(plus.center(), Align2::CENTER_CENTER, "+", FontId::proportional(15.0), if on || resp.hovered() { t.ink } else { t.ink3 });
+        crate::workbench::icon(p, b.center(), crate::workbench::glyph::ADD, 14.0, if resp.hovered() { t.ink } else { t.ink2 });
         if s.max_scroll > 0.0 {
             p.vline(plus.left(), plus.y_range(), Stroke::new(1.0, t.line));
         }
         if resp.clicked() {
-            self.screen = Screen::New;
-            self.page = Page::Chats;
+            self.add_new_tab();
+            ui.memory_mut(|m| m.request_focus(Id::unique("composer")));
         }
     }
 }
@@ -617,7 +555,7 @@ impl App {
 /// to scroll to.
 const FADE: f32 = 28.0;
 
-/// Where the tabs go in the strip `r`: the `area` between Home and +, `room`
+/// Where the tabs go in the strip `r`: the `area` left of +, `room`
 /// wide, that the `n` tabs share, `w` each (TAB_W, narrower down to
 /// TAB_MIN_W when there are many; past that they scroll, by up to
 /// `max_scroll`, clipped to that room, with + kept at the right end).
@@ -631,10 +569,10 @@ struct Strip {
 }
 
 impl Strip {
-    fn new(r: Rect, forest: Rect, n: usize) -> Self {
-        let room = (r.right() - PLUS_W - forest.right()).max(TAB_MIN_W);
+    fn new(r: Rect, n: usize) -> Self {
+        let room = (r.right() - PLUS_W - r.left()).max(TAB_MIN_W);
         let w = if n == 0 { TAB_W } else { (room / n as f32).clamp(TAB_MIN_W, TAB_W).floor() };
-        let area = Rect::from_x_y_ranges(forest.right()..=forest.right() + room, r.top()..=r.bottom() - 1.0);
+        let area = Rect::from_x_y_ranges(r.left()..=r.left() + room, r.top()..=r.bottom() - 1.0);
         Self { r, area, room, w, n, max_scroll: (n as f32 * w - room).max(0.0) }
     }
 

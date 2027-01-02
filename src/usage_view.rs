@@ -86,12 +86,11 @@ pub struct View {
     /// The account the page is about (its email); None: all of them.
     pub acct: Option<String>,
     data: Option<(DataKey, Data)>,
-    preview: Option<(u64, String, Preview)>,
 }
 
 impl Default for View {
     fn default() -> View {
-        View { range: Range::Week, tab: Tab::Units, acct: None, data: None, preview: None }
+        View { range: Range::Week, tab: Tab::Units, acct: None, data: None }
     }
 }
 
@@ -218,16 +217,6 @@ fn work_out(range: Range, acct: &Option<String>, current: &str) -> Data {
             accounts,
         }
     })
-}
-
-/// What Home's preview shows: the current account's last measurements.
-#[derive(Default)]
-struct Preview {
-    name: String,
-    mean: Vec<f64>,
-    last: Option<f64>,
-    day_ago: Option<f64>,
-    count: usize,
 }
 
 fn current_email() -> String {
@@ -620,14 +609,6 @@ fn column_chart(ui: &mut Ui, t: &Theme, rect: Rect, id: &str, buckets: &[(i64, V
     });
 }
 
-/// A small trend, mapped from `rect`'s left to right across `values`.
-enum Trend {
-    /// Grey, its last stretch in the accent.
-    Plain,
-    /// The accent throughout, washed, with an end dot.
-    Accent,
-}
-
 fn trend_pts(values: &[f64], rect: Rect, lo: f64, span: f64) -> Vec<Pos2> {
     values
         .iter()
@@ -636,30 +617,18 @@ fn trend_pts(values: &[f64], rect: Rect, lo: f64, span: f64) -> Vec<Pos2> {
         .collect()
 }
 
-fn sparkline(p: &egui::Painter, t: &Theme, rect: Rect, values: &[f64], trend: Trend) {
+/// A small trend, mapped from `rect`'s left to right across `values`: grey,
+/// its last stretch in the accent.
+fn sparkline(p: &egui::Painter, t: &Theme, rect: Rect, values: &[f64]) {
     if values.len() < 2 || values.iter().all(|v| *v == 0.0) {
         return;
     }
     let (lo, hi) = values.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
-    let pts = match trend {
-        Trend::Plain => trend_pts(values, rect, lo, (hi - lo).max(hi.abs() * 0.05).max(1e-9)),
-        Trend::Accent => trend_pts(values, rect, lo * 0.9, (hi * 1.05 - lo * 0.9).max(1e-9)),
-    };
+    let pts = trend_pts(values, rect, lo, (hi - lo).max(hi.abs() * 0.05).max(1e-9));
     let n = pts.len();
-    match trend {
-        Trend::Plain => {
-            p.add(egui::Shape::line(pts[..n - 1].to_vec(), Stroke::new(1.5, t.ink4)));
-            p.add(egui::Shape::line(pts[n - 2..].to_vec(), Stroke::new(2.0, t.accent)));
-            p.circle_filled(pts[n - 1], 2.5, t.accent);
-        }
-        Trend::Accent => {
-            // The preview's chart rect sits 9px above the card's bottom, and
-            // the wash dips 1px below it.
-            area(p, &pts, rect.bottom() + 8.0, t.accent);
-            p.add(egui::Shape::line(pts.to_vec(), Stroke::new(2.0, t.accent)));
-            end_dot(p, t, pts[n - 1], t.accent);
-        }
-    }
+    p.add(egui::Shape::line(pts[..n - 1].to_vec(), Stroke::new(1.5, t.ink4)));
+    p.add(egui::Shape::line(pts[n - 2..].to_vec(), Stroke::new(2.0, t.accent)));
+    p.circle_filled(pts[n - 1], 2.5, t.accent);
 }
 
 /// One of the figures across the top: label, value, how it changed (or
@@ -670,86 +639,7 @@ fn tile(p: &egui::Painter, t: &Theme, rect: Rect, label: &str, value: &str, note
     p.text(pos2(x, rect.top() + 25.0), Align2::LEFT_TOP, value, font(22.0), t.ink);
     let r = p.text(pos2(x, rect.top() + 54.0), Align2::LEFT_TOP, note.0, font(SMALL), t.ink2);
     p.text(pos2(r.right() + if note.0.is_empty() { 0.0 } else { 4.0 }, rect.top() + 54.0), Align2::LEFT_TOP, note.1, font(SMALL), t.ink3);
-    sparkline(p, t, Rect::from_min_max(pos2(x, rect.bottom() - 24.0), pos2(rect.right() - 16.0, rect.bottom() - 8.0)), trend, Trend::Plain);
-}
-
-// ---------------------------------------------------------------- Home
-
-/// The preview's numbers, worked out again when the records changed.
-fn work_out_preview(view: &mut View) {
-    let current = current_email();
-    let version = usage::version();
-    if view.preview.as_ref().is_none_or(|p| p.0 != version || p.1 != current) {
-        let pv = usage::read(|recs| {
-            let samples = usage::samples(recs, false);
-            // The current account, or the one measured last.
-            let acct = if samples.iter().any(|s| s.acct == current) { current.clone() } else { samples.last().map(|s| s.acct.clone()).unwrap_or(current.clone()) };
-            let m = Measured::of(&samples, &acct);
-            let now = api::now_ms();
-            Preview {
-                name: display_name(&acct),
-                mean: m.mean.iter().rev().take(24).rev().map(|p| p.1).collect(),
-                last: m.last(),
-                day_ago: m.mean.iter().rev().find(|p| p.0 <= now - DAY).map(|p| p.1),
-                count: m.raw.len(),
-            }
-        });
-        view.preview = Some((version, current, pv));
-    }
-}
-
-/// The preview under Home's accounts: what 1% of the current account's
-/// 5-hour limit buys, its trend, and a button to open the Usage page.
-/// True when clicked.
-pub fn preview(ui: &mut Ui, t: &Theme, rect: Rect, view: &mut View) -> bool {
-    work_out_preview(view);
-    let pv = &view.preview.as_ref().unwrap().2;
-    let resp = ui.interact(rect, Id::unique("usage-preview"), Sense::click());
-    let lit = resp.hovered();
-    let p = ui.painter_at(rect);
-    let round = crate::gravity::round(t, 12.0);
-    let fill = if round > 0.0 { t.panel2.gamma_multiply(0.65) } else { t.panel };
-    p.rect_filled(rect, round, fill);
-    p.rect_stroke(rect, round, Stroke::new(1.0, if lit { t.ink3 } else { t.line }), egui::StrokeKind::Inside);
-    let x = rect.left() + 10.0;
-    p.text(pos2(x, rect.top() + 8.0), Align2::LEFT_TOP, "API $ per 1% of 5h", font(SMALL), t.ink3);
-    // The expand mark: two corners pointing out.
-    let e = Rect::from_center_size(pos2(rect.right() - 15.0, rect.top() + 15.0), vec2(10.0, 10.0));
-    let c = if lit { t.ink } else { t.ink3 };
-    let s = Stroke::new(1.3, c);
-    p.line_segment([e.right_top(), e.right_top() + vec2(-4.0, 0.0)], s);
-    p.line_segment([e.right_top(), e.right_top() + vec2(0.0, 4.0)], s);
-    p.line_segment([e.right_top(), e.center() + vec2(1.0, -1.0)], s);
-    p.line_segment([e.left_bottom(), e.left_bottom() + vec2(4.0, 0.0)], s);
-    p.line_segment([e.left_bottom(), e.left_bottom() + vec2(0.0, -4.0)], s);
-    p.line_segment([e.left_bottom(), e.center() + vec2(-1.0, 1.0)], s);
-    match pv.last {
-        Some(v) => {
-            let r = p.text(pos2(x, rect.top() + 23.0), Align2::LEFT_TOP, usd(v), font(20.0), t.ink);
-            let note = match pv.day_ago.and_then(|d| change(v, d)) {
-                Some(c) => format!("{c} vs a day ago"),
-                None => format!("{} measured", pv.count),
-            };
-            p.text(pos2(r.right() + 7.0, r.bottom() - 3.0), Align2::LEFT_BOTTOM, note, font(SMALL), t.ink3);
-            sparkline(&p, t, Rect::from_min_max(pos2(x, rect.top() + 54.0), pos2(rect.right() - 12.0, rect.bottom() - 9.0)), &pv.mean, Trend::Accent);
-        }
-        None if round > 0.0 => {
-            p.text(rect.center(), Align2::CENTER_CENTER, "No measurements yet", font(12.5), t.ink3);
-        }
-        None => {
-            p.text(pos2(x, rect.top() + 23.0), Align2::LEFT_TOP, "—", font(20.0), t.ink3);
-            let msg = "Measured as replies move the limit\nby whole percents";
-            p.text(pos2(x, rect.top() + 56.0), Align2::LEFT_TOP, msg, font(SMALL), t.ink3);
-        }
-    }
-    let tip = match pv.last {
-        Some(_) => format!(
-            "{}: API-equivalent cost per 1% of the 5-hour limit; last 3 measurements. Open Usage.",
-            pv.name
-        ),
-        None => "API-equivalent cost per 1% of the 5-hour limit. Open Usage.".into(),
-    };
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked()
+    sparkline(p, t, Rect::from_min_max(pos2(x, rect.bottom() - 24.0), pos2(rect.right() - 16.0, rect.bottom() - 8.0)), trend);
 }
 
 // ---------------------------------------------------------------- the page

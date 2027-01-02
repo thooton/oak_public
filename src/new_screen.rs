@@ -12,12 +12,6 @@ pub(crate) const CHAT_KIND: &str = "chat";
 /// The New screen's choice for a super agent, as `oak_sdk` hosts name it.
 pub(crate) const SUPER_KIND: &str = "super";
 
-/// What the Code Mode choice is.
-const CODE_TIP: &str = "Experimental. The model works in a folder by running JavaScript in a persistent Node.js REPL, with Oak's tools as functions; its variables last across restarts";
-
-/// What the Skydive choice is.
-const SKYDIVE_TIP: &str = "Desktop control mode: attaches monitor 0, opens a floating top-of-screen pill with voice dictation, and shows on-screen text bubbles and highlights";
-
 /// What the New screen starts on this machine (`App::new_here`).
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub(crate) enum Here {
@@ -62,108 +56,7 @@ impl App {
     /// It scrolls, so all of a long form (many models) can be reached
     /// above the message box.
     pub(crate) fn new_screen(&mut self, ui: &mut Ui, t: &Theme) {
-        if crate::workbench::is(t) {
-            return self.bench_new(ui, t);
-        }
-        let gravity = crate::gravity::is(t);
-        let height = ui.available_height();
-        let top = height * if gravity { 0.08 } else { 0.14 };
-        ScrollArea::vertical().id_salt("new-screen").auto_shrink([false, false]).show(ui, |ui| column(ui, 640.0, |ui| {
-            ui.add_space(top);
-            let title = self.new_kind().map_or_else(|| "New conversation".to_string(), |k| k.heading());
-            if gravity {
-                ui.horizontal(|ui| {
-                    let (logo, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
-                    crate::gravity::paint_logo(ui.painter(), logo, None);
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(title).size(23.0));
-                });
-            } else {
-                ui.heading(title);
-            }
-            ui.add_space(16.0);
-            self.where_row(ui, t);
-            ui.add_space(18.0);
-            if let Some(to) = self.new_on() {
-                return self.peer_form(ui, t, &to);
-            }
-            if let Some(kind) = self.new_kind() {
-                kind.form(ui, self);
-                ui.add_space(16.0);
-                return;
-            }
-            if self.new_cloud {
-                let provider = self.new_provider;
-                cloud_new_info(ui, t, provider);
-                if let Some(backend) = crate::plugins::parts().cloud_backends.iter().find(|b| !provider.is_own() && b.id() == provider.id()) {
-                    ui.add_space(8.0);
-                    backend.form(ui, self);
-                }
-                return;
-            }
-            if self.new_here == Here::Super {
-                caption(ui, "Name", t.ink3);
-                crate::text_menu::add(ui, TextEdit::singleline(&mut self.new_super_name).desired_width(ui.available_width()).char_limit(40).hint_text("e.g. Release train"));
-                ui.add_space(16.0);
-                self.local_rows(ui, t);
-                self.freebuff_tools_row(ui, t);
-                ui.add_space(16.0);
-                self.extra_instructions(ui, t);
-                ui.add_space(8.0);
-                self.checker_option(ui, t);
-                ui.add_space(16.0);
-                if ui.button("Create").on_hover_text("Or send its first message below").clicked() {
-                    let ctx = ui.ctx().clone();
-                    self.start_conversation(String::new(), vec![], None, &ctx);
-                }
-                ui.add_space(16.0);
-                return;
-            }
-            if self.new_here == Here::Chat {
-                self.model_rows(ui, t);
-                ui.add_space(16.0);
-                self.effort_row(ui, t);
-                ui.add_space(16.0);
-                self.extra_instructions(ui, t);
-                ui.add_space(8.0);
-                self.checker_option(ui, t);
-                ui.add_space(16.0);
-                return;
-            }
-            if self.new_here == Here::Skydive {
-                self.model_rows(ui, t);
-                ui.add_space(16.0);
-                self.effort_row(ui, t);
-                ui.add_space(16.0);
-                self.folder_row(ui, t);
-                ui.add_space(16.0);
-                self.extra_instructions(ui, t);
-                ui.add_space(8.0);
-                self.checker_option(ui, t);
-                ui.add_space(16.0);
-                if ui.button("Start Skydive").on_hover_text("Opens the floating top-of-screen pill on monitor 0, or send your first message below").clicked() {
-                    let ctx = ui.ctx().clone();
-                    self.start_conversation(String::new(), vec![], None, &ctx);
-                }
-                ui.add_space(16.0);
-                return;
-            }
-            self.local_rows(ui, t);
-            self.freebuff_tools_row(ui, t);
-            ui.add_space(16.0);
-            let mini_swe = self.new_here == Here::MiniSwe;
-            if mini_swe {
-                ui.label(RichText::new("Uses the Mini SWE prompt and one Bash tool. Commands run locally, not in a sandbox.").small().color(t.ink3));
-            } else if !self.new_freebuff_native() {
-                self.role_row(ui, t);
-            }
-            ui.add_space(12.0);
-            self.extra_instructions(ui, t);
-            ui.add_space(8.0);
-            self.checker_option(ui, t);
-            ui.add_space(12.0);
-            self.new_tools(ui, height);
-        }));
+        self.bench_new(ui, t);
     }
 
     /// The tools it may use, in a page `height` tall.
@@ -191,57 +84,6 @@ impl App {
         self.model_rows(ui, t);
         ui.add_space(16.0);
         self.effort_row(ui, t);
-    }
-
-    /// What to start, and under it where it runs: here, on a connected
-    /// computer or in the cloud (Oak's, or through a plugin's service).
-    fn where_row(&mut self, ui: &mut Ui, t: &Theme) {
-        use crate::workbench_new::{Kind, Place};
-        let (kind, place) = (self.kind_now(), self.place_now());
-        ui.horizontal_wrapped(|ui| {
-            // (Oak's own agent is the Oak look's.)
-            for k in self.new_kinds(ui.ctx()).into_iter().filter(|k| k.is != Kind::Here(Here::Oak)) {
-                let tip = match &k.is {
-                    Kind::Here(Here::Code) => CODE_TIP,
-                    Kind::Here(Here::Skydive) => SKYDIVE_TIP,
-                    _ => &k.what,
-                };
-                let icon = match &k.is {
-                    Kind::Here(Here::Super) => agent::prompt::role(agent::prompt::SUPER_ROLE).icon.to_string(),
-                    Kind::Plugin(id) => crate::plugins::parts().new_kinds.iter().find(|n| n.id() == *id).map(|n| n.icon()).unwrap_or_default(),
-                    _ => String::new(),
-                };
-                let label = if icon.is_empty() { k.name } else { format!("{icon} {}", k.name) };
-                let resp = ui.add_enabled(k.off.is_none(), Button::selectable(k.is == kind, label));
-                let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
-                if resp.on_disabled_hover_text(k.off.unwrap_or_default()).clicked() {
-                    self.pick_kind(k.is);
-                }
-            }
-        });
-        // (A plugin's kind says itself where it runs.)
-        if !matches!(kind, Kind::Here(_)) {
-            return;
-        }
-        ui.add_space(12.0);
-        caption(ui, "Runs on", t.ink3);
-        ui.horizontal_wrapped(|ui| {
-            for p in self.new_places() {
-                let label = match &p.is {
-                    Place::Cloud(c) => match c.icon() {
-                        // (An icon of the text font is a letter: no icon font for it.)
-                        (icon, true) => format!("{icon} {}", p.name),
-                        (icon, false) => format!("{icon}  {}", p.name),
-                    },
-                    _ => p.name,
-                };
-                let resp = ui.add_enabled(p.off.is_none(), Button::selectable(p.is == place, label));
-                let resp = if p.what.is_empty() { resp } else { resp.on_hover_text(p.what) };
-                if resp.on_disabled_hover_text(p.off.unwrap_or_default()).clicked() {
-                    self.pick_place(p.is);
-                }
-            }
-        });
     }
 
     /// The folder, typed or chosen.
@@ -510,12 +352,9 @@ impl App {
             if typed.is_empty() {
                 if skydive {
                     instructions::user_home()
-                } else if crate::workbench::on() {
+                } else {
                     // ("No folder": it works in one of its own.)
                     crate::workbench_new::work_folder(&now.to_string())
-                } else {
-                    self.hint = Some("Folder required".into());
-                    return None;
                 }
             } else {
                 let folder = instructions::expand_home(typed, &instructions::user_home());

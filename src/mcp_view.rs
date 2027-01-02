@@ -19,8 +19,6 @@ use std::time::{Duration, Instant};
 
 /// Home's tab id.
 pub(crate) const TAB: &str = "protocols";
-/// Nerd Font: a plug.
-pub(crate) const ICON: &str = "\u{f1e6}";
 
 const HEAD_H: f32 = 28.0;
 const SWITCH: egui::Vec2 = vec2(34.0, 18.0);

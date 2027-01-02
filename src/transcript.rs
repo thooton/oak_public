@@ -110,7 +110,7 @@ fn file_chip(ui: &mut Ui, t: &Theme, block: &Value) -> egui::Response {
     };
     egui::Frame::new()
         .fill(t.panel)
-        .corner_radius(crate::gravity::radius(t, 10.0))
+        .corner_radius(crate::workbench::radius(10.0))
         .stroke(Stroke::new(1.0, t.line))
         .inner_margin(Margin {
             left: 8,
@@ -1922,7 +1922,7 @@ fn limit_box(ui: &mut Ui, t: &Theme, m: &Mark) {
     ui.add_space(6.0);
     egui::Frame::new()
         .fill(t.panel)
-        .corner_radius(crate::gravity::radius(t, 10.0))
+        .corner_radius(crate::workbench::radius(10.0))
         .stroke(Stroke::new(1.0, if waiting { t.accent } else { t.line }))
         .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
@@ -2086,7 +2086,7 @@ pub(crate) fn row(
     let hovered = clickable && resp.hovered();
     if hovered {
         ui.painter()
-            .rect_filled(rect, crate::gravity::round(t, 7.0), if in_block { t.tool_hover } else { t.tool_bg });
+            .rect_filled(rect, crate::workbench::round(7.0), if in_block { t.tool_hover } else { t.tool_bg });
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if clickable && resp.clicked() {
@@ -2389,7 +2389,7 @@ fn tool_row(ui: &mut Ui, t: &Theme, b: &Value, results: &Results, name_w: f32) {
         return;
     }
     row_details(ui, NAME_X, |ui| {
-        if crate::workbench::on() && streaming.is_none() && model_view(ui, t, id, b, result) {
+        if streaming.is_none() && model_view(ui, t, id, b, result) {
             return;
         }
         tool_input_view(ui, t, name, input);
@@ -3235,7 +3235,7 @@ fn work_block(ui: &mut Ui, t: &Theme, run: &[Item], results: &Results, revert: O
     ui.add_space(2.0);
     let block = egui::Frame::new()
         .fill(t.tool_bg)
-        .corner_radius(crate::gravity::radius(t, 10.0))
+        .corner_radius(crate::workbench::radius(10.0))
         .inner_margin(Margin::symmetric(0, 3))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -3472,22 +3472,16 @@ fn step_run_end(items: &[Item], i: usize, streaming: bool) -> usize {
 /// Where the final run might start, so the cached transcript can rebuild
 /// the whole run when live text arrives, even with notices in between.
 pub(crate) fn step_run_start(items: &[Item], last: usize) -> usize {
-    if !crate::workbench::on() {
-        return last;
-    }
     let start = items[..=last].iter().rposition(|x| !step(x, true) && !task_update(x)).map_or(0, |i| i + 1);
     (start..=last).find(|&i| step(&items[i], true)).unwrap_or(last)
 }
 
-/// In the Workbench look, where a run of steps ends, when it starts at item
+/// Where a run of steps ends, when it starts at item
 /// `i`: tool calls, thinking and task updates, up to what the model says
 /// next (or a file it displayed). The transcript shows it as one closed
 /// line (`steps_view`). None while they may still go on, and for thinking
 /// alone, which is one line already.
 pub(crate) fn steps_end(items: &[Item], i: usize) -> Option<usize> {
-    if !crate::workbench::on() {
-        return None;
-    }
     let end = step_run_end(items, i, false);
     let worked = items[i..end].iter().any(|x| matches!(x, Item::Tool(..)));
     let ended = || items[end..].iter().any(|x| matches!(x, Item::Text(..) | Item::UserText(..)));
@@ -3522,9 +3516,6 @@ pub(crate) fn with_folds<R>(folds: Vec<Fold>, f: impl FnOnce() -> R) -> R {
 /// (the reply streaming in will be the next).
 pub(crate) fn folds(ctx: &egui::Context, conv: &str, items: &[Item], len: usize, busy: bool) -> Vec<Fold> {
     let mut out = vec![];
-    if !crate::workbench::on() {
-        return out;
-    }
     let mut i = items.iter().rposition(|x| matches!(x, Item::UserText(..) | Item::Text(..))).map_or(0, |i| i + 1);
     while i < items.len() {
         if let Some(end) = catch_up_end(items, i) {
@@ -3957,24 +3948,19 @@ fn unit_view(
                     select_id,
                     || text.to_string(),
                     |ui| {
-                        // (Workbench: at the right, as wide as its text, with
-                        // no line round it.)
-                        let bench = crate::workbench::is(t);
-                        let pad = if bench {
+                        // At the right, as wide as its text, with no line round it.
+                        let pad = {
                             let most = (ui.available_width() * 0.8).max(120.0);
                             let font = egui::TextStyle::Body.resolve(ui.style());
                             let w = ui.painter().layout(text.to_string(), font, t.ink, most - (12 + right) as f32).size().x;
                             ui.available_width() - (w.ceil() + 1.0 + (12 + right) as f32).min(most)
-                        } else {
-                            0.0
                         };
                         // (Not a margin of the frame's: those stop at 127.)
                         let mut at = ui.available_rect_before_wrap();
                         at.min.x += pad.max(0.0);
                         ui.scope_builder(UiBuilder::new().max_rect(at), |ui| egui::Frame::new()
                             .fill(t.panel)
-                            .corner_radius(crate::gravity::radius(t, 10.0))
-                            .stroke(if bench { Stroke::NONE } else { Stroke::new(1.0, t.line) })
+                            .corner_radius(crate::workbench::radius(10.0))
                             .inner_margin(Margin {
                                 left: 12,
                                 right,
@@ -4029,7 +4015,6 @@ fn unit_view(
                         Id::unique(("user-bar", addr(text))),
                         || turn_text(items, u.start),
                         *at,
-                        None,
                     );
                 }
             }
@@ -4064,7 +4049,7 @@ fn unit_view(
                     );
                 }
             }
-            Item::Text(text, key, at, tps, rewrite, end) => {
+            Item::Text(text, key, at, _, rewrite, end) => {
                 // (The menu takes the whole item: with Unslop, its draft's row too.)
                 let shown = ui.scope(|ui| match rewrite {
                     Some(r) => unslop_view(ui, t, text, *key, r),
@@ -4084,7 +4069,6 @@ fn unit_view(
                         key_id("reply-bar", *key),
                         || turn_text(items, u.start),
                         *at,
-                        *tps,
                     );
                 }
             }
@@ -4363,8 +4347,7 @@ pub(crate) fn with_bar_lead(lead: f32, f: impl FnOnce()) {
 /// for now; `copy_text` gives what it copies) and when it was sent, shown while the
 /// pointer is over the message or the bar. The
 /// room is kept either way, so nothing moves when it shows. The time is in
-/// words ("3 days ago"); hovering it gives the full date and time. A
-/// reply also shows its output speed (`tps`), only here, never pinned.
+/// words ("3 days ago"); hovering it gives the full date and time.
 pub(crate) fn message_bar(
     ui: &mut Ui,
     t: &Theme,
@@ -4372,7 +4355,6 @@ pub(crate) fn message_bar(
     id: Id,
     copy_text: impl FnOnce() -> String,
     at: Option<i64>,
-    tps: Option<f64>,
 ) {
     // Tucked right under the message, not a full item gap below it.
     ui.add_space(BAR_GAP - ui.spacing().item_spacing.y);
@@ -4429,13 +4411,6 @@ pub(crate) fn message_bar(
     if let Some(at) = at {
         let (now_ms, off) = (api::now_ms(), local_offset_ms());
         label(time_ago(at, now_ms, off), "time", full_time(at, off));
-    }
-    if let Some(tps) = tps.filter(|_| !crate::workbench::on()) {
-        label(
-            format!("{tps:.1} tok/s"),
-            "speed",
-            "Provider-reported output tokens divided by output duration.".into(),
-        );
     }
 }
 
@@ -4545,7 +4520,7 @@ fn display_view(ui: &mut Ui, t: &Theme, b: &Value, results: &Results) {
         } else {
             egui::Frame::new()
                 .fill(t.panel)
-                .corner_radius(crate::gravity::radius(t, 10.0))
+                .corner_radius(crate::workbench::radius(10.0))
                 .stroke(Stroke::new(1.0, t.line))
                 .inner_margin(Margin::symmetric(10, 6))
                 .show(ui, |ui| {
@@ -4751,7 +4726,7 @@ fn member_row(ui: &mut Ui, t: &Theme, m: &MemberRow, busy: bool) {
     let snap = |v: egui::Pos2| egui::pos2((v.x * ppp).round() / ppp, (v.y * ppp).round() / ppp);
     let rect = Rect::from_min_max(snap(rect.min), snap(rect.max));
     let p = ui.painter().clone();
-    let r = crate::gravity::radius(t, 8.0);
+    let r = crate::workbench::radius(8.0);
     let hovered = resp.hovered();
     p.rect_filled(rect, r, if hovered { t.tool_hover } else { t.panel });
     p.rect_stroke(rect, r, Stroke::new(1.0, if hovered { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
@@ -4852,14 +4827,8 @@ fn status_line(ui: &mut Ui, t: &Theme, conv: &Conversation, live: &Live, agents_
         } else {
             live.status.as_str()
         };
-        if crate::workbench::on() {
-            let r = crate::workbench_work::line(ui, t, status, live.tokens.0 + live.tokens.1);
-            return Some(StatusEnd { bottom: r.bottom(), pad });
-        }
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(RichText::new(status).color(t.ink3));
-        })
+        let r = crate::workbench_work::line(ui, t, status, live.tokens.0 + live.tokens.1);
+        return Some(StatusEnd { bottom: r.bottom(), pad });
     };
     Some(StatusEnd { bottom: row.response.rect.bottom(), pad })
 }
@@ -4968,7 +4937,7 @@ fn ask_card(ui: &mut Ui, t: &Theme, title: &str, f: impl FnOnce(&mut Ui)) {
     ui.add_space(6.0);
     egui::Frame::new()
         .fill(t.panel)
-        .corner_radius(crate::gravity::radius(t, 10.0))
+        .corner_radius(crate::workbench::radius(10.0))
         .stroke(Stroke::new(1.0, t.accent))
         .inner_margin(Margin::same(14))
         .show(ui, |ui| {
@@ -4994,7 +4963,7 @@ pub(crate) fn queue_view(
         if let Some(e) = editing.as_mut().filter(|e| e.conv == conv && e.id == q.id) {
             egui::Frame::new()
                 .fill(t.panel)
-                .corner_radius(crate::gravity::radius(t, 10.0))
+                .corner_radius(crate::workbench::radius(10.0))
                 .stroke(Stroke::new(1.0, t.accent))
                 .inner_margin(Margin::same(10))
                 .show(ui, |ui| {

@@ -579,15 +579,6 @@ pub struct Memory {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// The theme's id: "oak" (jet black, white, oak green), or a plugin's
-    /// (`oak_sdk::ThemeDef`; Oak's shows while that plugin isn't loaded).
-    /// Empty only as read from a file from before themes had ids
-    /// (`load_settings` then takes it from `oak`).
-    #[serde(default = "String::new")]
-    pub theme: String,
-    /// From before themes had ids: the Oak theme instead of Claude's.
-    #[serde(default, skip_serializing)]
-    pub(super) oak: Option<bool>,
     /// The interface font's id: "plex" (IBM Plex Sans), or a plugin's
     /// (`oak_sdk::FontDef`).
     pub font: String,
@@ -722,8 +713,7 @@ pub struct Settings {
     /// Use the right-hand session summary instead of the top-left box.
     /// Kept separately so old `top_bar: true` settings still mean Top bar.
     pub top_bar_max: bool,
-    /// Trial: where the title bar's widget sits ("right", "center" or
-    /// "grove").
+    /// Trial: where the title bar's widget sits ("right" or "center").
     pub title_spot: String,
     /// Dictation: Hex's model and language (empty: the one it has, in
     /// English), and whether "um" is left out (`crate::dictation`).

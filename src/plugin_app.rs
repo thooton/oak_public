@@ -23,7 +23,7 @@ impl App {
     pub(crate) fn plugin_shown(&self) -> Option<String> {
         match (&self.screen, self.page) {
             (Screen::Chat(id), Page::Chats) => Some(id.clone()),
-            (_, Page::Home) if crate::workbench::on() => match &self.bench.place {
+            (_, Page::Home) => match &self.bench.place {
                 crate::workbench::Place::Widget(key) => Some(key.clone()),
                 _ => None,
             },
@@ -116,9 +116,7 @@ impl App {
 
     /// Shows the New screen with `kind` picked.
     pub(crate) fn plugin_go_new(&mut self, kind: &str) {
-        if !crate::workbench::on() {
-            self.screen = Screen::New;
-        } else if self.blank_new_tab().is_none() {
+        if self.blank_new_tab().is_none() {
             self.add_new_tab();
         }
         self.page = Page::Chats;
@@ -200,7 +198,6 @@ impl App {
             })
             .collect();
         conversations.sort_by_key(|c| std::cmp::Reverse(c.at));
-        let rect = |r: Option<egui::Rect>| r.map(|r| [r.min.x, r.min.y, r.max.x, r.max.y]);
         let (maximized, fullscreen, focused) = ctx.input(|i| {
             let v = i.viewport();
             (v.maximized.unwrap_or(false), v.fullscreen.unwrap_or(false), v.focused.unwrap_or(true))
@@ -217,8 +214,8 @@ impl App {
             .into(),
             plugin_page: (self.page == Page::Plugin).then(|| self.plugin_page.clone()),
             menu: home && self.home_menu,
-            menu_rect: if home && self.home_menu { rect(self.home_menu_rect) } else { None },
-            buttons_rect: if home { rect(self.home_buttons_rect) } else { None },
+            menu_rect: None,
+            buttons_rect: None,
             maximized,
             fullscreen,
             focused,
@@ -270,15 +267,12 @@ impl App {
         let typed = if new.folder.trim().is_empty() { self.settings.folder.trim() } else { new.folder.trim() };
         let folder = if new.chat {
             std::path::PathBuf::new()
-        } else if typed.is_empty() && crate::workbench::on() {
+        } else if typed.is_empty() {
             // ("No folder": it works in one of its own.)
             let folder = crate::workbench_new::work_folder(&id);
             std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't make a folder for it: {e}"))?;
             folder
         } else {
-            if typed.is_empty() {
-                return Err("Folder required".into());
-            }
             let folder = instructions::expand_home(typed, &instructions::user_home());
             if !folder.is_dir() {
                 return Err(format!("Folder not found: {}", folder.display()));
@@ -328,7 +322,7 @@ impl App {
 
     /// Draws a transcript a plugin has, as a conversation's is drawn.
     pub(crate) fn plugin_transcript(&mut self, ui: &mut Ui, key: &str, version: u64, make: &mut dyn FnMut() -> Chat, tail_sig: u64, tail: &mut dyn FnMut(&mut Ui)) {
-        let t = theme::theme(&self.settings.theme);
+        let t = Theme::oak();
         if self.plugin_chats.get(key).is_none_or(|(v, ..)| *v != version) {
             let (conv, live) = as_conversation(key, make());
             self.plugin_chats.insert(key.to_string(), (version, conv, live));
@@ -340,7 +334,7 @@ impl App {
 
     pub(crate) fn plugin_cloud_list(&mut self, ui: &mut Ui, backend: &str) {
         let Some(provider) = cloud::Provider::from_id(backend) else { return };
-        let t = theme::theme(&self.settings.theme);
+        let t = Theme::oak();
         if let Some(key) = cloud_list_view(ui, &t, provider) {
             App::open(self, key);
         }

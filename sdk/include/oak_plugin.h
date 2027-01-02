@@ -557,7 +557,7 @@ struct OakSessionKit {
     OakCall call;
 };
 
-/* A theme for Settings to offer: nine colors as `0xRRGGBB`. */
+/* A theme, from when Oak had more than one: it is ignored. */
 struct OakThemeDef {
     uint32_t size;
     /* `line` is the ink at this opacity, 0 to 255. */
@@ -1342,8 +1342,8 @@ struct OakSlashCommand {
 #define OAK_INPUT_FOCUSED 5u
 /* Whether files are being dragged over the window (version 5). */
 #define OAK_INPUT_FILES_HOVERED 6u
-/* Workbench's sidebar inbox slot, in points. False in other looks;
- * true with a zero rectangle if Workbench's sidebar is hidden.
+/* The sidebar's inbox slot, in points: true with a zero rectangle if the
+ * sidebar is hidden.
  */
 #define OAK_INPUT_SIDEBAR_INBOX 7u
 #define OAK_HTTP_NO_REDIRECTS 1u

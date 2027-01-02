@@ -148,7 +148,6 @@ fn whole_app_move_dialog() {
     let proj = folder("dialog");
     std::fs::write(proj.join("notes.md"), "x").unwrap();
     app.sessions[id].conv.lock().unwrap().folder = proj.clone();
-    app.settings.theme = crate::workbench::ID.into();
     app.settings.tabs = vec![id.into()];
     app.open(id.into());
     for _ in 0..3 {

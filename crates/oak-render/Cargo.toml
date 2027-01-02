@@ -3,7 +3,7 @@ name = "oak-render"
 version = "0.2.0"
 edition = "2024"
 publish = false
-description = "Core egui rendering, markdown, fonts, virtual list, Liquid Glass shaders, Antigravity theme geometry, and shared widgets for Oak."
+description = "Core egui rendering, markdown, fonts, virtual list, and shared widgets for Oak."
 
 [dependencies]
 oak-core = { path = "../../core", features = ["net"] }

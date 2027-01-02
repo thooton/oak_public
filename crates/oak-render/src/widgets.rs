@@ -223,7 +223,7 @@ pub fn icon_button(
 ) -> bool {
     let resp = ui.interact(rect, id, Sense::click());
     let color = if resp.hovered() { t.ink } else { t.ink2 };
-    let round = crate::gravity::round(t, 8.0);
+    let round = crate::workbench::round(8.0);
     ui.painter()
         .rect_filled(rect, round, if resp.hovered() { t.panel2 } else { t.bg });
     ui.painter().rect_stroke(
@@ -433,19 +433,12 @@ pub fn secret_edit(
 pub fn switch(ui: &mut Ui, t: &Theme, on: bool, size: egui::Vec2) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     paint_switch(ui.painter(), t, rect, on, resp.hovered());
-    // Liquid Glass: held down, the knob lifts into a lens over the track.
-    if crate::glass::active() && resp.is_pointer_button_down_on() {
-        let h = rect.height();
-        let x = if on { rect.right() - h / 2.0 } else { rect.left() + h / 2.0 };
-        let lens = Rect::from_center_size(egui::pos2(x, rect.center().y), egui::vec2(h * 1.7, h * 1.3));
-        ui.painter().rect_filled(lens, 0.0, crate::glass::SELECT);
-    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A `switch`'s face in `rect`, for one whose clicks are taken elsewhere.
 pub fn paint_switch(p: &egui::Painter, t: &Theme, rect: Rect, on: bool, hovered: bool) {
-    let round = crate::gravity::round(t, rect.height() / 2.0);
+    let round = crate::workbench::round(rect.height() / 2.0);
     p.rect_filled(rect, round, if on { t.accent } else { t.panel2 });
     p.rect_stroke(
         rect,
@@ -465,8 +458,8 @@ pub fn paint_switch(p: &egui::Painter, t: &Theme, rect: Rect, on: bool, hovered:
         ),
         egui::Vec2::splat(rect.height() - 6.0),
     );
-    let ink = if on && round > 0.0 { t.ink } else if on { t.bg } else { t.ink3 };
-    p.rect_filled(knob, crate::gravity::round(t, knob.height() / 2.0), ink);
+    let ink = if on { t.ink } else { t.ink3 };
+    p.rect_filled(knob, crate::workbench::round(knob.height() / 2.0), ink);
 }
 
 /// A page's card (Settings, Usage) on the page color: at most `max_w`
@@ -493,10 +486,8 @@ pub fn page_card(
         egui::pos2(card.right(), card.top() + crate::home::HOME_HEAD),
     );
     let p = ui.painter();
-    let round = crate::gravity::round(t, 14.0);
-    if let Some(fill) = fill.or_else(|| (round > 0.0).then_some(t.panel)) {
-        p.rect_filled(card, round, fill);
-    }
+    let round = crate::workbench::round(14.0);
+    p.rect_filled(card, round, fill.unwrap_or(t.panel));
     p.rect_stroke(
         card,
         round,
@@ -522,7 +513,7 @@ pub fn close_button(ui: &mut Ui, t: &Theme, rect: Rect, id: &str) -> bool {
     let resp = ui.interact(rect, Id::unique(id), Sense::click());
     let lit = resp.hovered();
     if lit {
-        ui.painter().rect_filled(rect, crate::gravity::round(t, 8.0), t.panel2);
+        ui.painter().rect_filled(rect, crate::workbench::round(8.0), t.panel2);
     }
     draw_x(ui.painter(), rect, if lit { t.ink } else { t.ink3 });
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -574,7 +565,7 @@ pub fn dialog(id: &str, t: &Theme) -> egui::Modal {
         .frame(
             egui::Frame::new()
                 .fill(t.panel)
-                .corner_radius(crate::gravity::radius(t, 14.0))
+                .corner_radius(crate::workbench::radius(14.0))
                 .stroke(Stroke::new(1.0, t.line))
                 .inner_margin(Margin::same(18)),
         )
@@ -629,7 +620,7 @@ pub fn inset<R>(
 ) -> R {
     egui::Frame::new()
         .fill(fill)
-        .corner_radius(crate::gravity::radius(t, 10.0))
+        .corner_radius(crate::workbench::radius(10.0))
         .stroke(Stroke::new(1.0, t.line))
         .inner_margin(Margin::same(margin))
         .show(ui, |ui| {

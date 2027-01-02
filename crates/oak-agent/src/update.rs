@@ -82,6 +82,15 @@ pub struct Release {
     sum: Option<u64>,
 }
 
+/// A newer Oak in place of the executable: its version, and what is new in
+/// it: the release's notes, or for a local build its commits
+/// (`checkout::notes`; empty where there is no checkout to ask).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Installed {
+    pub version: String,
+    pub notes: String,
+}
+
 /// Where updating is.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub enum Phase {
@@ -92,7 +101,7 @@ pub enum Phase {
     /// Downloading it: how far (0 to 1, or below 0 when the size isn't known).
     Downloading(Release, f32),
     /// It is in place of Oak's executable: a restart starts it.
-    Ready(String),
+    Ready(Installed),
     /// Downloading or installing it failed, and why (a click tries again).
     Failed(Release, String),
 }
@@ -134,7 +143,7 @@ fn offers_checkout(phase: &Phase, version: &str) -> bool {
     match phase {
         Phase::None => true,
         Phase::Downloading(..) => false,
-        Phase::Ready(staged) => newer(version, staged),
+        Phase::Ready(staged) => newer(version, &staged.version),
         Phase::Available(release) | Phase::Failed(release, _) => newer(version, &release.version),
     }
 }
@@ -155,11 +164,6 @@ static RESTART: AtomicBool = AtomicBool::new(false);
 
 pub fn status() -> Status {
     STATUS.lock().unwrap().clone()
-}
-
-/// This build is a release (not a local or `-dev` build).
-pub fn is_release() -> bool {
-    !version().contains('-')
 }
 
 /// Oak's executable, as it was when Oak started (on Windows the running
@@ -473,7 +477,7 @@ pub fn install(ctx: &egui::Context) {
             None => Err("Oak's executable couldn't be found.".into()),
         };
         STATUS.lock().unwrap().phase = match done {
-            Ok(()) => Phase::Ready(release.version),
+            Ok(()) => Phase::Ready(Installed { version: release.version, notes: release.notes }),
             Err(e) => Phase::Failed(release, e),
         };
         ctx.request_repaint();

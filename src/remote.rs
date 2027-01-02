@@ -785,15 +785,14 @@ impl App {
     /// starts with.
     fn remote_look(&self) -> Value {
         let s = &self.settings;
-        let t = theme::theme(&s.theme);
-        let bench = workbench::is(&t);
+        let t = Theme::oak();
         json!({
             "colors": {
                 "bg": css(t.bg), "panel": css(t.panel), "panel2": css(t.panel2), "ink": css(t.ink), "ink2": css(t.ink2), "ink3": css(t.ink3), "ink4": css(t.ink4),
                 "accent": css(t.accent), "line": css(t.line), "error": css(t.error), "tool": css(t.tool_bg),
-                "band": css(if bench { workbench::band() } else { t.bg }),
-                "hover": css(if bench { workbench::hover() } else { t.panel }),
-                "selected": css(if bench { workbench::selected() } else { t.panel2 }),
+                "band": css(workbench::band()),
+                "hover": css(workbench::hover()),
+                "selected": css(workbench::selected()),
             },
             "wallpaper": s.wallpaper, "snow": s.snow, "spinner": s.spinner,
             "folders": s.chat_folders.iter().map(|f| json!({"name": f.name, "chats": f.chats})).collect::<Vec<_>>(),
@@ -931,7 +930,6 @@ impl App {
                     json!({"k": k, "label": label, "group": group, "now": now, "choices": choices})
                 };
                 Ok(json!([
-                    row("theme", "Theme", "Look", s.theme.clone()),
                     row("wallpaper", "Wallpaper", "Look", s.wallpaper.clone()),
                     row("spinner", "While working", "Look", s.spinner.clone()),
                     row("snow", "Snow", "Look", on(s.snow)),

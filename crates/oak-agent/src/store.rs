@@ -2345,8 +2345,6 @@ impl SplitView {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            theme: "oak".into(),
-            oak: None,
             font: "plex".into(),
             folder: String::new(),
             provider: None,
@@ -2432,28 +2430,26 @@ pub fn load_settings() -> Settings {
         let _ = std::fs::rename(&path, dir().join("settings.json.unreadable"));
         Settings::default()
     });
-    s.name_theme();
     s.take_look();
+    if s.title_spot != "center" {
+        // (A third spot was tried out.)
+        s.title_spot = "right".into();
+    }
     s
 }
 
-/// The wallpaper the Workbench look starts with, when the folder has it.
+/// The wallpaper Oak starts with, when the folder has it.
 const LOOK_WALLPAPER: &str = "sunset-lake-2.webp";
 
 impl Settings {
-    /// Moves a file from before the Workbench look to it, once: from
-    /// Oak's own theme and font (another theme or font picked stays), with
-    /// its wallpaper when that file is in the wallpapers folder. Picking
-    /// Oak Classic in Settings afterwards sticks.
+    /// Moves a file from before this look to it, once: from the font Oak had
+    /// (another one picked stays), with its wallpaper when that file is in
+    /// the wallpapers folder.
     fn take_look(&mut self) {
         if self.look > 0 {
             return;
         }
         self.look = 1;
-        if self.theme != "oak" {
-            return;
-        }
-        self.theme = crate::workbench::ID.into();
         if self.font == "plex" {
             self.font = crate::workbench::FONT.into();
         }
@@ -2479,23 +2475,9 @@ impl Settings {
         self.top_bar_max = mode == Navigation::TopBarMax;
     }
 
-    /// The Workbench look's sidebar is there, and not shut.
+    /// The sidebar is there, and not shut.
     pub fn side_shown(&self) -> bool {
         !self.top_bar && !self.side_shut && !crate::look::narrow()
-    }
-
-    /// A file from before themes had ids says only whether the theme is
-    /// Oak's: the other was Claude's (which a plugin brings now).
-    fn name_theme(&mut self) {
-        if self.theme.is_empty() {
-            self.theme = if self.oak == Some(false) {
-                "claude"
-            } else {
-                "oak"
-            }
-            .into();
-        }
-        self.oak = None;
     }
 }
 

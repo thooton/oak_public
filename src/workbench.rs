@@ -1,6 +1,4 @@
-//! The Workbench look (`ID`, shown as "Oak"): Oak laid out as
-//! Pi Roam is, in its greys, with a green accent. Like Antigravity
-//! (`gravity.rs`) it changes shapes and layout as well as colors:
+//! Oak's look: laid out as Pi Roam is, in its greys, with a green accent:
 //!
 //! - the title bar (`App::bench_title`) has the logo and the sidebar's
 //!   button; under it the sidebar (`workbench_side.rs`) and the page;
@@ -16,8 +14,6 @@
 //! Without its sidebar (`Settings::top_bar`) the places are icons in the
 //! title bar. Top bar has a session box (`workbench_top.rs`); Top bar (Max)
 //! has a slim right-hand summary that opens into session info (`workbench_info.rs`).
-//!
-//! It is the default (`store::Settings::take_look`); Oak Classic is the look Oak had.
 
 use super::*;
 use crate::theme::hex;
@@ -25,7 +21,7 @@ use egui::Painter;
 use std::rc::Rc;
 
 pub(crate) use oak_render::workbench_theme::{
-    ACCENT, ACCENT_INK, ID, NAME, R, TITLE_H, band, hover, is, on, selected, set_on, theme,
+    ACCENT, ACCENT_INK, R, TITLE_H, band, hover, radius, round, selected,
 };
 
 // ---------------------------------------------------------------- pictures
@@ -310,7 +306,7 @@ pub(crate) fn short_ago(at: i64) -> String {
 
 // ------------------------------------------------------------------ state
 
-/// What Home's page shows in this look: a place in the sidebar, or a page
+/// What Home's page shows: a place in the sidebar, or a page
 /// under one.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub(crate) enum Place {
@@ -471,8 +467,7 @@ impl App {
 
     /// A conversation's right-click menu, the same wherever one is listed: in
     /// the sidebar, on Home, on the Conversations page and on its tab (which
-    /// adds its own under it, `tabs::tab_menu`). In the other looks it is
-    /// without what only this one has. Whether there is one: `id` may be a
+    /// adds its own under it, `tabs::tab_menu`). Whether there is one: `id` may be a
     /// tab that isn't a conversation of Oak's.
     pub(crate) fn conversation_menu(&mut self, ui: &mut Ui, id: &str) -> bool {
         let Some(s) = self.sessions.get(id) else { return false };
@@ -482,7 +477,7 @@ impl App {
         let mut done = false;
         // (A temporary conversation goes with its tab, and the Oak agent's is
         // in no list.)
-        if on() && renamable && !overseer && !self.is_temporary(id) {
+        if renamable && !overseer && !self.is_temporary(id) {
             let pinned = self.settings.pins.contains(id);
             let room = pinned || self.settings.pins.free().is_some();
             let label = if pinned { "Unpin from Home" } else { "Pin to Home" };
@@ -617,8 +612,6 @@ impl App {
                 id => Place::Under(id.to_string()),
             };
         }
-        self.home_menu_rect = None;
-        self.home_buttons_rect = None;
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
             if self.bench.place != Place::Conversations {
                 self.home_list = home::LOCAL_TAB.into();

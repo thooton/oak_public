@@ -3,7 +3,6 @@
 //! boxes under it.
 
 use super::*;
-use crate::composer::GAP;
 pub(crate) use crate::look::{corner_area, corner_width, panel_box};
 use crate::theme::mix;
 use crate::tools::one_line;
@@ -459,7 +458,7 @@ impl App {
     /// narrow for it beside the transcript.
     pub(crate) fn session_box(&mut self, ctx: &egui::Context, t: &Theme, area: Rect) {
         // Max already placed the card or inspector before laying out the chat.
-        if crate::workbench::is(t) && self.settings.navigation() == store::Navigation::TopBarMax && self.bench.info.docked {
+        if self.settings.navigation() == store::Navigation::TopBarMax && self.bench.info.docked {
             return;
         }
         self.session_boxes.clear();
@@ -475,7 +474,9 @@ impl App {
         if cloud::is_key(&id) {
             return self.cloud_box(ctx, t, area, &id);
         }
-        let Some(w) = corner_width(area) else { return };
+        if corner_width(area).is_none() {
+            return;
+        }
         let key = self.draft_key.clone();
         // A super agent on this computer, and its subagents: as the
         // command center's look (`super_local`).
@@ -489,31 +490,11 @@ impl App {
         match kind {
             Some((true, _)) => return self.local_super_box(ctx, t, area, &key),
             Some((_, true)) => return self.local_agent_box(ctx, t, area, &key),
-            // (Workbench: pulled out at the right, `App::bench_info`, and
-            // in the corner when there is no sidebar.)
-            _ if self.has_bench_box() => return self.bench_box(ctx, t, area, &key),
-            _ if crate::workbench::is(t) => return,
+            // (Pulled out at the right, `App::bench_info`, and in the corner
+            // when there is no sidebar.)
+            _ if self.has_bench_box() => self.bench_box(ctx, t, area, &key),
             _ => {}
         }
-        let info = self.session_info(&key, ctx);
-        let mut act = BoxActions::default();
-        let editing = self.goal_edit.as_mut().filter(|g| g.key == key);
-        let tasks = self.sessions.get(&key).map(|s| s.tasks.clone());
-        let bottom = area.bottom() - GAP;
-        // Their rects: a plugin drawing over the transcript (`chat_scene`)
-        // has them as solids.
-        self.session_boxes = crate::look::panel_boxes(|| {
-            corner_area(ctx, "session-box", area, |ui| {
-                panel_box(ui, t, w, 10, 8.0, |ui| {
-                    crate::checker_view::banner(ui, t, &key, &info);
-                    session_rows(ui, t, &info, editing, &mut act);
-                });
-                if let Some(tasks) = tasks {
-                    side_boxes(ui, t, w, bottom, &key, &info, &tasks);
-                }
-            });
-        });
-        self.box_actions(ctx, t, &key, &info, act);
     }
 
     /// What there is to show about conversation `key`, or the new one.
@@ -976,44 +957,6 @@ fn goal_pause_row(ui: &mut Ui, t: &Theme, paused: bool, act: &mut BoxActions) {
     }
 }
 
-/// A session box row that opens a menu: `key` (if any) faint, then `value`
-/// and a chevron. Returns the row and whether its menu is open.
-fn dropdown_row(ui: &mut Ui, t: &Theme, key: Option<&str>, value: &str) -> (egui::Response, bool) {
-    let font = egui::TextStyle::Small.resolve(ui.style());
-    let (r, resp) = row_rect(ui);
-    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    let lit = resp.hovered() || open;
-    let x = match key {
-        Some(k) => {
-            let key = ui.painter().text(
-                egui::pos2(r.left(), r.center().y),
-                Align2::LEFT_CENTER,
-                k,
-                font.clone(),
-                t.ink3,
-            );
-            (r.left() + 44.0).max(key.right() + 8.0)
-        }
-        None => r.left(),
-    };
-    let shown = clip_width(ui, value, &font, (r.right() - x - 18.0).max(0.0));
-    let p = ui.painter();
-    let g = p.text(
-        egui::pos2(x, r.center().y),
-        Align2::LEFT_CENTER,
-        shown,
-        font,
-        if lit { t.ink } else { t.ink2 },
-    );
-    chevron_v(
-        p,
-        egui::pos2(g.right() + 9.0, r.center().y),
-        false,
-        if lit { t.ink } else { t.ink3 },
-    );
-    (resp.on_hover_cursor(egui::CursorIcon::PointingHand), open)
-}
-
 /// A choice in a session box menu, the one `on` in the accent. True when clicked.
 fn choice(ui: &mut Ui, t: &Theme, on: bool, label: &str) -> bool {
     ui.selectable_label(
@@ -1113,34 +1056,6 @@ pub(crate) fn model_choice(ui: &mut Ui, t: &Theme, on: bool, m: &api::Model) -> 
     }
 }
 
-/// The session box's provider row: its logo and name, and the chevron.
-fn provider_row(ui: &mut Ui, t: &Theme, p: api::Provider) -> (egui::Response, bool) {
-    let font = egui::TextStyle::Small.resolve(ui.style());
-    let (r, resp) = row_rect(ui);
-    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    let lit = resp.hovered() || open;
-    // The logo centered on the name's letters (not on the row, whose
-    // text sits a little low).
-    let painter = ui.painter();
-    let galley =
-        painter.layout_no_wrap(p.name().to_string(), font, if lit { t.ink } else { t.ink2 });
-    let text =
-        Align2::LEFT_CENTER.anchor_size(egui::pos2(r.left() + 18.0, r.center().y), galley.size());
-    let logo = Rect::from_center_size(
-        egui::pos2(r.left() + 6.0, text.center().y),
-        vec2(12.0, 12.0),
-    );
-    crate::providers_view::paint_logo(ui, p, logo);
-    painter.galley(text.min, galley, t.ink2);
-    chevron_v(
-        painter,
-        egui::pos2(text.right() + 9.0, r.center().y),
-        false,
-        if lit { t.ink } else { t.ink3 },
-    );
-    (resp.on_hover_cursor(egui::CursorIcon::PointingHand), open)
-}
-
 /// What there is to know about how a conversation runs, a sentence each.
 pub(crate) fn about(info: &SessionInfo) -> impl Iterator<Item = &'static str> {
     [
@@ -1171,10 +1086,6 @@ pub(crate) fn session_rows(
     title_row(ui, t, info, act);
     folder_row(ui, info, RichText::new(&info.folder).small().color(t.ink3));
     let font = egui::TextStyle::Small.resolve(ui.style());
-    // (Workbench: under the message box.)
-    if !crate::workbench::is(t) {
-        model_rows(ui, t, info, act);
-    }
     for note in about(info) {
         ui.add_space(3.0);
         ui.add(egui::Label::new(RichText::new(note).small().color(t.ink3)).wrap());
@@ -1228,64 +1139,6 @@ fn title_row(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
             }
         });
     }
-}
-
-/// The session box's provider, model and effort, each a drop-down.
-fn model_rows(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
-    if info.external {
-        caption(ui, &format!("{} · {}", info.provider.name(), info.model), t.ink2);
-    } else {
-        model_picker(ui, t, info, act);
-    }
-    effort_and_fallbacks(ui, t, info, act);
-}
-
-fn model_picker(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
-    // The provider: a click opens the providers, each with its models to
-    // the right (a provider is chosen with one of its models).
-    let (resp, open) = provider_row(ui, t, info.provider);
-    let resp = if open || info.new || info.models.is_empty() {
-        resp
-    } else {
-        resp.on_hover_text("Switching provider resets the prompt cache")
-    };
-    egui::Popup::menu(&resp).width(160.0).show(|ui| provider_menu(ui, t, info, act));
-
-    // The model: a click opens the provider's models.
-    let model = if info.model.is_empty() {
-        "no model"
-    } else {
-        info.model.as_str()
-    };
-    let (resp, open) = dropdown_row(ui, t, None, model);
-    let resp = if open || info.new || info.models.is_empty() {
-        resp
-    } else {
-        resp.on_hover_text("Switching model resets the prompt cache")
-    };
-    egui::Popup::menu(&resp).width(200.0).show(|ui| {
-        // A label with a note ("· Included until …") widens the menu.
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        let group: Vec<&api::Model> = info
-            .models
-            .iter()
-            .filter(|m| m.provider == info.provider)
-            .collect();
-        for m in &group {
-            if model_choice(ui, t, info.model_id == m.id, m) {
-                act.model = Some((info.provider, m.id.clone()));
-            }
-        }
-        if group.is_empty() {
-            let text = if info.models.is_empty() {
-                "Loading models…".to_string()
-            } else {
-                format!("No {} models: add an account on Home", info.provider.name())
-            };
-            caption(ui, &text, t.ink3);
-        }
-    });
-
 }
 
 /// The providers, each with its models to the right.
@@ -1348,47 +1201,6 @@ pub(crate) fn fallback_item(ui: &mut Ui, info: &SessionInfo, act: &mut BoxAction
         act.fallbacks = true;
         ui.close();
     }
-}
-
-fn effort_and_fallbacks(ui: &mut Ui, t: &Theme, info: &SessionInfo, act: &mut BoxActions) {
-    // The effort: a click opens the levels.
-    let shown = if info.efforts.is_empty() {
-        "none"
-    } else {
-        info.effort.as_str()
-    };
-    let (resp, open) = dropdown_row(ui, t, Some("effort"), shown);
-    let resp = if !open && info.efforts.is_empty() {
-        resp.on_hover_text("Not supported by this model")
-    } else {
-        resp
-    };
-    egui::Popup::menu(&resp).width(120.0).show(|ui| effort_menu(ui, t, info, act));
-
-    // The fallbacks: a click opens their dialog (`fallback_dialog`).
-    if !info.new && !info.external && !info.elsewhere {
-        let shown = match info.fallbacks.as_slice() {
-            [] => "none".to_string(),
-            [(_, name)] => name.clone(),
-            [(_, name), rest @ ..] => format!("{name}, +{}", rest.len()),
-        };
-        let (resp, _) = dropdown_row(ui, t, Some("fallback"), &shown);
-        let tip = if info.fallbacks.is_empty() {
-            "Models to move to when this one fails".to_string()
-        } else {
-            info.fallbacks
-                .iter()
-                .enumerate()
-                .map(|(i, (f, name))| format!("{}. {name} ({})", i + 1, f.provider.name()))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        if resp.on_hover_text(tip).clicked() {
-            act.fallbacks = true;
-        }
-    }
-    let size = egui::TextStyle::Small.resolve(ui.style()).size;
-    crate::checker_view::row(ui, t, info, act, size);
 }
 
 /// The session box's links: the parent, the subagents and the heartbeats.
@@ -1737,11 +1549,6 @@ pub(crate) fn meter_rows(ui: &mut Ui, t: &Theme, meters: &[store::Meter], act: &
 const SIDE_HEAD: f32 = 20.0;
 /// The most output lines a task shows when opened in the tasks box.
 const TASK_TAIL: usize = 400;
-
-/// Opens the Tasks box under the session box.
-pub(crate) fn open_tasks(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(Id::unique(("side-open", "tasks")), true));
-}
 
 /// Whether the drop-down box `name` ("notes", "tasks") is open.
 fn side_open(ui: &Ui, name: &str) -> bool {

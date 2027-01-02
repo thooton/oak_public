@@ -194,8 +194,7 @@ impl App {
     /// Whether tab `key` is the title bar's widget's own page: the widget
     /// opens it and lights for it, so it isn't a tab too.
     pub(crate) fn widget_page(&self, key: &str) -> bool {
-        wb::on()
-            && self.settings.top_bar
+        self.settings.top_bar
             && self.bench.title_widget.and_then(|i| plugins::parts().hooks.get(i)).is_some_and(|h| plugins::tab_kind(key).is_some_and(|k| k.of == h.of.0))
     }
 
@@ -216,7 +215,7 @@ impl App {
     /// The conversation shown has its box in the corner, and so its column
     /// leaves room for one (`look::chat_column`).
     pub(crate) fn has_bench_box(&self) -> bool {
-        wb::on() && self.settings.navigation() == store::Navigation::TopBar && !self.bench.info.docked && self.info_key().is_some()
+        self.settings.navigation() == store::Navigation::TopBar && !self.bench.info.docked && self.info_key().is_some()
     }
 
     /// The session box of conversation `key`, in the corner of `area`.
@@ -238,7 +237,7 @@ impl App {
             rect = frame
                 .show(ui, |ui| {
                     ui.set_width(w - 2.0 * pad - 2.0);
-                    // (What is shared with the other look sets small text here.)
+                    // (What is shared with the transcript's cards sets small text here.)
                     ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(if max { 13.0 } else { SMALL }));
                     // (An area offers what it took last: without the least
                     // height the box couldn't grow.)
@@ -365,9 +364,6 @@ impl App {
     /// layout, a narrow window), they open in session info's Overview.
     pub(crate) fn show_tasks(&mut self, ctx: &egui::Context, key: &str) {
         ctx.request_repaint();
-        if !wb::on() {
-            return crate::session_box::open_tasks(ctx);
-        }
         ctx.data_mut(|d| {
             d.insert_temp(tasks_id(key), true);
             d.insert_temp(Id::unique(TASKS_SHOWN), key.to_string());

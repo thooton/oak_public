@@ -486,8 +486,8 @@ impl HostApi for Oak {
         registering(|p| p.session_kits.push((text(read(part).backend), Arc::new(parts::SessionKit::new(&read(part))))));
     }
 
-    unsafe extern "C" fn add_theme(part: *const OakThemeDef) {
-        registering(|p| p.themes.push(Arc::new(parts::ThemeDef::new(&read(part)))));
+    /// Oak has the one look: a theme from a plugin built before that is let go.
+    unsafe extern "C" fn add_theme(_part: *const OakThemeDef) {
     }
 
     unsafe extern "C" fn add_font(part: *const OakFontDef) {
@@ -1627,7 +1627,7 @@ impl HostApi for Oak {
     }
 
     unsafe extern "C" fn oak_message_bar(ui: *mut OakUi, message: *const OakRect, id: u64, copy: OakTextFn, copy_user: *mut c_void, at: i64) {
-        crate::transcript::message_bar(ui_of(ui), &theme(), rect(&*message), eid(id), || text_fn(copy, copy_user), (at != 0).then_some(at), None);
+        crate::transcript::message_bar(ui_of(ui), &theme(), rect(&*message), eid(id), || text_fn(copy, copy_user), (at != 0).then_some(at));
     }
 
     unsafe extern "C" fn oak_image(ui: *mut OakUi, block: OakStr, max_height: f32, out: *mut OakResponse) -> bool {
@@ -2869,7 +2869,6 @@ mod tests {
     struct Start;
     struct Backend;
     struct Kit;
-    struct Colors;
     struct Face;
     struct Safe;
     struct Life;
@@ -2885,7 +2884,6 @@ mod tests {
             r.new_kind(Start);
             r.cloud_backend(Backend);
             r.session_kit("far", Kit);
-            r.theme(Colors);
             r.font(Face);
             r.vault(Safe);
             r.hooks(Life);
@@ -3072,20 +3070,6 @@ mod tests {
         }
     }
 
-    impl oak_sdk::ThemeDef for Colors {
-        fn id(&self) -> String {
-            "warm".into()
-        }
-
-        fn name(&self) -> String {
-            "Warm".into()
-        }
-
-        fn palette(&self) -> oak_sdk::theme::Palette {
-            oak_sdk::theme::Palette { bg: 0x141413, panel: 0x1e1d1b, panel2: 0x2a2926, ink: 0xfaf9f5, ink2: 0xb0aea5, ink3: 0x87867f, ink4: 0x5e5d59, accent: 0xd97757, error: 0xe5735f, line_alpha: 0x29 }
-        }
-    }
-
     impl oak_sdk::FontDef for Face {
         fn id(&self) -> String {
             "face".into()
@@ -3163,10 +3147,10 @@ mod tests {
         oak_sdk::rt::register(&Everything);
         let p = REGISTERING.lock().unwrap().take().unwrap();
         assert_eq!((p.home_tabs.len(), p.tab_kinds.len(), p.new_kinds.len(), p.cloud_backends.len(), p.session_kits.len()), (1, 1, 1, 1, 1));
-        assert_eq!((p.themes.len(), p.fonts.len(), p.roles.len(), p.hooks.len(), p.vault.is_some()), (1, 1, 1, 1, true));
+        assert_eq!((p.fonts.len(), p.roles.len(), p.hooks.len(), p.vault.is_some()), (1, 1, 1, true));
 
         let tab = &p.home_tabs[0];
-        assert_eq!((tab.id(), tab.label(), tab.icon(), tab.icon_is_text(), tab.tip(), tab.order(), tab.shown()), ("tab".into(), "Tab".into(), "T".into(), true, String::new(), 7, false));
+        assert_eq!((tab.id(), tab.label(), tab.tip(), tab.shown()), ("tab".into(), "Tab".into(), String::new(), false));
 
         let kind = &p.tab_kinds[0];
         assert!(kind.owns("t:1") && !kind.owns("u:1"));
@@ -3202,11 +3186,6 @@ mod tests {
         let raw = kit.raw("PUT", "/files/1", Some((vec![9, 8, 7], "application/zip".into())), Duration::from_millis(1500)).unwrap();
         assert_eq!(raw.headers, vec![("x-said".to_string(), "PUT /files/1 application/zip 1500".to_string())]);
         assert_eq!(raw.bytes().unwrap(), vec![9, 8, 7]);
-
-        let theme = &p.themes[0];
-        assert_eq!((theme.id(), theme.name()), ("warm".into(), "Warm".into()));
-        assert_eq!(theme.theme().accent, crate::app_hover_test::warm_theme().accent);
-        assert_eq!(theme.theme().line, crate::app_hover_test::warm_theme().line);
 
         let font = &p.fonts[0];
         assert_eq!((font.id(), font.name()), ("face".into(), "Face".into()));

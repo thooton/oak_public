@@ -1,5 +1,5 @@
-//! The example plugin: a tab on Home, a theme, a settings page and a
-//! system prompt. Build it with `cargo build -p oak-hello` and run Oak with
+//! The example plugin: a tab on Home, a settings page and a system
+//! prompt. Build it with `cargo build -p oak-hello` and run Oak with
 //! `OAK_PLUGINS=target/debug` (or copy the library into the `plugins`
 //! folder of Oak's folder); `docs/PLUGINS.md` explains the rest.
 //!
@@ -9,21 +9,19 @@
 //! call goes to Oak, which draws.
 
 use oak_sdk::egui::Ui;
-use oak_sdk::theme::Palette;
 use oak_sdk::view::{Action, Field, Job, Notice, Page, Section, State, Stored, Toggle, Tone, setting, toast};
-use oak_sdk::{App, HomeTab, Info, Plugin, Registrar, Role, SettingsSection, ThemeDef, host};
+use oak_sdk::{App, HomeTab, Info, Plugin, Registrar, Role, SettingsSection, host};
 use std::path::Path;
 
 struct Hello;
 
 impl Plugin for Hello {
     fn info(&self) -> Info {
-        Info::new("hello", "Hello", env!("CARGO_PKG_VERSION"), "The example plugin: a Home tab, a theme and a system prompt.")
+        Info::new("hello", "Hello", env!("CARGO_PKG_VERSION"), "The example plugin: a Home tab and a system prompt.")
     }
 
     fn register(&self, r: &mut Registrar) {
         r.home_tab(HelloTab);
-        r.theme(Moss);
         r.settings(HelloSettings);
         r.role(Role {
             id: "haiku".into(),
@@ -171,34 +169,6 @@ fn measure(dir: &Path) -> Result<String, String> {
     Ok(format!("{} in {files} file{}", oak_sdk::ui::size_text(bytes), oak_sdk::plural(files)))
 }
 
-/// A theme: colors only.
-struct Moss;
-
-impl ThemeDef for Moss {
-    fn id(&self) -> String {
-        "moss".into()
-    }
-
-    fn name(&self) -> String {
-        "Moss".into()
-    }
-
-    fn palette(&self) -> Palette {
-        Palette {
-            bg: 0x0d1410,
-            panel: 0x141d17,
-            panel2: 0x1c2820,
-            ink: 0xeef3ea,
-            ink2: 0xb9c6b6,
-            ink3: 0x7d8f7c,
-            ink4: 0x516052,
-            accent: 0x9ccc65,
-            error: 0xe5735f,
-            line_alpha: 0x26,
-        }
-    }
-}
-
 /// A row on its settings page (the gear on its row on Home's Plugins tab).
 struct HelloSettings;
 
@@ -217,4 +187,3 @@ impl SettingsSection for HelloSettings {
         }
     }
 }
-

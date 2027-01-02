@@ -63,7 +63,7 @@ pub(crate) use oak_sys::{QuickState, bench, disksize, guard, oom, sleeps, temp_d
 pub(crate) use oak_visuals::{animation, approval, video};
 
 pub(crate) mod workbench {
-    pub use oak_render::workbench_theme::{FONT, ID};
+    pub use oak_render::workbench_theme::FONT;
 }
 
 pub(crate) mod workbench_home {

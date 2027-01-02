@@ -1,17 +1,14 @@
-//! Home, the first tab: the wallpaper (`wallpaper.rs`), what plugins draw
-//! on it, and the menu, opened from the bottom right corner: the box with
-//! the conversations (or another of its tabs: Cloud, those plugins add,
-//! Plugins; plugins' links at the row's end) on the left and the accounts on the right.
-//! Antigravity replaces the bare wallpaper and corner buttons with
-//! desktop tiles and a dock (`gravity_home.rs`).
+//! Home's parts: the wallpaper (`wallpaper.rs`), the conversations as lists
+//! show them, the accounts' column and the update notice. Its page is laid
+//! out in `workbench_home.rs`, the lists' in `workbench_pages.rs`.
 
 use super::*;
 use crate::api::Provider;
-pub(crate) use crate::look::{BAR_ROOM, HOME_HEAD, list_rows, row_title_color};
-use crate::widgets::{LINK_COPIED, add_field, clip_width, lead_mark, sign_in_heading, state_mark, Mark};
+pub(crate) use crate::look::{BAR_ROOM, list_rows, row_title_color};
+use crate::widgets::{LINK_COPIED, add_field, clip_width, sign_in_heading, state_mark, Mark};
 
 use crate::composer::{
-    BOX_W, aistudio_panel, musecode_panel, nodeclub_panel, openrouter_panel, refuseless_panel, side_box,
+    aistudio_panel, musecode_panel, nodeclub_panel, openrouter_panel, refuseless_panel, side_box,
     usage_panel,
 };
 
@@ -26,82 +23,6 @@ fn where_it_runs(c: &Conversation, folder: String) -> String {
 
 #[oak_macros::by_module]
 impl App {
-    /// Home: the wallpaper (Settings picks it), what plugins draw on it,
-    /// and in the bottom right corner the buttons for Settings and the
-    /// menu. The menu is one solid box: the chats on the left and the
-    /// signed-in accounts on the right, each under a small heading; it is
-    /// shut at start, and a click on the wallpaper or Esc shuts it again.
-    pub(crate) fn home(&mut self, ui: &mut Ui, t: &Theme) {
-        // A Home plugin tab opened full screen takes the window below the
-        // title bar instead of the menu's card.
-        if self.home_max {
-            if self.home_menu && plugin_tab(&self.home_list).is_some() {
-                self.plugin_maximized(ui.ctx(), t);
-                return;
-            }
-            self.home_max = false;
-        }
-        let rect = ui.max_rect();
-        let round = crate::gravity::is(t);
-        self.paint_wallpaper(ui, rect);
-        // Antigravity: the wallpaper dimmed under the desktop's tiles.
-        if round {
-            ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(if self.home_menu { 150 } else { 105 }));
-        }
-        // First, so what is drawn over it (a plugin's, the menu) takes the
-        // clicks meant for it.
-        let backdrop = ui.interact(rect, Id::unique("home-wallpaper"), Sense::click());
-        for h in &crate::plugins::parts().hooks {
-            h.home_scene(ui, self);
-        }
-        if round && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
-            self.home_menu = true;
-            self.home_list = LOCAL_TAB.into();
-            ui.memory_mut(|m| m.request_focus(Id::unique("home-chat-search")));
-        }
-        if round && !self.home_menu {
-            self.desktop(ui, t, rect);
-        }
-        if self.home_menu {
-            let opacity = ui
-                .ctx()
-                .animate_bool_with_time(Id::unique("home-menu"), true, 0.12);
-            // (Antigravity's menu keeps clear of the dock.)
-            let g = home_grid(if round { crate::gravity_home::above_dock(rect) } else { rect });
-            self.home_menu_rect = Some(g.card);
-            ui.scope(|ui| {
-                ui.set_opacity(opacity);
-                self.home_menu(ui, t, &g);
-            });
-        } else {
-            ui.ctx()
-                .animate_bool_with_time(Id::unique("home-menu"), false, 0.0);
-            self.home_menu_rect = None;
-            // Ctrl+F searches the conversations: the menu opens for it.
-            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
-                self.home_menu = true;
-                self.home_list = LOCAL_TAB.into();
-                ui.memory_mut(|m| m.request_focus(Id::unique("home-chat-search")));
-            }
-        }
-        if round {
-            self.home_buttons_rect = Some(self.dock(ui, t, rect));
-        } else {
-            self.home_corner(ui, t, rect);
-        }
-        self.reset_dialog(ui.ctx(), t);
-        let calm =
-            self.deleting_chat.is_none() && self.reset_dialog.is_none() && self.renaming.is_none() && self.moving.is_none();
-        if self.home_menu && calm {
-            let free = ui.memory(|m| m.focused().is_none());
-            if backdrop.clicked()
-                || (free && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)))
-            {
-                self.home_menu = false;
-            }
-        }
-    }
-
     /// The wallpaper Settings picks, over all of `rect`; the forest while
     /// a file's first frame is decoded, and when it can't be read.
     pub(crate) fn paint_wallpaper(&mut self, ui: &Ui, rect: Rect) {
@@ -115,180 +36,7 @@ impl App {
             Some(tex) => tex.clone(),
             None => picture(ui.ctx(), &mut self.pictures, "forest-home"),
         };
-        let idx = paint_cover(ui.painter(), rect, &tex, Color32::WHITE);
-        // Liquid Glass: the panels over it are glass.
-        crate::glass::wallpaper(ui.painter(), idx, rect);
-    }
-
-    /// The menu's box, laid out by `g`.
-    fn home_menu(&mut self, ui: &mut Ui, t: &Theme, g: &HomeGrid) {
-        // The box takes the clicks on it, so they don't reach the wallpaper.
-        let _ = ui.interact(g.card, Id::unique("home-menu-box"), Sense::click());
-        paint_grid(ui.painter(), t, g, true);
-        self.chats_head(ui, t, g.chats_head);
-        cell_heading(ui.painter(), t, g.accounts_head, "Providers");
-        version_label(ui, t, g.accounts_head);
-        self.chats_cell(ui, t, g.chats);
-        ui.scope_builder(UiBuilder::new().max_rect(g.accounts), |ui| {
-            self.account_column(ui, t)
-        });
-        // Under the accounts: what 1% of the 5-hour limit buys; a click
-        // opens the Usage page.
-        if let Some(r) = g.preview
-            && usage_view::preview(ui, t, r, &mut self.usage)
-        {
-            self.page = Page::Usage;
-        }
-    }
-
-    /// The buttons in the bottom right corner of `rect`: Settings, and the
-    /// menu's (an X while it is open).
-    fn home_corner(&mut self, ui: &mut Ui, t: &Theme, rect: Rect) {
-        let size = vec2(CORNER_BTN, CORNER_BTN);
-        let menu = Rect::from_min_size(rect.max - size - vec2(CORNER_MARGIN, CORNER_MARGIN), size);
-        let gear = menu.translate(vec2(-(CORNER_BTN + 6.0), 0.0));
-        self.home_buttons_rect = Some(gear.union(menu));
-        let open = self.home_menu;
-        let tip = if open {
-            "Close the menu (Esc)"
-        } else {
-            "Menu: conversations and accounts (Alt+H)"
-        };
-        if corner_button(ui, t, menu, "home-menu-button", tip, |p, r, c| {
-            if open {
-                crate::widgets::draw_x(p, r.shrink(4.0), c);
-            } else {
-                p.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    MENU_ICON,
-                    markdown::icon_font(15.0),
-                    c,
-                );
-            }
-        }) {
-            self.home_menu = !open;
-        }
-        if corner_button(
-            ui,
-            t,
-            gear,
-            "home-settings-button",
-            "Settings",
-            |p, r, c| {
-                p.text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    crate::composer::GEAR_ICON,
-                    markdown::icon_font(15.0),
-                    c,
-                );
-            },
-        ) {
-            self.settings_from = Some(Page::Home);
-            self.page = Page::Settings;
-        }
-    }
-
-    /// The left cell's tabs: this machine's conversations, the cloud
-    /// sessions, and those plugins add (`oak_sdk::HomeTab`). The plugins'
-    /// links on the tabs' row against its right end, and left of them an
-    /// update when there is one (`update.rs`); the tabs scroll in what is
-    /// left.
-    fn chats_head(&mut self, ui: &mut Ui, t: &Theme, head: Rect) {
-        let (links_w, link) = link_tabs(ui, t, head);
-        match link {
-            Some((id, true)) => self.plugin_go_page(&id),
-            Some((key, false)) => self.open(key),
-            None => {}
-        }
-        let right = (head.right() - links_w).max(head.left());
-        let update_w = update_tab(
-            ui,
-            t,
-            Rect::from_min_max(head.min, egui::pos2(right, head.bottom())),
-            160.0,
-        );
-        // A plugin tab can be opened full screen: its button sits at the
-        // tab row's right end, left of the update and the plugins' links.
-        let plugin = plugin_tab(&self.home_list);
-        let max_w = if plugin.is_some() && right - update_w - head.left() >= 220.0 {
-            HOME_MAX_W
-        } else {
-            0.0
-        };
-        let tabs_head = Rect::from_min_max(
-            head.min,
-            egui::pos2((right - update_w - max_w).max(head.left()), head.bottom()),
-        );
-        if let Some(pick) = home_tabs(ui, t, tabs_head, &self.home_list) {
-            self.home_list = pick;
-        }
-        if let Some(tab) = plugin
-            && max_w > 0.0
-        {
-            let r = Rect::from_min_max(
-                egui::pos2(tabs_head.right(), head.top()),
-                egui::pos2(tabs_head.right() + max_w, head.bottom()),
-            );
-            if maximize_button(ui, t, r, &tab.label()) {
-                self.home_max = true;
-            }
-        }
-    }
-
-    /// The Home plugin tab `home_list` names, full screen: a slim bar with
-    /// its icon, name and Restore, and under that the tab as `show` draws
-    /// it, edge to edge below the title bar. Esc or Restore goes back to
-    /// Home's menu.
-    fn plugin_maximized(&mut self, ctx: &egui::Context, t: &Theme) {
-        let Some(tab) = plugin_tab(&self.home_list) else {
-            self.home_max = false;
-            return;
-        };
-        let area = Rect::from_min_max(
-            egui::pos2(ctx.content_rect().left(), ctx.content_rect().top() + crate::window::title_h()),
-            ctx.content_rect().max,
-        );
-        let (label, icon, icon_is_text) = (tab.label(), tab.icon(), tab.icon_is_text());
-        let mut restore = false;
-        egui::Area::new(Id::unique("home-plugin-max"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(area.min)
-            .show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(area.size(), Sense::click());
-                let p = ui.painter().clone();
-                p.rect_filled(rect, 0.0, t.bg);
-                let bar = Rect::from_min_size(rect.min, vec2(rect.width(), HOME_MAX_BAR));
-                p.rect_filled(bar, 0.0, t.panel);
-                p.hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0, t.line));
-                let mut x = bar.left() + 14.0;
-                if !icon.is_empty() {
-                    let font = if icon_is_text { FontId::proportional(14.0) } else { markdown::icon_font(12.5) };
-                    let g = p.layout_no_wrap(icon, font, t.accent);
-                    let gw = g.size().x;
-                    p.galley(egui::pos2(x, bar.center().y - g.size().y / 2.0), g, t.accent);
-                    x += gw + 8.0;
-                }
-                p.text(egui::pos2(x, bar.center().y), Align2::LEFT_CENTER, label, FontId::proportional(13.0), t.ink2);
-                let btn = Rect::from_min_size(egui::pos2(bar.right() - 94.0, bar.top() + 3.0), vec2(84.0, bar.height() - 6.0));
-                let resp = ui.interact(btn, Id::unique("home-plugin-restore"), Sense::click());
-                p.rect_filled(btn, 5.0, if resp.hovered() { t.panel2 } else { Color32::TRANSPARENT });
-                p.rect_stroke(btn, 5.0, Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
-                p.text(btn.center(), Align2::CENTER_CENTER, "Restore", FontId::proportional(12.0), if resp.hovered() { t.ink } else { t.ink2 });
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Restore Home (Esc)").clicked() {
-                    restore = true;
-                }
-                let body = Rect::from_min_max(egui::pos2(rect.left(), bar.bottom()), rect.max);
-                ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-                    ui.shrink_clip_rect(body);
-                    tab.show(ui, self);
-                });
-            });
-        let esc = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        if restore || esc {
-            self.home_max = false;
-        }
+        paint_cover(ui.painter(), rect, &tex, Color32::WHITE);
     }
 
     /// The left cell, in `chats`: the list its tab picks.
@@ -342,7 +90,6 @@ impl App {
     fn local_list(&mut self, ui: &mut Ui, t: &Theme, mut area: Rect, which: &str) {
         let mut rows = self.chat_rows_of(which);
         let external = which == EXTERNAL_TAB;
-        let bench = crate::workbench::is(t);
         if external && rows.is_empty() {
             crate::widgets::center_note(ui, t, area, "No External conversations yet. Start one with oak-worker run.");
             return;
@@ -370,19 +117,17 @@ impl App {
             ChatSort::Folder => sort_by_folder(&mut rows),
             ChatSort::Recent => {}
         }
-        // The Workbench look narrows the list to a model too. (One whose
-        // last conversation went is let go.)
+        // The list narrows to a model too. (One whose last conversation went
+        // is let go.)
         let mut models: Vec<(String, usize)> = vec![];
-        if bench {
-            for r in rows.iter().filter(|r| !r.model.is_empty()) {
-                match models.iter_mut().find(|m| m.0 == r.model) {
-                    Some(m) => m.1 += 1,
-                    None => models.push((r.model.clone(), 1)),
-                }
+        for r in rows.iter().filter(|r| !r.model.is_empty()) {
+            match models.iter_mut().find(|m| m.0 == r.model) {
+                Some(m) => m.1 += 1,
+                None => models.push((r.model.clone(), 1)),
             }
-            if !models.iter().any(|m| m.0 == self.bench.model) {
-                self.bench.model.clear();
-            }
+        }
+        if !models.iter().any(|m| m.0 == self.bench.model) {
+            self.bench.model.clear();
         }
         let mut enter = false;
         if !rows.is_empty() || !self.chat_filter.is_empty() {
@@ -423,7 +168,7 @@ impl App {
             );
             area.min.y += 20.0;
         }
-        if bench && !self.bench.model.is_empty() {
+        if !self.bench.model.is_empty() {
             rows.retain(|r| r.model == self.bench.model);
         }
         let rows = filter_rows(rows, &self.chat_filter);
@@ -541,11 +286,7 @@ impl App {
         self.home_list = PHONE_TAB.into();
         self.settings_from = None;
         self.page = Page::Home;
-        if crate::workbench::on() {
-            self.go(crate::workbench::Place::Conversations);
-        } else {
-            self.home_menu = true;
-        }
+        self.go(crate::workbench::Place::Conversations);
     }
 
     pub(crate) fn chat_rows_in(&self, external: bool) -> Vec<ChatRow> {
@@ -764,7 +505,7 @@ impl App {
                 egui::pos2(list.left(), list.bottom() - 22.0),
                 egui::pos2(list.right() - 8.0, list.bottom() + 1.0),
             ),
-            if crate::workbench::is(t) { t.bg } else { t.panel },
+            t.bg,
         );
         ui.scope_builder(UiBuilder::new().max_rect(foot), |ui| {
             self.add_account_box(ui, t)
@@ -1150,185 +891,8 @@ pub(crate) struct AccountState {
     pub(crate) claude: Option<bool>,
 }
 
-/// Home's box, width over height (from the concept drawing).
-pub(crate) const HOME_RATIO: f32 = 591.0 / 272.0;
 /// Padding inside the box's cells, and between account boxes.
 pub(crate) const HOME_GAP: f32 = 12.0;
-/// The button under the box (Settings, or Home on Settings).
-const FOOT_H: f32 = 28.0;
-/// The usage preview under Home's accounts.
-const PREVIEW_H: f32 = 124.0;
-/// Home's corner buttons: their size, and their room from the window's edges.
-const CORNER_BTN: f32 = 34.0;
-const CORNER_MARGIN: f32 = 14.0;
-/// The maximize button at the right end of Home's tab row, and the bar over
-/// a plugin tab opened full screen.
-const HOME_MAX_W: f32 = 30.0;
-const HOME_MAX_BAR: f32 = 32.0;
-/// The menu button's icon (three lines).
-const MENU_ICON: &str = "\u{f0c9}";
-
-/// The maximize button at the right end of Home's tab row (four corner
-/// brackets, as a full screen icon); true when clicked.
-fn maximize_button(ui: &mut Ui, t: &Theme, rect: Rect, label: &str) -> bool {
-    let resp = ui.interact(rect, Id::unique("home-tab-maximize"), Sense::click());
-    if resp.hovered() {
-        let fill = if crate::gravity::is(t) { crate::gravity::selected() } else { t.panel2 };
-        ui.painter().rect_filled(Rect::from_center_size(rect.center(), vec2(26.0, 26.0)), 5.0, fill);
-    }
-    let c = rect.center();
-    let stroke = Stroke::new(1.4, if resp.hovered() { t.ink } else { t.ink3 });
-    let (d, arm) = (4.8, 3.2);
-    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        let corner = c + vec2(sx * d, sy * d);
-        ui.painter().line_segment([corner + vec2(-sx * arm, 0.0), corner], stroke);
-        ui.painter().line_segment([corner, corner + vec2(0.0, -sy * arm)], stroke);
-    }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(format!("Maximize {label} to full screen"))
-        .clicked()
-}
-
-/// A square button over the wallpaper: a solid tile, with `icon` drawn in
-/// it; whether it was clicked.
-fn corner_button(
-    ui: &mut Ui,
-    t: &Theme,
-    rect: Rect,
-    id: &str,
-    tip: &str,
-    icon: impl FnOnce(&egui::Painter, Rect, Color32),
-) -> bool {
-    let resp = ui.interact(rect, Id::unique(id), Sense::click());
-    let p = ui.painter();
-    p.rect_filled(
-        rect,
-        4.0,
-        if resp.hovered() {
-            t.tool_hover
-        } else {
-            t.panel
-        },
-    );
-    p.rect_stroke(
-        rect,
-        4.0,
-        Stroke::new(1.0, t.line),
-        egui::StrokeKind::Inside,
-    );
-    icon(
-        p,
-        rect.shrink(6.0),
-        if resp.hovered() { t.ink } else { t.ink2 },
-    );
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(tip)
-        .clicked()
-}
-
-/// Home's box: the box, its two cells (chats left, accounts right, as wide
-/// as an account box), their headings, the inner areas the lists go in, and
-/// the button under the box.
-pub(crate) struct HomeGrid {
-    pub(crate) card: Rect,
-    /// Where the line between the cells runs.
-    pub(crate) split_x: f32,
-    pub(crate) chats_head: Rect,
-    pub(crate) accounts_head: Rect,
-    pub(crate) chats: Rect,
-    pub(crate) accounts: Rect,
-    /// The usage preview under the accounts, when the box is tall enough.
-    preview: Option<Rect>,
-}
-
-pub(crate) fn home_grid(area: Rect) -> HomeGrid {
-    let room = area.height() - FOOT_H - 8.0;
-    let w = (area.width() * 0.86)
-        .min(room * 0.86 * HOME_RATIO)
-        .max(460.0f32.min(area.width() - 16.0));
-    let h = w / HOME_RATIO;
-    // The box and the button under it are centred together.
-    let top = area.center().y - (h + 8.0 + FOOT_H) / 2.0;
-    let card = Rect::from_center_size(egui::pos2(area.center().x, top + h / 2.0), vec2(w, h));
-    // An account box's width when there is room; in a small window the
-    // chats keep the larger share.
-    let acc_w = (w * 0.24)
-        .max(BOX_W + 2.0 * HOME_GAP + BAR_ROOM)
-        .min(w * 0.45);
-    let split_x = card.right() - acc_w;
-    let head = |l: f32, r: f32| {
-        Rect::from_min_max(
-            egui::pos2(l, card.top()),
-            egui::pos2(r, card.top() + HOME_HEAD),
-        )
-    };
-    let (chats_head, accounts_head) = (head(card.left(), split_x), head(split_x, card.right()));
-    let body = |h: Rect| {
-        Rect::from_min_max(
-            egui::pos2(h.left() + HOME_GAP, h.bottom() + HOME_GAP),
-            egui::pos2(h.right() - 4.0, card.bottom() - 4.0),
-        )
-    };
-    let chats = Rect::from_min_max(
-        egui::pos2(chats_head.left() + 4.0, chats_head.bottom() + 1.0),
-        egui::pos2(split_x - 4.0, card.bottom() - 1.0),
-    );
-    let mut accounts = body(accounts_head);
-    // The usage preview takes the bottom of the accounts' cell, as wide
-    // as an account box, when that leaves room for a couple of accounts.
-    let preview = (accounts.height() >= PREVIEW_H + HOME_GAP + 200.0).then(|| {
-        let r = Rect::from_min_max(
-            egui::pos2(accounts.left(), card.bottom() - HOME_GAP - PREVIEW_H),
-            egui::pos2(accounts.right() - 8.0, card.bottom() - HOME_GAP),
-        );
-        accounts.max.y = r.top() - HOME_GAP;
-        r
-    });
-    HomeGrid {
-        card,
-        split_x,
-        chats_head,
-        accounts_head,
-        chats,
-        accounts,
-        preview,
-    }
-}
-
-/// The solid box, its heading strip and, `split`, the line between the
-/// chats and the accounts (Settings has one cell).
-fn paint_grid(p: &egui::Painter, t: &Theme, g: &HomeGrid, split: bool) {
-    let r = crate::gravity::round(t, 18.0);
-    if r > 0.0 {
-        p.add(egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: Color32::from_black_alpha(140) }.as_shape(g.card, r as u8));
-    }
-    p.rect_filled(g.card, r, t.panel);
-    p.rect_stroke(
-        g.card,
-        r,
-        Stroke::new(1.0, t.line),
-        egui::StrokeKind::Inside,
-    );
-    p.hline(
-        g.card.x_range(),
-        g.chats_head.bottom() - 0.5,
-        Stroke::new(1.0, t.line),
-    );
-    if split {
-        p.vline(g.split_x + 0.5, g.card.y_range(), Stroke::new(1.0, t.line));
-    }
-}
-
-/// A cell's heading, small and quiet.
-fn cell_heading(p: &egui::Painter, t: &Theme, rect: Rect, text: &str) {
-    p.text(
-        egui::pos2(rect.left() + 16.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        FontId::proportional(12.5),
-        t.ink2,
-    );
-}
 
 /// Signing in another account: the code from the sign-in page goes in
 /// here. Returns (Add pressed, Cancel pressed).
@@ -2020,7 +1584,7 @@ fn sort_button(ui: &mut Ui, t: &Theme, rect: Rect, now: ChatSort) -> Option<Chat
         .and_then(|r| r.inner)
 }
 
-/// The model picker left of the order (the Workbench look): the models of
+/// The model picker left of the order : the models of
 /// the conversations listed, each with how many it has. Gives the one
 /// picked ("" for every model).
 fn model_button(ui: &mut Ui, t: &Theme, rect: Rect, models: &[(String, usize)], now: &str) -> Option<String> {
@@ -2091,7 +1655,6 @@ fn drop_button(ui: &mut Ui, t: &Theme, rect: Rect, id: &str, label: &str, tip: &
 /// clicked, to open; a right-click opens `menu`, if any.
 pub(crate) fn chat_list(ui: &mut Ui, t: &Theme, rows: &[ChatRow], mut menu: Option<RowMenu>) -> Option<String> {
     let mut open = None;
-    let bench = crate::workbench::is(t);
     list_rows(
         ui,
         t,
@@ -2103,14 +1666,10 @@ pub(crate) fn chat_list(ui: &mut Ui, t: &Theme, rows: &[ChatRow], mut menu: Opti
             let p = ui.painter();
             let y = rect.center().y;
             let (mut x, right) = (rect.left() + 12.0, rect.right() - 12.0);
-            if bench {
-                let pic = Rect::from_center_size(egui::pos2(x + 10.0, y), vec2(18.0, 18.0));
-                crate::workbench::paint_sprite(p, pic, row);
-                x = pic.right() + 12.0;
-                state_mark(p, t, egui::pos2(pic.right() + 1.0, pic.top()), row.mark());
-            } else {
-                x += lead_mark(p, t, x, y - 9.0, row.mark());
-            }
+            let pic = Rect::from_center_size(egui::pos2(x + 10.0, y), vec2(18.0, 18.0));
+            crate::workbench::paint_sprite(p, pic, row);
+            x = pic.right() + 12.0;
+            state_mark(p, t, egui::pos2(pic.right() + 1.0, pic.top()), row.mark());
             let big = FontId::proportional(14.5);
             let title = clip_width(ui, &row.title, &big, right - 90.0 - x);
             p.text(
@@ -2312,278 +1871,6 @@ fn plugin_tab(id: &str) -> Option<&'static Arc<crate::plugins::HomeTab>> {
         .find(|tab| tab.id() == id && !tab.link() && tab.shown())
 }
 
-/// A tab in the heading of Home's left cell.
-struct HomeTabLook {
-    id: String,
-    icon: String,
-    /// The icon is a character of the text font, not a Nerd Font symbol.
-    icon_is_text: bool,
-    label: String,
-    tip: String,
-    order: i32,
-}
-
-/// The left cell's tabs, in order: Conversations, Cloud, the plugins', then
-/// Protocols (`mcp_view`) and Plugins (the manager, `plugins_view`) last.
-fn home_tab_looks() -> Vec<HomeTabLook> {
-    let own = |id: &str, icon: &str, label: &str, tip: &str, order| HomeTabLook {
-        id: id.into(),
-        icon: icon.into(),
-        icon_is_text: false,
-        label: label.into(),
-        tip: tip.into(),
-        order,
-    };
-    let mut tabs = vec![
-        own(
-            LOCAL_TAB,
-            "",
-            "Conversations",
-            "This machine's conversations",
-            0,
-        ),
-        own(
-            EXTERNAL_TAB,
-            "",
-            "External",
-            "Worker conversations from oak-worker",
-            1,
-        ),
-        own(
-            CLOUD_TAB,
-            crate::cloud_view::CLOUD_ICON,
-            "Cloud",
-            "Claude Code sessions in Anthropic's cloud, on your Claude accounts",
-            10,
-        ),
-        own(
-            crate::mcp_view::TAB,
-            crate::mcp_view::ICON,
-            "Protocols",
-            "Programs your conversations can work in, such as Blender and the browser",
-            i32::MAX - 1,
-        ),
-        own(
-            crate::plugins_view::TAB,
-            crate::plugins_view::ICON,
-            "Plugins",
-            "Plugins, their switches and settings",
-            i32::MAX,
-        ),
-    ];
-    for tab in crate::plugins::parts()
-        .home_tabs
-        .iter()
-        .filter(|tab| !tab.link() && tab.shown())
-    {
-        let id = tab.id();
-        if !id.is_empty() && tabs.iter().all(|x| x.id != id) {
-            tabs.push(HomeTabLook {
-                id,
-                icon: tab.icon(),
-                icon_is_text: tab.icon_is_text(),
-                label: tab.label(),
-                tip: tab.tip(),
-                order: tab.order(),
-            });
-        }
-    }
-    // (Stable: ties keep the order plugins registered in.)
-    tabs.sort_by_key(|tab| tab.order);
-    // Keep the two built-in conversation lists adjacent even with plugin orders.
-    let external = tabs.iter().position(|t| t.id == EXTERNAL_TAB).unwrap();
-    let external = tabs.remove(external);
-    let local = tabs.iter().position(|t| t.id == LOCAL_TAB).unwrap();
-    tabs.insert(local + 1, external);
-    tabs
-}
-
-/// The tabs in the heading of Home's left cell (Conversations, Cloud, and
-/// those plugins add), each with its icon, the one shown in ink over an
-/// accent line. Returns the one clicked.
-pub(crate) fn home_tabs(ui: &mut Ui, t: &Theme, head: Rect, on: &str) -> Option<String> {
-    ui.scope_builder(UiBuilder::new().max_rect(head), |ui| {
-        home_tabs_inner(ui, t, head, on)
-    })
-    .inner
-}
-
-/// How far in from each end the Home tabs fade when more are off-screen.
-const HOME_TAB_FADE: f32 = 24.0;
-
-fn home_tabs_inner(ui: &mut Ui, t: &Theme, head: Rect, on: &str) -> Option<String> {
-    let tabs = home_tab_looks();
-    let font = FontId::proportional(12.5);
-    let icons = markdown::icon_font(12.0);
-    // Each tab's width, and how far the row scrolls when they don't all fit.
-    let widths: Vec<f32> = tabs
-        .iter()
-        .map(|tab| {
-            24.0 + if tab.icon.is_empty() { 0.0 } else { 18.0 }
-                + crate::widgets::text_width(ui, &tab.label, &font)
-        })
-        .collect();
-    let room = (head.width() - 4.0).max(0.0);
-    let max_scroll = (widths.iter().sum::<f32>() - room).max(0.0);
-    // (A tab that is gone, with its plugin: the conversations show.)
-    let on_idx = tabs.iter().position(|tab| tab.id == on).unwrap_or(0);
-
-    // The scroll offset, kept across frames; the plain wheel (or the touchpad
-    // either way) over the row scrolls it, and the shown tab is brought into
-    // view, clear of the faded ends, when it changes or the row resizes.
-    let id = ui.scope_id().with("home-tabs-scroll");
-    let (mut scroll, last_idx, last_room) = ui
-        .data(|d| d.get_temp::<(f32, usize, f32)>(id))
-        .unwrap_or((0.0, usize::MAX, -1.0));
-    if max_scroll > 0.0 && ui.rect_contains_pointer(head) {
-        let d = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta));
-        scroll -= d.x + d.y;
-    }
-    if last_idx != on_idx || last_room != room {
-        let left: f32 = widths[..on_idx].iter().sum();
-        scroll = scroll
-            .max(left + widths[on_idx] - room + HOME_TAB_FADE)
-            .min(left - HOME_TAB_FADE);
-    }
-    scroll = scroll.clamp(0.0, max_scroll);
-    ui.data_mut(|d| d.insert_temp(id, (scroll, on_idx, room)));
-
-    ui.set_clip_rect(head.intersect(ui.clip_rect()));
-    let mut x = head.left() + 4.0 - scroll;
-    let mut picked = None;
-    for (i, (tab, w)) in tabs.iter().zip(&widths).enumerate() {
-        let rect = Rect::from_min_max(
-            egui::pos2(x, head.top()),
-            egui::pos2(x + w, head.bottom() - 1.0),
-        );
-        x += w;
-        if !rect.intersects(head) {
-            continue;
-        }
-        // A tab half scrolled out answers only where it shows.
-        let mut resp = ui.interact(
-            rect.intersect(head),
-            Id::unique(("home-tab", &tab.id)),
-            Sense::click(),
-        );
-        if !tab.tip.is_empty() {
-            resp = resp.on_hover_text(&tab.tip);
-        }
-        let lit = i == on_idx;
-        if lit && crate::gravity::is(t) {
-            ui.painter().rect_filled(rect.shrink2(vec2(2.0, 4.0)), 8.0, crate::gravity::selected());
-        } else if lit {
-            ui.painter().hline(
-                rect.left() + 6.0..=rect.right() - 6.0,
-                rect.bottom() - 1.0,
-                Stroke::new(2.0, t.accent),
-            );
-        }
-        let color = if lit {
-            t.ink
-        } else if resp.hovered() {
-            t.ink2
-        } else {
-            t.ink3
-        };
-        let icon_font = if tab.icon_is_text {
-            FontId::proportional(14.0)
-        } else {
-            icons.clone()
-        };
-        tab_face(
-            ui,
-            t,
-            rect,
-            resp.hovered() && !lit,
-            (&tab.icon, icon_font, if lit { t.accent } else { color }),
-            &tab.label,
-            color,
-        );
-        if resp.clicked() && !lit {
-            picked = Some(tab.id.clone());
-        }
-    }
-    // Faded ends where there are more tabs to scroll to.
-    let ends = head.top()..=head.bottom() - 1.0;
-    if scroll > 0.5 {
-        crate::widgets::fade(
-            ui.painter(),
-            Rect::from_x_y_ranges(head.left()..=head.left() + HOME_TAB_FADE, ends.clone()),
-            t.panel,
-            true,
-        );
-    }
-    if scroll < max_scroll - 0.5 {
-        crate::widgets::fade(
-            ui.painter(),
-            Rect::from_x_y_ranges(head.right() - HOME_TAB_FADE..=head.right(), ends),
-            t.panel,
-            false,
-        );
-    }
-    picked
-}
-
-/// The plugins' links (`oak_sdk::HomeTab::link`) at the right end of the
-/// tabs' row, styled as tabs (each opens a tab of its own, so none is ever
-/// lit), in the order they registered. Returns their width and the id of
-/// the one clicked (a tab key, or with true a page's); in a row too narrow
-/// for them and a tab, they aren't drawn.
-fn link_tabs(ui: &mut Ui, t: &Theme, head: Rect) -> (f32, Option<(String, bool)>) {
-    let font = FontId::proportional(12.5);
-    let icons = markdown::icon_font(13.0);
-    let links: Vec<_> = crate::plugins::parts()
-        .home_tabs
-        .iter()
-        .filter(|tab| tab.link() && tab.shown() && !tab.id().is_empty())
-        .collect();
-    let widths: Vec<f32> = links
-        .iter()
-        .map(|tab| {
-            24.0 + if tab.icon().is_empty() { 0.0 } else { 18.0 }
-                + crate::widgets::text_width(ui, &tab.label(), &font)
-        })
-        .collect();
-    let total: f32 = widths.iter().sum();
-    if links.is_empty() || head.width() < total + 160.0 {
-        return (0.0, None);
-    }
-    let mut x = head.right() - 4.0 - total;
-    let mut picked = None;
-    for (tab, w) in links.iter().zip(widths) {
-        let rect = Rect::from_min_max(
-            egui::pos2(x, head.top()),
-            egui::pos2(x + w, head.bottom() - 1.0),
-        );
-        x += w;
-        let id = tab.id();
-        let mut resp = ui.interact(rect, Id::unique(("home-link", &id)), Sense::click());
-        let tip = tab.tip();
-        if !tip.is_empty() {
-            resp = resp.on_hover_text(tip);
-        }
-        let color = if resp.hovered() { t.ink2 } else { t.ink3 };
-        let icon_font = if tab.icon_is_text() {
-            FontId::proportional(14.0)
-        } else {
-            icons.clone()
-        };
-        tab_face(
-            ui,
-            t,
-            rect,
-            resp.hovered(),
-            (&tab.icon(), icon_font, color),
-            &tab.label(),
-            color,
-        );
-        if resp.clicked() {
-            picked = Some((id, tab.page()));
-        }
-    }
-    (total + 8.0, picked)
-}
 
 /// A Home tab's face in `rect`: lit by the pointer (`hover`), its icon
 /// (none when empty: its font and color) and its label.
@@ -2599,12 +1886,8 @@ fn tab_face(
     let p = ui.painter();
     if hover {
         // Under the box's top border, which the tab's top edge sits on.
-        let face = if crate::gravity::is(t) {
-            rect.shrink2(vec2(2.0, 4.0))
-        } else {
-            Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 1.0), rect.max)
-        };
-        p.rect_filled(face, crate::gravity::round(t, 8.0), t.tool_hover);
+        let face = Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 1.0), rect.max);
+        p.rect_filled(face, crate::workbench::round(8.0), t.tool_hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let mut tx = rect.left() + 12.0;
@@ -2704,12 +1987,14 @@ pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect, reserve: f32) -> f3
                 false,
                 false,
             ),
-            Phase::Ready(version) => (
+            Phase::Ready(new) => (
                 RESTART_ICON,
-                format!("Restart to update  {current} → {version}"),
+                format!("Restart to update  {current} → {}", new.version),
                 "Restart to update",
                 format!(
-                    "Oak {version} installed. Active conversations pause for restart, then resume."
+                    "Oak {} installed. Active conversations pause for restart, then resume.{}",
+                    new.version,
+                    notes_tip(&new.notes)
                 ),
                 true,
                 true,
@@ -2885,116 +2170,4 @@ fn notes_tip(notes: &str) -> String {
     format!("\n\n{}{more}", lines.join("\n"))
 }
 
-/// Nerd Font: two arrows in a circle.
-const REFRESH_ICON: &str = "\u{f021}";
 
-/// Oak's version, against the right end of the Providers heading, with a
-/// refresh button left of it that looks for an update now (and says how
-/// that went, for a few seconds).
-fn version_label(ui: &mut Ui, t: &Theme, head: Rect) {
-    use crate::update;
-    let font = FontId::proportional(11.5);
-    let text = format!("v{}", update::version());
-    let w = crate::widgets::text_width(ui, &text, &font);
-    let mut room = head.width()
-        - 16.0
-        - crate::widgets::text_width(ui, "Providers", &FontId::proportional(12.5))
-        - 16.0;
-    if room < w + 12.0 {
-        return;
-    }
-    room -= w + 12.0;
-    let s = update::status();
-    let p = ui.painter().clone();
-    p.text(
-        egui::pos2(head.right() - 12.0, head.center().y),
-        Align2::RIGHT_CENTER,
-        &text,
-        font,
-        t.ink3,
-    );
-    // The refresh button.
-    const BUTTON: f32 = 20.0;
-    if room < BUTTON + 4.0 {
-        return;
-    }
-    let right = head.right() - 12.0 - w - 4.0;
-    let button = Rect::from_center_size(
-        egui::pos2(right - BUTTON / 2.0, head.center().y),
-        vec2(BUTTON, BUTTON),
-    );
-    let build = if update::is_release() {
-        "release"
-    } else {
-        "local build"
-    };
-    let state = if let Err(why) = update::source() {
-        why.to_string()
-    } else if s.checking {
-        "Looking for an update…".to_string()
-    } else {
-        match (&s.phase, &s.checked) {
-            (update::Phase::Available(r), _) => format!("Oak {} is available.", r.version),
-            (update::Phase::Ready(version), _) => format!("Oak {version} is installed. Restart to update."),
-            (_, Some((at, Ok(())))) => format!("Up to date (checked {}).", ago_short(at.elapsed())),
-            (_, Some((_, Err(e)))) => format!("Couldn't look for an update: {e}"),
-            (_, None) => "Not checked for updates yet.".to_string(),
-        }
-    };
-    #[cfg(windows)]
-    let state = if let Some(offer) = s.checkout_offer() {
-        format!("{state}\nUpstream checkout: Oak {}", offer.version)
-    } else { state };
-    let resp = ui
-        .interact(button, Id::unique("home-version-refresh"), Sense::click())
-        .on_hover_text(match update::source() {
-            Ok(repo) => format!("Oak {} ({build}, commit {})\nUpdates from github.com/{repo}\n{state}\nCheck for updates", update::version(), update::commit()),
-            Err(_) => format!("Oak {} ({build}, commit {})\n{state}", update::version(), update::commit()),
-        });
-    if resp.hovered() {
-        p.rect_filled(button, 3.0, t.tool_hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    // The button lit while it looks, then for a few seconds how the look it
-    // asked for went: a tick (up to date), a cross (couldn't; the tooltip
-    // says why) or an arrow (an update, which appears at the tabs' row's right end).
-    const SHOW: std::time::Duration = std::time::Duration::from_secs(4);
-    let result = match (&s.checked, s.asked) {
-        (Some((at, r)), Some(asked)) if !s.checking && *at >= asked && at.elapsed() < SHOW => {
-            Some(match r {
-                Err(_) => ("\u{f00d}", t.error),
-                Ok(()) if s.has_offer() => (UPDATE_ICON, t.accent),
-                Ok(()) => ("\u{f00c}", t.accent),
-            })
-        }
-        _ => None,
-    };
-    let (icon, color) = match result {
-        Some(r) => r,
-        None if s.checking => (REFRESH_ICON, t.accent),
-        None => (REFRESH_ICON, if resp.hovered() { t.ink2 } else { t.ink3 }),
-    };
-    p.text(
-        button.center(),
-        Align2::CENTER_CENTER,
-        icon,
-        markdown::icon_font(11.5),
-        color,
-    );
-    if result.is_some() || s.checking {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(250));
-    }
-    if resp.clicked() {
-        update::check_soon(ui.ctx());
-    }
-}
-
-/// "just now", "5 min ago", "2 h ago".
-fn ago_short(d: std::time::Duration) -> String {
-    match d.as_secs() {
-        0..60 => "just now".into(),
-        s @ 60..3600 => format!("{} min ago", s / 60),
-        s => format!("{} h ago", s / 3600),
-    }
-}

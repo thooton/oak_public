@@ -110,7 +110,7 @@ impl App {
     pub(crate) fn current_tab(&self) -> Option<&str> {
         match &self.screen {
             Screen::Chat(id) => Some(id),
-            Screen::New => Some(self.bench.new_tab.as_str()).filter(|k| wb::on() && self.settings.tabs.iter().any(|t| t == k)),
+            Screen::New => Some(self.bench.new_tab.as_str()).filter(|k| self.settings.tabs.iter().any(|t| t == k)),
         }
     }
 
@@ -159,7 +159,7 @@ impl App {
 
     /// Something shows the New screen by itself: it gets a tab.
     pub(crate) fn keep_new_tab(&mut self) {
-        if wb::on() && matches!(self.screen, Screen::New) && self.page == Page::Chats && self.current_tab().is_none() {
+        if matches!(self.screen, Screen::New) && self.page == Page::Chats && self.current_tab().is_none() {
             self.add_new_tab();
         }
     }
@@ -167,7 +167,7 @@ impl App {
     /// The place of the New tab shown, when nothing is written in it: what
     /// is opened next takes its place, as a page does in a browser.
     pub(crate) fn blank_new_tab(&self) -> Option<usize> {
-        let blank = wb::on() && self.page == Page::Chats && matches!(self.screen, Screen::New) && self.draft_key == self.bench.new_tab && !self.preparing_worktree() && self.input.trim().is_empty() && self.attachments.is_empty();
+        let blank = self.page == Page::Chats && matches!(self.screen, Screen::New) && self.draft_key == self.bench.new_tab && !self.preparing_worktree() && self.input.trim().is_empty() && self.attachments.is_empty();
         self.settings.tabs.iter().position(|t| blank && *t == self.bench.new_tab)
     }
 
@@ -263,7 +263,7 @@ impl App {
     /// The kinds, the everyday ones (`MAIN_KINDS`) first. (What a temporary
     /// tab starts has to be Oak's to delete, in a tab.)
     pub(crate) fn new_kinds(&self, ctx: &egui::Context) -> Vec<Pick<Kind>> {
-        let temporary = crate::workbench::on() && self.bench.new_tab.ends_with(TEMP);
+        let temporary = self.bench.new_tab.ends_with(TEMP);
         let local = self.place_now() == Place::Local;
         let mut out: Vec<Pick<Kind>> = [
             (Here::Folder, "Agent", "Works with files, commands and tools"),

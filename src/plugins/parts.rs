@@ -14,7 +14,6 @@ use oak_sdk::abi::*;
 use oak_sdk::cloud::{Account, Call};
 pub(crate) use oak_sdk::plugin::{Info, Role, TabLook, Tags};
 use oak_sdk::rt::{bytes, bytes_from, parts_from, s};
-use oak_sdk::theme::{Palette, Theme};
 use serde_json::{Value, json};
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -109,14 +108,11 @@ impl Calls {
 pub(crate) struct HomeTab {
     id: String,
     label: String,
-    icon: String,
-    icon_is_text: bool,
     /// A link at the row's right end that opens the tab `id`.
     link: bool,
     /// With `link`: it opens a page of its own, which `show` draws.
     page: bool,
     tip: String,
-    order: i32,
     shown: Option<OakAsk>,
     show: Option<OakBody>,
     /// The id of the plugin that registered it.
@@ -128,7 +124,7 @@ impl HomeTab {
     /// # Safety
     /// `d` is a descriptor a plugin handed over, valid for this call.
     pub(crate) unsafe fn new(d: &OakHomeTab) -> HomeTab {
-        unsafe { HomeTab { id: text(d.id), label: text(d.label), icon: text(d.icon), icon_is_text: d.flags & OAK_ICON_IS_TEXT != 0, link: d.flags & OAK_HOME_TAB_LINK != 0, page: d.flags & OAK_HOME_TAB_LINK != 0 && d.flags & OAK_HOME_TAB_PAGE != 0, tip: text(d.tip), order: d.order, shown: d.shown, show: d.show, of: String::new(), user: User(d.user) } }
+        unsafe { HomeTab { id: text(d.id), label: text(d.label), link: d.flags & OAK_HOME_TAB_LINK != 0, page: d.flags & OAK_HOME_TAB_LINK != 0 && d.flags & OAK_HOME_TAB_PAGE != 0, tip: text(d.tip), shown: d.shown, show: d.show, of: String::new(), user: User(d.user) } }
     }
 
     pub(crate) fn id(&self) -> String {
@@ -137,14 +133,6 @@ impl HomeTab {
 
     pub(crate) fn label(&self) -> String {
         self.label.clone()
-    }
-
-    pub(crate) fn icon(&self) -> String {
-        self.icon.clone()
-    }
-
-    pub(crate) fn icon_is_text(&self) -> bool {
-        self.icon_is_text
     }
 
     pub(crate) fn tip(&self) -> String {
@@ -158,10 +146,6 @@ impl HomeTab {
     /// A link to a page of the plugin's own (`Page::Plugin`), not to a tab.
     pub(crate) fn page(&self) -> bool {
         self.page
-    }
-
-    pub(crate) fn order(&self) -> i32 {
-        self.order
     }
 
     pub(crate) fn shown(&self) -> bool {
@@ -230,7 +214,6 @@ impl TabKind {
 pub(crate) struct NewKind {
     id: String,
     label: String,
-    icon: String,
     tip: String,
     heading: String,
     form: Option<OakBody>,
@@ -242,7 +225,7 @@ impl NewKind {
     /// # Safety
     /// As `HomeTab::new`.
     pub(crate) unsafe fn new(d: &OakNewKind) -> NewKind {
-        unsafe { NewKind { id: text(d.id), label: text(d.label), icon: text(d.icon), tip: text(d.tip), heading: text(d.heading), form: d.form, calls: Calls { call: d.call, user: User(d.user) }, user: User(d.user) } }
+        unsafe { NewKind { id: text(d.id), label: text(d.label), tip: text(d.tip), heading: text(d.heading), form: d.form, calls: Calls { call: d.call, user: User(d.user) }, user: User(d.user) } }
     }
 
     pub(crate) fn id(&self) -> String {
@@ -251,10 +234,6 @@ impl NewKind {
 
     pub(crate) fn label(&self) -> String {
         self.label.clone()
-    }
-
-    pub(crate) fn icon(&self) -> String {
-        self.icon.clone()
     }
 
     pub(crate) fn tip(&self) -> String {
@@ -424,34 +403,6 @@ impl SessionKit {
             None => (vec![], Value::Null),
         };
         self.calls.answer("raw", json!({"method": method, "path": path, "content_type": kind, "timeout_ms": timeout.as_millis() as u64}), &data)
-    }
-}
-
-/// A theme a plugin adds.
-pub(crate) struct ThemeDef {
-    id: String,
-    name: String,
-    palette: Palette,
-}
-
-impl ThemeDef {
-    /// # Safety
-    /// As `HomeTab::new`.
-    pub(crate) unsafe fn new(d: &OakThemeDef) -> ThemeDef {
-        let palette = Palette { bg: d.bg, panel: d.panel, panel2: d.panel2, ink: d.ink, ink2: d.ink2, ink3: d.ink3, ink4: d.ink4, accent: d.accent, error: d.error, line_alpha: d.line_alpha.min(255) as u8 };
-        unsafe { ThemeDef { id: text(d.id), name: text(d.name), palette } }
-    }
-
-    pub(crate) fn id(&self) -> String {
-        self.id.clone()
-    }
-
-    pub(crate) fn name(&self) -> String {
-        self.name.clone()
-    }
-
-    pub(crate) fn theme(&self) -> Theme {
-        Theme::from_palette(self.palette)
     }
 }
 
@@ -893,7 +844,6 @@ pub(crate) struct Parts {
     pub(crate) cloud_backends: Vec<Arc<CloudBackend>>,
     /// By the id of the backend each is for ("": Oak's own sessions).
     pub(crate) session_kits: Vec<(String, Arc<SessionKit>)>,
-    pub(crate) themes: Vec<Arc<ThemeDef>>,
     pub(crate) fonts: Vec<Arc<FontDef>>,
     pub(crate) roles: Vec<Role>,
     pub(crate) vault: Option<Arc<Vault>>,
@@ -920,7 +870,6 @@ impl Parts {
         self.new_kinds.extend(more.new_kinds);
         self.cloud_backends.extend(more.cloud_backends);
         self.session_kits.extend(more.session_kits);
-        self.themes.extend(more.themes);
         self.fonts.extend(more.fonts);
         self.roles.extend(more.roles);
         self.vault = more.vault.or(self.vault.take());

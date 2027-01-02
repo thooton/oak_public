@@ -84,18 +84,13 @@ impl App {
         match act {
             Act::Connect(on) => peers::connect(&c.id, on),
             Act::New => {
-                if wb::on() {
-                    self.add_new_tab();
-                } else {
-                    self.screen = Screen::New;
-                    self.page = Page::Chats;
-                }
+                self.add_new_tab();
                 self.pick_peer(&c.id);
             }
         }
     }
 
-    /// Computers, on the Workbench look's Home, across `x` from `y`; gives
+    /// Computers, on Home, across `x` from `y`; gives
     /// where they end. Nothing without a command center.
     pub(crate) fn home_computers(&mut self, ui: &mut Ui, t: &Theme, x: Rangef, y: f32) -> f32 {
         let (list, error) = (peers::computers(), peers::error());
@@ -157,7 +152,7 @@ impl App {
         r.bottom() + 26.0
     }
 
-    /// The same as plain rows, for the classic look's Home.
+    /// The same as plain rows, over the accounts (`App::account_column`).
     pub(crate) fn computers_rows(&mut self, ui: &mut Ui, t: &Theme) {
         let list = peers::computers();
         if list.is_empty() {
@@ -334,29 +329,6 @@ impl App {
         Some(SessionInfo::new(None, &as_picked, models, |_| m.name.clone()))
     }
 
-    /// The classic New screen's rows for the computer picked.
-    pub(crate) fn peer_form(&mut self, ui: &mut Ui, t: &Theme, to: &Computer) {
-        let about = peers::about(&to.id).unwrap_or_default();
-        caption(ui, &format!("Folder on {}", to.name), t.ink3);
-        if let Some(new) = &mut self.new_peer {
-            folder_choice(ui, t, to, &about, &mut new.folder);
-        }
-        ui.add_space(16.0);
-        caption(ui, "Model", t.ink3);
-        let Some(info) = self.peer_info(to) else {
-            caption(ui, if to.online { "Loading its models…" } else { "It is off now" }, t.ink3);
-            return;
-        };
-        let mut act = BoxActions::default();
-        ui.horizontal(|ui| {
-            ui.menu_button(&info.model, |ui| crate::session_box::provider_menu(ui, t, &info, &mut act));
-            if !info.efforts.is_empty() {
-                ui.menu_button(&info.effort, |ui| crate::session_box::effort_menu(ui, t, &info, &mut act));
-            }
-        });
-        self.peer_picked(act);
-        ui.add_space(16.0);
-    }
 }
 
 /// A folder on `to`: typed, or one it used lately. True when one was picked.

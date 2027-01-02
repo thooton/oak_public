@@ -5,7 +5,7 @@
 //! the account's usage. Session info is pulled out beside the conversation.
 
 use super::*;
-use crate::composer::{COMPOSER_H, account_box, chat_session, composer_notices, drop_overlay, rolling_panel, row_provider, take_drops, chat_column};
+use crate::composer::{account_box, chat_session, composer_notices, drop_overlay, rolling_panel, row_provider, take_drops, chat_column};
 use crate::session_box::BoxActions;
 use crate::widgets::enter_pressed;
 use crate::workbench as wb;
@@ -347,5 +347,3 @@ impl App {
     }
 }
 
-/// (The classic message box's height stays the other look's.)
-const _: () = assert!(MIN_H < COMPOSER_H);

@@ -116,7 +116,7 @@ impl App {
     /// The split shown: the one with the conversation shown in it.
     pub(crate) fn shown_view(&self) -> Option<&SplitView> {
         let Screen::Chat(id) = &self.screen else { return None };
-        if !wb::on() || self.page != Page::Chats || crate::look::narrow() {
+        if self.page != Page::Chats || crate::look::narrow() {
             return None;
         }
         self.settings.split_views.iter().find(|v| v.has(id))
