@@ -422,6 +422,20 @@ impl Drop for PrivatePage {
 
 #[oak_macros::by_module]
 impl App {
+    /// Whether conversation `id`'s browser, which the model hasn't used for
+    /// `idle`, stays open: while it has a tab here or its agent works. One
+    /// worked in from elsewhere need not have a tab: it keeps its browser
+    /// while a phone has it open and for a while after, or, started by
+    /// another computer, until the browser has been idle that long.
+    pub(crate) fn keeps_browser(&self, id: &str, idle: Duration) -> bool {
+        let Some(s) = self.sessions.get(id) else { return false };
+        if self.settings.tabs.iter().any(|t| t == id) || crate::remote::opened_lately(id) {
+            return true;
+        }
+        let c = s.conv.lock().unwrap();
+        s.glance(&c).busy || (c.from.is_some() && idle < crate::remote::LATELY)
+    }
+
     /// Windowed protocols also belong to subagents: select the actual
     /// shown conversation, not the parent/browser-only conversation.
     pub(crate) fn program_conv(&self) -> Option<String> {

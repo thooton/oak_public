@@ -64,6 +64,8 @@ Nothing of the user's is overridden while attached: Oak does not launch the brow
 
 The user sees the browser as a see-through preview beside the transcript, between the conversation column and the minimap. When there is no room, it sits over the transcript's corner. The preview fades in when the browser opens and out when it closes. A click on it, or `Ctrl+Shift+B`, expands it over the window as an image opens. In the expanded view the user can use the page at the same time as the model. The `X`, a click beside it, `Ctrl+Shift+B` or `Esc` goes back to the preview. The model's pointer shows on the page as Oak's green cursor. There is no button in the interface to open a browser; only the model opens it, when the user asks.
 
+Closing a conversation's tab closes its browser once the agent's turn is over. A conversation worked in from [a phone](phone.md) needs no tab: its browser stays while the phone has it open and for 30 minutes after. One [another computer](computers.md) started keeps its browser until the agent hasn't used it for 30 minutes.
+
 When the shown agent has the `BLENDER` kit loaded, its dedicated Blender preview shows below the browser preview. A current non-Blender `WINDOW` app has its own preview below those when one is selected.
 
 ### Fast browsing

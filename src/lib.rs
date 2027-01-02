@@ -1007,9 +1007,7 @@ impl App {
     /// preview beside it (or the browser expanded over it all); then what
     /// the chat asked for (a queue action, a revert, a rewind).
     fn chats_page(&mut self, ui: &mut Ui, t: &Theme, plain: egui::Frame) {
-        browser::retain(|c| {
-            self.settings.tabs.iter().any(|t| t == c) && self.sessions.contains_key(c)
-        });
+        browser::retain(|c, idle| self.keeps_browser(c, idle));
         find::keyboard_target(ui.ctx(), None);
         let ctx = ui.ctx().clone();
         self.browser_lightbox(&ctx, t);

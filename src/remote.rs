@@ -53,6 +53,12 @@ static OUT: LazyLock<Mutex<Option<mpsc::Sender<String>>>> = LazyLock::new(Mutex:
 static ASKED: Mutex<Vec<Asked>> = Mutex::new(vec![]);
 /// The phones that are on, each with the conversation it has open.
 static PHONES: LazyLock<Mutex<HashMap<String, Option<Open>>>> = LazyLock::new(Mutex::default);
+/// When a phone last had each conversation open: a phone that locks or loses
+/// its connection is gone from PHONES, and is often back a moment later.
+static OPENED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
+/// A conversation worked in from a phone or another computer counts as still
+/// in use for this long after it last was.
+pub(crate) const LATELY: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum State {
@@ -567,6 +573,11 @@ fn answer(s: &Session, with: &Value) -> Result<(), String> {
 
 // ---------------------------------------------------- an open conversation
 
+/// Whether a phone has conversation `id` open, or had it open lately.
+pub(crate) fn opened_lately(id: &str) -> bool {
+    OPENED.lock().unwrap().get(id).is_some_and(|at| at.elapsed() < LATELY)
+}
+
 /// Looks at the conversations phones have open, and tells them what changed.
 fn watch() {
     loop {
@@ -581,6 +592,7 @@ fn watch() {
             let Some(o) = open else { continue };
             match agent::find_session(&o.conv) {
                 Some(s) => {
+                    OPENED.lock().unwrap().insert(o.conv.clone(), Instant::now());
                     if let Some(news) = look(&s, o, false) {
                         tell_phone(client, news);
                     }

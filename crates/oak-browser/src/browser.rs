@@ -57,6 +57,8 @@ const SEARCH_URL: &str = "https://duckduckgo.com/?q=";
 
 /// Why a call fails while the browser is closed.
 pub const CLOSED: &str = "The browser is closed: open it with BROWSER action=open first.";
+/// Why a call fails when the browser was closed while it ran.
+const ENDED: &str = "The browser was closed during this call (its tab or conversation was closed, or Oak is closing). Open it again with BROWSER action=open.";
 /// The viewport until the model resizes it, CSS pixels.
 pub const DEFAULT_W: u32 = 1920;
 pub const DEFAULT_H: u32 = 1080;
@@ -284,6 +286,8 @@ pub struct Instance {
     probe: Mutex<Option<Sender<(f32, f32)>>>,
     /// The model's calls running on it.
     agent: AtomicUsize,
+    /// When the last of them started or ended.
+    used: Mutex<Instant>,
     /// The user's own browser's tab it is (BROWSER attach), through Oak's
     /// extension (`bridge.rs`): nothing is launched, and nothing of theirs
     /// is overridden (viewport, user agent, downloads, file choosers, other
@@ -421,6 +425,7 @@ fn open_on(
         texture: Mutex::new(None),
         probe: Mutex::new(None),
         agent: AtomicUsize::new(0),
+        used: Mutex::new(Instant::now()),
         tab,
     });
     open.insert(conv.to_string(), inst.clone());
@@ -473,11 +478,15 @@ pub fn restart(conv: &str, ctx: &egui::Context) {
     });
 }
 
-/// Closes the browsers of conversations `keep` says no to (their tabs closed).
-pub fn retain(keep: impl Fn(&str) -> bool) {
-    let gone: Vec<String> = OPEN.lock().unwrap().iter().filter(|(c, i)| !i.is_private() && !keep(c)).map(|(c, _)| c.clone()).collect();
-    for c in gone {
-        close(&c);
+/// Closes the browsers of conversations `keep` says no to, given each and
+/// how long the model hasn't used its browser. (`keep` may lock sessions, so
+/// it runs without the lock on the open browsers.)
+pub fn retain(keep: impl Fn(&str, Duration) -> bool) {
+    let all: Vec<(String, Duration)> = OPEN.lock().unwrap().iter().filter(|(_, i)| !i.is_private()).map(|(c, i)| (c.clone(), i.idle())).collect();
+    for (c, idle) in all {
+        if !keep(&c, idle) {
+            close(&c);
+        }
     }
 }
 
@@ -1896,6 +1905,11 @@ impl Instance {
     pub fn agent_busy(&self) -> bool {
         self.agent.load(Ordering::SeqCst) > 0
     }
+
+    /// How long the model hasn't used it.
+    fn idle(&self) -> Duration {
+        if self.agent_busy() { Duration::ZERO } else { self.used.lock().unwrap().elapsed() }
+    }
 }
 
 /// What an address bar or a `goto` means: an address as typed (a scheme
@@ -2367,7 +2381,7 @@ impl Instance {
         let t = Instant::now();
         loop {
             if self.is_closed() {
-                return Err(CLOSED.into());
+                return Err(ENDED.into());
             }
             // Do not hold the view lock while waiting: the startup
             // thread needs it to publish Ready (or its failure).
@@ -3045,6 +3059,7 @@ struct Busy(Arc<Instance>);
 impl Busy {
     fn new(i: &Arc<Instance>) -> Busy {
         i.agent.fetch_add(1, Ordering::SeqCst);
+        *i.used.lock().unwrap() = Instant::now();
         i.ctx.request_repaint();
         Busy(i.clone())
     }
@@ -3052,6 +3067,7 @@ impl Busy {
 
 impl Drop for Busy {
     fn drop(&mut self) {
+        *self.0.used.lock().unwrap() = Instant::now();
         self.0.agent.fetch_sub(1, Ordering::SeqCst);
         self.0.ctx.request_repaint();
     }
