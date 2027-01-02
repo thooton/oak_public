@@ -1966,8 +1966,9 @@ pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect, reserve: f32) -> f3
                 format!("Update available  {current} → {}", r.version),
                 "Update available",
                 format!(
-                    "Downloads and installs Oak {}. Restart is manual.{}",
+                    "Downloads and installs Oak {}. {}{}",
                     r.version,
+                    if cfg!(target_os = "android") { "Android asks first." } else { "Restart is manual." },
                     notes_tip(&r.notes)
                 ),
                 true,
@@ -1985,6 +1986,20 @@ pub(crate) fn update_tab(ui: &mut Ui, t: &Theme, head: Rect, reserve: f32) -> f3
                 format!("Downloading Oak {}.", r.version),
                 false,
                 false,
+                false,
+            ),
+            // (There its installer asks, and ends Oak.)
+            Phase::Ready(new) if cfg!(target_os = "android") => (
+                UPDATE_ICON,
+                format!("Install update  {current} → {}", new.version),
+                "Install update",
+                format!(
+                    "Oak {} is downloaded. Android asks before installing it and closes Oak.{}",
+                    new.version,
+                    notes_tip(&new.notes)
+                ),
+                true,
+                true,
                 false,
             ),
             Phase::Ready(new) => (

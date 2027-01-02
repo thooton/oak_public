@@ -122,8 +122,10 @@ impl App {
         let hint = if self.settings.side_folders { "Search your folders" } else { "Search conversations" };
         let enter = home::search_field_as(ui, t, field, &mut self.bench.side_filter, "bench-side-search", hint);
         y += 33.0;
-        // (An update has a row of its own over Settings.)
-        let update = if crate::update::status().has_offer() { NAV_H + 4.0 } else { 0.0 };
+        // (An update has a row of its own over Settings, except where the
+        // title bar has it: `bench_title`.)
+        let in_title = cfg!(target_os = "android") && crate::look::narrow();
+        let update = if !in_title && crate::update::status().has_offer() { NAV_H + 4.0 } else { 0.0 };
         let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - FOOT_H - update), r.max);
         // The plugins' rows right above the foot, as tall as they were last
         // drawn.
@@ -214,7 +216,7 @@ impl App {
         let mut open = lines.iter().find_map(|l| if let Line::Chat(i, _) = l { Some(seen.rows[*i].id.clone()) } else { None }).filter(|_| first && !words.is_empty());
         ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            ScrollArea::vertical().id_salt("bench-side-list").auto_shrink([false, false]).show_viewport(ui, |ui, view| {
+            let list = ScrollArea::vertical().id_salt("bench-side-list").auto_shrink([false, false]).show_viewport(ui, |ui, view| {
                 let h = |l: &Line| if matches!(l, Line::Chat(_, true)) { ROW_H } else { SHORT_H };
                 let total: f32 = lines.iter().map(h).sum();
                 let top = ui.max_rect().top();
@@ -252,11 +254,16 @@ impl App {
                     let note = if words.is_empty() { "No conversations yet" } else { "Nothing found" };
                     wb::text(ui, egui::pos2(area.left() + 20.0, top + 12.0), note, 13.0, area.width() - 30.0, t.ink4);
                 } else if lines.len() == 1 && matches!(lines[0], Line::New) {
-                    let note = "Folders are yours to make. Drag a conversation onto one, or right-click it, to add it.";
+                    let note = if cfg!(target_os = "android") {
+                        "Folders are yours to make. Hold a finger on a conversation to add it to one."
+                    } else {
+                        "Folders are yours to make. Drag a conversation onto one, or right-click it, to add it."
+                    };
                     let g = ui.painter().layout(note.into(), FontId::proportional(13.0), t.ink4, area.width() - 40.0);
                     ui.painter().galley(egui::pos2(area.left() + 20.0, top + SHORT_H + 8.0), g, t.ink4);
                 }
             });
+            oak_render::coast::running_area(ui.ctx(), &list);
         });
         if let Some(id) = open {
             self.open(id);
@@ -384,7 +391,7 @@ impl App {
     /// One conversation of the list; true when it was clicked.
     fn side_row(&mut self, ui: &mut Ui, t: &Theme, row: Rect, chat: &ChatRow, tall: bool, current: Option<&str>) -> bool {
         let on = current == Some(chat.id.as_str());
-        let resp = ui.interact(row, Id::unique(("bench-chat", &chat.id)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = ui.interact(row, Id::unique(("bench-chat", &chat.id)), wb::row_sense()).on_hover_cursor(egui::CursorIcon::PointingHand);
         if on || resp.hovered() {
             ui.painter().rect_filled(row, 4.0, if on { wb::selected() } else { wb::hover() });
         }

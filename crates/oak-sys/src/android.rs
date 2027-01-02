@@ -135,6 +135,11 @@ pub fn call(what: &str, arg: &str) -> Option<String> {
     })
 }
 
+/// Tells the user something, from any thread.
+pub fn tell(text: &str) {
+    happened(Event::Toast(text.into()));
+}
+
 /// Opens a web address, or a file or folder by its path, as `open::that`
 /// does elsewhere.
 pub fn open(what: &str) -> std::io::Result<()> {
@@ -187,6 +192,11 @@ extern "system" fn Java_io_github_thooton_oak_OakActivity_event<'l>(mut env: Env
         Event::Stop => AWAY.store(true, Ordering::Relaxed),
         _ => {}
     }
+    happened(event);
+}
+
+/// Queues `event` for the window's next frame, and asks for one.
+fn happened(event: Event) {
     EVENTS.lock().unwrap().push(event);
     let wake = WAKE.lock().unwrap().clone();
     if let Some(wake) = wake {

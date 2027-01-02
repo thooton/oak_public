@@ -38,6 +38,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `images/` | Content-addressed image blobs, named `<sha256>.<ext>` with `png`, `jpg`, `gif` or `webp`. |
 | `image-temp/` | Temporary copies of images the user sends in a message; deleted after one minute. |
 | `phone-files/` | Files sent from a phone, a folder for each message. |
+| `packed-plugins/` | Android: plugins that were packed into the app before an update to one without any (`src/update/apk.rs`). |
 | `settings.json` | Application settings (`store::Settings`). An unreadable file is renamed `settings.json.unreadable`. |
 | `drafts.json` | Android: what is written in each tab's message box and not sent (`App::keep_drafts`), as `{"<conversation id>": [text, attachments]}`. |
 | `schedule.json` | The schedule (`schedule::Book`): `next_id`, `tasks` and the last 40 `runs`. Oak look only. |

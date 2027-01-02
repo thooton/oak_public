@@ -12,7 +12,7 @@ The window opens with the size, place and maximized state it was closed with (`s
 
 ## On a phone
 
-Oak for Android is the whole app, running on the phone. The button beside **Oak** at the top opens the sidebar: your pages, conversations and Settings. Session info and side chats, from their buttons at the right end of the tabs, fill the screen, and Back closes them. Back also closes menus, returns to the conversations from another page, and then leaves Oak.
+Oak for Android is the whole app, running on the phone. The button beside **Oak** at the top opens the sidebar: your pages, conversations and Settings. Session info and side chats, from their buttons at the right end of the tabs, fill the screen, and Back closes them. Lists and conversations run on when you flick them, slowing down as on an iPhone, and stretch past their ends; a touch stops them without opening anything. Back also closes menus, returns to the conversations from another page, and then leaves Oak.
 
 Enter starts a new line in the message box; the arrow sends. While a conversation works, a notification keeps Oak running with the screen off or another app in front, and one more says when it has finished. Other apps can share text and files to Oak, which go to the message box.
 

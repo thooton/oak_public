@@ -1,4 +1,5 @@
-# The Oak app: build on every push and pull request, on Windows and Linux.
+# The Oak app: build on every push and pull request, for Windows, Linux and
+# Android.
 # A push to the default branch (master) that builds is also
 # published as a release, v<version>, marked latest, which every Oak offers as
 # an update on its Home page (src/update.rs).
@@ -11,7 +12,12 @@
 #   oak-windows-x86_64.exe          the Windows app
 #   oak-linux-x86_64                the Linux binary, what the updater installs
 #   oak-linux-x86_64.tar.gz         the Linux bundle (linux/package.sh)
+#   oak-android-arm64.apk           the Android app (android/build.sh), no plugins
 # each with a .sha256 beside it.
+#
+# The APK is signed with the key in the secret OAK_ANDROID_KEYSTORE (a keystore
+# in base64; its password in OAK_ANDROID_KEYSTORE_PASS, else "android"). Every
+# release needs the same one: Android installs no update signed with another.
 name: Oak app
 
 on:
@@ -26,6 +32,7 @@ on:
       - "assets/**"
       - "prompts/**"
       - "linux/**"
+      - "android/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".cargo/**"
@@ -40,6 +47,7 @@ on:
       - "assets/**"
       - "prompts/**"
       - "linux/**"
+      - "android/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".cargo/**"
@@ -220,9 +228,66 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup default stable
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-release
+          cache-on-failure: true
+
+      # The runner has the SDK, an NDK and a JDK.
+      - name: Build and sign
+        env:
+          KEYSTORE: ${{ secrets.OAK_ANDROID_KEYSTORE }}
+          KEYSTORE_PASS: ${{ secrets.OAK_ANDROID_KEYSTORE_PASS }}
+          # What is released from here (the release job's condition).
+          RELEASES: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            printf %s "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/oak.keystore"
+            export OAK_KEYSTORE="$RUNNER_TEMP/oak.keystore" OAK_KEYSTORE_PASS="${KEYSTORE_PASS:-android}"
+          elif [ "$RELEASES" = true ]; then
+            echo "::error::The secret OAK_ANDROID_KEYSTORE is missing. Signed with another key, the app wouldn't install over the last release's."
+            exit 1
+          else
+            # (A pull request from a fork gets no secrets.)
+            mkdir -p ~/.android
+            echo "No release key here: signed with a debug key made for this run."
+          fi
+          sh android/build.sh
+          rm -f "$RUNNER_TEMP/oak.keystore"
+
+      - name: Check and package
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs target/android/oak.apk
+          "$tools/aapt2" dump badging target/android/oak.apk | grep -E "^package|native-code"
+          mkdir -p dist
+          cp target/android/oak.apk dist/oak-android-arm64.apk
+          cd dist && sha256sum oak-android-arm64.apk | tee oak-android-arm64.apk.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oak-android
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: Release
-    needs: build
+    needs: [build, android]
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release))
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -254,10 +319,10 @@ jobs:
             else
               range="HEAD~10..HEAD"
             fi
-            git log --no-merges --format='%h %s' "$range" -- src crates sdk core plugins vendor assets prompts linux build.rs Cargo.toml Cargo.lock \
+            git log --no-merges --format='%h %s' "$range" -- src crates sdk core plugins vendor assets prompts linux android build.rs Cargo.toml Cargo.lock \
               | head -40 | cut -c1-240 | sed 's/^/- /'
             echo
-            echo "Oak installs this itself (Home, at the right end of its tabs' row). By hand: Windows, oak-windows-x86_64.exe in place of oak.exe; Linux, unpack oak-linux-x86_64.tar.gz and run ./oak (./install.sh adds it to the launcher)."
+            echo "Oak installs this itself (Home, at the right end of its tabs' row). By hand: Windows, oak-windows-x86_64.exe in place of oak.exe; Linux, unpack oak-linux-x86_64.tar.gz and run ./oak (./install.sh adds it to the launcher); Android, open oak-android-arm64.apk on the phone."
           } > notes.md
           cat notes.md
 

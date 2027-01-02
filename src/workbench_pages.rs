@@ -81,11 +81,12 @@ impl App {
                 self.installed_list(ui, t, list);
             } else {
                 ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
-                    ScrollArea::vertical().id_salt("bench-tiles").auto_shrink(false).show(ui, |ui| {
+                    let shown = ScrollArea::vertical().id_salt("bench-tiles").auto_shrink(false).show(ui, |ui| {
                         let at = ui.max_rect().min;
                         let h = self.plugin_tiles(ui, t, &tiles, &found, at, list.width());
                         ui.allocate_space(vec2(list.width(), h));
                     });
+                    oak_render::coast::running_area(ui.ctx(), &shown);
                 });
             }
             return;

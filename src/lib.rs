@@ -429,6 +429,9 @@ struct App {
     tab_drag: Option<(String, f32)>,
     /// How far the tab strip is scrolled, when its tabs don't all fit.
     tab_scroll: f32,
+    /// A finger is scrolling it; and it runs on after one.
+    tab_finger: bool,
+    tab_coast: oak_render::coast::Coast,
     /// The tab last scrolled into view: the strip shows a tab when it
     /// becomes the one shown (or the strip changes size), then leaves the
     /// scrolling to the user.
@@ -740,7 +743,6 @@ impl eframe::App for App {
             // Inside the status bar, the notch, the navigation bar and the
             // keyboard, which are over the window's edges.
             self.phone_tick();
-            let t = Theme::oak();
             ui.painter().rect_filled(ui.max_rect(), 0.0, workbench::band());
             let safe = ui.ctx().content_rect();
             ui.scope_builder(UiBuilder::new().max_rect(safe), |ui| self.window(ui));

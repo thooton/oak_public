@@ -237,9 +237,10 @@ pub(crate) fn dirs() -> Vec<PathBuf> {
     if let Some(beside) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("plugins"))) {
         dirs.push(beside);
     }
-    // Those packed into the Android app, beside its library.
+    // Those packed into the Android app, beside its library, or kept from
+    // the one before an update.
     #[cfg(target_os = "android")]
-    dirs.extend(std::env::var_os("OAK_LIBS").map(PathBuf::from));
+    dirs.push(crate::update::packed_plugins());
     let mut seen = vec![];
     dirs.retain(|d| {
         let real = d.canonicalize().unwrap_or_else(|_| d.clone());

@@ -48,7 +48,7 @@ Commit before running it: `crates/oak-app/build.rs` stamps the version from `git
 - `--emulator` builds `oak-emulator.apk` for a PC's emulator (needs the `x86_64-linux-android` target).
 - It is signed with `OAK_KEYSTORE` (password `OAK_KEYSTORE_PASS`), else Android's debug key. Android refuses an update signed with another key than the installed app's.
 
-`cargo check -p oak-android --target aarch64-linux-android` is the quick check, with `CC_aarch64_linux_android` and `AR_aarch64_linux_android` naming the NDK's compilers as the script does. The release workflow doesn't build the Android app, and it has no self-updater.
+`cargo check -p oak-android --target aarch64-linux-android` is the quick check, with `CC_aarch64_linux_android` and `AR_aarch64_linux_android` naming the NDK's compilers as the script does. The release workflow builds the app and signs it ([releases.md](releases.md#android-job)), and the app [updates itself](releases.md#on-android) from there.
 
 ### Profiles and dependencies
 

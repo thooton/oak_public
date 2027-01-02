@@ -364,10 +364,7 @@ impl App {
             let d = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta));
             self.tab_scroll -= d.x + d.y;
         }
-        // A finger scrolls them too (it doesn't grab one: `tabs`).
-        if s.max_scroll > 0.0 && ui.input(|i| i.any_touches() && i.pointer.is_decidedly_dragging() && i.pointer.press_origin().is_some_and(|o| s.area.contains(o))) {
-            self.tab_scroll -= ui.input(|i| i.pointer.delta().x);
-        }
+        self.finger_tabs(ui, s);
         // Dragged near an end, the tabs scroll under the dragged one: only
         // towards the end it is being dragged to (so grabbing an end tab to
         // drag it the other way doesn't scroll).
@@ -395,6 +392,41 @@ impl App {
             self.tab_revealed_at = (s.room, s.w);
         }
         self.tab_scroll = self.tab_scroll.clamp(0.0, s.max_scroll);
+    }
+
+    /// A finger scrolls the tabs too (it doesn't grab one: `tabs`), and they
+    /// run on when it lets go.
+    fn finger_tabs(&mut self, ui: &Ui, s: &Strip) {
+        if s.max_scroll <= 0.0 {
+            (self.tab_finger, self.tab_coast) = Default::default();
+            return;
+        }
+        let (pressed, down, drags, by, speed) = ui.input(|i| {
+            let p = &i.pointer;
+            let drags = i.any_touches() && p.is_decidedly_dragging() && p.press_origin().is_some_and(|o| s.area.contains(o));
+            (p.primary_pressed(), p.primary_down(), drags, p.delta().x, p.velocity().x)
+        });
+        if pressed {
+            (self.tab_finger, self.tab_coast) = Default::default();
+        }
+        if drags {
+            self.tab_finger = true;
+            self.tab_scroll -= by;
+        } else if !down && std::mem::take(&mut self.tab_finger) {
+            self.tab_scroll -= by;
+            self.tab_coast.speed = -speed;
+        }
+        if self.tab_coast.moving() {
+            let to = self.tab_scroll + self.tab_coast.step(ui.input(|i| i.stable_dt).min(0.1));
+            self.tab_scroll = to.clamp(0.0, s.max_scroll);
+            if self.tab_scroll != to {
+                self.tab_coast = Default::default(); // at an end
+            }
+            if self.tab_coast.moving() {
+                oak_render::coast::running(ui.ctx(), s.area);
+            }
+            ui.ctx().request_repaint();
+        }
     }
 
     /// A tab being dragged follows the pointer and takes the place its

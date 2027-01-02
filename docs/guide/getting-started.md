@@ -30,7 +30,7 @@ With Rust installed, run `cargo run --release` from the repository. Build requir
 
 ### On Android
 
-The app is built from source with `android/build.sh --install`, with the phone connected by USB; releases don't have it yet. See [development/build-and-test.md](../development/build-and-test.md#android).
+Open `oak-android-arm64.apk` from the [latest release](https://github.com/thooton/oak_public/releases/latest) on the phone and allow the browser or file manager to install apps. Google Play Protect warns about the app's old target version; **More details** has **Install anyway**. To build it from source instead, see [development/build-and-test.md](../development/build-and-test.md#android).
 
 ## First start
 
@@ -95,6 +95,8 @@ The agent runs Oak's tools in the working folder. Files it changes and commands 
 Oak checks the GitHub releases for its own repository at start and every 10 minutes. The refresh button beside the version on Home (`v<version>`) checks at once; its tooltip names the repository and the check state. When a newer release exists, Oak shows **Update available <current> → <new>** in Home’s menu, the sidebar footer, or the top bar, depending on the layout. A click downloads the build for this machine, checks its SHA-256 and replaces Oak's executable; the label then becomes **Restart to update**. Restarting pauses active conversations and resumes them in the new build.
 
 On Windows, **Restart to update** also appears if a newer Oak executable is installed while Oak is running. If you run Oak from its Git checkout, Oak checks that branch’s upstream too. The installed or published update takes priority; newer upstream commits appear as a smaller, versioned **Upstream** option, or as **Pull and rebuild** when there is no release update. Choosing it fast-forwards a clean checkout, builds and installs Oak with Cargo, and leaves you in the current app until you click **Restart to update**. There’s no automatic pull, build, or restart.
+
+On Android, **Update available** is at the top right. A tap downloads and checks the new app, then Android asks before installing it, the first time also whether Oak may install apps. Installing closes Oak, so let running conversations finish first. If you cancel, **Install update** asks again. An app signed with another key than the releases can't be updated; Oak says so.
 
 An update replaces Oak alone. Plugins are not part of the release and do not need rebuilding: the plugin interface only grows, so installed plugins keep working. Set `OAK_NO_UPDATE=1` to turn update checks off. Release process and updater details are in [development/releases.md](../development/releases.md).
 

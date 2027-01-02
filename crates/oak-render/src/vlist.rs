@@ -15,7 +15,7 @@
 //! same frame (nothing jumps), and another frame is asked for so its
 //! widgets answer the pointer where they now are.
 
-use crate::Theme;
+use crate::{Theme, coast::{self, Coast}};
 use eframe::egui::{self, Align, Color32, Key, Layout, Modifiers, Pos2, Rangef, Rect, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, layers::ShapeIdx, pos2, vec2};
 use std::time::{Duration, Instant};
 
@@ -122,9 +122,9 @@ pub struct List {
     map_grab: Option<MapGrab>,
     /// The finger on the transcript, on a touch screen.
     finger: Finger,
-    /// How fast the transcript runs on after the finger left it (points a
-    /// second, positive: towards the end).
-    fling: f32,
+    /// The transcript running on after the finger left it, and how far it is
+    /// pulled past an end.
+    coast: Coast,
     /// What the last frame showed: the view's height.
     view_h: f32,
     /// How many units the last frame laid out on screen.
@@ -165,8 +165,7 @@ enum Finger {
     Off,
     /// Down, and not yet moved enough to say.
     Down,
-    /// Scrolling, at this speed (as `List::fling`).
-    Scrolls(f32),
+    Scrolls,
     /// Something else: sideways, for a wide code block.
     Other,
 }
@@ -187,7 +186,7 @@ impl Default for List {
             bar_grab: None,
             map_grab: None,
             finger: Finger::Off,
-            fling: 0.0,
+            coast: Coast::default(),
             view_h: 600.0,
             laid: 0,
             hold: 0,
@@ -219,7 +218,7 @@ impl List {
         self.map_grab = None;
         self.glide = 0.0;
         self.finger = Finger::Off;
-        self.fling = 0.0;
+        self.coast = Coast::default();
     }
 
     /// Brings the units in line with the transcript's: `sigs` holds one
@@ -395,9 +394,29 @@ impl List {
         self.set_pos(self.pos() + dy, vh);
     }
 
+    /// Scrolls by `dy` with a finger: what goes past an end stretches it.
+    fn pan(&mut self, dy: f32, vh: f32) {
+        let max = self.max_pos(vh);
+        if max <= 0.0 {
+            // All of it shows: nothing to scroll.
+            self.coast = Coast::default();
+            return;
+        }
+        let dy = if self.coast.stretch != 0.0 { self.coast.pull(dy, vh) } else { dy };
+        let at = self.shown_pos();
+        let to = (at + dy).clamp(0.0, max);
+        if to != at {
+            self.set_pos(to, vh);
+        }
+        if at + dy != to {
+            self.coast.pull(at + dy - to, vh);
+        }
+    }
+
     /// Shows unit `i` near the view's top.
     pub fn jump_to(&mut self, i: usize, vh: f32) {
         self.glide = 0.0;
+        self.coast = Coast::default();
         self.set_pos(self.top_of(i) - 12.0, vh);
     }
 
@@ -408,6 +427,7 @@ impl List {
 
     pub fn jump_to_end(&mut self) {
         self.glide = 0.0;
+        self.coast = Coast::default();
         self.follow = true;
     }
 
@@ -483,40 +503,55 @@ impl List {
         self.autoscroll(ui, t, view);
     }
 
-    /// A finger drags the transcript, which runs on when it is let go.
+    /// A finger drags the transcript, which runs on when it is let go, and
+    /// stretches past its ends (`coast`).
     fn finger_input(&mut self, ui: &Ui, view: Rect) {
         let ctx = ui.ctx();
+        let vh = view.height();
+        // More came past the end it is stretched at (an older part was read,
+        // a reply grew): that is simply scrolled to.
+        let (stretch, at) = (self.coast.stretch, self.shown_pos());
+        if (stretch < 0.0 && at > 0.5) || (stretch > 0.0 && at < self.max_pos(vh) - 0.5) {
+            self.coast.stretch = 0.0;
+            self.set_pos(at + stretch, vh);
+        }
         let (pressed, down, touch, moved, dragging, delta, speed) = ctx.input(|i| {
             let p = &i.pointer;
             (p.primary_pressed(), p.primary_down(), i.any_touches(), p.total_drag_delta().unwrap_or_default(), p.is_decidedly_dragging(), p.delta().y, p.velocity().y)
         });
         if pressed {
-            self.fling = 0.0;
-            self.finger = if touch && ui.rect_contains_pointer(view) { Finger::Down } else { Finger::Off };
+            let here = ui.rect_contains_pointer(view);
+            self.finger = match touch && here {
+                // (Caught as it runs on, it is held at once.)
+                true if self.coast.moving() => Finger::Scrolls,
+                true => Finger::Down,
+                false => Finger::Off,
+            };
+            if here {
+                self.coast.speed = 0.0;
+            }
         }
         if !down {
-            if let Finger::Scrolls(speed) = self.finger {
-                self.fling = speed;
+            if self.finger == Finger::Scrolls {
+                self.pan(-delta, vh);
+                self.coast.speed = -speed;
             }
             self.finger = Finger::Off;
         } else if self.finger == Finger::Down && dragging && moved.length() > 6.0 {
-            self.finger = if moved.y.abs() >= moved.x.abs() { Finger::Scrolls(0.0) } else { Finger::Other };
+            self.finger = if moved.y.abs() >= moved.x.abs() { Finger::Scrolls } else { Finger::Other };
         }
-        if let Finger::Scrolls(_) = self.finger {
+        if self.finger == Finger::Scrolls {
             // (What is under the finger doesn't take the drag.)
             ctx.stop_dragging();
             self.glide = 0.0;
-            self.finger = Finger::Scrolls(-speed);
-            self.scroll_by(-delta, view.height());
-            // (So that a finger held still before it leaves has no speed.)
-            ctx.request_repaint();
-        } else if self.fling != 0.0 {
-            let dt = ctx.input(|i| i.stable_dt).min(0.1);
-            let before = self.pos();
-            self.scroll_by(self.fling * dt, view.height());
-            self.fling *= (-dt / 0.35).exp();
-            if self.fling.abs() < 15.0 || (self.pos() - before).abs() < 0.01 {
-                self.fling = 0.0; // done, or at an end
+            self.pan(-delta, vh);
+        } else if self.coast.moving() {
+            let by = self.coast.step(ctx.input(|i| i.stable_dt).min(0.1));
+            if by != 0.0 {
+                self.pan(by, vh);
+            }
+            if self.coast.moving() {
+                coast::running(ctx, view);
             }
             ctx.request_repaint();
         }
@@ -548,14 +583,16 @@ impl List {
             // Laid out twice this frame, on purpose.
             ctx.options_mut(|o| o.warn_on_id_clash = false);
         }
-        let (placed, moved) = self.place(ui, view, col, render);
+        // (Pulled past an end, all of it is off by that.)
+        let laid = view.translate(vec2(0.0, -self.coast.stretch));
+        let (placed, moved) = self.place(ui, laid, view, col, render);
         self.laid = placed.len();
         if self.hold > 0 {
             self.hold -= 1;
             ctx.request_repaint();
         }
-        if let Some(p) = placed.iter().find(|p| p.top + p.h > view.top()).or(placed.last()) {
-            self.anchor = (p.i, (view.top() - p.top).max(0.0));
+        if let Some(p) = placed.iter().find(|p| p.top + p.h > laid.top()).or(placed.last()) {
+            self.anchor = (p.i, (laid.top() - p.top).max(0.0));
         }
         if moved {
             // Widgets that moved answer the pointer where they are next frame.
@@ -595,7 +632,8 @@ impl List {
     /// Lays out the units that show in `view`: up from the end when
     /// following it, else down from the anchor; then the ones above a gap at
     /// the top. Gives them, and whether any were moved after being laid out.
-    fn place(&mut self, ui: &mut Ui, view: Rect, col: Rangef, render: &mut dyn FnMut(&mut Ui, usize)) -> (Vec<Placed>, bool) {
+    /// Only what is in `clip` is painted.
+    fn place(&mut self, ui: &mut Ui, view: Rect, clip: Rect, col: Rangef, render: &mut dyn FnMut(&mut Ui, usize)) -> (Vec<Placed>, bool) {
         let n = self.units.len();
         let ctx = ui.ctx().clone();
         let layer = ui.layer_id();
@@ -615,7 +653,7 @@ impl List {
                 y = y.min(view.top());
             }
             for k in i..n {
-                let p = self.lay(ui, k, y, col, view, render);
+                let p = self.lay(ui, k, y, col, clip, render);
                 y += p.h;
                 placed.push(p);
             }
@@ -629,7 +667,7 @@ impl List {
             let mut y = view.top() - off;
             let mut k = i;
             while k < n && y < view.bottom() {
-                let p = self.lay(ui, k, y, col, view, render);
+                let p = self.lay(ui, k, y, col, clip, render);
                 y += p.h;
                 placed.push(p);
                 k += 1;
@@ -649,7 +687,7 @@ impl List {
         {
             let (i, top) = (first.i - 1, first.top);
             let guess = top - self.height(i);
-            let mut p = vec![self.lay(ui, i, guess, col, view, render)];
+            let mut p = vec![self.lay(ui, i, guess, col, clip, render)];
             let d = top - (guess + p[0].h);
             moved |= shift(&ctx, layer, &mut p, d);
             placed.insert(0, p.pop().unwrap());

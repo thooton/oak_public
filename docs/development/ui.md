@@ -34,6 +34,7 @@ On Android (`src/android.rs`):
 
 - 100% zoom is 1.2 times a desktop's (`FULL_ZOOM` in `src/settings.rs`), and near misses of a button count (`interact_radius`).
 - `Phone::input_hook` gives egui the bars around the screen and the keyboard's height as safe-area insets, which `App::ui` draws inside of, and the keyboard's composing text as IME events; it also keeps a lifted finger's place for one more frame, so that `hover_pos` is there when `clicked` is. `Phone::output_hook` takes egui's IME request, copied text and links from winit, which can't serve them there.
+- A flick runs on at iOS's rate (`oak_render::coast`: the speed falls by a factor e every 0.5 s) and stretches past an end. egui's scroll areas do it themselves (`spacing.scroll.kinetic`); the transcript (`vlist`) and the tabs use `Coast` (the tabs stop at their ends). `Phone::catch` stops them under a finger put down, which then clicks nothing: what scrolls says so with `coast::running` or `running_area`, and a button floating over it with `floats`. Rows in a list that can be dragged sense that with `workbench::row_sense`, as on Android a drag there has to scroll.
 - `InputView.java` is what the keyboard types into: an unseen view that keeps the text since the field was entered, so suggestions and autocorrect work.
 - Enter makes a newline where Shift+Enter does elsewhere (`widgets::ENTER_SENDS`).
 - Back is Escape; when nothing takes it, `App::phone_back` goes back to the conversations, then leaves the app.

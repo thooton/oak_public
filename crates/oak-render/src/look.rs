@@ -191,7 +191,7 @@ pub fn list_rows(ui: &mut Ui, t: &Theme, salt: &str, n: usize, empty: &str, mut 
     // none.
     let spacing = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
-    ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]).show_rows(ui, 58.0, n, |ui, shown| {
+    let shown = ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]).show_rows(ui, 58.0, n, |ui, shown| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let w = ui.available_width() - BAR_ROOM;
         for i in shown {
@@ -205,6 +205,7 @@ pub fn list_rows(ui: &mut Ui, t: &Theme, salt: &str, n: usize, empty: &str, mut 
             row(ui, i, rect, resp.on_hover_cursor(egui::CursorIcon::PointingHand));
         }
     });
+    crate::coast::running_area(ui.ctx(), &shown);
     ui.spacing_mut().item_spacing.y = spacing;
 }
 

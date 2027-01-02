@@ -2,6 +2,7 @@
 //! scrolling, find, markdown, and embedded fonts for Oak.
 
 pub mod autoscroll;
+pub mod coast;
 pub mod find;
 pub mod look;
 pub mod markdown;

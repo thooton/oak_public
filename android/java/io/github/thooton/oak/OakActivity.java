@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -24,6 +25,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Arrays;
 import org.json.JSONObject;
 
 /**
@@ -286,14 +288,30 @@ public final class OakActivity extends NativeActivity {
             case "listen-cancel":
                 runOnUiThread(Ear::cancel);
                 return null;
-            case "install":
+            case "install": {
+                // "" once the installer opens, else why not.
+                String no = refused(arg);
+                if (no != null) return no;
                 startActivity(new Intent(Intent.ACTION_VIEW)
                         .setDataAndType(Files.uri(new File(arg)), "application/vnd.android.package-archive")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
                 return "";
+            }
             default:
                 throw new IllegalArgumentException(what);
         }
+    }
+
+    /** Why Android wouldn't install the APK at `path` over this app, if it wouldn't: it only says "App not installed". */
+    @SuppressWarnings("deprecation")
+    private String refused(String path) throws PackageManager.NameNotFoundException {
+        PackageManager m = getPackageManager();
+        PackageInfo with = m.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES);
+        if (with == null || !getPackageName().equals(with.packageName)) return "The download isn't an Oak app that Android can read.";
+        PackageInfo is = m.getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES);
+        // (Without a signature it can name, the installer decides.)
+        if (with.signatures == null || with.signatures.length == 0 || Arrays.equals(with.signatures, is.signatures)) return null;
+        return "This Oak was signed with another key than the releases, so Android won't update it. Uninstall it, which deletes its conversations and logins, and install the release's APK.";
     }
 
     private ClipboardManager clipboard() {

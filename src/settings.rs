@@ -33,7 +33,7 @@ impl App {
             // and values sit on one line with them; names a size up.
             ui.spacing_mut().interact_size.y = 28.0;
             ui.style_mut().text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
-            ScrollArea::vertical().id_salt("settings-scroll").auto_shrink([false, false]).show(ui, |ui| {
+            let shown = ScrollArea::vertical().id_salt("settings-scroll").auto_shrink([false, false]).show(ui, |ui| {
                 if crate::look::narrow() {
                     // Each value under its name.
                     ui.spacing_mut().item_spacing.y = 10.0;
@@ -43,6 +43,7 @@ impl App {
                 }
                 ui.add_space(28.0);
             });
+            oak_render::coast::running_area(ui.ctx(), &shown);
         });
     }
 

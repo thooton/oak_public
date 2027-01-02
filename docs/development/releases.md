@@ -6,7 +6,7 @@ How Oak is built, versioned, released, packaged on Linux and updated on the user
 
 `.github/workflows/client.yml` is named `Oak app`. It runs on:
 
-- pushes to any branch that touch `src/**`, `crates/**`, `sdk/**`, `core/**`, `plugins/**`, `assets/**`, `prompts/**`, `linux/**`, `Cargo.toml`, `Cargo.lock`, `.cargo/**` or `.github/workflows/client.yml`;
+- pushes to any branch that touch `src/**`, `crates/**`, `sdk/**`, `core/**`, `plugins/**`, `assets/**`, `prompts/**`, `linux/**`, `android/**`, `Cargo.toml`, `Cargo.lock`, `.cargo/**` or `.github/workflows/client.yml`;
 - pull requests that touch the same paths;
 - manual `workflow_dispatch`, with an input `release` (boolean, default `true`).
 
@@ -36,13 +36,21 @@ The `build` job runs on `windows-latest` and `ubuntu-22.04` (chosen so the Linux
 
 The build job does not run `cargo test` or clippy. Tests run locally; see [build-and-test.md](build-and-test.md).
 
+### Android job
+
+The `android` job runs beside it on `ubuntu-latest`, with the SDK, NDK and JDK the runner has: `sh android/build.sh` (see [build-and-test.md](build-and-test.md#android)), then `apksigner verify`, and it uploads `oak-android-arm64.apk` with its `.sha256`.
+
+Android installs an update only when it is signed with the installed app's key, so every release needs the same one. It is the repository secret `OAK_ANDROID_KEYSTORE`: a keystore in base64, with its password in `OAK_ANDROID_KEYSTORE_PASS` (`android` when that isn't set). The one there is the maintainer's `~/.android/debug.keystore`, which `android/build.sh` signs local builds with, so releases install over those. Keep a copy: without it, everyone has to uninstall Oak and its data to update. On the default branch the job fails without the secret; elsewhere (a fork's pull request) the APK gets a key made for that run.
+
+The APK has no plugins.
+
 ### Release job
 
-The `release` job needs `build`, runs on `ubuntu-latest` with a 15-minute timeout, and runs only on the default branch for a push or for a `workflow_dispatch` with `release` true. It has `contents: write` permission.
+The `release` job needs `build` and `android`, runs on `ubuntu-latest` with a 15-minute timeout, and runs only on the default branch for a push or for a `workflow_dispatch` with `release` true. It has `contents: write` permission.
 
 1. **Checkout** the repository with full history.
-2. **Download artifacts** from both builds into `dist/`.
-3. **Notes** writes `notes.md`: the version and short commit, then the commits since the previous `vMAJOR.MINOR.PATCH` tag (or the last 10 commits when no tag exists), limited to 40 non-merge commits, each cut to 240 characters, touching `src`, `sdk`, `plugins`, `vendor`, `assets`, `prompts`, `linux`, `build.rs`, `Cargo.toml` or `Cargo.lock`. It also adds instructions for installing the release by hand.
+2. **Download artifacts** from all builds into `dist/`.
+3. **Notes** writes `notes.md`: the version and short commit, then the commits since the previous `vMAJOR.MINOR.PATCH` tag (or the last 10 commits when no tag exists), limited to 40 non-merge commits, each cut to 240 characters, touching `src`, `sdk`, `plugins`, `vendor`, `assets`, `prompts`, `linux`, `android`, `build.rs`, `Cargo.toml` or `Cargo.lock`. It also adds instructions for installing the release by hand.
 4. **Publish** creates tag `v<version>` with `gh release create`, target equal to the triggering commit, title `Oak <version>`, the generated notes and `--latest`. If that tag already exists, it uploads `dist/*` with `--clobber` instead.
 5. **Keep the 20 newest releases** lists up to 200 releases, keeps only tags matching `^v[0-9]+\.[0-9]+\.[0-9]+$`, sorts by creation time, and deletes everything after the 20 newest with `gh release delete --yes --cleanup-tag`.
 
@@ -56,9 +64,10 @@ Only the app executable for each OS is installed by the updater (`src/update.rs`
 | `oak-worker-windows-x86_64.exe` | Windows console client, optionally renamed to `oak-worker.exe`. |
 | `oak-linux-x86_64` | Linux x86_64 executable. This is the file the Linux updater installs. |
 | `oak-linux-x86_64.tar.gz` | Linux bundle made by `linux/package.sh`. |
+| `oak-android-arm64.apk` | The Android app, for 64-bit ARM. |
 | `<asset>.sha256` | SHA-256 sum beside each asset. |
 
-Only Windows x86_64 and Linux x86_64 have assets. `src/update.rs` defines no asset for other targets and reports "Releases have no build for this platform." The workflow and packaging scripts build only Windows and Linux.
+Only Windows x86_64, Linux x86_64 and Android arm64 have assets. `src/update.rs` defines none for other targets and reports "Releases have no build for this platform." (For an emulator it looks for `oak-android-x86_64.apk`, which releases don't have: serve one with `OAK_UPDATE_API` to try the updater.)
 
 ## Versioning
 
@@ -102,6 +111,15 @@ A release is offered when its tag (minus a leading `v`) is newer than `VERSION`,
 - An update replaces Oak alone. Plugins are not part of a release and do not need rebuilding because the plugin interface only grows. Installed plugins keep running in the new Oak.
 
 The update API tests use a fake GitHub server in GitHub's shape and check that a mismatched sum changes nothing and a matching download replaces the executable.
+
+### On Android
+
+Android installs an app only through its own installer, with the user's yes, so `src/update/apk.rs` takes the place of `replace_exe`:
+
+- "Update available" is in the title bar (`App::bench_title`), or over Settings in the sidebar on a screen wide enough to show that. What goes wrong is also shown as a toast.
+- The checked APK is kept as `updates/oak.apk` in the app's cache and given to the installer through the `.Files` provider (`OakActivity`'s `install`). The first time, Android asks to allow Oak to install apps. Oak ends when the installation starts; a download left over is removed at the next start. Until then the button says "Install update" and opens the installer again.
+- `OakActivity.refused` first compares the APK's package and signature with the installed app's, because Android only says "App not installed".
+- An app built with `--plugins` has plugins that the releases' APK lacks. Before the installer opens, they are copied to `packed-plugins` in Oak's folder, and `update::packed_plugins` names that folder as long as the app has none packed itself. They keep working but aren't updated with Oak: install an app built with `--plugins` again for newer ones.
 
 ### Windows checkout and installed-build checks
 

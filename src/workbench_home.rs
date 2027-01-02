@@ -59,7 +59,7 @@ impl App {
     pub(crate) fn bench_home(&mut self, ui: &mut Ui, t: &Theme) {
         let page = ui.max_rect();
         let seen = self.seen(ui.ctx());
-        ScrollArea::vertical().id_salt("bench-home").auto_shrink([false, false]).show(ui, |ui| {
+        let shown = ScrollArea::vertical().id_salt("bench-home").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let top = ui.max_rect().top();
             // The wallpaper, fading into the page at its foot.
@@ -91,8 +91,9 @@ impl App {
                 let y = self.home_left(ui, t, body.x_range(), start, &seen);
                 self.home_right(ui, t, body.x_range(), y + 28.0, &seen)
             };
-            ui.set_min_height(bottom + 28.0 - top);
+            ui.expand_to_include_y(bottom + 28.0);
         });
+        oak_render::coast::running_area(ui.ctx(), &shown);
     }
 
     /// Pinned and Recents, across `x` from `y`; gives where they end.
@@ -188,7 +189,7 @@ impl App {
 
     /// A pinned conversation's box: its picture, title and folder.
     fn pin_card(&mut self, ui: &mut Ui, t: &Theme, r: Rect, row: &ChatRow) -> bool {
-        let resp = ui.interact(r, Id::unique(("bench-pin", &row.id)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = ui.interact(r, Id::unique(("bench-pin", &row.id)), wb::row_sense()).on_hover_cursor(egui::CursorIcon::PointingHand);
         self.carry_from(&resp, &row.id, &row.title);
         let lit = resp.hovered();
         ui.painter().rect(r, wb::R, if lit { wb::hover() } else { t.bg }, Stroke::new(1.0, if lit { t.ink4 } else { t.line }), egui::StrokeKind::Inside);
@@ -218,7 +219,7 @@ impl App {
         let ink = if lit { t.ink } else { t.ink3 };
         if first {
             wb::text(ui, egui::pos2(r.left() + 23.0, r.center().y), "+", 18.0, 20.0, ink);
-            wb::text(ui, egui::pos2(r.left() + 53.0, r.center().y), "Pin a conversation, or drag one here", 13.5, r.width() - 60.0, ink);
+            wb::text(ui, egui::pos2(r.left() + 53.0, r.center().y), if cfg!(target_os = "android") { "Pin a conversation" } else { "Pin a conversation, or drag one here" }, 13.5, r.width() - 60.0, ink);
         } else {
             wb::icon(ui.painter(), r.center(), wb::glyph::ADD, 14.0, ink);
         }
@@ -247,7 +248,7 @@ impl App {
     /// A row of Recents: picture, title with the folder, model and kind
     /// under it, and when it was last at work.
     fn recent_row(&mut self, ui: &mut Ui, t: &Theme, r: Rect, row: &ChatRow, first: bool, last: bool) -> bool {
-        let resp = wb::joined_row(ui, t, Id::unique(("bench-recent", &row.id)), r, first, last).interact(Sense::click_and_drag());
+        let resp = wb::joined_row(ui, t, Id::unique(("bench-recent", &row.id)), r, first, last).interact(wb::row_sense());
         self.carry_from(&resp, &row.id, &row.title);
         let pic = Rect::from_center_size(egui::pos2(r.left() + 25.0, r.center().y), vec2(18.0, 18.0));
         wb::paint_sprite(ui.painter(), pic, row);

@@ -78,6 +78,56 @@ struct Phone {
     lifted: bool,
     /// Text for the next frame's paste.
     paste: Option<String>,
+    /// egui was told that there is a touch screen.
+    told: bool,
+    /// A finger is down; and egui's scroll areas stand still for it.
+    down: bool,
+    still: bool,
+}
+
+impl Phone {
+    /// A finger put down stops what runs on after the last one (egui's
+    /// scroll areas would go on under it until it moves), and then clicks
+    /// nothing there: it only caught it.
+    fn catch(&mut self, ctx: &egui::Context, events: &mut Vec<Event>) {
+        // winit lets go where the finger last moved to, not where it left: a
+        // flick quicker than a frame would be a tap where it began.
+        let mut i = 0;
+        while i + 1 < events.len() {
+            if let (Event::Touch { phase: egui::TouchPhase::End, pos, .. }, Event::PointerButton { pos: at, pressed: false, .. }) = (&events[i], &events[i + 1])
+                && pos != at
+            {
+                let pos = *pos;
+                events.insert(i + 1, Event::PointerMoved(pos));
+                if let Event::PointerButton { pos: at, .. } = &mut events[i + 2] {
+                    *at = pos;
+                }
+            }
+            i += 1;
+        }
+        let mut landed = None;
+        for (i, e) in events.iter().enumerate() {
+            match e {
+                Event::PointerButton { pressed: true, pos, .. } => {
+                    landed = Some((i, *pos));
+                    self.down = true;
+                }
+                Event::PointerButton { .. } | Event::PointerGone => self.down = false,
+                _ => {}
+            }
+        }
+        let still = self.down || landed.is_some();
+        if still != self.still {
+            self.still = still;
+            ctx.all_styles_mut(|s| s.spacing.scroll.kinetic.decay_time = if still { 0.0 } else { oak_render::coast::DECAY });
+        }
+        // (There and back in no time: a drag, to egui, that went nowhere.)
+        if let Some((i, pos)) = landed
+            && oak_render::coast::caught(ctx, pos)
+        {
+            events.splice(i + 1..i + 1, [Event::PointerMoved(pos + vec2(1000.0, 0.0)), Event::PointerMoved(pos)]);
+        }
+    }
 }
 
 /// Puts `Phone` in, as the window opens.
@@ -123,6 +173,13 @@ impl egui::Plugin for Phone {
                 *physical_key = Some(Key::BrowserBack);
             }
         }
+        // egui has its scroll areas follow a finger only once it knew one, which
+        // is too late for the first: one that isn't there comes before it.
+        if !std::mem::replace(&mut self.told, true) {
+            let (device_id, id) = (egui::TouchDeviceId(0), egui::TouchId(0));
+            raw.events.insert(0, Event::Touch { device_id, id, phase: egui::TouchPhase::Cancel, pos: egui::Pos2::ZERO, force: None });
+        }
+        self.catch(ctx, &mut raw.events);
         self.tapped = raw.events.iter().any(|e| matches!(e, Event::PointerButton { pressed: false, .. }));
         // A lifted finger is nowhere at once, but what was clicked (a link in
         // a text) looks for the pointer there: it goes a frame later.

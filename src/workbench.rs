@@ -146,6 +146,12 @@ pub(crate) fn frame(p: &Painter, t: &Theme, rect: Rect) {
     p.rect(rect, R, t.bg, Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
 }
 
+/// What a conversation's row in a list senses: a pointer picks it up too
+/// (`App::carry_from`), a finger scrolls the list.
+pub(crate) fn row_sense() -> Sense {
+    if cfg!(target_os = "android") { Sense::click() } else { Sense::click_and_drag() }
+}
+
 /// A row of a joined box, `h` tall: a line above it unless it is the
 /// `first`, lit under the pointer (its corners round where the box's are).
 pub(crate) fn joined_row(ui: &mut Ui, t: &Theme, id: Id, rect: Rect, first: bool, last: bool) -> egui::Response {
@@ -547,7 +553,13 @@ impl App {
         let name = crate::widgets::ink_centered(ui.painter(), egui::pos2(logo.right() + 9.0, y), Align::Min, "Oak".into(), font, t.ink);
         if look::narrow() {
             let btn = Rect::from_center_size(egui::pos2(name.right() + 26.0, y), vec2(36.0, 36.0));
-            return self.drawer_button(ui, t, btn);
+            self.drawer_button(ui, t, btn);
+            // (In the drawer nobody would see it. A phone's bar has room.)
+            if cfg!(target_os = "android") {
+                let rows = Rangef::new(y - 15.0, y + 15.0);
+                home::update_tab(ui, t, Rect::from_x_y_ranges(btn.right() + 8.0..=r.right() - 12.0, rows), 0.0);
+            }
+            return;
         }
         if self.settings.top_bar {
             return self.top_nav(ui, t);

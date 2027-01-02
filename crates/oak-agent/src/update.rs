@@ -28,6 +28,9 @@
 //! On Windows, `checkout` also watches for an externally installed executable
 //! and checks the Git upstream when Oak runs from its source checkout.
 //!
+//! On Android the asset is the app's APK, which only Android can install, and
+//! only with the user's yes: `apk` keeps it and opens Android's installer.
+//!
 //! Plugins aren't part of an update: their interface is stable
 //! (`docs/PLUGINS.md`), so the ones installed keep running in the new Oak.
 //!
@@ -36,6 +39,8 @@
 //! running .exe but can rename it, so it goes to `<name>.<n>.old`, the new
 //! one takes its name, and the leftovers are removed at the next start.
 
+#[cfg(target_os = "android")]
+mod apk;
 #[cfg(windows)]
 mod checkout;
 
@@ -44,7 +49,9 @@ use crate::api;
 use eframe::egui;
 use sha2::{Digest, Sha256};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -61,6 +68,11 @@ const ASSET: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
     Some("oak-windows-x86_64.exe")
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some("oak-linux-x86_64")
+} else if cfg!(all(target_os = "android", target_arch = "aarch64")) {
+    Some("oak-android-arm64.apk")
+} else if cfg!(all(target_os = "android", target_arch = "x86_64")) {
+    // (Releases have none: for trying the updater in an emulator, `OAK_UPDATE_API`.)
+    Some("oak-android-x86_64.apk")
 } else {
     None
 };
@@ -150,6 +162,8 @@ fn offers_checkout(phase: &Phase, version: &str) -> bool {
 
 #[cfg(windows)]
 pub use checkout::rebuild;
+#[cfg(target_os = "android")]
+pub use apk::plugins as packed_plugins;
 
 static STATUS: Mutex<Status> = Mutex::new(Status {
     phase: Phase::None,
@@ -191,7 +205,11 @@ pub fn source() -> Result<&'static str, &'static str> {
 /// update left (Windows), and looks for a release now and then. Not under
 /// test, or with `OAK_NO_UPDATE` set, or where there is no build to update to.
 pub fn start(ctx: &egui::Context) {
+    #[cfg(target_os = "android")]
+    apk::remove_leftovers();
+    #[cfg(not(target_os = "android"))]
     let Some(exe) = exe() else { return };
+    #[cfg(not(target_os = "android"))]
     remove_leftovers(exe);
     if oak_sys::under_test() || source().is_err() {
         return;
@@ -472,10 +490,20 @@ pub fn install(ctx: &egui::Context) {
             }
             ctx.request_repaint();
         };
+        #[cfg(target_os = "android")]
+        let done = download_checked(&release, &progress).and_then(|bytes| apk::keep(&bytes));
+        #[cfg(not(target_os = "android"))]
         let done = match exe() {
             Some(exe) => download_and_replace(&release, exe, &progress),
             None => Err("Oak's executable couldn't be found.".into()),
         };
+        #[cfg(target_os = "android")]
+        let done = done.and_then(|()| apk::install());
+        // (A tooltip has it elsewhere; a finger finds none.)
+        #[cfg(target_os = "android")]
+        if let Err(e) = &done {
+            oak_sys::android::tell(e);
+        }
         STATUS.lock().unwrap().phase = match done {
             Ok(()) => Phase::Ready(Installed { version: release.version, notes: release.notes }),
             Err(e) => Phase::Failed(release, e),
@@ -484,7 +512,14 @@ pub fn install(ctx: &egui::Context) {
     });
 }
 
+#[cfg(not(target_os = "android"))]
 fn download_and_replace(r: &Release, exe: &Path, progress: &dyn Fn(f32)) -> Result<(), String> {
+    let bytes = download_checked(r, progress)?;
+    replace_exe(exe, &bytes).map_err(|e| format!("Couldn't put the new version in place of {}: {e}", exe.display()))
+}
+
+/// The release's build for this machine, which matches its sum.
+fn download_checked(r: &Release, progress: &dyn Fn(f32)) -> Result<Vec<u8>, String> {
     let sum_id = r.sum.ok_or("The release has no SHA-256 sum for this build.")?;
     let sum = String::from_utf8_lossy(&download(sum_id, &|_| {})?).split_whitespace().next().unwrap_or_default().to_lowercase();
     let bytes = download(r.asset, progress)?;
@@ -492,7 +527,7 @@ fn download_and_replace(r: &Release, exe: &Path, progress: &dyn Fn(f32)) -> Resu
     if sum.len() != 64 || got != sum {
         return Err(format!("The download doesn't match its SHA-256 sum (expected {sum}, got {got}); nothing was changed."));
     }
-    replace_exe(exe, &bytes).map_err(|e| format!("Couldn't put the new version in place of {}: {e}", exe.display()))
+    Ok(bytes)
 }
 
 /// Release asset `id`'s bytes, telling `progress` how far it is.
@@ -520,6 +555,7 @@ fn download(id: u64, progress: &dyn Fn(f32)) -> Result<Vec<u8>, String> {
 }
 
 /// Puts `bytes` in place of the executable at `exe`, which may be running.
+#[cfg(not(target_os = "android"))]
 fn replace_exe(exe: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "oak".into());
     let new = exe.with_file_name(format!("{name}.new"));
@@ -554,6 +590,7 @@ fn replace_exe(exe: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Removes the executables earlier updates set aside, and a download left
 /// half-written (those still running stay, until a later start).
+#[cfg(not(target_os = "android"))]
 fn remove_leftovers(exe: &Path) {
     let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().map(|n| n.to_string_lossy().into_owned())) else { return };
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -568,7 +605,16 @@ fn remove_leftovers(exe: &Path) {
 
 /// Closes Oak to start the new version (the close dialog asks first when
 /// conversations are at work; cancelling it calls `cancel_restart`).
+/// On Android, opens its installer again, which ends Oak once the user says yes.
 pub fn restart(ctx: &egui::Context) {
+    #[cfg(target_os = "android")]
+    if let Phase::Ready(_) = status().phase {
+        if let Err(e) = apk::install() {
+            oak_sys::android::tell(&e);
+        }
+        ctx.request_repaint();
+        return;
+    }
     RESTART.store(true, Ordering::SeqCst);
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
 }

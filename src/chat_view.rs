@@ -185,8 +185,12 @@ impl Frame {
                 });
             }
         }
-        if list.far_from_end() && jump_bar(ui, t, Rect::from_x_y_ranges(col, view.bottom() - 40.0..=view.bottom() - 10.0)) {
-            list.jump_to_end();
+        let bar = Rect::from_x_y_ranges(col, view.bottom() - 40.0..=view.bottom() - 10.0);
+        if list.far_from_end() {
+            oak_render::coast::floats(ui.ctx(), bar);
+            if jump_bar(ui, t, bar) {
+                list.jump_to_end();
+            }
         }
     }
 }
