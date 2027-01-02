@@ -30,7 +30,8 @@ guards in `oak-sys::guard`). When tests are needed, run only the targeted test
 (`cargo test -p <crate> <name>`), never the full workspace suite in a loop.
 
 There is one target folder, `target/` (gitignored): `target/debug` serves check, tests and dev
-runs, and `target/release` is shared by `cargo build --release` and `install-app.sh`. Never create
+runs, and `target/release` serves release builds: `install-app.sh`, or `tools/rustc/cargo.sh build --release`,
+not plain `cargo build --release`, which shares no cache of Oak's crates with them. Never create
 another target folder (`CARGO_TARGET_DIR`, `--target-dir`, a second `target/install`): the caches
 are large and a cold dependency rebuild takes minutes. `target/install` is obsolete and can be
 deleted. Keep `target/` warm; it is disposable, but rebuilding all dependencies is slow.

@@ -92,16 +92,15 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `theme` | `"oak"` | Theme id (`"oak"`, `"workbench"`, `"antigravity"`, `"glass"` or a plugin's). |
 | `font` | `"plex"` | Interface font id (`"plex"`, `"niphra"` or a plugin's). |
-| `look` | `0` | The version of the Oak look the file was moved to (`Settings::take_look`); `1` once moved, so picking Oak Classic later sticks. |
+| `look` | `0` | The version of the Oak look the file was moved to (`Settings::take_look`); `1` once moved, so a font or wallpaper picked later sticks. |
 | `pins` | `[]` | Conversation ids by slot on Home. An empty string leaves that slot open; trailing empty slots are omitted. An older dense list fills the first slots in its original order. |
 | `chat_icons` | `{}` | Pixel icons picked for conversations, by id. |
 | `plugin_icons` | `{}` | Pixel icons picked for plugins, by plugin id. |
 | `split_views` | `[]` | The split views (Oak look): columns, each with its share of the width and its panes (a conversation and its share of the height). |
 | `side_width`, `side_shut`, `side_folders` | `240`, `false`, `false` | The Oak look's sidebar: width, hidden, showing the user's folders. |
 | `top_bar`, `top_bar_max` | `false`, `false` | Sidebar when `top_bar` is false; otherwise title-bar navigation. `top_bar_max` opts into the right-hand summary (`src/workbench_info.rs`); without it, use the top-left session box (`src/workbench_top.rs`). |
-| `title_spot` | `"right"` | On trial: where the title bar's plugin widget sits: `right`, `center`, or `grove` (right, with the grove in the center). |
+| `title_spot` | `"right"` | On trial: where the title bar's plugin widget sits: `right` or `center`. |
 | `chat_folders` | `[]` | Those folders (`ChatFolder`): `name`, `chats` (conversation ids) and `shut`. |
 | `remote` | `false` | [Remote control](remote.md). |
 | `remote_id` | `""` | This computer's id to the command center, made when Remote control is first turned on. |
@@ -147,7 +146,7 @@ Calling `store::dir()` also creates the `conversations/` subfolder. A first star
 | `wallpaper` | `""` | Chosen wallpaper file name, or empty for the built-in forest. |
 | `mix_provider`, `mix_model`, `mix_effort`, `mix_max_help` | unset / `""` / `"medium"` / `3` | Defaults for a new Mix conversation: executor provider, model, effort and help limit (`0` unlimited). |
 
-`#[serde(default)]` on the struct fills missing fields with defaults, so older files load. Unknown fields are ignored. `load_settings` also migrates the old `oak` field: when `theme` is empty, `oak: false` becomes `"claude"` and anything else becomes `"oak"`; the old field is not saved again. A file that fails to parse is renamed to `settings.json.unreadable` and defaults are used, so the next save does not overwrite it. `save_settings` writes the whole object with `write_json`; errors are ignored.
+`#[serde(default)]` on the struct fills missing fields with defaults, so older files load. Unknown fields are ignored. So are `theme` and `oak`, from when there were themes. A file that fails to parse is renamed to `settings.json.unreadable` and defaults are used, so the next save does not overwrite it. `save_settings` writes the whole object with `write_json`; errors are ignored.
 
 ## Conversation files
 

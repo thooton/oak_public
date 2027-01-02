@@ -9,7 +9,7 @@ Oak is a coding agent app for Windows and Linux, written in Rust with egui. Its 
 | Document | Audience | What it covers |
 | --- | --- | --- |
 | [guide/getting-started.md](guide/getting-started.md) | New users | Installing Oak, the first start and New screen, a first conversation, a quick tour, and updating Oak. |
-| [guide/interface.md](guide/interface.md) | Users, QA | Window layout, Home, tabs, themes, fonts and zoom, window state, Settings, the conversation view, and transcript behavior. |
+| [guide/interface.md](guide/interface.md) | Users, QA | Window layout, Home, tabs, fonts and zoom, window state, Settings, the conversation view, and transcript behavior. |
 | [guide/conversations.md](guide/conversations.md) | Users, QA | Conversation kinds, session and message box controls, streaming, goals, notes, smart context, conversation management, forks, side chats and rewrites. |
 | [guide/agent-and-tools.md](guide/agent-and-tools.md) | Users, QA, AI agents | System prompt roles, Allowed tools, the tool catalog and families, instruction files, overviews of subagents, super agents, Code Mode, Chats, Advisor and protocols. |
 | [guide/providers-and-accounts.md](guide/providers-and-accounts.md) | Users, QA | Every provider, models and effort, signing in, the vault, rotation, usage limits, fallbacks, switching models, AWS Quick and Cloud sessions. |
@@ -65,7 +65,7 @@ Oak is a coding agent app for Windows and Linux, written in Rust with egui. Its 
 | Cloud sessions | [guide/providers-and-accounts.md](guide/providers-and-accounts.md), [development/providers.md](development/providers.md) |
 | Browser, Window and Blender tools | [guide/browser-and-window.md](guide/browser-and-window.md), [development/protocols.md](development/protocols.md) |
 | Protocols, MCP servers, Home Protocols tab | [guide/agent-and-tools.md](guide/agent-and-tools.md), [guide/interface.md](guide/interface.md), [development/protocols.md](development/protocols.md) |
-| UI screens, Home, tabs, transcript, themes, UI copy | [guide/interface.md](guide/interface.md), [guide/conversations.md](guide/conversations.md), [development/ui.md](development/ui.md) |
+| UI screens, Home, tabs, transcript, UI copy | [guide/interface.md](guide/interface.md), [guide/conversations.md](guide/conversations.md), [development/ui.md](development/ui.md) |
 | Remote control, phone conversations | [guide/phone.md](guide/phone.md), [development/remote.md](development/remote.md) |
 | Other computers, agents on them | [guide/computers.md](guide/computers.md), [development/computers.md](development/computers.md) |
 | Storage, conversation format, images, settings, locks | [guide/data-and-privacy.md](guide/data-and-privacy.md), [development/storage.md](development/storage.md) |

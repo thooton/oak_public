@@ -34,7 +34,7 @@ Open `oak-android-arm64.apk` from the [latest release](https://github.com/thooto
 
 ## First start
 
-Oak opens to Home: a wallpaper with the Settings gear and the menu button in its bottom right corner. To start a new conversation, click the `+` tab at the end of the tab strip, press Ctrl+T, or use the **New conversation** button of the Antigravity theme. The **New conversation** screen opens with the message box at the bottom. In the [Oak look](interface.md#the-oak-look) each `+` opens a New tab of its own, with the message box in the middle and the choices below around it.
+Oak opens to Home. To start a new conversation, click the `+` tab at the end of the tab strip or press Ctrl+T. Each `+` opens a New tab of its own, with the message box in the middle and the choices around it ([The Oak look](interface.md#the-oak-look)).
 
 ### Where it runs
 
@@ -83,10 +83,9 @@ The agent runs Oak's tools in the working folder. Files it changes and commands 
 
 ## A quick tour
 
-- **Home** (the first tab, Alt+H) has the wallpaper and the menu with conversations, cloud sessions, plugins, protocols and provider accounts. Its **Conversations** tab searches titles and folders with Ctrl+F. The gear opens Settings; the corner menu button (or Alt+H on Home) opens and closes the menu.
-- **Tabs** hold Home, open conversations and plugin tabs. Click a tab to switch; the `x` or a middle click closes it; drag to reorder. Ctrl+W closes the shown tab, Ctrl+Tab and Ctrl+Shift+Tab cycle, Ctrl+1 to Ctrl+8 pick a tab and Ctrl+9 picks the last. Ctrl+Shift+T reopens a closed tab. Closing a tab never stops its conversation or loses its draft.
-- **Themes** are Oak, Liquid Glass and Antigravity, chosen in Settings; plugins can add more. The Antigravity theme replaces the tab strip with a sidebar and Home with a desktop of tiles and a dock.
-- **Settings** opens from the gear in a conversation's bottom left corner or in Home's bottom right corner. It holds theme, font, wallpaper, zoom, prompt cache, fast browsing, notes, scratchpads and other global options; plugin settings live on Home's Plugins tab instead.
+- **Home** (Alt+H) has the wallpaper, pinned and recent conversations and usage. **Conversations** searches them all, and **Plugins** has what plugins add, protocols and which plugins are on.
+- **Tabs** hold open conversations and plugin tabs. Click a tab to switch; the `x` or a middle click closes it; drag to reorder. Ctrl+W closes the shown tab, Ctrl+Tab and Ctrl+Shift+Tab cycle, Ctrl+1 to Ctrl+8 pick a tab and Ctrl+9 picks the last. Ctrl+Shift+T reopens a closed tab. Closing a tab never stops its conversation or loses its draft.
+- **Settings** opens from the foot of the sidebar or the title bar. It holds font, wallpaper, zoom, prompt cache, fast browsing, notes, scratchpads and other global options; plugin settings live on the Plugins page instead.
 - **Side chats** open from the speech-bubble button in the title bar; they show a forked copy of the conversation in a resizable pane on the right.
 - **Updates** are described below.
 
@@ -94,7 +93,7 @@ The agent runs Oak's tools in the working folder. Files it changes and commands 
 
 Oak checks the GitHub releases for its own repository at start and every 10 minutes. The refresh button beside the version on Home (`v<version>`) checks at once; its tooltip names the repository and the check state. When a newer release exists, Oak shows **Update available <current> → <new>** in Home’s menu, the sidebar footer, or the top bar, depending on the layout. A click downloads the build for this machine, checks its SHA-256 and replaces Oak's executable; the label then becomes **Restart to update**. Restarting pauses active conversations and resumes them in the new build.
 
-On Windows, **Restart to update** also appears if a newer Oak executable is installed while Oak is running. If you run Oak from its Git checkout, Oak checks that branch’s upstream too. The installed or published update takes priority; newer upstream commits appear as a smaller, versioned **Upstream** option, or as **Pull and rebuild** when there is no release update. Choosing it fast-forwards a clean checkout, builds and installs Oak with Cargo, and leaves you in the current app until you click **Restart to update**. There’s no automatic pull, build, or restart.
+On Windows, **Restart to update** also appears if a newer Oak executable is installed while Oak is running; pointing at it shows what changed since the build you are running. If you run Oak from its Git checkout, Oak checks that branch’s upstream too. The installed or published update takes priority; newer upstream commits appear as a smaller, versioned **Upstream** option, or as **Pull and rebuild** when there is no release update. Choosing it fast-forwards a clean checkout, builds and installs Oak with Cargo, and leaves you in the current app until you click **Restart to update**. There’s no automatic pull, build, or restart.
 
 On Android, **Update available** is at the top right. A tap downloads and checks the new app, then Android asks before installing it, the first time also whether Oak may install apps. Installing closes Oak, so let running conversations finish first. If you cancel, **Install update** asks again. An app signed with another key than the releases can't be updated; Oak says so.
 
@@ -104,7 +103,7 @@ An update replaces Oak alone. Plugins are not part of the release and do not nee
 
 | Topic | Doc |
 | --- | --- |
-| Window, Home, tabs, themes, settings and transcript behavior | [interface.md](interface.md) |
+| Window, Home, tabs, settings and transcript behavior | [interface.md](interface.md) |
 | Conversation kinds, message controls, goals, notes, smart context, forks and side chats | [conversations.md](conversations.md) |
 | System prompt roles, Allowed tools, the tool catalog, subagents, super agents, Code Mode and protocols | [agent-and-tools.md](agent-and-tools.md) |
 | Providers, accounts, sign-in, rotation, limits, fallbacks, AWS Quick and Cloud sessions | [providers-and-accounts.md](providers-and-accounts.md) |

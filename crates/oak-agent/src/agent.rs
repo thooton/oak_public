@@ -214,12 +214,12 @@ pub fn scratch_owners() -> Vec<crate::scratch::Owner> {
 
 /// The names of the pictures in the messages every conversation holds in
 /// memory (saved or not), for `crate::blobs`.
-pub fn pictures_held(mut f: impl FnMut(&str)) {
+pub fn pictures_held(f: &mut dyn FnMut(&str)) {
     let sessions: Vec<Session> = SESSIONS.lock().unwrap().values().cloned().collect();
     for s in sessions {
         let c = s.conv.lock().unwrap_or_else(|e| e.into_inner());
         if !c.deleted {
-            c.messages.pictures_held(&mut f);
+            c.messages.pictures_held(f);
         }
     }
 }
@@ -717,7 +717,7 @@ impl Session {
             recovered_external = true;
         }
         let (mut changed, waits) =
-            answer_lost_calls_but(&mut conv, |call| !recovered_external && waits_on_known_task(call, &tasks));
+            answer_lost_calls_but(&mut conv, &|call| !recovered_external && waits_on_known_task(call, &tasks));
         changed |= carry_waits(&mut conv, &waits, tasks.closed_ms(), api::now_ms());
         changed |= hold_queued_pause(&mut conv);
         changed |= retire_request_ask(&mut conv);
@@ -3019,7 +3019,7 @@ pub fn look_for_lost_calls(c: &mut Conversation, raw: &[&[u8]]) {
 /// The results go first in the next user message (where the API wants
 /// them), or in a new one at the end. True if anything changed.
 pub fn answer_lost_calls(c: &mut Conversation) -> bool {
-    answer_lost_calls_but(c, |_| false).0
+    answer_lost_calls_but(c, &|_| false).0
 }
 
 /// `answer_lost_calls`, except for the calls of the turn under way (the
@@ -3027,7 +3027,7 @@ pub fn answer_lost_calls(c: &mut Conversation) -> bool {
 /// they stay unanswered, to run again, and are returned.
 pub fn answer_lost_calls_but(
     c: &mut Conversation,
-    carry_on: impl Fn(&Value) -> bool,
+    carry_on: &dyn Fn(&Value) -> bool,
 ) -> (bool, Vec<Value>) {
     // Not yet read from its file, and none found there (every conversation
     // is looked at, at every start): nothing is read. Otherwise, what is

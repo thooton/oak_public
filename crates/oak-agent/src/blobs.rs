@@ -307,7 +307,7 @@ fn clean_up() -> bool {
     };
     // Those running first: what they save after this look, the files have.
     let mut used = HashSet::new();
-    crate::agent::pictures_held(|n| {
+    crate::agent::pictures_held(&mut |n| {
         if names.contains(n) {
             used.insert(n.to_string());
         }

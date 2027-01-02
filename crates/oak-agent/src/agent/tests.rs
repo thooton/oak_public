@@ -339,7 +339,7 @@ fn revert_drops_the_message_and_what_follows() {
             user("three"),
             reply("done"),
         ].into(),
-        marks: vec![Mark::new(2, MarkKind::Effort, "low", 0), Mark::new(5, MarkKind::Effort, "max", 0)].into(),
+        marks: vec![Mark::new(2, MarkKind::Effort, "low".into(), 0), Mark::new(5, MarkKind::Effort, "max".into(), 0)].into(),
         ..Default::default()
     };
     c.rolling.summary = Some(crate::rolling::Summary {

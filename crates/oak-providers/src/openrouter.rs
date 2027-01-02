@@ -948,7 +948,7 @@ pub fn stream(req: Request, tx: Sender<Sse>) {
     let mut cost = 0.0;
     let mut meter = crate::usage::Meter::default();
     // Beyond the Messages format: what the reply cost, and who served it.
-    let extra = |ev: &Value| {
+    let mut extra = |ev: &Value| {
         let mut out = vec![];
         if let Some(c) = cost_of(ev) {
             cost += c;
@@ -959,7 +959,7 @@ pub fn stream(req: Request, tx: Sender<Sse>) {
         }
         out
     };
-    api::relay(resp, &tx, "openrouter", extra, |ev| meter.see(ev));
+    api::relay(resp, &tx, "openrouter", &mut extra, &mut |ev| meter.see(ev));
     if cost > 0.0 {
         KEYS.spend(&key_id, cost);
     }

@@ -457,7 +457,7 @@ pub fn stream(req: Request, tx: Sender<Sse>) {
         }
     };
     let mut meter = crate::usage::Meter::default();
-    api::relay(resp, &tx, "local", |_| vec![], |ev| meter.see(ev));
+    api::relay(resp, &tx, "local", &mut |_| vec![], &mut |ev| meter.see(ev));
     if meter.seen {
         crate::usage::record_local(&model_id, kind, &meter);
         let mut st = STATE.lock().unwrap();

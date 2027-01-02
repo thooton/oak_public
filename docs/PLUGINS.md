@@ -20,7 +20,6 @@ A plugin can add:
 | A choice on the New screen | `NewKind` | `OakNewKind` | Beside Local folder and Cloud: its form, and what the first message starts. |
 | A cloud backend | `CloudBackend` | `OakCloudBackend` | Another service cloud sessions run through: its accounts and its requests. Oak's cloud engine, list and transcript do the rest. |
 | What sessions are given | `SessionKit` | `OakSessionKit` | For Oak's own cloud sessions or a backend's: the server they reach, the setup script and variables of their environment, the first message's block, files to and from the user, moving to another account. |
-| A theme | `ThemeDef` | `OakThemeDef` | Nine colors and a line opacity, offered on Settings. |
 | A font | `FontDef` | `OakFontDef` | Four faces, offered on Settings; it can download them when first picked. |
 | A system prompt | `Role` | `OakRole` | Offered on the New screen (or only given by the plugin's own `NewKind`). |
 | A vault | `Vault` | `OakVault` | Somewhere else logins and keys are kept and renewed, for several machines. One at most. |
@@ -34,7 +33,7 @@ A plugin can add:
 | A slash command | `SlashCommand` | `OakSlashCommand` | A composer command (`/<name>`, version 26): matched at the start of the message box, coloring its border (`color`, or the theme's accent) and running on Enter with the trimmed argument and the window lent (`Ok` clears the input, `Err` shows a hint). Built-in commands (`/goal`, `/swarm`, `/export`) take precedence; one plugin command per name (the first). |
 
 Two examples to copy: `plugins/hello` (Rust: a Home tab built from Oak's components, with state
-kept between runs and work on a thread; a theme, a settings page, a system prompt) and
+kept between runs and work on a thread; a settings page, a system prompt) and
 `plugins/hello-c/hello.c` (C, one file: the same kind of Home tab, through `oak_view.h`).
 
 For how these parts appear in the window, see [guide/interface.md](guide/interface.md) and
@@ -159,7 +158,7 @@ color crates); the library exports one symbol.
 What a plugin works with:
 
 - **`oak_sdk::view`** is Oak's components (interface version 8), what most pages are made of,
-  drawn by Oak in its look and the theme in use: `Page` (a centered column under a title, with a
+  drawn by Oak in its look: `Page` (a centered column under a title, with a
   back link and buttons at its right), `Heading`, `Section` (in a card, folding), `Card`,
   `Action` (a button: `new`, `primary`, `quiet`, `danger`, `link`, `pill`, `icon`; busy,
   disabled, selected), `Badge`, `Item` (a list row: a dot, a picture or a symbol, title,
@@ -187,7 +186,7 @@ What a plugin works with:
   provider id and display name, and effort ids. The Advisor plugin publishes its settings for
   Oak's session integration on the blackboard as `advisor.config`: `model`, `provider_id`,
   `effort`, and `nudge_minutes`. It clears that entry when stopped.
-- **`&mut dyn App`** is the window, on the UI thread: the theme in use, opening and closing tabs,
+- **`&mut dyn App`** is the window, on the UI thread: its colors, opening and closing tabs,
   going Home, to the New screen, to Settings or to a plugin's page, the message box's text and attachments, files pasted or dropped on the window (or only where the dropped ones are, `dropped_paths`; version 25) and the system's file picker, the hint over it, this
   machine's conversations, `insert_input` (text put at the message box's cursor, as if typed there, spaced from its neighbours if asked; version 11), starting one, drawing a transcript or a cloud list as Oak draws its own,
   and what Oak is doing now (`activity`, version 7: the page, Home's menu and corner buttons, the

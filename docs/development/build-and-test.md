@@ -25,17 +25,17 @@ cargo build --release --locked
 
 `cargo check` (or `cargo check -p <crate>`) is the quick compile check: it type-checks without linking or writing an executable. Fix every compiler warning introduced by a change. Run `cargo build` (debug) only when `target/debug/oak` itself is needed. Build and install once at the end with `../oak/scripts/install-app.sh`, after committing so the version and commit match the commit; see [`install-app.sh`](#install-appsh) below.
 
-There is one target folder, `target/` (gitignored): `target/debug` holds checks, tests and dev runs, and `target/release` is shared by `cargo build --release`, `cargo run --release` and `install-app.sh`. Do not create another target folder (`CARGO_TARGET_DIR`, `--target-dir`, a second `target/install`): each duplicates all dependencies and incremental caches. `target/install` is obsolete and can be deleted. `target/` is disposable, but a cold build of all dependencies takes minutes, so prefer keeping it warm.
+There is one target folder, `target/` (gitignored): `target/debug` holds checks, tests and dev runs, and `target/release` release builds. Make those with `tools/rustc/cargo.sh build --release`, as `install-app.sh` does ([Oak's own rustc](#oaks-own-rustc)): a plain `cargo build --release` shares only the dependencies with them, and compiles all of Oak's crates. Do not create another target folder (`CARGO_TARGET_DIR`, `--target-dir`, a second `target/install`): each duplicates all dependencies and incremental caches. `target/install` is obsolete and can be deleted. `target/` is disposable, but a cold build of all dependencies takes minutes, so prefer keeping it warm.
 
 The release workflow runs `cargo build --release --locked` on Windows and Linux and does not run the test suite or clippy; see [releases.md](releases.md). `AGENTS.md` asks for `cargo check` with zero compiler warnings while working and one `install-app.sh` build after committing.
 
 ### `install-app.sh`
 
-`../oak/scripts/install-app.sh [destination exe]` builds this checkout in release and installs `target/release/oak` (`oak.exe` on Windows) unless another destination is given. The build uses the shared target folder, `${CARGO_TARGET_DIR:-target}` inside this checkout, so release dependencies and the incremental cache are shared with plain `cargo build --release`.
+`../oak/scripts/install-app.sh [destination exe]` builds this checkout in release and installs `target/release/oak` (`oak.exe` on Windows) unless another destination is given. The build uses the shared target folder, `${CARGO_TARGET_DIR:-target}` inside this checkout, and [Oak's own rustc](#oaks-own-rustc).
 
-With the default destination the built exe is the installed one. An existing exe there (usually the running Oak, which Cargo cannot overwrite on Windows) is renamed aside to `oak-prev-<date-time>` before `cargo build --release`; older `oak-prev-*` files are removed first, but ones still running stay. If the build fails the old exe is moved back. After the build the script checks `--version`, and another destination gets a copy. The same build also produces the `oak-worker` console binary (`oak-worker.exe` on Windows) in `target/release/`. The new exe takes over when Oak restarts.
+With the default destination the built exe is the installed one. An existing exe there (usually the running Oak, which Cargo cannot overwrite on Windows) is renamed aside to `oak-prev-<date-time>` before the build; older `oak-prev-*` files are removed first, but ones still running stay. If the build fails the old exe is moved back. After the build the script checks `--version`, and another destination gets a copy. The same build also produces the `oak-worker` console binary (`oak-worker.exe` on Windows) in `target/release/`. The new exe takes over when Oak restarts.
 
-Last, the script prunes `target/debug/incremental` and `target/release/incremental`, keeping the 6 most recently used caches of each crate. Cargo keeps one for every mix of build kind, features, profile and dependencies a crate was ever built with and never removes any, so they came to tens of GB in days. One that a running build has open is left alone on Windows. Old files in `target/*/deps` stay; `cargo clean` is what removes those.
+Last, the script prunes `target/debug/incremental` and `target/release/incremental`, keeping the most recently used cache of each crate in release and 6 in debug, where check, build and test each have their own. (In release it keeps two named `oak`, which is both the library and the program, and 6 of build scripts, which all share a name.) Cargo keeps one for every mix of build kind, features, profile and dependencies a crate was ever built with and never removes any, so they came to tens of GB in days. One that a running build has open is left alone on Windows. Old files in `target/*/deps` stay; `cargo clean` is what removes those.
 
 Commit before running it: `crates/oak-app/build.rs` stamps the version from `git rev-list --count HEAD` and the commit hash of `HEAD`, so a build of uncommitted changes reports the previous commit, and the release later published by CI for the new commit is then offered as an update to identical code.
 
@@ -54,9 +54,9 @@ Commit before running it: `crates/oak-app/build.rs` stamps the version from `git
 
 `Cargo.toml` is set up for fast local rebuilds:
 
-- One shared target tree serves every build: `target/debug` for tests, clippy and debug runs, `target/release` for release builds and `install-app.sh`. Because the install script builds in the shared target folder, release dependencies and their incremental cache are built once rather than per target folder.
+- One shared target tree serves every build: `target/debug` for tests, clippy and debug runs, `target/release` for release builds and `install-app.sh`, so release dependencies are built once.
 - `[profile.dev]` keeps line tables only (`debug = "line-tables-only"`), and `[profile.dev.package."*"]` sets `debug = false` for dependencies. On Windows a full PDB reached 510 MB and was rewritten at every link.
-- `[profile.release]` sets `incremental = true` and `lto = "off"`. Cargo's default, `lto = false`, still runs ThinLTO across a crate's own codegen units, which optimized most of the crate again after any edit (14 of the 17 seconds for a line in the UI). In a warm `target/release` a change rebuilds in roughly 12 to 16 seconds when it adds or removes lines (21 for `store.rs`), often under 10 when it doesn't, and a new commit alone takes 2 to 6.
+- `[profile.release]` sets `incremental = true` and `lto = "off"`. Cargo's default, `lto = false`, still runs ThinLTO across a crate's own codegen units, which optimized most of the crate again after any edit (14 of the 17 seconds for a line in the UI). What a change takes is under [Oak's own rustc](#oaks-own-rustc).
 - `[profile.release.package]` sets `codegen-units = 1` for all dependencies, `oak-visuals` and `oak-render`. Without LTO nothing is inlined across codegen units, which made frames 19% slower; with these as one unit each, `bench_frames` is within a few percent of a ThinLTO build. Keep Oak's large crates split up, and rerun `bench_frames` when changing this.
 - CI sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_RELEASE_LTO=false`, so published binaries are full builds with Cargo's default ThinLTO.
 - `.cargo/config.toml` links with the `rust-lld` that comes with Rust on Windows (MSVC), which rebuilt `oak`'s test binary two to three times faster than MSVC's `link.exe`.
@@ -64,12 +64,38 @@ Commit before running it: `crates/oak-app/build.rs` stamps the version from `git
 - `[profile.dev.package.image]` sets `opt-level = 3` for image decoding and scaling, keeping debug builds and tests quick without optimizing the rest of the crate.
 - `reqwest` is built with `rustls-no-provider`, and `rustls` uses the `ring` provider. `api::tls_provider` installs it; every HTTP client must be made through `api::client_builder`. `clippy.toml` sets `disallowed-methods` for `reqwest::Client::builder`, `reqwest::Client::new`, `reqwest::blocking::Client::builder` and `reqwest::blocking::Client::new` so the plain constructors are rejected.
 
+### Oak's own rustc
+
+`tools/rustc/cargo.sh <cargo arguments>` runs Cargo with a driver of rustc's own library (`tools/rustc/main.rs`, `rdr.rs`) in place of `rustc` for Oak's crates, which rebuilds less after an edit. It needs `rustup component add rustc-dev` once (0.7 GB); without that, or if a newer compiler no longer builds it, it says so and runs plain Cargo. CI, `cargo check`, tests and `cargo build` don't use it.
+
+It changes three things about an incremental release build, and not what the code does:
+
+- **Generic code is in the unit of the module it was made for.** rustc puts every copy of `Vec::from_iter` or `egui::Frame::show` of a crate in one unit, which any edit then compiles again. Large units are also cut in parts.
+- **A line number is kept only where a panic can tell it**, so moving a function down the file doesn't make it a changed one. Panics say the same places as before (`may_tell` in `main.rs` has the one exception known).
+- **A library is not compiled again when nothing it can see of the crates it uses changed** (`rdr.rs`). An edit in a function's body in `oak-agent` compiles `oak-agent` and links; `oak` is skipped. What other crates do see (a signature, a type, a constant, the body of a generic or inlined function, a new function or closure, which renumbers the ones after it) compiles them as always, as does a line that moves a panic in a generic function: keep those out of the large files (below).
+
+Skipping depends on a list of all that rustc writes into a library, so it is on only for the compiler version that list was compared with (`compared` in `cargo.sh`). After a Rust update, compare `rustc_metadata/src/rmeta/encoder.rs` with `api` in `rdr.rs`, then change the version. `OAK_RUSTC_LOG=<file>` has it write what it compiled, what it skipped, and which part of a crate others can see changed.
+
+A whole `build --release` after adding lines to one function (Ryzen 7 3700X, little else running; seconds, median of 3 to 6):
+
+| Edited | rustc | Oak's |
+| --- | --- | --- |
+| `src/home.rs` | 14.0 | 9.8 |
+| `oak-agent`, `agent.rs` | 15.2 | 11.1 |
+| `oak-agent`, `store.rs` | 21.2 | 10.2 |
+| `oak-providers`, `api.rs` | 16.5 | 8.6 |
+| `oak-render` | 18.4 | 17.3 |
+| `sdk` | 19.5 | 18.2 |
+
+`oak-render` and `oak-visuals` are one unit each on purpose (above), so those are as long as they are. `bench_frames` is the same overall (six runs each); only `items_at` is consistently slower, by 0.02 ms.
+
 ### Types and rebuild times
 
 rustc optimizes a crate in units, about one per module, and an incremental build redoes the units whose code changed. Two things decide how much that is after an edit:
 
 - **A method counts to the module of its type, not of its file.** All of `App`'s screens were one unit that way, and so was most of `Worker`, so a line in any of them took 13 seconds to optimize. `#[oak_macros::by_module]` on an `impl` block moves the methods' bodies into functions of the file they are written in (`crates/oak-macros`). Put it on every `impl App`, `impl Worker` or `impl Session` outside the file of the type. It showed no cost in `bench_frames`.
 - **Adding or removing a line changes every closure and derive below it in the file**, since code records its line numbers. Generic code is compiled in units shared by the whole crate, so those are redone wherever it is used. The largest one is serde's: a file with a single `#[derive(Deserialize)]` type low in it took 25 to 30 seconds to rebuild after an edit above the type. So saved types are in files of their own (`saved.rs` beside `store.rs`, `tasks.rs`, `rolling.rs` and others in `oak-agent`), as are the types of `agent.rs` that the UI clones (`agent/types.rs`). Add new ones there.
+- **A `pub` generic function that can panic is best in a small file too, or not generic.** Other crates compile copies of it, which tell the line it panicked at, so a line added above it compiles every crate that uses its crate. `store/lazy.rs` has those of `store.rs`; callbacks of large functions are `&dyn Fn` or `&mut dyn FnMut`.
 
 A lower `opt-level` for Oak's own crates did not make rebuilds faster.
 

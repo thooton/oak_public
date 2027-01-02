@@ -1643,14 +1643,14 @@ fn stream(mut req: crate::oak::Request, cont: Option<(String, usize)>, thread: b
         resp,
         &tx,
         "claude",
-        |ev| {
+        &mut |ev| {
             if ev["type"] == "message_start" {
                 verdict = ev["message"].get("diagnostics").cloned();
                 moved = ev["message"]["input_transformations"].clone();
             }
             vec![]
         },
-        |ev| {
+        &mut |ev| {
             if let Event::Start { id, .. } = ev {
                 reply_id = id.clone();
             }
@@ -1928,8 +1928,8 @@ pub fn relay(
     resp: reqwest::blocking::Response,
     tx: &Sender<Sse>,
     by: &str,
-    mut extra: impl FnMut(&Value) -> Vec<Event>,
-    mut seen: impl FnMut(&Event),
+    extra: &mut dyn FnMut(&Value) -> Vec<Event>,
+    seen: &mut dyn FnMut(&Event),
 ) {
     read_sse(resp, tx, |event| {
         if event["type"] == "error" {

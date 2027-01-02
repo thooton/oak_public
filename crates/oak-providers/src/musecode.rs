@@ -358,7 +358,7 @@ fn stream_on(keys: &provider::Keys<Stats>, req: Request, tx: Sender<Sse>) {
         resp,
         &tx,
         "musecode",
-        |ev| {
+        &mut |ev| {
             if ev["type"] != "message_stop" {
                 return vec![];
             }
@@ -369,7 +369,7 @@ fn stream_on(keys: &provider::Keys<Stats>, req: Request, tx: Sender<Sse>) {
             keys.spend(&key_id, usd);
             vec![Event::Cost(usd)]
         },
-        |ev| {
+        &mut |ev| {
             if let Event::Usage(u) = ev {
                 let (i, c, o) = usage.get();
                 usage.set((i.max(u.input), c.max(u.cache_read), o.max(u.output)));
